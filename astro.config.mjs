@@ -71,6 +71,10 @@ export default defineConfig({
           label: 'Başlangıç',
           items: [{ autogenerate: { directory: '01-baslangic' } }],
         },
+        {
+          label: 'Temeller',
+          items: [{ autogenerate: { directory: '02-temeller' } }],
+        },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

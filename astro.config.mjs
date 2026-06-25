@@ -68,14 +68,15 @@ export default defineConfig({
       pagefind: true,
       customCss: ['./src/styles/pyog.css'],
       sidebar: [
-        {
-          label: 'Başlangıç',
-          items: [{ autogenerate: { directory: '01-baslangic' } }],
-        },
-        {
-          label: 'Temeller',
-          items: [{ autogenerate: { directory: '02-temeller' } }],
-        },
+        { label: 'Başlangıç', items: [{ autogenerate: { directory: '01-baslangic' } }] },
+        { label: 'Temeller', items: [{ autogenerate: { directory: '02-temeller' } }] },
+        { label: 'Veri Yapıları', items: [{ autogenerate: { directory: '03-veri-yapilari' } }] },
+        { label: 'Kontrol Akışı', items: [{ autogenerate: { directory: '04-kontrol-akisi' } }] },
+        { label: 'Fonksiyonlar', items: [{ autogenerate: { directory: '05-fonksiyonlar' } }] },
+        { label: 'Hata Yönetimi', items: [{ autogenerate: { directory: '06-hata-yonetimi' } }] },
+        { label: 'Modüller & Ortam', items: [{ autogenerate: { directory: '07-moduller' } }] },
+        { label: 'Dosyalar & Veri', items: [{ autogenerate: { directory: '08-dosyalar' } }] },
+        { label: 'OOP Temelleri', items: [{ autogenerate: { directory: '09-oop' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

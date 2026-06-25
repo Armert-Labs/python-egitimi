@@ -133,35 +133,111 @@ Bir insanı **sıfırdan** alıp **ileri seviye, kendi kodunu yazabilen** bir Py
 
 ---
 
-## 6. Müfredat Haritası (sıfır → zirve, 18 track)
+## 6. Müfredat Haritası (sıfır → senior, 46 track / 10 faz)
 
-🟢 = tarayıcıda canlı · 🟠 = Pro Mod
+> **Kapsam kararı (kullanıcı direktifi):** Müfredat `zero.md` ile sınırlı değil. 11 domainde derin araştırma (177 modül, 1653 aday ders — tam liste: `curriculum-research-raw.md`) + adversarial senior-lens kritiği ile **bir senior/staff Python mühendisinin bilmesi gereken her şeyi** kapsayacak şekilde genişletildi. Aşağıdaki track'ler **modül** düzeyinde; her track'in detaylı dersleri kendi Faz planında (`writing-plans`) üretilir.
 
-| # | Track | İçerik | Mod |
-|---|-------|--------|-----|
-| 0 | Başlangıç | Python nedir, kod nasıl çalışır, ilk program, uygulamayı kullanma | 🟢 |
-| 1 | Temeller | Değişkenler, veri tipleri, aritmetik, string + metotları, f-string, tip dönüşümü | 🟢 |
-| 2 | Veri Yapıları | Liste + slicing, tuple, set, sözlük, farkları (kavramsal), nested yapılar | 🟢 |
-| 3 | Kontrol Akışı | Karşılaştırma/mantık, if-elif-else (+match-case), for, while, break/continue/pass, enumerate/zip | 🟢 |
-| 4 | Fonksiyonlar | def/return, *args/**kwargs, scope, lambda, map/filter, comprehension, recursive, higher-order, iterator/generator, **decorator**, pratik projeler | 🟢 |
-| 5 | Hata & Debug | Hata türleri, try/except/finally/else, raise, debugging | 🟢 |
-| 6 | Modüller & Ortam | import, standart kütüphane, kendi modülün, `__name__`/`__main__`, pip + **uv**, venv | 🟢 |
-| 7 | Dosyalar & Veri | Dosya oku/yaz, `with`, CSV, JSON modülü | 🟢 |
-| 8 | **OOP** ⭐ | class/object (mantık kavratma), `__init__`, encapsulation, inheritance, polymorphism, abstraction, dunder metotlar, dataclass, type annotation, OOP projesi | 🟢 |
-| 9 | SQL & Veritabanı | DB/SQL nedir, tablo, INSERT/SELECT/UPDATE/DELETE, aggregate, Python+sqlite3, görüntüleme araçları | 🟢 |
-| 10 | NumPy & Pandas | array, vektörel işlem, Series/DataFrame, okuma, filtreleme/gruplama, eksik değer, ilk bakış | 🟢 |
-| 11 | İstatistik & Veri Okuryazarlığı | Popülasyon/örneklem, değişken/ölçek türleri, merkezi eğilim, dağılım ölçüleri, çarpıklık/basıklık, olasılık, dağılım fonk., hipotez testleri | 🟢 |
-| 12 | Görselleştirme | Matplotlib→ustalaşma, Seaborn, bar/histogram/box/violin/scatter/korelasyon/heatmap/çizgi/zaman serisi + çaprazlamalar | 🟢 |
-| 13 | Ön İşleme & Feature Eng. | Temizleme, eksik/aykırı değer, encoding, scaling, resampling/SMOTE, feature engineering | 🟢 |
-| 14 | Makine Öğrenmesi | ML nedir, train/test, regresyon, sınıflandırma, kümeleme, model değerlendirme/overfitting, uçtan uca proje | 🟢 (`n_jobs=1`) |
-| 15 | Masaüstü GUI | Tkinter (sıfır→ileri), PyQt5 | 🟠 |
-| 16 | Web Geliştirme | HTTP, Flask, FastAPI, ORM (SQLAlchemy), Django | 🟠 |
-| 17 | Scraping & Otomasyon | requests+BeautifulSoup, Selenium, Scrapy | 🟠 |
-| 18 | Capstone Projeler | Domain seçmeli büyük bitirme projeleri | 🟢/🟠 |
+🟢 = tarayıcıda canlı · 🟠 = Pro Mod (yerel `uv`) · 🟡 = karışık
 
-**Sıralama gerekçeleri:** OOP (8) prosedürel düşünce (1-7) oturduktan sonra; decorator'lar fonksiyonların (4) doğal devamı; istatistik (11) görselleştirmeden (12) önce ("neden" anlaşılsın); Pro Mod track'leri (15-17) en sona (OOP+dosya+HTTP temeli + yerel kurulum olgunluğu ister).
+### FAZ A — Çekirdek (🟢, mutlak sıfırdan sağlam Python'a)
 
-> **Açık konular (kullanıcı onayına / sonraki fazlara):** Git temelleri, async/await, test yazma (pytest), büyük veri analitiği & veri madenciliği için ayrı track. Bunlar v1 kapsamına alınmadı; spec onayında eklenebilir.
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 1 | Başlangıç & Ortam | Python nedir, kod nasıl çalışır, REPL, ilk program, uygulamayı kullanma | 🟢 |
+| 2 | Temeller | Değişkenler, veri tipleri, aritmetik, string + metotları, f-string, input, tip dönüşümü, bool | 🟢 |
+| 3 | Veri Yapıları | Liste + slicing, tuple, set, sözlük, nested, "hangi yapıyı seçmeli" | 🟢 |
+| 4 | Kontrol Akışı | Karşılaştırma/mantık, if/elif/else, match-case, for, while, break/continue/pass, range/enumerate/zip | 🟢 |
+| 5 | Fonksiyonlar | def/return, *args/**kwargs, scope (LEGB), lambda, first-class, recursion, docstring | 🟢 |
+| 6 | Hata Yönetimi & Debug | Exception türleri, try/except/finally/else, raise, custom exception, pdb temel | 🟢 |
+| 7 | Modüller, Paketler & Ortam | import, stdlib turu, kendi modülün, `__name__`/`__main__`, pip + **uv**, venv | 🟢 |
+| 8 | Dosyalar & Veri Formatları | open/`with`, metin/CSV, JSON, pathlib, pickle (güvenlik) | 🟢 |
+| 9 | OOP Temelleri ⭐ | class/object (mantık kavratma), `__init__`, encapsulation, inheritance, polymorphism, abstraction, dunder temel, dataclass, type hints giriş | 🟢 |
+
+### FAZ B — Orta: Dil & Ekosistem Derinliği (🟢)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 10 | Pythonic & Fonksiyonel | Comprehension'lar, map/filter/reduce, functools, itertools, generators/iterators, lazy evaluation | 🟢 |
+| 11 | Decorators & Closures | Closure, parametreli decorator, class decorator, `functools.wraps` | 🟢 |
+| 12 | Python Veri Modeli | Dunder protokolleri derin, properties, descriptors, context managers/contextlib | 🟢 |
+| 13 | İleri Tipleme & Modern Python | PEP 604/695, Protocol, TypedDict, Literal, overload, narrowing; 3.12–3.14 özellikleri; pattern matching ileri | 🟢 |
+| 14 | Stdlib Ustalığı | collections, datetime/zoneinfo, re (regex), logging, enum, decimal/statistics, argparse/click/typer (CLI), subprocess, config (tomllib) | 🟡 |
+| 15 | CS Temelleri: Algoritma & Veri Yapıları | Big-O, dizi/bağlı liste/stack/queue/hash, arama/sıralama/recursion, ağaç/graf; sayı sistemleri, unicode/encoding, float gerçeği | 🟢 |
+
+### FAZ C — Veri & Veritabanı (çoğu 🟢)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 16 | SQL & İlişkisel Model | DB temel, SELECT→JOIN, window/CTE, index/query plan, transaction/ACID, normalizasyon, Python+sqlite3 (DB-API) | 🟢 |
+| 17 | NumPy | ndarray, dtype, indexing, view/copy, broadcasting, vectorization, ufuncs, random/seed | 🟢 |
+| 18 | pandas (+ polars) | Series/DataFrame, SettingWithCopy, temizleme, groupby, merge, reshape/pivot/multiindex, zaman serisi, performans; polars tanıtım | 🟢 |
+| 19 | İstatistik & Olasılık | Veri okuryazarlığı, betimleyici, dağılımlar, olasılık, çıkarımsal (güven aralığı/bootstrap), hipotez testleri (t/ANOVA/ki-kare/p), korelasyon | 🟢 |
+| 20 | Görselleştirme & EDA | Matplotlib derin, seaborn, plotly tanıtım, sistematik EDA metodolojisi, veri seti hikayeleri | 🟢 |
+
+### FAZ D — Makine Öğrenmesi (🟢 sklearn + 🟠 derin öğrenme)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 21 | ML Temelleri & Veri Hazırlama | Problemi çerçeveleme, leakage-free hazırlık, feature engineering (encoding/scaling/selection/SMOTE), sklearn pipeline/ColumnTransformer | 🟢 (`n_jobs=1`) |
+| 22 | Denetimli & Denetimsiz Öğrenme | Regresyon/sınıflandırma algoritmaları, metrikler/iş maliyeti, CV/hyperparameter, bias-variance/overfitting/regularization, kümeleme/boyut indirgeme | 🟢 |
+| 23 | Derin Öğrenme & Modern AI | PyTorch temelleri, CV tanıtım, NLP/transformer sezgisi, LLM/RAG mühendisliğine giriş | 🟠 |
+| 24 | MLOps & Üretim | Model deployment/serving, deney takip/registry, monitoring/drift/yeniden eğitim, büyük veri & ölçekli ML | 🟠 |
+
+### FAZ E — Yazılım Mühendisliği (senior pratikler)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 25 | Test Disiplini | pytest temel, fixtures/parametrize/mocking, TDD/coverage/property-based (hypothesis) | 🟢 |
+| 26 | Git & Sürüm Kontrolü | Senior iş akışı, branch stratejileri, rebase, PR akışı, conflict çözme | 🟡 |
+| 27 | Modern Tooling & Paketleme | uv/ruff/mypy/pre-commit, src layout proje yapısı, PyPI'a yayınlama | 🟠 |
+| 28 | Temiz Kod & Tasarım | Clean Code/SOLID/refactoring, GoF desenleri (Python idiyomu), mimari desenler (katmanlı/domain modelleme), dependency injection | 🟢 |
+| 29 | Hata Ayıklama & Gözlemlenebilirlik | pdb/debugger metodolojisi, structured logging, profiling/darboğaz bulma | 🟡 |
+
+### FAZ F — Eşzamanlılık & Performans (çoğu 🟠)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 30 | Eşzamanlılık Temelleri | Concurrency vs parallelism vs async, **GIL gerçeği** | 🟡 |
+| 31 | threading / multiprocessing / concurrent.futures | Thread senkronizasyon, gerçek paralellik, yüksek-seviye API | 🟠 |
+| 32 | async/await & asyncio | Event loop internals, structured concurrency (TaskGroup), async context/iterators, aiohttp/httpx/asyncpg | 🟠 |
+| 33 | Performans | Profiling (cProfile/line_profiler), Big-O, vectorization/Cython/numba/PyPy, bellek, free-threading/JIT geleceği | 🟡 |
+
+### FAZ G — Web, API & Backend (🟠)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 34 | HTTP & REST Tasarımı | Protokolü gerçekten anlamak, REST olgunluğu, Pydantic v2 ile doğrulama/modelleme | 🟡 |
+| 35 | FastAPI Derin | Async, dependency injection, auth/JWT, OpenAPI, test | 🟠 |
+| 36 | Flask & Django/DRF | Mikro-framework felsefesi; Django MVT/ORM/admin/DRF | 🟠 |
+| 37 | Veri Katmanı (ORM) | SQLAlchemy 2.0 (Core+ORM, Unit of Work), Alembic migration, zero-downtime | 🟠 |
+| 38 | İleri Backend | GraphQL/WebSocket, caching/Redis/rate limiting, Celery background jobs, web güvenliği (OWASP) | 🟠 |
+| 39 | NoSQL & Veri Mühendisliği | Redis/MongoDB, veri ambarı/star schema, ETL/pipeline (idempotency), Airflow/dbt, DuckDB/Dask/PySpark, veri madenciliği | 🟠 |
+
+### FAZ H — Uygulama Alanları (🟠)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 40 | Masaüstü GUI | Olay güdümlü programlama, Tkinter (sıfır→üretim), PyQt5/PySide6 (signals, Model/View), PyInstaller paketleme | 🟠 |
+| 41 | Otomasyon, Scraping & CLI | requests/httpx, BeautifulSoup, Selenium/Playwright, Scrapy, scraping etiği, CLI araçları (rich), schedule, openpyxl/PDF | 🟠 |
+
+### FAZ I — Üretim & DevOps (🟠)
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 42 | Linux/Shell & Ortam | Üretim ortamının dili, 12-factor app, secret/config yönetimi | 🟠 |
+| 43 | Docker | Image/container/compose, multi-stage build, image güvenliği/optimizasyon | 🟠 |
+| 44 | CI/CD & Bulut | GitHub Actions (otomatik test/build/deploy), bulut temelleri & serverless tanıtım | 🟡 |
+| 45 | Güvenlik & Observability | Uygulama güvenliği (girdi doğrulama, secret, supply-chain), structured logging/metrics/tracing | 🟡 |
+
+### FAZ J — Capstone
+
+| # | Track | Modüller | Mod |
+|---|-------|----------|-----|
+| 46 | Uçtan Uca Üretim Projeleri | Domain seçmeli: (a) web app + DB + auth + Docker + CI/CD, (b) ML pipeline + serving + monitoring, (c) veri pipeline (ETL→ambar→analiz) | 🟡 |
+
+**Sıralama ilkeleri:** Kolaydan zora, ön koşul zincirli. OOP (9) prosedürel düşünceden (1-8) sonra; decorator/veri modeli (11-12) fonksiyonlardan sonra; CS temelleri (15) erken ama veri yapıları oturunca; istatistik (19) ML'den (21+) önce; async (30-32) fonksiyon+OOP olgunluğundan çok sonra; 🟠 Pro Mod track'leri (23-24, 26-27, 31-46) yerel kurulum olgunluğu gerektirdiği için ileriye. Faz A-E "tarayıcı-ağırlıklı çekirdek"; Faz F-J "üretim/uzmanlık".
+
+> **Not:** Bu harita adversarial senior-lens kritiğinden geçecek (workflow `wf_e6f79294-2dd`); kritik bulguları entegre edilince §6 son hâlini alır.
 
 ---
 
@@ -270,13 +346,13 @@ Dev müfredatı tractable kılan yöntem — her ders/track için:
 - [ ] İki katmanlı timeout (interrupt buffer + terminate fallback) + `serve.mjs`
 - [ ] `ProgressStore` (IndexedDB) + gömülü JupyterLite pratik sayfası
 - [ ] PWA offline (çekirdek + temel paketler)
-- [ ] **İçerik: Track 0 (Başlangıç) + Track 1 (Temeller) tam** (~8-12 ders)
+- [ ] **İçerik: Track 1 (Başlangıç & Ortam) + Track 2 (Temeller) tam** (~8-12 ders)
 
-**Faz 0 bitti sayılır:** Yeni başlayan biri, internetsiz, çift tıkla açıp Track 0-1'i okuyabiliyor, canlı kod çalıştırıyor, alıştırmaları otomatik kontrol ediyor ve ilerlemesi kaydediliyor.
+**Faz 0 bitti sayılır:** Yeni başlayan biri, internetsiz, çift tıkla açıp Track 1-2'yi okuyabiliyor, canlı kod çalıştırıyor, alıştırmaları otomatik kontrol ediyor ve ilerlemesi kaydediliyor.
 
 ### Faz 1+ — Track-Track Doldurma
 
-Her track kendi `spec → plan → build` döngüsünde, Faz 0 şablonuyla, içerik üretim hattıyla. Önerilen sıra: 2→3→4→5→6→7→8 (çekirdek), sonra 9 (SQL), sonra 10-14 (veri bilimi/ML), en son 15-17 (Pro Mod) + 18 (capstone).
+Her track kendi `spec → plan → build` döngüsünde, Faz 0 şablonuyla, içerik üretim hattıyla. Önerilen sıra: önce **Faz A çekirdeği tamamla** (Track 3-9), sonra **Faz B** dil derinliği (10-15), **Faz C** veri (16-20), **Faz D** ML (21-24), **Faz E** mühendislik (25-29); en son **🟠 Pro Mod fazları** F-J (30-46), çünkü yerel kurulum olgunluğu gerektirir. Capstone (46) en sonda.
 
 ---
 
@@ -313,8 +389,12 @@ Her track kendi `spec → plan → build` döngüsünde, Faz 0 şablonuyla, içe
 
 ---
 
-## 16. Açık Sorular (kullanıcı onayı gereken)
+## 16. Çözülen Kararlar (önceki açık sorular)
 
-1. Müfredata Git / async / pytest / büyük-veri track'leri eklensin mi (v1 mi, sonraki faz mı)?
-2. pandas mı polars mı birincil? (Öneri: pandas birincil, polars tanıtım.)
-3. Proje git ile versiyonlansın mı? (Şu an git repo değil — `git init` + ilk commit önerilir.)
+1. ✅ **Git, async/await, pytest, büyük veri/veri madenciliği** müfredata eklendi (Track 26, 30-32, 25, 39 + Faz D/F). Müfredat ayrıca senior-complete seviyeye genişletildi (§6).
+2. ✅ **pandas birincil**, polars "modern hızlı alternatif" olarak tanıtılır (Track 18).
+3. ✅ **git init + ilk commit yapıldı** (`94dd203`).
+
+### Kalan (Faz 0 planına geçmeden teyit)
+
+- Senior-lens kritiğinin (workflow `wf_e6f79294-2dd`) bulguları §6'ya entegre edilecek — sonra spec son hâlini alır ve kullanıcı onayına sunulur.

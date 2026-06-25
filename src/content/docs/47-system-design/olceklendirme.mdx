@@ -1,0 +1,168 @@
+---
+title: Ölçeklendirme
+description: Partitioning/sharding, CDN, kuyruk ile yük dengeleme (queue-based load leveling) ve kapasite tahmini
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Ölçeklendirmeyi** (scaling) öğreneceksin: kullanıcı sayısı 100'den 100 milyona çıkınca sistemin çökmemesi için kullanılan teknikler. Dört temel araç tanıyacağız: **bölümleme/parçalama** (partitioning/sharding), **CDN**, **kuyruk ile yük dengeleme** (queue-based load leveling) ve **kapasite tahmini** (capacity estimation).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek dolaplı kütüphane vs. raflara bölünmüş kütüphane:** Bütün kitapları tek bir dev dolaba tıkıştırırsan, bir kitap aramak saatler sürer ve dolap dolunca yeri kalmaz. Akıllı kütüphane kitapları **harfe göre raflara böler**: A-D rafı, E-H rafı... "Mehmet" mi arıyorsun? Doğrudan M rafına gidersin. İşte **sharding** budur: tek dev veriyi, anahtara göre küçük parçalara bölmek. Her raf (sunucu) yükün sadece bir kısmını taşır.
+</Callout>
+
+## 📖 Kavram
+**Ölçeklendirme** (scaling), artan yükü kaldırabilmek için sisteme kapasite eklemektir. İki temel yön vardır:
+
+- **Dikey ölçekleme** (vertical scaling / scale up): Tek makineyi güçlendir (daha çok RAM/CPU). Basit ama bir tavanı var ve pahalı.
+- **Yatay ölçekleme** (horizontal scaling / scale out): Daha çok makine ekle. Sınırsıza yakın ama tasarım gerektirir.
+
+Gerçek büyük sistemler **yatay** ölçeklenir. İşte bunu mümkün kılan dört teknik.
+
+### Bölümleme ve parçalama (partitioning / sharding)
+Veri tek makineye sığmayınca onu parçalara böleriz.
+
+- **Partitioning** (bölümleme): Veriyi mantıksal parçalara ayırmanın genel adı.
+- **Sharding**: Veriyi bir **anahtara** (örneğin kullanıcı kimliği) göre **farklı sunuculara** dağıtmak. Her parçaya **shard** denir.
+
+```
+   kullanici_id % 3 ile shard secimi:
+
+   id=10 ──► 10 % 3 = 1 ──► Shard-1
+   id=11 ──► 11 % 3 = 2 ──► Shard-2
+   id=12 ──► 12 % 3 = 0 ──► Shard-0
+   id=13 ──► 13 % 3 = 1 ──► Shard-1
+
+   ┌─────────┐  ┌─────────┐  ┌─────────┐
+   │ Shard-0 │  │ Shard-1 │  │ Shard-2 │
+   │ 12, ... │  │ 10, 13  │  │ 11, ... │
+   └─────────┘  └─────────┘  └─────────┘
+```
+
+Her shard yükün ve verinin sadece bir bölümünü tutar; böylece tek makineye yüklenmez.
+
+### CDN (Content Delivery Network)
+**CDN** (içerik dağıtım ağı), resim/video/CSS gibi **değişmeyen** dosyaları, kullanıcıya **coğrafi olarak yakın** sunucularda (edge / kenar sunucu) tutan bir ağdır.
+
+```
+   Kullanici (İzmir)
+        │
+        ▼
+   [CDN kenar sunucu - İzmir]  ◄── dosya burada VARSA: anında ver (hizli!)
+        │  (yoksa)
+        ▼
+   [Ana sunucu - Frankfurt]    ◄── uzak, yavas; sadece ilk seferde
+```
+
+Faydası: Kullanıcı dosyayı uzaktaki ana sunucudan değil, en yakın kenar sunucudan alır → **çok daha hızlı** ve ana sunucunun yükü **azalır**.
+
+### Kuyruk ile yük dengeleme (queue-based load leveling)
+İstekler aniden patlarsa (örneğin bir kampanya anı) sunucu boğulur. **Kuyruk** (queue) araya girer: gelen işler önce kuyruğa yazılır, arkadaki işçiler (worker) **kendi hızlarında** birer birer alıp işler.
+
+```
+   Ani yuk patlamasi
+   │ │ │ │ │ │ │ │
+   ▼ ▼ ▼ ▼ ▼ ▼ ▼ ▼
+   ┌───────────────────────────┐
+   │   KUYRUK  [■■■■■■■■]       │  ◄── istekler burada bekler
+   └───────────────────────────┘
+         │        │
+         ▼        ▼
+     [İşçi-1]  [İşçi-2]   ◄── sabit hizda tek tek isler
+```
+
+Bu desene **queue-based load leveling** denir: kuyruk bir **tampon** (buffer) gibi davranır, ani yükü düzleştirir. Sunucu "boğulmak" yerine kuyruğun biraz uzamasıyla idare eder.
+
+### Kapasite tahmini (capacity estimation)
+Sistemi kurmadan önce kaba bir hesap yaparız: "Saniyede kaç istek (RPS — requests per second) gelecek? Ne kadar depolama lazım?"
+
+Temel formül:
+
+```
+   RPS (saniyedeki istek) = günlük istek sayısı / 86400 (bir gündeki saniye)
+   Gereken sunucu sayısı  = tepe RPS / (bir sunucunun saniyede kaldırdığı istek)
+```
+
+Bu "zarfın arkası hesabı" (back-of-the-envelope) kesin değildir; amacı büyüklük mertebesini görmektir: 2 sunucu mu yeter, 200 mü?
+
+## 📄 Örnek (kavramsal)
+
+Sharding anahtarının nasıl shard seçtiğini saf Python ile görelim:
+
+<PyCell code={`def shard_sec(kullanici_id, shard_sayisi):
+    return kullanici_id % shard_sayisi
+
+# 3 shard'a 6 kullaniciyi dagit
+shardlar = {0: [], 1: [], 2: []}
+for uid in [10, 11, 12, 13, 14, 15]:
+    s = shard_sec(uid, 3)
+    shardlar[s].append(uid)
+
+for s, idler in shardlar.items():
+    print(f"Shard-{s}: {idler}")`} />
+
+Basit bir kapasite tahmini (günlük istekten sunucu sayısına):
+
+<PyCell code={`gunluk_istek = 8_640_000       # ornek: gunde 8.64 milyon istek
+saniye_gun = 86_400            # bir gunde 86400 saniye
+ortalama_rps = gunluk_istek / saniye_gun
+
+tepe_carpani = 3               # tepe saatte ortalamanin ~3 kati
+tepe_rps = ortalama_rps * tepe_carpani
+
+sunucu_kapasitesi = 50         # bir sunucu saniyede 50 istek kaldirsin
+gereken_sunucu = -(-tepe_rps // sunucu_kapasitesi)  # yukari yuvarla
+
+print(f"Ortalama RPS : {ortalama_rps:.0f}")
+print(f"Tepe RPS     : {tepe_rps:.0f}")
+print(f"Gereken sunucu: {int(gereken_sunucu)}")`} />
+
+## 🔬 Adım adım
+1. **Yönü seç:** Tek makineyi büyütmek (dikey) bir yere kadar gider; gerçek ölçek **yatay** (daha çok makine) ister.
+2. **Veriyi parçala (sharding):** Veriyi bir anahtara göre shard'lara böl; her sunucu yükün bir kısmını taşısın.
+3. **Statik içeriği CDN'e koy:** Resim/video/CSS gibi değişmeyen dosyaları kullanıcıya yakın kenar sunucularda tut.
+4. **Ani yükü kuyrukla düzleştir:** İstekleri kuyruğa al, işçiler kendi hızlarında işlesin; sunucu boğulmasın.
+5. **Önce hesapla:** Kapasite tahmini (RPS, depolama) ile kaç sunucu/disk gerektiğini kabaca çıkar.
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek dünyada kuyruk için RabbitMQ/Kafka/SQS, CDN için Cloudflare/CloudFront, sharding için veritabanının yerleşik desteği (örneğin MongoDB sharding) kullanılır. Kavram her yerde aynıdır: **böl, dağıt, tamponla**. Yerel deneme için: `uv pip install celery redis` ile basit bir kuyruk-işçi kurulumu denenebilir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dengesiz shard (hot shard):** Anahtarı kötü seçersen bir shard'a yük yığılır (örneğin "ülke" ile bölersen ve kullanıcıların çoğu tek ülkedeyse). Anahtarı, yükü **eşit dağıtacak** şekilde seç (genelde rastgele dağılan kullanıcı kimliği iyidir).
+</Callout>
+
+<Callout type="uyari">
+**CDN'e değişen veri koymak:** CDN, **değişmeyen** dosyalar içindir. Sürekli güncellenen kişisel veriyi (banka bakiyen gibi) CDN'e koyarsan kullanıcılar eski veri görür. CDN = statik içerik; canlı/kişisel veri = ana sunucu.
+</Callout>
+
+<Callout type="uyari">
+**Kuyruğu sınırsız sanmak:** Kuyruk yükü düzleştirir ama işçiler gelen hızdan **kalıcı olarak** yavaşsa kuyruk sonsuza dek büyür ve sonunda patlar. Kuyruk geçici tepeler içindir; ortalama işleme hızı, ortalama gelme hızından **yüksek** olmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/olceklendirme/ex1"
+  prompt="Bir kapasite tahmini fonksiyonu yaz: 'gereken_sunucu(gunluk_istek, tepe_carpani, sunucu_rps)' tepe RPS'i hesaplayıp (gunluk/86400 * tepe_carpani) gereken sunucu sayısını YUKARI yuvarlayarak int döndürsün."
+  starterCode={`import math\n\ndef gereken_sunucu(gunluk_istek, tepe_carpani, sunucu_rps):\n    # tepe_rps = gunluk/86400 * tepe_carpani; sunucu = ceil(tepe_rps / sunucu_rps)\n    ...`}
+  tests={`assert gereken_sunucu(8_640_000, 3, 50) == 6\nassert gereken_sunucu(8_640_000, 1, 100) == 1\nassert gereken_sunucu(86_400, 2, 1) == 2`}
+  hintOnFail={`tepe_rps = gunluk_istek / 86400 * tepe_carpani; return math.ceil(tepe_rps / sunucu_rps)`}
+  solution={`import math\n\ndef gereken_sunucu(gunluk_istek, tepe_carpani, sunucu_rps):\n    tepe_rps = gunluk_istek / 86400 * tepe_carpani\n    return math.ceil(tepe_rps / sunucu_rps)`}
+/>
+
+## 📝 Özet
+- **Ölçeklendirme:** artan yükü kaldırmak için kapasite ekleme; gerçek büyük sistemler **yatay** (daha çok makine) ölçeklenir
+- **Sharding:** veriyi bir anahtara göre farklı sunuculara (shard) bölmek; her sunucu yükün bir kısmını taşır
+- **CDN:** değişmeyen dosyaları kullanıcıya yakın kenar sunucularda tutar → hız artar, ana sunucu rahatlar
+- **Kuyruk ile yük dengeleme:** istekleri tampon kuyruğa alıp işçiler sabit hızda işler; ani yük düzleşir
+- **Kapasite tahmini:** RPS ve depolama için kaba hesap; kaç sunucu/disk gerektiğini önceden gör
+- Dikkat: dengesiz shard, CDN'e canlı veri koymak ve kuyruğu sınırsız sanmak en sık hatalardır

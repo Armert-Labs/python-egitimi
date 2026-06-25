@@ -1,0 +1,164 @@
+---
+title: Tarayıcı Otomasyonu
+description: Selenium ve Playwright ile gerçek tarayıcıyı program ile sürmek — JavaScript ile yüklenen sayfaları kazımak
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Tarayıcı otomasyonu** (browser automation — gerçek bir tarayıcıyı program yazarak insanın yerine kullanmak) kavramını öğreneceksin. Önceki derste `requests` JavaScript ile yüklenen içeriği göremiyordu. **Selenium** ve **Playwright**, gerçek bir tarayıcı (Chrome gibi) açıp, JavaScript çalışmasını bekleyip, sayfayı tıpkı bir insan gibi okur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sürücülü araba ile uzaktan kumandalı araba:** `requests` sana bir arabanın **fotoğrafını** gönderir — donmuş, hareketsiz bir an. Ama bazı siteler hareketli: butona basınca yeni şeyler yükleniyor. İşte tarayıcı otomasyonu **uzaktan kumandalı bir araba** gibidir: gerçekten direksiyona geçer, gaza basar (sayfayı açar), tıklar, yazı yazar, sayfanın yüklenmesini bekler. İnsanın yaptığı her şeyi yapar — sadece otomatik.
+</Callout>
+
+## 📖 Kavram
+Bazı web sayfaları boş bir iskeletle gelir; asıl içeriği tarayıcıda **JavaScript** (sayfayı canlı/etkileşimli yapan programlama dili) çalışınca oluşturulur. `requests` JavaScript çalıştırmaz, sadece ilk gelen ham metni alır — bu yüzden içeriği göremez.
+
+Çözüm: gerçek bir tarayıcıyı kontrol etmek. İki popüler araç vardır:
+
+- **Selenium:** En eski ve en yaygın; her tarayıcıyı sürebilir.
+- **Playwright:** Daha yeni, daha hızlı; bekleme işlerini büyük ölçüde otomatik halleder.
+
+Temel iş akışı her ikisinde de benzer:
+1. Tarayıcıyı **başlat**.
+2. Bir adrese **git** (navigate).
+3. Bir öğeyi **bul** (locator/selector ile).
+4. Onunla **etkileş** (tıkla, yaz) veya metnini **oku**.
+5. Tarayıcıyı **kapat**.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Tarayıcı otomasyonu gerçek bir tarayıcı süreci başlatır, bu yüzden bu eğitim ortamında çalışmaz. Kendi bilgisayarında denemek için:
+
+```bash
+uv pip install playwright
+playwright install chromium
+```
+
+Selenium için ise:
+
+```bash
+uv pip install selenium
+```
+
+Selenium'da modern sürümler tarayıcı sürücüsünü (driver) otomatik indirir.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Playwright ile (önerilen, modern)
+
+```python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    tarayici = p.chromium.launch(headless=True)  # headless: ekransiz calisir
+    sayfa = tarayici.new_page()
+
+    sayfa.goto("https://example.com/giris")
+
+    # Bir butona tikla, bir kutuya yaz
+    sayfa.fill("input#kullanici", "ahmet")
+    sayfa.fill("input#sifre", "1234")
+    sayfa.click("button#giris-yap")
+
+    # JavaScript ile yuklenen baslik gorunene kadar BEKLE
+    sayfa.wait_for_selector("h1.hosgeldin")
+    baslik = sayfa.text_content("h1.hosgeldin")
+    print("Karsilama:", baslik)
+
+    tarayici.close()
+```
+
+### Selenium ile (klasik)
+
+```python
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+
+surucu = webdriver.Chrome()
+surucu.get("https://example.com/urunler")
+
+# Ogenin gorunmesini en fazla 10 saniye BEKLE
+baslik = WebDriverWait(surucu, 10).until(
+    EC.presence_of_element_located((By.CSS_SELECTOR, "h1"))
+)
+print("Baslik:", baslik.text)
+
+surucu.quit()
+```
+
+`headless=True`, tarayıcının ekranda görünmeden, arka planda çalışması demektir — sunucularda böyle kullanılır.
+
+## 🔬 Adım adım
+1. **Başlat:** `launch()` (Playwright) veya `webdriver.Chrome()` (Selenium) bir tarayıcı süreci açar.
+2. **Git:** `goto(url)` / `get(url)` ile sayfaya gidersin. Tarayıcı sayfayı açar **ve JavaScript'i çalıştırır**.
+3. **Bekle:** En kritik adım. İçerik JavaScript ile geldiği için, öğeyi aramadan önce **görünmesini beklemen** gerekir (`wait_for_selector` / `WebDriverWait`). Hemen ararsan henüz orada olmayabilir.
+4. **Bul ve etkileş:** Bir **seçici** (selector — `input#sifre` gibi CSS ifadesi) ile öğeyi bulur, `click`/`fill` ile etkileşir veya `text_content` ile metnini okursun.
+5. **Kapat:** `close()` / `quit()` ile tarayıcıyı kapatırsın — yoksa arka planda açık süreçler birikir.
+
+Gerçek tarayıcı olmadan, bekle-bul-oku **mantığını** saf Python'la canlandırabiliriz. Sayfayı, "zamanla dolan" basit bir sözlükle taklit edelim:
+
+<PyCell code={`# Bir tarayici otomasyon adimlarinin MANTIGINI taklit ediyoruz.
+# Gercek tarayici yerine, "yuklenmis ogeler" sozlugu kullaniyoruz.
+
+sayfa = {}  # baslangicta bos: JavaScript henuz calismadi
+
+def js_calistir():
+    # Gercek hayatta tarayici bunu otomatik yapardi
+    sayfa["h1.hosgeldin"] = "Hos geldin Ahmet"
+
+def bekle_ve_oku(secici):
+    if secici not in sayfa:
+        return None  # henuz yuklenmedi
+    return sayfa[secici]
+
+# 1) Once aramak hata olurdu (henuz yok)
+print("JS oncesi:", bekle_ve_oku("h1.hosgeldin"))
+
+# 2) JavaScript calisir, oge belirir
+js_calistir()
+
+# 3) Simdi guvenle okunabilir
+print("JS sonrasi:", bekle_ve_oku("h1.hosgeldin"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Beklemeden okumak:** En yaygın hata. Sayfaya gider gitmez öğeyi ararsan, JavaScript daha içeriği oluşturmamış olabilir ve "öğe bulunamadı" hatası alırsın. Her zaman `wait_for_selector` / `WebDriverWait` ile **görünmesini bekle**. Sabit `sleep(5)` koymak yerine "şu öğe gelene kadar bekle" demek hem daha hızlı hem daha güvenilirdir.
+</Callout>
+
+<Callout type="uyari">
+**Tarayıcıyı kapatmayı unutmak:** `close()`/`quit()` çağırmazsan her çalıştırmada arka planda yeni bir tarayıcı süreci kalır; bellek dolar. `with sync_playwright() as p:` blok bittiğinde otomatik temizler — bu yüzden `with` tercih edilir.
+</Callout>
+
+<Callout type="uyari">
+**Sadece scraping için ağır araç seçmek:** Site JavaScript kullanmıyorsa, `requests` + `BeautifulSoup` çok daha hızlı ve hafiftir. Tarayıcı otomasyonu yavaştır ve kaynak yer; yalnızca gerçekten JavaScript ile yüklenen içerik varsa kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/tarayici-otomasyonu/ex1"
+  prompt="bekle fonksiyonu yaz: sayfa sözlüğünde 'secici' anahtarı varsa değerini, yoksa 'yuklenmedi' metnini döndürsün."
+  starterCode={`sayfa = {"h1": "Merhaba"}\ndef bekle(secici):\n    # ...\n    pass`}
+  tests={`assert bekle("h1") == "Merhaba"\nassert bekle("p.fiyat") == "yuklenmedi"`}
+  hintOnFail={`secici in sayfa ile kontrol et; varsa sayfa[secici], yoksa "yuklenmedi" döndür`}
+  solution={`sayfa = {"h1": "Merhaba"}\ndef bekle(secici):\n    if secici in sayfa:\n        return sayfa[secici]\n    return "yuklenmedi"`}
+/>
+
+## 📝 Özet
+- **Tarayıcı otomasyonu:** gerçek bir tarayıcıyı program ile sürmek — JavaScript ile gelen içeriği görebilmek için şart
+- İki araç: **Selenium** (klasik, yaygın) ve **Playwright** (modern, hızlı)
+- İş akışı: başlat → git → **bekle** → bul/etkileş → kapat
+- En kritik kural: öğeyi aramadan önce **görünmesini bekle** (`wait_for_selector` / `WebDriverWait`)
+- Tarayıcıyı mutlaka **kapat**; `with` bloğu bunu otomatik yapar
+- Site JS kullanmıyorsa `requests` daha hafiftir; bu ağır aracı gereksiz yere seçme
+- Pro Mod: `uv pip install playwright` + `playwright install chromium`

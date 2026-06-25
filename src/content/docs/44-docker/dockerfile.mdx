@@ -1,0 +1,192 @@
+---
+title: Dockerfile, build ve run
+description: Dockerfile ile imaj tarifi yazma, docker build ile imaj üretme ve docker run ile container çalıştırma
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir programı container'a sokmanın üç adımını öğreneceksin: **Dockerfile** yazmak (tarif), `docker build` ile **image** üretmek (paket pişirmek) ve `docker run` ile **container** çalıştırmak (canlı kopya başlatmak).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifi defteri:** Dockerfile, bir **yemek tarifidir**. Adım adım yazarsın: "büyük bir tencere al, içine şu malzemeleri koy, şu sırayla pişir." `docker build`, tarifi okuyup yemeği **pişirme** işlemidir — sonunda elinde paketlenmiş, hazır bir yemek (image) olur. `docker run` ise o paketlenmiş yemeği **servis etmek** — sıcak tabakta önüne gelir (çalışan container).
+
+Tarifi bir kez yazarsın, istediğin kadar pişirir ve istediğin kadar servis edersin.
+</Callout>
+
+## 📖 Kavram
+Üç kavramı net ayıralım:
+
+- **Dockerfile**: Metin dosyası, **tarif**. "Hangi temelden başla, neyi kopyala, hangi paketleri kur, programı nasıl başlat" yazar. Her satır bir **talimattır**.
+- **docker build**: Dockerfile'ı okuyup bir **image** (değişmez paket) üreten komut.
+- **docker run**: Image'dan **container** (çalışan canlı kopya) başlatan komut.
+
+Akış tek yön:
+
+```text
+Dockerfile  ──docker build──►  Image  ──docker run──►  Container
+ (tarif)                       (paket)                  (calisan kopya)
+```
+
+Sık kullanılan Dockerfile talimatları:
+
+- `FROM` → hangi **temel imajdan** başlanacağı (örn. hazır bir Python imajı)
+- `WORKDIR` → container içinde çalışılacak klasör
+- `COPY` → senin dosyalarını container içine kopyalar
+- `RUN` → **build sırasında** çalışan komut (paket kurmak gibi)
+- `CMD` → **container çalışınca** çalışacak varsayılan komut
+
+## 📄 Örnek: Dockerfile
+
+Basit bir Python uygulamamız olsun. Önce uygulama dosyası:
+
+```python
+# merhaba.py
+print("Merhaba, container icinden selam!")
+```
+
+Şimdi yanına **Dockerfile** (uzantısız, adı tam olarak `Dockerfile`):
+
+```dockerfile
+# 1) Hangi temelden basliyoruz: hazir, kucuk bir Python imaji
+FROM python:3.12-slim
+
+# 2) Container icinde calisma klasoru
+WORKDIR /app
+
+# 3) Bizim dosyalari container icine kopyala
+COPY merhaba.py .
+
+# 4) Container calisinca ne olsun?
+CMD ["python", "merhaba.py"]
+```
+
+Eğer kütüphane gerekiyorsa (örneğin pandas), önce bir `requirements.txt` koyup `RUN` ile kurarsın:
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+
+# Once SADECE requirements'i kopyala ve kur (katman onbellegi icin)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Sonra kodu kopyala
+COPY . .
+
+CMD ["python", "merhaba.py"]
+```
+
+## 📄 Komut Örneği: build ve run
+
+Image'ı üret (`.` = Dockerfile'ın bulunduğu klasör):
+
+```bash
+# -t isim:etiket  ->  imaja bir isim ver
+docker build -t merhaba-app:1.0 .
+```
+
+Container'ı çalıştır:
+
+```bash
+docker run merhaba-app:1.0
+# Cikti: Merhaba, container icinden selam!
+```
+
+Sık kullanılan bazı `run` seçenekleri:
+
+```bash
+# -it      -> etkilesimli terminal (ic icinde komut yazmak icin)
+# --rm     -> container bitince kendini sil (cop birikmesin)
+# -p 8000:8000 -> makine portu 8000'i container portu 8000'e bagla
+# -e DIL=tr -> ortam degiskeni gec
+
+docker run --rm -p 8000:8000 -e DIL=tr merhaba-app:1.0
+```
+
+Çalışan/duran container'ları görmek ve imajları listelemek:
+
+```bash
+docker ps        # SU AN calisan container'lar
+docker ps -a     # duranlar dahil hepsi
+docker images    # makinedeki imajlar
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu komutlar tarayıcıda çalışmaz, gerçek Docker ister. Kendi makinende dene:
+
+```bash
+# 1) Docker Desktop kurulu olsun (docker --version ile kontrol)
+# 2) Bir klasor ac, icine merhaba.py ve Dockerfile koy
+# 3) Imaji uret ve calistir:
+docker build -t merhaba-app:1.0 .
+docker run --rm merhaba-app:1.0
+```
+
+Python projende uygulama uvicorn ile çalışıyorsa `CMD` satırı şöyle olur:
+`CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]`
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Temel seç (`FROM`):** Sıfırdan başlamazsın; hazır bir Python imajından başlarsın. İçinde Python zaten kurulu gelir.
+2. **Klasör belirle (`WORKDIR`):** Container içinde `/app` gibi bir çalışma klasörü seçilir.
+3. **Dosyaları kopyala (`COPY`):** Senin kodun container'ın içine taşınır.
+4. **Bağımlılıkları kur (`RUN`):** Build sırasında `pip install` çalışır, kütüphaneler imaja gömülür.
+5. **Başlangıç komutu (`CMD`):** Container çalışınca hangi komutun koşacağı belirlenir.
+6. **Build:** `docker build` tarifi pişirir → değişmez image hazır.
+7. **Run:** `docker run` image'dan canlı container başlatır → programın çalışır.
+
+Dockerfile'ın **her satırı bir katmandır** (layer). Docker değişmeyen katmanları **önbellekten** (cache) yeniden kullanır, bu yüzden tekrar build çok hızlanır. Bu mantığı saf Python ile canlandıralım:
+
+<PyCell code={`# Dockerfile satirlarini "katman" olarak dusunelim.
+# Degismeyen katman onbellekten gelir (hizli), degisen yeniden calisir (yavas).
+
+onceki_katmanlar = {
+    "FROM python:3.12-slim": "hazir",
+    "WORKDIR /app": "hazir",
+    "COPY requirements.txt .": "hazir",
+    "RUN pip install -r requirements.txt": "hazir",
+}
+
+yeni_dockerfile = [
+    "FROM python:3.12-slim",
+    "WORKDIR /app",
+    "COPY requirements.txt .",
+    "RUN pip install -r requirements.txt",
+    "COPY . .",            # <- kodu degistirdik, bu YENI
+]
+
+for satir in yeni_dockerfile:
+    if onceki_katmanlar.get(satir) == "hazir":
+        print(f"CACHED  {satir}")   # onbellekten, aninda
+    else:
+        print(f"RUN     {satir}")   # yeniden calisiyor
+
+print("\\nDers: requirements'i kodtan ONCE kopyalarsan,")
+print("kod degisince paket kurulumu CACHE'ten gelir, build hizlanir.")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`RUN` ile `CMD`'yi karıştırmak:** `RUN` **build sırasında** (paket pişerken) bir kez çalışır — paket kurmak gibi. `CMD` ise **container çalışınca** çalışır — programı başlatmak gibi. Paket kurmayı `CMD`'ye koyarsan her container başlangıcında tekrar kurmaya çalışır, yanlış olur.
+</Callout>
+
+<Callout type="uyari">
+**Kodu requirements'ten önce kopyalamak:** Önce `COPY . .` yapıp sonra `pip install` yaparsan, kodun her küçük değişiminde Docker önbelleği bozulur ve **tüm paketleri baştan kurar** (çok yavaş). Doğru sıra: önce `requirements.txt` kopyala + kur, **sonra** kodu kopyala.
+</Callout>
+
+<Callout type="uyari">
+**`--host 0.0.0.0` unutmak:** Web sunucusu (uvicorn/flask) container içinde varsayılan olarak `127.0.0.1`'i dinler — bu sadece container'ın **içinden** erişilebilir. Dışarıdan `-p` ile bağlanabilmen için sunucuyu `0.0.0.0` adresinde dinletmelisin.
+</Callout>
+
+## 📝 Özet
+- **Dockerfile** = tarif (metin dosyası, talimat satırları); `docker build` = pişirme → **image**; `docker run` = servis → **container**
+- Temel talimatlar: `FROM` (temel imaj), `WORKDIR` (klasör), `COPY` (dosya taşı), `RUN` (build'de çalış), `CMD` (container'da çalış)
+- `docker build -t isim:etiket .` ile imaj üretilir; `docker run` ile çalıştırılır
+- Faydalı `run` bayrakları: `--rm` (bitince sil), `-p` (port bağla), `-e` (ortam değişkeni), `-it` (etkileşimli)
+- Her satır bir **katman**; değişmeyen katman önbellekten gelir → requirements'i koddan **önce** kopyala
+- Komutlar tarayıcıda çalışmaz; Pro Mod: Docker Desktop + `docker build`/`docker run`

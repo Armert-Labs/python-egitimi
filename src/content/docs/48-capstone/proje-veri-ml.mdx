@@ -1,0 +1,166 @@
+---
+title: "Bitirme Projesi: Veri / ML"
+description: Adım adım veri ve makine öğrenmesi bitirme projesi — veri toplama, EDA, model, değerlendirme, basit serving ve drift izleme
+sidebar:
+  order: 3
+---
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir **veri / ML** (makine öğrenmesi) bitirme projesi yapacaksın: bir veriyi toplayıp inceleyen, ondan bir **model** öğreten, ne kadar iyi çalıştığını ölçen ve sonunda tahmin sunan küçük bir uçtan oluşan bir proje. Şu track'leri birleştirir: **pandas** (veri işleme), **EDA** (keşifsel veri analizi), **makine öğrenmesi** ve **MLOps** (model dağıtımı ve izleme).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir öğrenci ve sınav:** Veriyi toplamak, **ders notlarını** toplamaktır. **EDA**, notları okuyup "burada bir kalıp var" demektir. **Model eğitimi**, öğrencinin **çalışmasıdır**. **Değerlendirme**, onu daha önce hiç görmediği **sınav sorularıyla** test etmektir — ezber mi yaptı, gerçekten öğrendi mi? **Serving**, öğrencinin artık başkalarının sorularını **yanıtlamasıdır**. **Drift izleme** ise sınav konuları zamanla değişirse öğrencinin **eski bilgiyle yanlış cevap vermeye başladığını** fark etmektir.
+</Callout>
+
+## 📖 Kavram
+Bir ML projesi şu aşamalardan geçer:
+
+- **Veri toplama:** Problemi çözecek veriyi bulmak (CSV dosyası, açık veri seti, API).
+- **EDA** (Exploratory Data Analysis — keşifsel veri analizi): Veriyi tanımak — kaç satır, hangi sütunlar, eksik değer var mı, dağılımlar nasıl.
+- **Hazırlık (preprocessing):** Eksikleri doldurmak, metni sayıya çevirmek, veriyi **eğitim** ve **test** olarak ikiye ayırmak.
+- **Model eğitimi:** Bir algoritmaya eğitim verisini gösterip örüntüleri öğretmek (`model.fit(...)`).
+- **Değerlendirme:** Modeli **daha önce görmediği** test verisiyle ölçmek (doğruluk, hata oranı).
+- **Serving:** Eğitilmiş modeli kaydedip basit bir tahmin ucuyla (predict endpoint) sunmak.
+- **Drift izleme:** Zamanla gelen verinin eski veriden **kaymaya** (drift) başlayıp başlamadığını takip etmek. Kayma varsa model eskimiştir.
+
+Örnek proje: **Ev fiyatı tahmini** — ev özelliklerinden (oda sayısı, alan, konum) fiyat tahmin eden bir model.
+
+## 📄 Proje Yapısı (statik ağaç)
+
+```text
+ev-fiyati/
+├── data/
+│   ├── ham.csv             # Toplanan ham veri
+│   └── temiz.csv           # Hazırlanmış veri
+├── notebooks/
+│   └── eda.ipynb           # Keşifsel analiz (grafikler, özetler)
+├── src/
+│   ├── hazirla.py          # Veri temizleme/öznitelik üretme
+│   ├── egit.py             # Modeli eğitir ve model.joblib'e kaydeder
+│   ├── degerlendir.py      # Test verisinde metrikleri hesaplar
+│   ├── servis.py           # /predict ucu (FastAPI)
+│   └── drift.py            # Yeni veri ile eski veriyi karşılaştırır
+├── model.joblib            # Eğitilmiş model (çıktı)
+├── requirements.txt
+└── README.md
+```
+
+<Callout type="ipucu">
+**Veriyi koddan ayır:** `data/` klasörünü ve `model.joblib`'i genelde Git'e **koymazsın** (`.gitignore`'a ekle) — bunlar büyük ve sık değişen dosyalardır. Git'e **kodu** koyarsın; veri ve model ayrı saklanır.
+</Callout>
+
+## 📄 EDA Örneği (statik kod)
+Veriyi tanımanın ilk adımları:
+
+```python
+# notebooks/eda.ipynb (özet)
+import pandas as pd
+
+df = pd.read_csv("data/ham.csv")
+
+print(df.shape)          # Kaç satır, kaç sütun?
+print(df.head())         # İlk 5 satır
+print(df.info())         # Sütun tipleri ve eksik değerler
+print(df.describe())     # Sayısal özetler (ortalama, min, max)
+print(df.isna().sum())   # Sütun başına eksik değer sayısı
+
+# Hedef ile bir özniteliğin ilişkisi
+df.plot.scatter(x="alan", y="fiyat")
+```
+
+## 📄 Eğitim ve Değerlendirme Örneği (statik kod)
+
+```python
+# src/egit.py
+import joblib
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error
+
+df = pd.read_csv("data/temiz.csv")
+X = df.drop(columns=["fiyat"])
+y = df["fiyat"]
+
+# Veriyi egitim/test diye ayir — test, modelin HIC gormedigi kisim
+X_egit, X_test, y_egit, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+model = RandomForestRegressor(n_estimators=100, random_state=42)
+model.fit(X_egit, y_egit)
+
+# Degerlendirme: gormedigi veride hata olc
+tahmin = model.predict(X_test)
+print("Ortalama mutlak hata:", mean_absolute_error(y_test, tahmin))
+
+# Modeli kaydet — serving bunu yukleyecek
+joblib.dump(model, "model.joblib")
+```
+
+## 📄 Drift İzleme Örneği (statik kod)
+Yeni gelen verinin dağılımı eskisinden kaymış mı? Basit bir kontrol:
+
+```python
+# src/drift.py
+import pandas as pd
+
+eski = pd.read_csv("data/temiz.csv")
+yeni = pd.read_csv("data/yeni.csv")
+
+for sutun in ["alan", "oda_sayisi"]:
+    eski_ort = eski[sutun].mean()
+    yeni_ort = yeni[sutun].mean()
+    fark_yuzde = abs(yeni_ort - eski_ort) / eski_ort * 100
+    durum = "DRIFT!" if fark_yuzde > 20 else "normal"
+    print(f"{sutun}: eski={eski_ort:.1f} yeni={yeni_ort:.1f} "
+          f"fark=%{fark_yuzde:.0f} -> {durum}")
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu projeyi kendi bilgisayarında çalıştırmak için paketleri kur:
+
+```bash
+uv pip install pandas scikit-learn matplotlib joblib fastapi uvicorn jupyter
+```
+
+Sonra `jupyter notebook` ile EDA'yı aç, `python src/egit.py` ile modeli eğit, `uvicorn src.servis:app --reload` ile tahmin ucunu başlat. Veri seti olarak başlangıçta scikit-learn'ün hazır veri setlerini (örneğin `fetch_california_housing`) kullanabilirsin.
+</Callout>
+
+## 🔬 Adım adım
+1. **Problem ve veri:** Tahmin etmek istediğin şeyi (hedef) ve elindeki veriyi belirle. Veriyi `data/ham.csv` olarak kaydet.
+2. **EDA:** Bir not defterinde (notebook) veriyi tanı — şekil, eksikler, dağılımlar, hedefle ilişkiler. (→ Pandas / EDA track'i)
+3. **Hazırlık:** Eksikleri doldur, metni sayıya çevir, gereksiz sütunları at. Sonucu `data/temiz.csv` yap.
+4. **Ayır:** Veriyi eğitim ve test diye ikiye böl. Test verisine eğitimde **asla** dokunma.
+5. **Eğit:** Basit bir modelle başla (örneğin lineer regresyon veya karar ağacı), `model.fit(...)` çağır. (→ Makine öğrenmesi track'i)
+6. **Değerlendir:** Test verisinde metriği ölç. İyi değilse özniteliklerle veya modelle oyna, ama test verisini ölçüm dışında kullanma.
+7. **Kaydet:** En iyi modeli `joblib.dump(...)` ile `model.joblib`'e yaz.
+8. **Serving:** Modeli yükleyen basit bir `/predict` ucu yaz. (→ MLOps / Deployment track'i)
+9. **Drift izleme:** Yeni veri geldikçe dağılımı eskisiyle karşılaştıran küçük bir kontrol ekle. (→ MLOps / izleme track'i)
+10. **README:** Veri kaynağını, modeli ve metriği yaz. Sonucu birine göster.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Test verisini eğitimde kullanmak (veri sızıntısı):** Modeli test verisiyle eğitir veya ona göre ayar yaparsan, sınav sorularını önceden ezberlemiş öğrenci gibi olur — sahte yüksek başarı çıkar, gerçek hayatta çuvallar. Test verisi **kutsaldır**, sadece son ölçümde kullanılır.
+</Callout>
+
+<Callout type="uyari">
+**Sadece doğruluğa bakmak:** Tek bir sayıya (örneğin %95 doğruluk) güvenmek yanıltıcı olabilir. Dengesiz verilerde (örneğin %95 örnek tek sınıfsa) hiçbir şey öğrenmeyen model bile %95 alır. Probleme uygun **birden çok metrik** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Modeli eğitip unutmak:** Dünya değişir, veri kayar (drift). Bir kez eğitilen model sonsuza kadar doğru kalmaz. Basit bir drift kontrolüyle modelin **ne zaman eskidiğini** fark etmen gerekir.
+</Callout>
+
+## 📝 Özet
+- ML projesi aşamaları: **veri toplama → EDA → hazırlık → eğitim → değerlendirme → serving → drift izleme**
+- Örnek proje: ev özelliklerinden **fiyat tahmini**
+- Veriyi **eğitim/test** diye ayır; test verisi sadece son ölçümde kullanılır (sızıntı yok)
+- Tek metriğe değil, probleme uygun **birden çok metriğe** bak
+- Modeli `joblib` ile kaydet, basit bir **/predict** ucuyla sun
+- **Drift izleme** ile modelin ne zaman eskidiğini yakala
+- Notebook/sunucu kodu tarayıcıda çalışmaz; Pro Mod ile yerelde kur

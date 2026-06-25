@@ -1,0 +1,123 @@
+---
+title: Gözlemlenebilirlik (Observability)
+description: Yapılandırılmış logging, metrics ve tracing — sistemin içini görme sanatı
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Gözlemlenebilirlik** (observability) kavramını öğreneceksin: çalışan bir sistemin *içinde* ne olduğunu dışarıdan anlayabilmek. Bunun üç temel aracı vardır: yapılandırılmış kayıt tutma (structured logging), ölçümler (metrics) ve iz sürme (tracing).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçaktaki kara kutu ve göstergeler:** Bir uçağın pilotu motorun içini gözüyle göremez. Ama kokpitte göstergeler vardır: hız, yükseklik, yakıt. Bir de **kara kutu** her olayı kaydeder. Bir sorun olursa pilot göstergelerden anlar, kaza olursa mühendisler kara kutudan ne olduğunu öğrenir. Yazılımın da kokpiti ve kara kutusu olmalı: **gözlemlenebilirlik**, sistemine bu göstergeleri ve kayıt cihazını takmaktır. Sorun çıkınca "acaba ne oldu?" diye karanlıkta kalmazsın.
+</Callout>
+
+## 📖 Kavram
+Gözlemlenebilirliğin üç direği (üç temel sinyal türü) vardır:
+
+**1. Logging (kayıt tutma):** Sistem çalışırken "şimdi şunu yapıyorum" diye yazdığı notlardır. **Yapılandırılmış log** (structured logging), bu notları düz cümle yerine *makinenin de okuyabileceği* alanlara (anahtar-değer çiftleri, genelde JSON) ayırmaktır. `"Kullanici 42 giris yapti"` yerine `{"olay": "giris", "kullanici_id": 42}`. Böylece milyonlarca log içinde arama yapabilirsin.
+
+**2. Metrics (ölçümler):** Zaman içinde sayılarak izlenen değerlerdir: saniyedeki istek sayısı, hata oranı, yanıt süresi, bellek kullanımı. Loglar "ne oldu" der, metrics "**ne kadar / kaç tane**" der. Grafiklere dökülür, trend gösterir.
+
+**3. Tracing (iz sürme):** Bir isteğin sistem içinde geçtiği **tüm yolu** uçtan uca takip etmektir. Bir istek 5 farklı servise uğruyorsa, **trace** (iz) hangisinde ne kadar beklediğini gösterir. "Yavaşlık nerede?" sorusunun cevabı buradadır.
+
+Bu üçü birlikte, "sistem sağlıklı mı, değilse neden değil?" sorusunu cevaplar.
+
+## 📊 Üç direği bir bakışta
+
+```text
+            GOZLEMLENEBILIRLIK
+   ┌──────────────┬──────────────┬──────────────┐
+   │   LOGGING    │   METRICS    │   TRACING    │
+   │  (notlar)    │  (sayilar)   │  (yol/iz)    │
+   ├──────────────┼──────────────┼──────────────┤
+   │ "ne oldu?"   │ "kac tane?"  │ "nerede      │
+   │              │ "ne kadar?"  │  yavasladi?" │
+   ├──────────────┼──────────────┼──────────────┤
+   │ giris hatasi │ 1200 istek/s │ A->B->C->D   │
+   │ JSON satiri  │ %2 hata orani│ B'de 800ms   │
+   └──────────────┴──────────────┴──────────────┘
+```
+
+## ▶️ Canlı Örnek: Yapılandırılmış logging
+
+Python'un yerleşik `logging` modülü tarayıcıda çalışır. Aşağıda hem normal log hem de JSON (yapılandırılmış) log üretiyoruz. `force=True`, bu ortamda log ayarlarının düzgün uygulanması için gereklidir.
+
+<PyCell code={`import logging
+import json
+
+# logging'i yapilandir. force=True onceki ayarlari sifirlar (bu ortam icin gerekli)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s", force=True)
+
+logger = logging.getLogger("uygulama")
+
+# 1) Klasik (yapilandirilmamis) log: insan okur ama makine zor arar
+logger.info("Kullanici 42 giris yapti")
+logger.warning("Disk doluluk yuzde 85")
+
+print("-" * 30)
+
+# 2) Yapilandirilmis log: alanlar JSON olarak -> makine kolayca arar/filtreler
+def log_olay(olay, **alanlar):
+    kayit = {"olay": olay, **alanlar}
+    logger.info(json.dumps(kayit))
+
+log_olay("giris", kullanici_id=42, basarili=True)
+log_olay("disk_uyari", doluluk_yuzde=85, surucu="/data")
+log_olay("hata", kod=500, mesaj="veritabani yaniti yok")`} />
+
+İkinci yaklaşımın gücü şudur: `olay="hata"` olan tüm kayıtları ya da `kullanici_id=42`'ye ait her şeyi tek komutla filtreleyebilirsin. Düz cümlede bu neredeyse imkânsızdır.
+
+## 🔬 Adım adım (log seviyeleri)
+1. **DEBUG:** En ayrıntılı, geliştirme sırasında işe yarar bilgi ("değişkenin değeri şu").
+2. **INFO:** Normal akış bilgisi ("kullanıcı giriş yaptı", "işlem tamam").
+3. **WARNING:** Henüz hata değil ama dikkat ("disk doluyor", "yavaş yanıt").
+4. **ERROR:** Bir işlem başarısız oldu ("ödeme alınamadı").
+5. **CRITICAL:** Sistemin tamamını tehdit eden durum ("veritabanı tamamen erişilemez").
+
+`level=logging.INFO` dersen, INFO ve üstü (WARNING, ERROR, CRITICAL) yazılır; DEBUG gizlenir. Üretimde gürültüyü azaltmak için seviye genelde INFO veya WARNING'de tutulur.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek araçlar):** Üretimde logları/metrics'i toplamak için özel araçlar kullanılır. Metrics için **Prometheus**, panolar için **Grafana**, tracing için **OpenTelemetry** yaygındır. Kendi makinende denemek istersen Python tarafı:
+
+```bash
+uv pip install opentelemetry-api opentelemetry-sdk prometheus-client
+```
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Log'a secret yazmak:** Şifre, kart numarası, API anahtarı, kişisel veri loglara **asla** yazılmaz. Loglar genelde merkezi bir yerde, çok sayıda kişinin görebileceği şekilde tutulur — secret oraya düşerse sızmış demektir.
+</Callout>
+
+<Callout type="uyari">
+**Aşırı loglama (log gürültüsü):** Her satırda DEBUG log basarsan önemli mesaj milyonlarca gereksiz satır arasında kaybolur, depolama maliyeti patlar. Anlamlı olayları logla; ayrıntıyı gerektiğinde DEBUG seviyesinde aç.
+</Callout>
+
+<Callout type="uyari">
+**Sadece logging yapıp metrics/tracing'i atlamak:** Loglar "ne oldu" der ama "sistem genelde ne kadar yavaş, hata oranı kaç" sorusuna metrics, "yavaşlık tam nerede" sorusuna tracing cevap verir. Üçü birlikte tam resmi verir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/observability/ex1"
+  prompt="hata_orani(loglar) yaz: loglar bir sozluk listesi, her birinde 'seviye' anahtari var. ERROR sayisinin toplam log sayisina oranini (0-1 arasi float) dondur. Bos liste icin 0.0 dondur."
+  starterCode={`def hata_orani(loglar):\n    # ERROR sayisi / toplam\n    pass`}
+  tests={`assert hata_orani([]) == 0.0\nassert hata_orani([{"seviye":"INFO"},{"seviye":"ERROR"}]) == 0.5\nassert hata_orani([{"seviye":"ERROR"},{"seviye":"ERROR"}]) == 1.0\nassert abs(hata_orani([{"seviye":"INFO"},{"seviye":"INFO"},{"seviye":"INFO"},{"seviye":"ERROR"}]) - 0.25) < 1e-9`}
+  hintOnFail={`def hata_orani(loglar):\n    if not loglar:\n        return 0.0\n    hata = sum(1 for l in loglar if l["seviye"] == "ERROR")\n    return hata / len(loglar)`}
+  solution={`def hata_orani(loglar):\n    if not loglar:\n        return 0.0\n    hata = sum(1 for l in loglar if l["seviye"] == "ERROR")\n    return hata / len(loglar)`}
+/>
+
+## 📝 Özet
+- **Gözlemlenebilirlik:** çalışan sistemin içini dışarıdan anlayabilme
+- Üç direği: **logging** (ne oldu), **metrics** (kaç tane/ne kadar), **tracing** (nerede yavaşladı)
+- **Yapılandırılmış log** (JSON/alanlı), düz cümleye göre çok daha kolay aranır ve filtrelenir
+- Log seviyeleri: DEBUG < INFO < WARNING < ERROR < CRITICAL — seviye yükseldikçe önem artar
+- Loglara **secret yazma**, aşırı loglamaktan kaçın, sadece logging'le yetinme

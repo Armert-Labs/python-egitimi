@@ -1,0 +1,174 @@
+---
+title: Dayanıklılık (Resilience)
+description: Dayanıklılık desenleri — circuit breaker, bulkhead, timeout budget, retry storm/thundering herd ve backpressure
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Dayanıklılığı** (resilience) öğreneceksin: bir sistemin parçaları bozulduğunda bile çökmeden ayakta kalma becerisi. Beş klasik dayanıklılık desenini tanıyacağız: **devre kesici** (circuit breaker), **bölme duvarı** (bulkhead), **zaman aşımı bütçesi** (timeout budget), **yeniden deneme fırtınası** (retry storm / thundering herd) ve **geri basınç** (backpressure).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Evdeki sigorta kutusu:** Bir prizde kısa devre olunca, ev yanmasın diye **sigorta atar** ve o hattın elektriğini keser. Diğer odalar çalışmaya devam eder. Sigorta, bir sorunu tek bir hatta hapseder; tüm evi korur. İşte **circuit breaker** budur: bozulan bir servise istek göndermeyi otomatik durdurarak, o sorunun bütün sisteme yayılmasını engeller. Sorun geçince sigorta yeniden kapanır.
+</Callout>
+
+## 📖 Kavram
+**Dayanıklılık** (resilience), bir parça arızalandığında sistemin tamamen çökmek yerine **kontrollü** biçimde idare edebilmesidir. Dağıtık sistemlerde arıza **kaçınılmazdır** (bir servis yavaşlar, bir ağ kopar). Amaç arızayı önlemek değil, **yayılmasını** önlemektir. İşte temel desenler.
+
+### Devre kesici (circuit breaker)
+Bir servis sürekli hata veriyorsa, ona istek atmaya devam etmek hem boşa kaynak harcar hem de seni de yavaşlatır. **Circuit breaker** üç durumlu bir şalterdir:
+
+- **Closed (kapalı):** Normal akış, istekler geçer. Hatalar sayılır.
+- **Open (açık):** Hata eşiği aşıldı → istekler **hemen reddedilir** (servise hiç gidilmez). Sistem kendini korur.
+- **Half-open (yarı açık):** Bir süre sonra **deneme** isteği gönderilir. Başarılıysa kapalıya döner, değilse tekrar açılır.
+
+```
+        hata esigi asildi
+   [CLOSED] ─────────────► [OPEN]
+      ▲                       │
+      │ deneme basarili       │ bekleme suresi doldu
+      │                       ▼
+      └───────────────── [HALF-OPEN]
+                 (tek deneme istegi gonder)
+```
+
+### Bölme duvarı (bulkhead)
+Gemilerde gövde **su geçirmez bölmelere** ayrılır; bir bölme su alırsa gemi batmaz, sadece o bölme dolar. **Bulkhead** deseni de kaynakları (bağlantı, iş parçacığı) **ayrı havuzlara** böler: bir servis tüm kaynakları yutamaz.
+
+```
+   ┌──────────┬──────────┬──────────┐
+   │ Havuz A  │ Havuz B  │ Havuz C  │
+   │ (Servis  │ (Servis  │ (Servis  │
+   │   X)     │   Y)     │   Z)     │
+   └──────────┴──────────┴──────────┘
+      Servis Y boğulursa SADECE Havuz B dolar;
+      X ve Z çalışmaya devam eder.
+```
+
+### Zaman aşımı bütçesi (timeout budget)
+Bir isteğe sonsuza kadar beklemek en kötüsüdür: yavaş bir servis bütün iş parçacıklarını kilitler. **Timeout** (zaman aşımı), "şu kadar sürede cevap gelmezse vazgeç" kuralıdır. Zincirleme çağrılarda bir **bütçe** vardır: toplam süre, parçalara bölünür.
+
+```
+   Toplam butce: 1000 ms
+   ┌──────────────────────────────────┐
+   │ A->B: 300ms │ B->C: 400ms │ pay 300ms │
+   └──────────────────────────────────┘
+   Her alt cagri kendi diliminden fazlasini beklemez.
+```
+
+### Yeniden deneme fırtınası (retry storm / thundering herd)
+Bir istek başarısız olunca tekrar denemek (retry) mantıklıdır. Ama **binlerce istemci aynı anda** ve **hemen** tekrar denerse, zaten zorlanan servisi tamamen yıkarlar. Buna **retry storm** veya **thundering herd** (gümbürdeyen sürü) denir.
+
+Çözüm **exponential backoff + jitter**:
+- **Exponential backoff:** Her denemede bekleme süresini katla (1s, 2s, 4s, 8s...).
+- **Jitter (rastgele sapma):** Bekleme süresine küçük rastgelelik ekle ki herkes **aynı anda** denemesin.
+
+### Geri basınç (backpressure)
+Üretici (producer), tüketicinin (consumer) işleyebileceğinden **hızlı** veri gönderirse, araya yığılma olur ve sistem bellek dolup çöker. **Backpressure**, tüketicinin "yavaşla, yetişemiyorum" sinyali göndermesidir. Üretici bu sinyalle hızını düşürür.
+
+```
+   [Üretici] ──hızlı──► [Tüketici]
+       ▲                    │
+       └──"yavaşla!"────────┘
+          (backpressure sinyali)
+```
+
+## 📄 Statik Kod Sezgisi
+
+Bir circuit breaker'ın **iç mantığı** kabaca şöyledir (gerçek ağ çağrısı yok, sadece durum makinesi sezgisi):
+
+```python
+import time
+
+class DevreKesici:
+    def __init__(self, hata_esigi=3, bekleme=5):
+        self.hata_esigi = hata_esigi      # kac hatadan sonra acilsin
+        self.bekleme = bekleme            # acik kalma suresi (saniye)
+        self.hata_sayisi = 0
+        self.durum = "CLOSED"
+        self.acilma_ani = 0
+
+    def cagir(self, islev):
+        if self.durum == "OPEN":
+            if time.time() - self.acilma_ani >= self.bekleme:
+                self.durum = "HALF-OPEN"   # deneme zamani
+            else:
+                raise RuntimeError("Devre acik: istek reddedildi")
+        try:
+            sonuc = islev()
+            self.hata_sayisi = 0
+            self.durum = "CLOSED"          # basarili -> kapali
+            return sonuc
+        except Exception:
+            self.hata_sayisi += 1
+            if self.hata_sayisi >= self.hata_esigi:
+                self.durum = "OPEN"
+                self.acilma_ani = time.time()
+            raise
+```
+
+Aşağıda **exponential backoff + jitter** bekleme sürelerini saf Python ile hesaplayalım (gerçek bekleme yok, sadece süreleri görüyoruz). Bu desen retry storm'u önler:
+
+<PyCell code={`import random
+
+def backoff_sureleri(deneme_sayisi, taban=1.0, max_sure=30.0):
+    sureler = []
+    for n in range(deneme_sayisi):
+        beklenen = min(taban * (2 ** n), max_sure)   # 1, 2, 4, 8...
+        jitter = random.uniform(0, beklenen * 0.5)   # rastgele sapma
+        sureler.append(round(beklenen + jitter, 2))
+    return sureler
+
+random.seed(0)
+for i, s in enumerate(backoff_sureleri(5), start=1):
+    print(f"{i}. deneme -> ~{s} saniye bekle")`} />
+
+## 🔬 Adım adım
+1. **Arızayı kabul et:** Dağıtık sistemde bir parça mutlaka bozulur; amaç çökmeyi değil **yayılmayı** önlemek.
+2. **Circuit breaker:** Hata veren servise istek atmayı otomatik kes (OPEN), bir süre sonra dene (HALF-OPEN), düzelirse aç (CLOSED).
+3. **Bulkhead:** Kaynakları ayrı havuzlara böl ki bir servisin boğulması diğerlerini batırmasın.
+4. **Timeout budget:** Her çağrıya süre sınırı koy; zincirleme çağrılarda toplam bütçeyi dilimlere ayır.
+5. **Backoff + jitter:** Yeniden denemeleri katlanan ve rastgele saçılan aralıklarla yap; retry storm'u önle.
+6. **Backpressure:** Tüketici yetişemiyorsa üreticiye "yavaşla" sinyali ver; yığılma ve bellek taşmasını engelle.
+
+<Callout type="ipucu">
+**Pro Mod:** Bu desenleri kendin yazmazsın; olgun kütüphaneler vardır. Yerel deneme için: `uv pip install tenacity pybreaker`. `tenacity` retry + exponential backoff + jitter'ı tek dekoratörle verir; `pybreaker` hazır bir circuit breaker sunar. Kavramı bilmek, kütüphaneyi doğru ayarlamak için şarttır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Jitter'sız retry (retry storm):** Tüm istemciler tam olarak "1s, 2s, 4s" sonra dener. Hepsi **aynı anda** geri vurur ve servisi tekrar yıkar (thundering herd). Çözüm: bekleme süresine **rastgele jitter** ekle ki denemeler zamana yayılsın.
+</Callout>
+
+<Callout type="uyari">
+**Timeout koymamak:** Süre sınırı olmayan bir çağrı, yavaş bir servis yüzünden sonsuza kadar bekler ve tüm iş parçacıklarını kilitler. Bu, tek yavaş servisin tüm sistemi dondurmasına yol açar (cascading failure). **Her dış çağrıya** mutlaka timeout koy.
+</Callout>
+
+<Callout type="uyari">
+**Backpressure'ı yok saymak:** "Gelen her şeyi kuyruğa atarım" dersen ve tüketici sürekli yavaşsa, kuyruk büyür büyür ve bellek dolunca sistem çöker. Tüketici yetişemiyorsa üreticiyi **yavaşlatmak** (ya da fazlasını düşürmek) gerekir — sınırsız tampon diye bir şey yoktur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/resilience/ex1"
+  prompt="Exponential backoff süreleri üreten bir fonksiyon yaz (jitter'sız, deterministik): 'backoff(deneme_sayisi, taban=1.0, max_sure=30.0)' her deneme için min(taban * 2**n, max_sure) değerini float liste olarak döndürsün."
+  starterCode={`def backoff(deneme_sayisi, taban=1.0, max_sure=30.0):\n    # her n icin: min(taban * 2**n, max_sure)\n    ...`}
+  tests={`assert backoff(4) == [1.0, 2.0, 4.0, 8.0]\nassert backoff(3, taban=2.0) == [2.0, 4.0, 8.0]\nassert backoff(5, taban=10.0, max_sure=30.0) == [10.0, 20.0, 30.0, 30.0, 30.0]`}
+  hintOnFail={`return [min(taban * (2 ** n), max_sure) for n in range(deneme_sayisi)]`}
+  solution={`def backoff(deneme_sayisi, taban=1.0, max_sure=30.0):\n    return [min(taban * (2 ** n), max_sure) for n in range(deneme_sayisi)]`}
+/>
+
+## 📝 Özet
+- **Dayanıklılık:** bir parça bozulunca tüm sistemin çökmesini değil, sorunun **yayılmasını** önleme becerisi
+- **Circuit breaker:** hata veren servise istek atmayı otomatik kesen üç durumlu şalter (CLOSED / OPEN / HALF-OPEN)
+- **Bulkhead:** kaynakları ayrı havuzlara bölmek; bir servisin boğulması diğerlerini batırmasın
+- **Timeout budget:** her çağrıya süre sınırı; zincirleme çağrılarda toplam süreyi dilimlere ayır
+- **Retry storm / thundering herd:** hepsi aynı anda yeniden denerse servis yıkılır → **exponential backoff + jitter** ile çöz
+- **Backpressure:** tüketici yetişemiyorsa üreticiye "yavaşla" sinyali ver; sınırsız tampon yoktur

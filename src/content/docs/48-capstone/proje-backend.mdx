@@ -1,0 +1,173 @@
+---
+title: "Bitirme Projesi: Backend Servisi"
+description: Adım adım backend bitirme projesi — FastAPI + veritabanı + kimlik doğrulama + Docker + CI/CD; proje yapısı ve kontrol listesi
+sidebar:
+  order: 2
+---
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir **backend** (arka uç) bitirme projesi yapacaksın: internet üzerinden veri sunan, kayıt tutan ve kullanıcı doğrulayan bir **servis**. Bu proje şu track'leri tek çatı altında birleştirir: **FastAPI** (web çerçevesi), **veritabanı**, **auth** (kimlik doğrulama), **Docker** (paketleme) ve **CI/CD** (otomatik test ve dağıtım).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoranın mutfağı:** Backend, restoranın **mutfağıdır** — müşteri (kullanıcı) içeri girmez. Garson (API) siparişi alır mutfağa götürür; mutfak deftere (veritabanı) yazar, yemeği hazırlar, garson geri getirir. Kapıda bir görevli (auth) herkesi içeri almaz — sadece rezervasyonu olanı. Tüm bu mutfağı bir **gezici karavana** (Docker) sığdırırsan, her yerde aynı şekilde çalışır. Yeni bir tabak eklediğinde önce tadım heyeti (CI/CD) kontrol eder, sonra menüye girer.
+</Callout>
+
+## 📖 Kavram
+Bir backend servisi şu katmanlardan oluşur:
+
+- **API katmanı (FastAPI):** Dış dünyanın konuştuğu **uçlar** (endpoint). Örnek: `GET /gorevler`, `POST /gorevler`.
+- **Veri katmanı (veritabanı):** Bilgilerin kalıcı saklandığı yer. Sunucu kapansa bile veri kaybolmaz.
+- **Kimlik katmanı (auth):** "Sen kimsin ve buna yetkin var mı?" sorusunu yanıtlar. Genelde **token** (jeton — kimliğini kanıtlayan geçici anahtar) ile çalışır.
+- **Paketleme (Docker):** Tüm uygulamayı, bağımlılıklarıyla birlikte tek bir **konteyner**'a (taşınabilir kutu) koyar. "Bende çalışıyordu ama sende çalışmıyor" sorununu bitirir.
+- **CI/CD:** Her kod değişikliğinde **otomatik test** çalıştırır (CI — sürekli entegrasyon) ve geçerse **otomatik yayına alır** (CD — sürekli dağıtım).
+
+Örnek proje: **Görev Yöneticisi API'si** — kullanıcılar kayıt olur, giriş yapar, kendi görevlerini ekler/siler/listeler.
+
+## 📄 Proje Yapısı (statik ağaç)
+Tipik bir backend projesinin klasör düzeni şöyle görünür:
+
+```text
+gorev-api/
+├── app/
+│   ├── __init__.py
+│   ├── main.py            # FastAPI uygulaması, uçlar burada birleşir
+│   ├── database.py        # Veritabanı bağlantısı ve oturum (session)
+│   ├── models.py          # Tablolar (ORM modelleri) — Kullanici, Gorev
+│   ├── schemas.py         # Girdi/çıktı şekilleri (pydantic)
+│   ├── auth.py            # Token üretme/doğrulama, şifre hashleme
+│   └── routers/
+│       ├── kullanicilar.py  # /kayit, /giris uçları
+│       └── gorevler.py      # /gorevler uçları (CRUD)
+├── tests/
+│   └── test_gorevler.py   # Otomatik testler (pytest)
+├── requirements.txt       # Bağımlılıklar
+├── Dockerfile             # Docker imajı tarifi
+├── .github/
+│   └── workflows/
+│       └── ci.yml         # CI/CD ardışık düzeni (pipeline)
+└── README.md
+```
+
+<Callout type="ipucu">
+Klasörleri **sorumluluğa göre** ayır: model (veri şekli), router (uçlar), auth (güvenlik) ayrı dosyalarda. Tek devasa `main.py` yerine küçük dosyalar — projeyi anlamak ve test etmek kolaylaşır.
+</Callout>
+
+## 📄 Kod Örneği (statik — sunucu tarayıcıda çalışmaz)
+
+Aşağıdaki kod gerçek bir işletim sistemi ve veritabanı ister, bu yüzden **tarayıcıda çalışmaz**. Ama bir CRUD ucunun iskeleti tam olarak budur:
+
+```python
+# app/routers/gorevler.py
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.auth import aktif_kullanici
+from app import models, schemas
+
+router = APIRouter(prefix="/gorevler", tags=["gorevler"])
+
+@router.get("/", response_model=list[schemas.GorevOku])
+def listele(db: Session = Depends(get_db),
+            kullanici: models.Kullanici = Depends(aktif_kullanici)):
+    # Sadece giris yapan kullanicinin kendi gorevleri
+    return db.query(models.Gorev).filter(
+        models.Gorev.sahip_id == kullanici.id
+    ).all()
+
+@router.post("/", response_model=schemas.GorevOku, status_code=201)
+def ekle(veri: schemas.GorevYaz,
+         db: Session = Depends(get_db),
+         kullanici: models.Kullanici = Depends(aktif_kullanici)):
+    gorev = models.Gorev(**veri.dict(), sahip_id=kullanici.id)
+    db.add(gorev)
+    db.commit()
+    db.refresh(gorev)
+    return gorev
+```
+
+`Depends(...)` parçası FastAPI'nin **bağımlılık enjeksiyonudur** (dependency injection): her istekte veritabanı oturumunu ve giriş yapmış kullanıcıyı otomatik hazır eder. Böylece her uçta aynı kodu tekrar yazmazsın.
+
+## 📄 Dockerfile Örneği (statik)
+Uygulamayı taşınabilir bir kutuya koymak için:
+
+```dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app/ ./app/
+
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+## 📄 CI/CD Örneği (statik — GitHub Actions)
+Her `push`'ta otomatik test çalıştıran basit bir ardışık düzen:
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu projeyi kendi bilgisayarında kurmak için önce bir klasör aç ve paketleri yükle:
+
+```bash
+uv pip install fastapi uvicorn sqlalchemy pydantic "passlib[bcrypt]" python-jose pytest
+```
+
+Sonra yukarıdaki klasör yapısını oluştur, `uvicorn app.main:app --reload` ile başlat ve `http://127.0.0.1:8000/docs` adresinden FastAPI'nin otomatik test arayüzünü kullan. Docker kuruluysa `docker build -t gorev-api .` ve `docker run -p 8000:8000 gorev-api` ile konteyneri çalıştırabilirsin.
+</Callout>
+
+## 🔬 Adım adım
+1. **Plan ve iskelet:** Önceki dersteki planı yaz. Boş klasör yapısını oluştur, sanal ortam kur, paketleri yükle.
+2. **Veri modeli:** `models.py` içinde `Kullanici` ve `Gorev` tablolarını tanımla. `database.py` ile bağlantıyı kur. (→ Veritabanı track'i)
+3. **İlk uç (kimliksiz):** Basit bir `GET /gorevler` ile başla, sahte veriyle çalış. Sunucunun ayağa kalktığını gör.
+4. **CRUD'u tamamla:** Ekle, listele, sil, güncelle uçlarını veritabanına bağla. (→ FastAPI track'i)
+5. **Kimlik doğrulama:** `/kayit` ve `/giris` uçlarını ekle. Şifreyi **hash'le** (asla düz metin saklama), girişte **token** üret, korumalı uçlara `Depends(aktif_kullanici)` ekle. (→ Auth track'i)
+6. **Test yaz:** `tests/` altında pytest ile en az birkaç uç için test yaz. (→ Test track'i)
+7. **Docker'la:** `Dockerfile` yaz, imajı kur, konteyneri çalıştır. Hâlâ çalıştığını doğrula. (→ Docker track'i)
+8. **CI/CD ekle:** `ci.yml` ile her push'ta testlerin otomatik koşmasını sağla. (→ CI/CD track'i)
+9. **README yaz:** Projenin ne yaptığını, nasıl çalıştırılacağını anlat. Bu, başkasının (ve gelecekteki senin) projeyi anlamasını sağlar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Şifreyi düz metin saklamak:** Kullanıcı şifresini veritabanına olduğu gibi yazmak en büyük güvenlik hatasıdır. Şifre her zaman **hash'lenir** (örneğin `passlib` ile geri döndürülemez bir özete çevrilir). Veritabanı çalınsa bile şifreler okunamaz.
+</Callout>
+
+<Callout type="uyari">
+**Gizli anahtarı kodun içine yazmak:** Token'ları imzalayan gizli anahtarı (`SECRET_KEY`) doğrudan koda yazıp Git'e göndermek. Bunlar **ortam değişkeni** (environment variable) olarak tutulur, `.env` dosyası ise `.gitignore`'a eklenir.
+</Callout>
+
+<Callout type="uyari">
+**Yetki kontrolünü unutmak:** "Giriş yapmış olmak" ile "bu görevin sahibi olmak" farklı şeylerdir. Bir kullanıcı başkasının görevini silebiliyorsa eksik var. Her işlemde `sahip_id == kullanici.id` kontrolünü unutma.
+</Callout>
+
+## 📝 Özet
+- Backend projesi katmanları: **API** (FastAPI), **veritabanı**, **auth**, **Docker**, **CI/CD**
+- Örnek proje: kullanıcı kaydı + giriş + kişiye özel **görev CRUD**'u
+- Klasörleri **sorumluluğa göre** ayır (models / routers / auth ayrı dosyalar)
+- Sırayla ilerle: veri modeli → uçlar → auth → test → Docker → CI/CD
+- Şifreyi **hash'le**, gizli anahtarı **ortam değişkeninde** tut, **yetki**yi her işlemde kontrol et
+- Sunucu/Docker kodu tarayıcıda çalışmaz; Pro Mod ile yerelde kur ve `/docs` arayüzünü kullan

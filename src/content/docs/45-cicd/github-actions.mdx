@@ -1,0 +1,161 @@
+---
+title: GitHub Actions
+description: GitHub Actions ile kodu otomatik test etme, build ve deploy — YAML workflow dosyasının yapısı
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**GitHub Actions** kavramını öğreneceksin: GitHub'a yüklediğin projeye, kodu her gönderdiğinde otomatik test/build/deploy yapan bir robot kurmak. Bunu bir **YAML** (sade metin yapılandırma) dosyasıyla tarif ederiz. Bu ders kavramsaldır; tarayıcıda gerçek robot çalışmaz, ama dosyanın iskeletini tam olarak göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran mutfağındaki yemek tarifi kartı:** Bir restoranda her yemeğin bir **tarif kartı** vardır: "1. malzemeleri al, 2. doğra, 3. pişir, 4. tabağa koy." Aşçı kartı takip eder, her seferinde aynı yemek çıkar.
+
+**GitHub Actions workflow** dosyası da kodun için bir tarif kartıdır. Sen kartı bir kere yazarsın: "1. kodu çek, 2. Python kur, 3. testleri çalıştır." GitHub'ın aşçısı (robot) bu kartı, sen kod gönderdiğin her seferde aynı sırayla uygular. Sen mutfağa girmezsin, sadece tarifi yazarsın.
+</Callout>
+
+## 📖 Kavram
+**GitHub Actions**, GitHub'ın içine yerleşik bir CI/CD sistemidir. Projendeki özel bir klasöre koyduğun bir tarif dosyasını okur ve onu otomatik çalıştırır.
+
+Birkaç temel terim (her biri ilk geçtiğinde açıklanıyor):
+
+- **Workflow** (iş akışı): Tüm tarifin tamamı. `.github/workflows/` klasöründe `.yml` uzantılı bir dosyadır.
+- **YAML** (yapılandırma dili): İnsanın kolay okuyabildiği, **girintilerle** (boşluklarla) hizalanan sade bir metin biçimi. Süslü parantez yok, sadece `anahtar: değer` ve boşluk girintisi var.
+- **Trigger / on** (tetikleyici): Workflow'un **ne zaman** çalışacağı. Örneğin "kod push edilince" veya "pull request açılınca".
+- **Job** (görev): Bir grup işin yapıldığı blok. Örneğin "test job'ı". Her job temiz bir sanal bilgisayarda çalışır.
+- **Step** (adım): Job'ın içindeki tek tek işler. "Kodu çek", "Python kur", "testleri çalıştır" birer step'tir.
+- **Action** (hazır eylem): Başkalarının yazıp paylaştığı, `uses:` ile çağırdığın hazır step'ler. Örneğin `actions/checkout` kodu çeker — sen sıfırdan yazmazsın.
+
+## 📄 YAML Workflow Örneği (statik, sadece okuma)
+
+Aşağıdaki dosya **tarayıcıda çalışmaz** — gerçek bir robot ve GitHub ortamı ister. Ama bir CI workflow'unun iskeleti tam olarak budur. Projede şu yola konur: `.github/workflows/test.yml`
+
+```yaml
+# .github/workflows/test.yml
+name: Testleri Calistir          # workflow'un gorunen adi
+
+on:                              # TETIKLEYICI: ne zaman calissin?
+  push:                          # ana koda kod gonderilince
+    branches: [ main ]
+  pull_request:                  # birisi degisiklik onerince
+
+jobs:                            # GOREVLER (en az bir tane)
+  test:                          # 'test' adinda bir job
+    runs-on: ubuntu-latest       # temiz bir Linux bilgisayarda calis
+
+    steps:                       # ADIMLAR, sirayla calisir
+      - name: Kodu cek
+        uses: actions/checkout@v4        # hazir action: repoyu indirir
+
+      - name: Python kur
+        uses: actions/setup-python@v5    # hazir action: Python yukler
+        with:
+          python-version: "3.12"
+
+      - name: Paketleri kur
+        run: pip install -r requirements.txt   # kendi komutumuz
+
+      - name: Testleri calistir
+        run: pytest                            # kendi komutumuz
+```
+
+Dikkat ettiysen iki tür step var:
+- `uses:` ile çağrılanlar → **hazır action'lar** (başkası yazmış, sen kullanıyorsun).
+- `run:` ile çağrılanlar → **senin terminal komutların** (pip install, pytest gibi).
+
+## 🗺️ Yapı Diyagramı
+
+Dosyanın iç içe yapısını ağaç olarak görelim:
+
+```
+workflow (test.yml)
+├── name        -> "Testleri Calistir"
+├── on          -> push, pull_request   (tetikleyici)
+└── jobs
+    └── test    -> bir job
+        ├── runs-on  -> ubuntu-latest   (hangi bilgisayar)
+        └── steps    -> sirali adimlar
+            ├── Kodu cek         (uses: checkout)
+            ├── Python kur       (uses: setup-python)
+            ├── Paketleri kur    (run: pip install)
+            └── Testleri calistir(run: pytest)
+```
+
+Yani sıralama hep şu: bir **workflow** → bir veya daha çok **job** → her job'ın içinde sıralı **step**'ler.
+
+## 🔬 Adım adım (robot push'tan sonra ne yapar)
+1. **Tetiklenir:** Sen `git push` yaparsın. GitHub, `on:` bloğuna bakar — "push olunca çalış" yazıyor, robot başlar.
+2. **Bilgisayar açar:** `runs-on: ubuntu-latest` der; GitHub tertemiz bir Linux makinesi açar (senin makinen değil!).
+3. **Adımları sırayla yapar:** Önce kodu çeker, sonra Python kurar, sonra paketleri yükler, en son `pytest`'i çalıştırır.
+4. **Sonucu gösterir:** Hepsi başarılıysa yanında yeşil ✓ çıkar. Bir step patlarsa kırmızı ✗ çıkar ve sonraki adımlar çalışmaz.
+5. **Deploy (isteğe bağlı):** İstersen testlerden sonra bir de "yayınla" job'ı eklersin; testler geçerse otomatik yayına alır.
+
+YAML bir "tarif"tir, **mantığı** Python'la canlandıralım. Bir adım listesini sırayla "çalıştıran" ve bir adım patlayınca **duran** bir robot taklit edelim:
+
+<PyCell code={`# Bir job'in adimlarini sirayla "calistiran" mini robot
+adimlar = [
+    ("Kodu cek", True),
+    ("Python kur", True),
+    ("Paketleri kur", True),
+    ("Testleri calistir", False),   # bu adim PATLIYOR diyelim
+    ("Yayinla", True),
+]
+
+basarili = True
+for ad, gecti in adimlar:
+    if not basarili:
+        print(f"-  {ad}: ATLANDI (onceki adim patladi)")
+        continue
+    if gecti:
+        print(f"OK {ad}")
+    else:
+        print(f"XX {ad}: PATLADI -> hat durdu")
+        basarili = False
+
+print("\\nSonuc:", "YESIL (gecti)" if basarili else "KIRMIZI (kaldi)")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**YAML girintisi (boşluklar) çok önemli:** YAML'da hizalama **boşluklarla** yapılır ve yanlış girinti dosyayı bozar. **Tab tuşu kullanma, sadece boşluk** kullan. `steps:` altındaki her adım aynı hizada başlamalı. Bir boşluk fazla/eksik olursa robot dosyayı okuyamaz.
+</Callout>
+
+<Callout type="uyari">
+**Dosyayı yanlış yere koymak:** Workflow dosyası **tam olarak** `.github/workflows/` klasöründe olmalı (baştaki nokta dahil). Yanlış klasöre koyarsan GitHub onu hiç görmez, robot hiç çalışmaz ve sen "neden bir şey olmuyor" diye şaşırırsın.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (yerel deneme):** Aynı testleri robot çalıştırmadan önce kendi bilgisayarında çalıştırabilirsin. Önce ortamı kur:
+
+```bash
+uv venv
+uv pip install pytest
+```
+
+Sonra `pytest` komutunu çalıştır. Kendi makinende geçiyorsa GitHub Actions'ta da büyük ihtimalle geçer — robotu beklemeden hatayı erken görmüş olursun.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/github-actions/ex1"
+  prompt="Bir job'in adimlarini temsil eden (ad, gecti) ciftleri verilecek. calistir(adimlar) yaz: tum adimlar gectiyse 'gecti', ilk patlayan adimda durup 'kaldi' dondur."
+  starterCode={`def calistir(adimlar):\n    # adimlar: (ad, gecti) listesi. gecti True/False.\n    # ilk False'ta 'kaldi', hepsi True ise 'gecti' dondur\n    pass`}
+  tests={`assert calistir([("a", True), ("b", True)]) == "gecti"\nassert calistir([("a", True), ("b", False), ("c", True)]) == "kaldi"\nassert calistir([("a", False)]) == "kaldi"`}
+  hintOnFail={`for ad, gecti in adimlar: if not gecti: return "kaldi"  ... dongu bitince return "gecti"`}
+  solution={`def calistir(adimlar):\n    for ad, gecti in adimlar:\n        if not gecti:\n            return "kaldi"\n    return "gecti"`}
+/>
+
+## 📝 Özet
+- **GitHub Actions:** GitHub'a yerleşik CI/CD robotu; bir **YAML** tarif dosyasını okur ve çalıştırır
+- Dosya `.github/workflows/` klasöründe `.yml` olarak durur
+- **on:** tetikleyici (push, pull request) → robotun **ne zaman** çalışacağı
+- **jobs → steps:** bir workflow içinde job'lar, her job içinde sıralı adımlar
+- `uses:` hazır **action** çağırır; `run:` senin **terminal komutunu** çalıştırır
+- YAML'da **girinti boşluklarla** yapılır, tab kullanılmaz; bir step patlarsa sonrakiler atlanır
+- Pro Mod: aynı testleri yerelde `pytest` ile önceden çalıştır

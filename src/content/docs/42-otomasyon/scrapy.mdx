@@ -1,0 +1,160 @@
+---
+title: "Scrapy: Ölçekli Kazıma"
+description: Scrapy çerçevesi ile büyük ölçekli kazıma — spider, item ve pipeline kavramları
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Scrapy** çerçevesini (framework — hazır bir iskelet sunan büyük kütüphane) öğreneceksin. `requests` + `BeautifulSoup` küçük işler için harikadır; ama **binlerce sayfayı** kazımak, linkleri takip etmek, verileri temizleyip kaydetmek gerektiğinde Scrapy devreye girer. Scrapy bu işin **fabrikasıdır**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**El arabası ve fabrika bandı:** Önceki dersteki `requests` + `BeautifulSoup`, bahçeden tek tek elma toplamak için bir **el arabası** gibidir — birkaç sayfa için mükemmel. Ama binlerce ağaçlık bir bahçen varsa el arabasıyla yetişemezsin. Scrapy bir **fabrika bandıdır**: aynı anda birçok ağaca robot gönderir (eşzamanlı istekler), elmaları banda koyar, bant onları yıkar-ayıklar (pipeline) ve kasalara doldurur. Sen sadece "hangi ağaçlar, hangi elmalar" kuralını yazarsın; bandı Scrapy çevirir.
+</Callout>
+
+## 📖 Kavram
+Scrapy üç ana parçadan oluşur:
+
+- **Spider** (örümcek): Hangi adreslerden başlanacağını, sayfadan **hangi bilgilerin** çekileceğini ve **hangi linklerin takip edileceğini** tanımlayan sınıf. İşin beynidir.
+- **Item** (öğe): Çekilen verinin **şekli** — örneğin her kitabın `baslik` ve `fiyat` alanı olması gibi. Düzenli bir kutudur.
+- **Pipeline** (boru hattı): Çekilen her öğe, kaydedilmeden önce buradan geçer. Temizleme (fiyattan "TL" silme), doğrulama, veritabanına yazma burada yapılır.
+
+Ek olarak Scrapy şunları **kendiliğinden** halleder: eşzamanlı istekler, `robots.txt`'e uyma, istekler arası bekleme (gecikme), yeniden deneme, ve sonuçları dosyaya kaydetme.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Scrapy bir terminal aracıdır ve gerçek internet erişimi ister; tarayıcı ortamında çalışmaz. Kendi bilgisayarında denemek için:
+
+```bash
+uv pip install scrapy
+scrapy startproject kitap_kazi
+```
+
+`startproject` komutu senin için hazır klasör yapısını oluşturur.
+</Callout>
+
+## 📄 Proje Yapısı ve Statik Kod
+
+Scrapy projesi şöyle bir klasör ağacı oluşturur:
+
+```text
+kitap_kazi/
+├── scrapy.cfg              # proje ayar dosyasi
+└── kitap_kazi/
+    ├── items.py            # Item tanimlari (verinin sekli)
+    ├── pipelines.py        # Pipeline'lar (temizleme/kaydetme)
+    ├── settings.py         # ayarlar (gecikme, robots.txt, vb.)
+    └── spiders/
+        └── kitaplar.py     # Spider (senin yazdigin kazima mantigi)
+```
+
+### Bir Spider (çalıştırılamaz, sadece okuma)
+
+```python
+# spiders/kitaplar.py
+import scrapy
+
+class KitaplarSpider(scrapy.Spider):
+    name = "kitaplar"
+    start_urls = ["https://kitapsitesi.com/sayfa/1"]
+
+    def parse(self, response):
+        # Bu sayfadaki her kitabi cek
+        for kitap in response.css("article.urun"):
+            yield {
+                "baslik": kitap.css("h3::text").get(),
+                "fiyat": kitap.css(".fiyat::text").get(),
+            }
+
+        # "Sonraki sayfa" linki varsa onu da TAKIP ET
+        sonraki = response.css("a.sonraki::attr(href)").get()
+        if sonraki is not None:
+            yield response.follow(sonraki, callback=self.parse)
+```
+
+Çalıştırmak ve sonuçları kaydetmek (terminalde):
+
+```bash
+scrapy crawl kitaplar -o kitaplar.json
+```
+
+`yield` anahtar kelimesi önemli: spider verileri **tek tek banda bırakır**, hepsini birden değil. Bu yüzden milyonlarca öğe belleği doldurmadan akıp gider.
+
+### Bir Pipeline (verileri temizleyen bant)
+
+```python
+# pipelines.py
+class FiyatTemizlePipeline:
+    def process_item(self, item, spider):
+        # "25 TL" -> 25.0
+        ham = item["fiyat"].replace("TL", "").strip()
+        item["fiyat"] = float(ham)
+        return item
+```
+
+## 🔬 Adım adım
+1. **Proje oluştur:** `scrapy startproject` hazır iskeleti kurar.
+2. **Spider yaz:** `start_urls` (nereden başlanacak) ve `parse` (her sayfada ne yapılacak) tanımlanır.
+3. **Çek:** `parse` içinde `response.css(...)` ile öğeleri seçip `yield` ile banda bırakırsın.
+4. **Takip et:** "Sonraki sayfa" linkini bulup `response.follow(...)` ile aynı `parse`'a yönlendirirsin — böylece Scrapy tüm sayfaları gezer.
+5. **Temizle:** Her öğe pipeline'dan geçer; orada `process_item` ile veriyi düzeltirsin.
+6. **Çalıştır:** `scrapy crawl ... -o cikti.json` ile başlatırsın; Scrapy eşzamanlılığı, beklemeyi ve kaydetmeyi halleder.
+
+Scrapy'nin **link takip etme** mantığını saf Python'la canlandırabiliriz — gerçek internet yerine bir "sayfalar sözlüğü" kullanalım:
+
+<PyCell code={`# Scrapy'nin "sonraki sayfayi takip et" mantigini taklit ediyoruz.
+sayfalar = {
+    "/s/1": {"kitaplar": ["Kitap A", "Kitap B"], "sonraki": "/s/2"},
+    "/s/2": {"kitaplar": ["Kitap C"],            "sonraki": "/s/3"},
+    "/s/3": {"kitaplar": ["Kitap D", "Kitap E"], "sonraki": None},
+}
+
+def kazi(baslangic):
+    toplanan = []
+    adres = baslangic
+    while adres is not None:
+        sayfa = sayfalar[adres]
+        for k in sayfa["kitaplar"]:
+            toplanan.append(k)          # her kitabi "yield" gibi topla
+        adres = sayfa["sonraki"]        # sonraki sayfaya gec
+    return toplanan
+
+print(kazi("/s/1"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her iş için Scrapy kurmak:** Birkaç sayfalık küçük bir kazıma için Scrapy fazladır — kurulum ve proje yapısı zaman alır. 1-2 sayfa için `requests` + `BeautifulSoup` daha hızlıdır. Scrapy'yi **yüzlerce/binlerce sayfa** ve link takibi gerektiğinde seç.
+</Callout>
+
+<Callout type="uyari">
+**`return` ile `yield` karıştırmak:** `parse` içinde `return [liste]` yazarsan tüm veriyi belleğe alırsın. `yield` ise öğeleri tek tek akıtır; büyük sitelerde bellek dolmaz. Scrapy spider'larında her zaman `yield` kullan.
+</Callout>
+
+<Callout type="uyari">
+**`settings.py`'deki gecikmeyi kapatmak:** `DOWNLOAD_DELAY`'i sıfırlayıp aynı siteye saniyede yüzlerce istek atmak, siteyi yorar ve IP'nin engellenmesine yol açar. `ROBOTSTXT_OBEY = True` ayarını açık bırak ve makul bir gecikme koy.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/scrapy/ex1"
+  prompt="sayfalar sözlüğünde '/a' adresinden başlayıp 'sonraki' zincirini takip ederek tüm 'ad' değerlerini bir 'adlar' listesine topla."
+  starterCode={`sayfalar = {\n    "/a": {"ad": "Bir", "sonraki": "/b"},\n    "/b": {"ad": "Iki", "sonraki": None},\n}\n# adlar = ...`}
+  tests={`assert adlar == ["Bir", "Iki"]`}
+  hintOnFail={`Bir while döngüsü kur: adres None olana kadar sayfalar[adres]['ad'] ekle, sonra adres = sayfalar[adres]['sonraki']`}
+  solution={`sayfalar = {\n    "/a": {"ad": "Bir", "sonraki": "/b"},\n    "/b": {"ad": "Iki", "sonraki": None},\n}\nadlar = []\nadres = "/a"\nwhile adres is not None:\n    adlar.append(sayfalar[adres]["ad"])\n    adres = sayfalar[adres]["sonraki"]`}
+/>
+
+## 📝 Özet
+- **Scrapy:** ölçekli (binlerce sayfalık) kazıma için bir çerçeve — kazımanın "fabrikası"
+- Üç ana parça: **Spider** (kuralları yazan beyin), **Item** (verinin şekli), **Pipeline** (temizleme/kaydetme bandı)
+- Spider'da `parse` içinde `yield` ile öğeleri akıt, `response.follow` ile linkleri takip et
+- Scrapy eşzamanlılığı, `robots.txt`'e uymayı, beklemeyi ve kaydetmeyi **kendiliğinden** yapar
+- Küçük işler için fazla; `requests` + `BeautifulSoup` daha hafiftir
+- Gecikme ve `ROBOTSTXT_OBEY` ayarlarını kapatma
+- Pro Mod: `uv pip install scrapy` + `scrapy startproject ...`

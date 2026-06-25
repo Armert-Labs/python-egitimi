@@ -1,0 +1,208 @@
+---
+title: Kubernetes Tanıtım
+description: Container orkestrasyonu, Deployment/Service/probe/HPA kavramları ve OOMKilled hatası
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Kubernetes** (kısaca **k8s**) kavramını tanıyacaksın: çok sayıda container'ı **otomatik** yöneten orkestrasyon sistemi. Temel parçaları (**Deployment**, **Service**, **probe**, **HPA**) ve en sık görülen **OOMKilled** hatasını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Büyük bir restoran zinciri yöneticisi:** Tek bir container, tek bir aşçı gibidir. Compose ile birkaç aşçıyı aynı mutfakta çalıştırabilirsin. Ama **yüzlerce şube**, binlerce sipariş olunca elle yönetemezsin.
+
+**Kubernetes** zincirin **genel müdürüdür**. Sen ona hedefi söylersin: "Her zaman 5 aşçı çalışsın." Bir aşçı bayılırsa (container çökerse) müdür **hemen yenisini işe alır**. Yoğunluk artarsa (trafik) **yeni aşçılar ekler** (HPA). Bir aşçı düzgün çalışıyor mu diye **sağlık kontrolü** yapar (probe). Sen tek tek aşçılarla değil, **hedefle** ilgilenirsin; müdür gerisini halleder.
+</Callout>
+
+## 📖 Kavram
+**Orchestration** (orkestrasyon), çok sayıda container'ı **otomatik** dağıtmak, ölçeklemek, iyileştirmek ve izlemektir. Kubernetes bunun en yaygın aracıdır.
+
+Temel mantık **arzulanan durum** (desired state) üzerinedir: Sen "şöyle olsun" dersin (örn. 3 kopya çalışsın), Kubernetes mevcut durumu sürekli buna **yaklaştırır**. Bir kopya ölürse fark eder ve yenisini başlatır.
+
+Temel parçalar:
+
+- **Pod**: Kubernetes'in en küçük çalışma birimi. İçinde (genelde) bir container koşar. "Çalışan kutu" buradadır.
+- **Deployment**: "Bu uygulamadan **kaç kopya** (replica) istiyorum ve hangi imajla?" tanımı. Kopyalar ölürse yenisini açar, güncellemeyi yönetir.
+- **Service**: Pod'lar gelip gider (IP'leri değişir). Service, onların önünde **sabit bir adres** ve **yük dağıtıcı** (load balancer) sağlar. Dışarı hep aynı kapıdan girilir.
+- **Probe** (yoklama): Pod'un sağlığını kontrol eden otomatik testler. **liveness** (canlı mı? değilse yeniden başlat) ve **readiness** (istek almaya hazır mı? değilse trafik gönderme).
+- **HPA** (Horizontal Pod Autoscaler): Yük artınca kopya sayısını **otomatik artıran**, azalınca düşüren mekanizma.
+
+## 📄 Statik Örnek: Deployment ve Service
+
+Bir Deployment (3 kopya, sağlık kontrolleri ve kaynak sınırlarıyla):
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3                  # her zaman 3 kopya calissin
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: merhaba-app:1.0
+          ports:
+            - containerPort: 8000
+          resources:
+            requests:          # en az ne lazim
+              memory: "128Mi"
+              cpu: "100m"
+            limits:            # en fazla ne kullanabilir
+              memory: "256Mi"
+              cpu: "500m"
+          livenessProbe:       # canli mi? degilse yeniden baslat
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:      # istek almaya hazir mi?
+            httpGet:
+              path: /ready
+              port: 8000
+```
+
+Bu Deployment'ın önüne sabit bir adres koyan Service:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-service
+spec:
+  selector:
+    app: web                 # "app: web" etiketli pod'lara yonlendir
+  ports:
+    - port: 80               # disaridan gelinen port
+      targetPort: 8000       # container'in dinledigi port
+```
+
+Yük arttıkça otomatik ölçekleyen HPA:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 3             # en az 3
+  maxReplicas: 10            # en fazla 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70   # CPU %70'i gecince yeni kopya ekle
+```
+
+## 📄 OOMKilled: En Sık Görülen Hata
+
+Yukarıdaki `limits.memory: "256Mi"`, container'a verilen **bellek tavanıdır**. Container bu sınırı aşmaya çalışırsa Kubernetes onu **anında öldürür** ve duruma **OOMKilled** (Out Of Memory Killed = bellek bitti, öldürüldü) der.
+
+```text
+Container bellek kullanimi
+   |
+256Mi  - - - - - - - - - - - - - - - -  LIMIT (tavan)
+   |                          /\
+   |                  ______ /  \  ← burayi asti
+200Mi |        ______/         X  ← OOMKilled! pod yeniden baslar
+   |    ____ /
+   |   /
+   |__/________________________________ zaman
+```
+
+Pod sürekli OOMKilled olup yeniden başlıyorsa (`CrashLoopBackOff` durumu), iki olası neden vardır: ya **limit çok düşük** (artır), ya da **kodda bellek sızıntısı** var (asıl sorunu çöz, limiti körlemesine büyütme).
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kubernetes'i kendi makinende denemek için **minikube** veya **kind** kur, komutları `kubectl` ile çalıştır:
+
+```bash
+kubectl apply -f deployment.yaml     # tanimi uygula
+kubectl get pods                     # pod'lari listele
+kubectl describe pod <ad>            # detay + OOMKilled gibi olaylar
+kubectl logs <pod-adi>              # loglara bak
+kubectl get hpa                      # otomatik olcekleme durumu
+```
+
+Bir pod'un neden öldüğünü görmek için `kubectl describe pod` çıktısındaki **Last State: Terminated, Reason: OOMKilled** satırına bak.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Hedefi tanımla:** Deployment'a "3 kopya, şu imaj" dersin. Kubernetes 3 pod açar.
+2. **Sabit kapı koy:** Service, pod'ların önüne değişmeyen bir adres ve yük dağıtıcı kor. İstekler eşit dağılır.
+3. **Sağlığı izle:** liveness probe çöken pod'u yeniden başlatır; readiness probe hazır olmayana trafik göndermez.
+4. **Otomatik ölçekle:** HPA, CPU yükü eşiği aşınca kopya ekler, yük düşünce kopya azaltır.
+5. **Kaynak sınırla:** `requests`/`limits` ile her pod'un alacağı bellek/CPU belirlenir. Limit aşılırsa **OOMKilled**.
+
+Kubernetes'in "arzulanan duruma yaklaştırma" döngüsünü saf Python ile canlandıralım: kaç kopya istiyoruz, kaçı canlı, eksiği nasıl tamamlıyor.
+
+<PyCell code={`# Kubernetes'in "reconcile" (uzlastirma) dongusunu taklit edelim.
+istenen_kopya = 3        # Deployment: replicas: 3
+canli_podlar = ["pod-a", "pod-b", "pod-c"]
+
+def uzlastir(canli, istenen):
+    # Eksik varsa yeni pod ac, fazla varsa kapat.
+    while len(canli) < istenen:
+        yeni = f"pod-{len(canli)+1}"
+        canli.append(yeni)
+        print(f"  + {yeni} baslatildi (eksik kopya)")
+    while len(canli) > istenen:
+        atilan = canli.pop()
+        print(f"  - {atilan} durduruldu (fazla kopya)")
+    return canli
+
+print("Baslangic:", canli_podlar)
+
+# Bir pod OOMKilled oldu (bellek tavanini asti, sistem oldurdu)
+oldu = canli_podlar.pop(1)
+print(f"\\n!! {oldu} OOMKilled (bellek limiti asildi)")
+print("Kalan:", canli_podlar)
+
+# Kubernetes fark eder ve hedefe geri getirir
+print("\\nKubernetes uzlastiriyor (hedef =", istenen_kopya, "):")
+canli_podlar = uzlastir(canli_podlar, istenen_kopya)
+print("Son durum:", canli_podlar)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**OOMKilled'ı limiti büyüterek "çözmek":** Pod sürekli OOMKilled oluyorsa önce **neden**ine bak. Limit gerçekten düşükse artır; ama kodda **bellek sızıntısı** varsa limiti büyütmek sorunu sadece erteler. Asıl çözüm sızıntıyı bulmaktır (önceki track'lerdeki profiling/bellek dersleri).
+</Callout>
+
+<Callout type="uyari">
+**Probe'ları unutmak:** liveness/readiness probe tanımlamazsan, donmuş ama "çalışıyor görünen" bir pod yeniden başlatılmaz ve trafik almaya devam eder. Probe'lar Kubernetes'in **gözü kulağıdır**; mutlaka tanımla.
+</Callout>
+
+<Callout type="uyari">
+**Service yerine pod IP'sine bağlanmak:** Pod'lar gelip gider, IP'leri değişir. Doğrudan pod IP'sine bağlanırsan o pod ölünce bağlantın kopar. Her zaman **Service** üzerinden bağlan — o sabit adresi ve yük dağıtımını sağlar.
+</Callout>
+
+<Callout type="uyari">
+**`requests`/`limits` koymamak:** Kaynak sınırı vermezsen bir pod tüm makinenin belleğini/CPU'sunu yiyip **komşu pod'ları** da çökertebilir. Her container'a makul `requests` (en az) ve `limits` (en fazla) tanımla.
+</Callout>
+
+## 📝 Özet
+- **Kubernetes (k8s):** çok sayıda container'ı otomatik dağıtan, ölçekleyen, iyileştiren **orkestrasyon** sistemi
+- Çalışma mantığı **arzulanan durum**: sen hedefi söylersin, k8s mevcut durumu sürekli ona yaklaştırır
+- **Deployment** = kaç kopya + hangi imaj; **Service** = sabit adres + yük dağıtıcı; **Pod** = en küçük çalışma birimi
+- **Probe**: liveness (çökeni yeniden başlat) + readiness (hazır olmayana trafik gönderme)
+- **HPA**: yük artınca kopyayı otomatik artırır, azalınca düşürür
+- **OOMKilled**: container bellek **limitini** aşınca öldürülür; çözüm limiti körlemesine değil, **nedenini** ele almak
+- YAML'lar tarayıcıda çalışmaz; Pro Mod: minikube/kind + `kubectl apply/get/describe/logs`

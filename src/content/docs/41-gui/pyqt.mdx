@@ -1,0 +1,187 @@
+---
+title: PyQt ile Zengin Arayüz
+description: PyQt5/PySide6 ile pencere oluşturma ve signals/slots ile olay bağlama
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**PyQt** (ve neredeyse aynı olan **PySide6**) ile daha zengin, modern görünümlü pencereler yapmayı öğreneceksin. En önemlisi: PyQt'nin olay bağlama yöntemi olan **signals/slots** (sinyaller ve yuvalar) fikrini kavrayacaksın. Tkinter'daki `command=` ile aynı amaca hizmet eder ama daha güçlü ve esnektir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Anons ve dinleyiciler:** Düşün ki okulda bir anons sistemi var. Bir buton "Zil çaldı!" diye bir **sinyal** (signal) yayınlar. Bu sinyali kimin duyacağını önceden **bağlarsın**: "zil çalınca öğretmen şunu yapsın". O öğretmen bir **yuvadır** (slot) — sinyali dinleyip karşılığında bir iş yapan fonksiyon. Bir sinyali birden fazla yuvaya bağlayabilirsin; yani bir butona basınca birkaç şey aynı anda olabilir. PyQt'nin bütün sihri budur: **sinyaller yayınlanır, yuvalar yakalar.**
+</Callout>
+
+## 📖 Kavram
+PyQt/PySide6'nın temel parçaları:
+
+- **`QApplication`**: tüm uygulamayı yöneten ana nesne. Olay döngüsünü o tutar.
+- **Widget'lar**: `QLabel` (etiket), `QPushButton` (buton), `QWidget` (kapsayıcı pencere).
+- **Layout** (yerleşim): `QVBoxLayout` gibi düzenler — widget'ları alt alta/yan yana dizer.
+- **Signal** (sinyal): bir olay olduğunda yayınlanan haber. Örn. butonun `clicked` sinyali.
+- **Slot** (yuva): sinyale tepki veren fonksiyon.
+- **`.connect()`**: sinyali bir yuvaya **bağlama** — `buton.clicked.connect(fonksiyon)`.
+- **`app.exec()`**: olay döngüsünü başlatır (Tkinter'daki `mainloop()` gibi).
+
+PyShade ile bağlama Tkinter'dan biraz farklı yazılır:
+
+| Tkinter | PyQt / PySide6 |
+| --- | --- |
+| `Button(..., command=fn)` | `buton.clicked.connect(fn)` |
+| `mainloop()` | `app.exec()` |
+| `label.config(text=...)` | `label.setText(...)` |
+
+<Callout type="uyari">
+Aşağıdaki kod **tarayıcıda çalışmaz** — PyQt gerçek bir masaüstü penceresi açar, bu da gerçek bir işletim sistemi ortamı ister. Kodu statik okuyacağız, sonra Pro Mod ile kuracaksın.
+</Callout>
+
+## 📄 Kod Örneği (çalıştırılamaz, sadece okuma)
+
+```python
+import sys
+from PyQt5.QtWidgets import (
+    QApplication, QWidget, QLabel, QPushButton, QVBoxLayout
+)
+
+sayac = 0
+
+def butona_tiklandi():
+    global sayac
+    sayac = sayac + 1
+    etiket.setText(f"Tiklama sayisi: {sayac}")
+
+# 1) Uygulama nesnesi
+app = QApplication(sys.argv)
+
+# 2) Ana pencere ve yerlesim
+pencere = QWidget()
+pencere.setWindowTitle("PyQt Penceresi")
+yerlesim = QVBoxLayout()
+
+# 3) Widget'lar
+etiket = QLabel("Tiklama sayisi: 0")
+buton = QPushButton("Bana tikla")
+
+# 4) Signal -> slot baglama (parantezsiz!)
+buton.clicked.connect(butona_tiklandi)
+
+# 5) Widget'lari yerlesime ekle
+yerlesim.addWidget(etiket)
+yerlesim.addWidget(buton)
+pencere.setLayout(yerlesim)
+
+# 6) Pencereyi goster ve olay dongusunu baslat
+pencere.show()
+sys.exit(app.exec())
+```
+
+Bu program Tkinter örneğiyle aynı işi yapar: tıkladıkça artan bir sayaç. Fark sözdiziminde — burada butona `command=` vermek yerine `buton.clicked.connect(...)` ile sinyali yuvaya bağlıyoruz.
+
+## ▶️ Sinyal/Yuva Mantığı (saf Python)
+
+`clicked.connect(...)` fikrinin özünü saf Python'la canlandıralım. Bir sinyalin birden çok yuvaya bağlanabildiğini de gösterelim — PyQt'nin Tkinter'a göre güçlü yanı budur:
+
+<PyCell code={`class Sinyal:
+    def __init__(self):
+        self.yuvalar = []
+
+    def connect(self, yuva):
+        # Bir sinyale birden cok yuva baglanabilir
+        self.yuvalar.append(yuva)
+
+    def emit(self):
+        # Sinyal yayinlaninca tum bagli yuvalar calisir
+        for yuva in self.yuvalar:
+            yuva()
+
+# Butonun "clicked" sinyali
+clicked = Sinyal()
+
+sayac = 0
+def say():
+    global sayac
+    sayac += 1
+    print("Tiklama sayisi:", sayac)
+
+def gunluge_yaz():
+    print("  (gunluge kaydedildi)")
+
+# clicked.connect(...) ile iki yuva bagliyoruz
+clicked.connect(say)
+clicked.connect(gunluge_yaz)
+
+# Kullanici 2 kez tikladi gibi yapalim
+clicked.emit()
+clicked.emit()`} />
+
+## 🔬 Adım adım
+1. **Uygulama:** `app = QApplication(sys.argv)` — olay döngüsünü tutacak ana nesne.
+2. **Pencere + yerleşim:** `QWidget()` pencere, `QVBoxLayout()` içindeki widget'ları alt alta dizer.
+3. **Widget'lar:** `QLabel(...)` ve `QPushButton(...)` oluştur.
+4. **Bağla:** `buton.clicked.connect(butona_tiklandi)` — `clicked` sinyalini fonksiyona bağlar (parantezsiz).
+5. **Ekle:** `yerlesim.addWidget(...)` ile her widget'ı yerleşime koy, `pencere.setLayout(...)` ile uygula.
+6. **Göster + başlat:** `pencere.show()` pencereyi açar, `app.exec()` olay döngüsünü çalıştırır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** PyQt Python ile birlikte gelmez, kurman gerekir:
+
+```bash
+uv pip install pyqt5
+```
+
+Sonra kodu `pyqt_pencere.py` olarak kaydet ve çalıştır:
+
+```bash
+uv run python pyqt_pencere.py
+```
+
+**PySide6** neredeyse aynıdır — sadece `from PyQt5...` yerine `from PySide6...` yazılır ve lisansı daha serbesttir. Onu istersen `uv pip install pyside6` ile kurabilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`connect(fonksiyon())` yazmak:** Tıpkı Tkinter'daki gibi, parantez koyarsan fonksiyon **hemen** çalışır ve sonucu bağlanır — buton ölü kalır. Doğrusu parantezsiz: `buton.clicked.connect(butona_tiklandi)`.
+</Callout>
+
+<Callout type="uyari">
+**`app.exec()` veya `show()` unutmak:** `pencere.show()` yazmazsan pencere oluşur ama görünmez. `app.exec()` yazmazsan olay döngüsü başlamaz ve program anında biter.
+</Callout>
+
+<Callout type="uyari">
+**`QApplication`'ı oluşturmamak:** Hiçbir widget, `QApplication` nesnesi yokken oluşturulamaz. İlk satır her zaman `app = QApplication(sys.argv)` olmalıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+Yukarıdaki saf-Python `Sinyal` sınıfını kullanarak: bir `temizle` sinyali oluştur, ona "Ekran temizlendi" yazdıran bir yuva bağla ve sinyali bir kez `emit` et. Sonra aynı fikri Pro Mod'da gerçek bir `QPushButton.clicked.connect(...)` ile dene.
+
+<PyCell code={`class Sinyal:
+    def __init__(self):
+        self.yuvalar = []
+    def connect(self, yuva):
+        self.yuvalar.append(yuva)
+    def emit(self):
+        for yuva in self.yuvalar:
+            yuva()
+
+temizle = Sinyal()
+
+def ekrani_temizle():
+    print("Ekran temizlendi")
+
+temizle.connect(ekrani_temizle)
+temizle.emit()`} />
+
+## 📝 Özet
+- **PyQt5 / PySide6:** Tkinter'dan daha zengin, modern görünümlü GUI kütüphaneleri
+- `QApplication` olay döngüsünü tutar; `QLabel`, `QPushButton` widget'lardır
+- Olaylar **signal/slot** ile bağlanır: `buton.clicked.connect(fonksiyon)` (parantezsiz)
+- Bir sinyal **birden çok yuvaya** bağlanabilir — tek tıkla birden çok iş
+- `setText(...)` ile etiket güncellenir; `addWidget(...)` ile widget yerleştirilir
+- `show()` pencereyi gösterir, `app.exec()` olay döngüsünü başlatır
+- Tarayıcıda çalışmaz; Pro Mod: `uv pip install pyqt5`

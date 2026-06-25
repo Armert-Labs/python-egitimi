@@ -1,0 +1,188 @@
+---
+title: CLI Aracı ve Otomasyon
+description: argparse/click/typer + rich ile komut satırı aracı yazma, dosya/sistem otomasyonu ve schedule ile zamanlı görevler
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Kendi **CLI aracını** (Command Line Interface — terminalden komutla çalışan program) yazmayı öğreneceksin. `argparse`, `click`, `typer` ile komut argümanlarını okuyacak, `rich` ile şık çıktı vereceksin; dosya/sistem işlerini otomatikleştirip `schedule` ile **zamanlı görevler** kuracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kahve makinesinin düğmeleri:** Bir CLI aracı, kahve makinesi gibidir. Üzerinde düğmeler vardır: "büyük", "şekersiz", "ekstra sıcak". Sen `kahve --boy buyuk --seker yok` dersin, makine de tam istediğin kahveyi yapar. Argümanlar (`--boy`, `--seker`) makinenin **düğmeleridir**; aracın görevi, hangi düğmelere basıldığını okuyup ona göre davranmaktır.
+</Callout>
+
+## 📖 Kavram
+Bir CLI aracının üç işi vardır:
+
+1. **Argümanları okumak:** Kullanıcının komuta eklediği seçenekleri (`--ad ahmet`, `--tekrar 3`) anlamak.
+2. **İş yapmak:** O argümanlara göre dosya kopyalamak, rapor üretmek, internetten veri çekmek...
+3. **Çıktı vermek:** Sonucu okunabilir biçimde göstermek.
+
+Argüman okumak için üç popüler araç:
+
+- **`argparse`:** Python'la **birlikte gelir** (kurulum gerekmez), standart ve güçlü.
+- **`click`:** Daha az kodla, dekoratör (`@` ile fonksiyona takılan etiket) tabanlı.
+- **`typer`:** En modern; sadece fonksiyon **tip ipuçlarından** (type hints) otomatik CLI üretir.
+
+Çıktıyı güzelleştirmek için **`rich`** kullanılır: renkli metin, tablo, ilerleme çubuğu. Belirli zamanlarda iş çalıştırmak için **`schedule`** kütüphanesi vardır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `argparse` Python ile gelir, ekstra kurulum istemez. Diğerleri için:
+
+```bash
+uv pip install click typer rich schedule
+```
+
+CLI araçları terminalde çalışır; bu sayfadaki tam programlar tarayıcı ortamında çalışmaz. Ama argüman çözme **mantığını** aşağıda saf Python ile canlı deneyeceğiz.
+</Callout>
+
+## 📄 Statik Kod Örnekleri (çalıştırılamaz, sadece okuma)
+
+### argparse ile (standart, kurulum gerekmez)
+
+```python
+# selamla.py
+import argparse
+
+ayristirici = argparse.ArgumentParser(description="Birini selamlar")
+ayristirici.add_argument("ad", help="selamlanacak kisi")
+ayristirici.add_argument("--tekrar", type=int, default=1, help="kac kez")
+args = ayristirici.parse_args()
+
+for _ in range(args.tekrar):
+    print(f"Merhaba {args.ad}!")
+```
+
+Terminalde çalıştırma:
+
+```bash
+python selamla.py Ahmet --tekrar 3
+# Merhaba Ahmet!
+# Merhaba Ahmet!
+# Merhaba Ahmet!
+```
+
+### typer + rich ile (modern, şık çıktı)
+
+```python
+# rapor.py
+import typer
+from rich.table import Table
+from rich.console import Console
+
+app = typer.Typer()
+console = Console()
+
+@app.command()
+def listele(klasor: str = "."):
+    tablo = Table(title=f"{klasor} icerigi")
+    tablo.add_column("Dosya")
+    tablo.add_column("Boyut")
+    # ... burada gercek dosyalar okunur ...
+    tablo.add_row("notlar.txt", "12 KB")
+    console.print(tablo)
+
+if __name__ == "__main__":
+    app()
+```
+
+### Dosya/sistem otomasyonu (pathlib + shutil)
+
+```python
+from pathlib import Path
+import shutil
+
+# Bir klasordeki tum .log dosyalarini "arsiv" altina tasi
+kaynak = Path("kayitlar")
+hedef = Path("arsiv")
+hedef.mkdir(exist_ok=True)
+
+for dosya in kaynak.glob("*.log"):
+    shutil.move(str(dosya), hedef / dosya.name)
+    print(f"Tasindi: {dosya.name}")
+```
+
+### Zamanlı görev (schedule)
+
+```python
+import schedule
+import time
+
+def yedekle():
+    print("Yedek aliniyor...")
+
+schedule.every().day.at("03:00").do(yedekle)   # her gun saat 03:00
+schedule.every(10).minutes.do(yedekle)         # her 10 dakikada bir
+
+while True:
+    schedule.run_pending()   # zamani gelen isleri calistir
+    time.sleep(1)
+```
+
+## 🔬 Adım adım
+1. **Ayrıştırıcıyı kur:** `argparse.ArgumentParser(...)` ile bir "argüman okuyucu" oluşturursun.
+2. **Argümanları tanımla:** `add_argument` ile beklediğin girdileri belirtirsin. **Konumsal** (`ad` — zorunlu, sırayla) ve **opsiyonel** (`--tekrar` — `--` ile başlar, varsayılanı olabilir) iki tür vardır.
+3. **Oku:** `parse_args()` kullanıcının yazdıklarını alıp bir nesneye çevirir; `args.ad`, `args.tekrar` ile erişirsin.
+4. **İş yap:** Bu değerlere göre dosya işle, rapor üret, görev planla.
+5. **Çıktı ver:** Düz `print` yerine `rich` ile tablo/renk kullanırsan sonuç çok daha okunaklı olur.
+
+CLI'nin **karar mantığı** saf Python'dur ve tarayıcıda gerçekten çalışır. `--tekrar` argümanına göre selamı kaç kez basacağına karar veren çekirdek mantığı deneyelim:
+
+<PyCell code={`# Bir CLI aracinin KARAR MANTIGINI saf Python ile canlandiriyoruz.
+# Gercekte bu degerler komut satirindan (argparse) gelirdi.
+
+def selamla(ad, tekrar=1, buyuk_harf=False):
+    metin = f"Merhaba {ad}!"
+    if buyuk_harf:
+        metin = metin.upper()
+    return [metin for _ in range(tekrar)]
+
+# "python selamla.py Ayse --tekrar 3 --buyuk" komutunu taklit et
+satirlar = selamla("Ayse", tekrar=3, buyuk_harf=True)
+for s in satirlar:
+    print(s)
+
+# Varsayilanlar: sadece ad verilirse 1 kez, normal harf
+print("---")
+for s in selamla("Mehmet"):
+    print(s)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Argümanları elle `sys.argv`'den ayıklamak:** `sys.argv[1]`, `sys.argv[2]` diye tek tek okumak hata yapmaya çok açıktır (sıra şaşar, eksik argüman çökertir). `argparse`/`click`/`typer` kullan: eksik argümanda otomatik anlaşılır hata mesajı ve `--help` çıktısı verir.
+</Callout>
+
+<Callout type="uyari">
+**Tip dönüşümünü unutmak:** Komut satırından gelen her şey **metindir** (string). `--tekrar 3` aslında `"3"` metnidir; `argparse`'a `type=int` demezsen `range("3")` çökertir. Sayı beklediğin yerde `type=int` / `type=float` belirt.
+</Callout>
+
+<Callout type="uyari">
+**Zamanlı görevde döngüyü unutmak:** `schedule.every().day.at(...)` sadece görevi **kaydeder**, çalıştırmaz. Onu çalıştıran şey, sürekli dönen ve `schedule.run_pending()` çağıran `while True` döngüsüdür. Bu döngü olmadan hiçbir görev tetiklenmez.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/cli-otomasyon/ex1"
+  prompt="komut_calistir fonksiyonu yaz: ad ve tekrar argümanlarını alsın, 'Selam {ad}' metnini tekrar kadar içeren bir liste döndürsün. tekrar verilmezse 1 olsun."
+  starterCode={`def komut_calistir(ad, tekrar=1):\n    # ...\n    pass`}
+  tests={`assert komut_calistir("Ali", 2) == ["Selam Ali", "Selam Ali"]\nassert komut_calistir("Veli") == ["Selam Veli"]`}
+  hintOnFail={`return ["Selam " + ad for _ in range(tekrar)] — tekrar parametresinin varsayılanı zaten 1`}
+  solution={`def komut_calistir(ad, tekrar=1):\n    return ["Selam " + ad for _ in range(tekrar)]`}
+/>
+
+## 📝 Özet
+- **CLI aracı:** terminalden komutla çalışan program; argüman okur, iş yapar, çıktı verir
+- Argüman okuma: **`argparse`** (Python ile gelir), **`click`** (dekoratör tabanlı), **`typer`** (tip ipuçlarından otomatik)
+- **Konumsal** argüman zorunlu ve sıralıdır; **opsiyonel** argüman `--` ile başlar, varsayılanı olur
+- Komut satırından gelen her şey **metindir** — sayı için `type=int` belirt
+- Çıktıyı **`rich`** ile güzelleştir; dosya işleri için `pathlib` + `shutil`
+- Zamanlı görev için **`schedule`** + sürekli dönen `while True` + `run_pending()`
+- CLI **karar mantığı** saf Python'dur ve tarayıcıda çalışır; tam araçlar için Pro Mod: `uv pip install click typer rich schedule`

@@ -1,0 +1,119 @@
+---
+title: "SLO ve Alerting"
+description: SLI, SLO, SLA, error budget ve sağlıklı uyarı (alerting) stratejisi
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sistemin "yeterince iyi" çalışıp çalışmadığını sayılarla nasıl tanımlayacağını öğreneceksin: **SLI**, **SLO**, **SLA** ve **error budget** (hata bütçesi). Ardından insanları gereksiz yere rahatsız etmeyen sağlıklı bir **alerting** (uyarı) stratejisi kuracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su deposu ve seviye çizgisi:** Bir su deposu düşün. Deponun yanında bir **seviye çizgisi** var: "su bunun altına düşerse sıkıntı var" diyen bir hedef. Çizginin altına ne kadar inebileceğine dair bir **pay** (hata bütçesi) tanırsın — biraz dalgalanma normaldir. Ama su tehlikeli seviyeye yaklaşınca **alarm** çalmalı. Çok erken çalarsa kimse umursamaz; çok geç çalarsa depo boşalmış olur. İyi alerting, **doğru çizgide ve doğru zamanda** çalan alarmdır.
+</Callout>
+
+## 📖 Kavram
+Önce üç kısaltmayı net ayıralım — birbirine çok karışır:
+
+**SLI (Service Level Indicator — hizmet seviyesi göstergesi):** Ölçtüğün ham sayıdır. Örnek: "isteklerin %99.95'i 200ms altında yanıtlandı." Bu bir *ölçümdür*, gerçeği söyler.
+
+**SLO (Service Level Objective — hizmet seviyesi hedefi):** Kendine koyduğun **iç hedeftir**. Örnek: "isteklerin %99.9'u başarılı olmalı." SLI bu hedefi tutturuyor mu diye bakarsın. SLO, mühendislik ekibinin kendi sözüdür.
+
+**SLA (Service Level Agreement — hizmet seviyesi anlaşması):** Müşteriyle yapılan **resmi sözleşmedir** ve genelde **cezası** vardır. Örnek: "%99.5 erişilebilirlik sağlamazsak paranızı iade ederiz." SLA her zaman SLO'dan daha gevşektir (SLO içeride önce alarm versin diye).
+
+**Error budget (hata bütçesi):** "%100 mükemmel" imkânsız ve pahalıdır. SLO %99.9 ise, geriye kalan **%0.1 senin harcanabilir hata payındır**. Bu pay, "ne kadar riske girip yeni özellik yayınlayabiliriz" sorusunun cevabıdır. Bütçe dolmadıysa hızlı git; bütçe bittiyse dur, istikrara odaklan.
+
+## 🧮 Sayısal örnek: %99.9 ne demek?
+
+```text
+SLO = %99.9 erisilebilirlik  (30 gunluk ay icin)
+
+Ay icindeki toplam dakika:  30 * 24 * 60 = 43.200 dakika
+Izin verilen kesinti payi:  %0.1  =  43.200 * 0.001 = 43,2 dakika
+
+=> Error budget = ayda ~43 dakika kesinti HAKKIN var.
+   Bu suren bittiyse: yeni surum yayinlamayi durdur,
+   kalan butce ile sadece istikrari koru.
+```
+
+Birkaç "dokuz"un anlamı (bir ay için yaklaşık izin verilen kesinti):
+
+| SLO | İzin verilen kesinti (aylık) |
+| --- | --- |
+| %99 ("iki dokuz") | ~7,2 saat |
+| %99.9 ("üç dokuz") | ~43 dakika |
+| %99.99 ("dört dokuz") | ~4,3 dakika |
+| %99.999 ("beş dokuz") | ~26 saniye |
+
+Her ek "dokuz" maliyeti katlar. Çoğu uygulama için %99.9 fazlasıyla yeterlidir.
+
+## 🔬 Adım adım: Sağlıklı alerting stratejisi
+1. **Symptom üzerinden uyar, cause üzerinden değil.** **Symptom** (belirti): "kullanıcılar hata alıyor", "sayfa yavaş". **Cause** (sebep): "CPU %90". CPU yüksek olup kullanıcı hiç etkilenmiyorsa gece yarısı kimseyi uyandırma. Kullanıcı acı çekiyorsa uyar. Kullanıcıya dokunan belirtiye alarm bağla.
+2. **Her uyarı eyleme dönük (actionable) olsun.** Alarm çaldığında kişi *ne yapacağını* bilmiyorsa o alarm gürültüdür. "Bilgi olsun" diye alarm kurulmaz; ona log veya pano (dashboard) yeter.
+3. **Önem seviyesi ayır.** Hemen müdahale gerektiren → telefonu çaldıran (page). Yarın bakılabilir → bir kayıt/bildirim (ticket). Her şeyi "acil" yaparsan hiçbiri acil olmaz.
+4. **Error budget'a göre uyar.** "Şu an 1 hata oldu" değil, "hata bütçemizi *hızla tüketiyoruz*" daha iyi bir sinyaldir. Bütçe tükenme hızına (burn rate) bak.
+5. **Alarm yorgunluğundan (alert fatigue) kaç.** Çok fazla yanlış alarm gelirse ekip alarmlara bakmayı bırakır — ve gerçek olanı kaçırır. Az ama anlamlı alarm, çok ama gürültülü alarmdan iyidir.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek araçlar):** Üretimde alerting genelde metrics sistemine bağlanır. **Prometheus Alertmanager** kuralları, **Grafana** uyarıları yaygındır. Hata bütçesi ve burn-rate alarmları Google'ın **SRE** (Site Reliability Engineering) kitabında ayrıntılı anlatılır — gözlemlenebilirlik dersinde kurduğun metrics altyapısı bunun temelidir.
+</Callout>
+
+## ▶️ Canlı Örnek: Error budget hesabı
+
+Saf Python ile bir aylık hata bütçesini ve ne kadarının kaldığını hesaplayalım:
+
+<PyCell code={`def error_budget(slo_yuzde, gun=30):
+    toplam_dakika = gun * 24 * 60
+    # Izin verilen kesinti = (1 - SLO) orani kadar
+    izin_orani = (100 - slo_yuzde) / 100
+    return toplam_dakika * izin_orani
+
+def kalan_butce(slo_yuzde, kullanilan_kesinti_dk, gun=30):
+    toplam = error_budget(slo_yuzde, gun)
+    return toplam - kullanilan_kesinti_dk
+
+# Ornek: %99.9 SLO, ay icinde 20 dakika kesinti yasandi
+butce = error_budget(99.9)
+kalan = kalan_butce(99.9, 20)
+
+print(f"Aylik hata butcesi : {butce:.1f} dakika")
+print(f"Kullanilan        : 20.0 dakika")
+print(f"Kalan butce       : {kalan:.1f} dakika")
+print("Durum:", "YENI SURUM YAYINLANABILIR" if kalan > 0 else "DUR - istikrara odaklan")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Cause (sebep) üzerinden uyarmak:** "CPU %90" diye alarm kurarsan, kullanıcı hiç etkilenmese bile gece uyandırılırsın. Önce **kullanıcıya dokunan belirtiye** (yavaşlık, hata oranı) uyar; sebebi sonra araştırırsın.
+</Callout>
+
+<Callout type="uyari">
+**%100 hedefi koymak:** %100 erişilebilirlik imkânsızdır ve maliyeti sonsuza gider. Bir error budget tanımla; küçük dalgalanmalara izin ver, böylece ekip o pay içinde yeni özellik deneyebilir.
+</Callout>
+
+<Callout type="uyari">
+**Alarm yorgunluğu (alert fatigue):** Çok sayıda gereksiz/yanlış alarm, ekibin tüm alarmlara duyarsızlaşmasına yol açar. Sonra gerçek bir olayda da kimse tepki vermez. Her alarm eyleme dönük ve gerçekten önemli olmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/slo-alerting/ex1"
+  prompt="butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30) yaz: aylik error budget'i hesapla, kullanilan kesinti butceyi astiysa True dondur (yani yeni surum DURMALI), aksi halde False. Ipucu: izin = gun*24*60*(100-slo)/100."
+  starterCode={`def butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30):\n    # izin verilen kesinti dakikasini hesapla, kiyasla\n    pass`}
+  tests={`assert butce_tukendi_mi(99.9, 20) == False\nassert butce_tukendi_mi(99.9, 50) == True\nassert butce_tukendi_mi(99.0, 100) == False\nassert butce_tukendi_mi(99.0, 500) == True`}
+  hintOnFail={`def butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30):\n    izin = gun * 24 * 60 * (100 - slo_yuzde) / 100\n    return kullanilan_dk > izin`}
+  solution={`def butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30):\n    izin = gun * 24 * 60 * (100 - slo_yuzde) / 100\n    return kullanilan_dk > izin`}
+/>
+
+## 📝 Özet
+- **SLI:** ölçülen ham sayı; **SLO:** kendine koyduğun iç hedef; **SLA:** müşteriyle yapılan cezalı sözleşme (SLA < SLO)
+- **Error budget:** SLO'nun bıraktığı harcanabilir hata payı; doluysa hızlı git, bittiyse istikrara odaklan
+- Her ek "dokuz" maliyeti katlar; çoğu uygulamaya **%99.9** yeter
+- **Symptom** (kullanıcıya dokunan belirti) üzerinden uyar, **cause** (sebep) üzerinden değil
+- Her alarm **eyleme dönük** olsun; **alarm yorgunluğundan** kaçın — az ama anlamlı uyarı

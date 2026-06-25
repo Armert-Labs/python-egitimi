@@ -1,0 +1,144 @@
+---
+title: Sistem Tasarımı Temeli
+description: Sistem tasarımı nedir, yük dengeleme (load balancing), CAP teoremi ve tutarlılık modelleri
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Sistem tasarımının** (system design) ne olduğunu öğreneceksin: tek bir bilgisayara sığmayan, çok kullanıcılı bir uygulamayı parçalara bölüp birbirine bağlama sanatı. Bu derste üç temel taşı tanıyacağız: **yük dengeleme** (load balancing), **CAP teoremi** ve **tutarlılık modelleri** (consistency models).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek kasiyer vs. süpermarket kasaları:** Küçük bir bakkalda tek bir kasiyer her şeye yetişir. Ama kalabalık bir süpermarkette tek kasanın önünde kuyruk kilometrelerce uzar. Çözüm: birden çok kasa açmak ve girişe bir **yönlendirici** (load balancer) koymak. Yönlendirici "şu kasa boş, oraya geç" der. İşte sistem tasarımı, tek kasayı süpermarkete dönüştürme planıdır: işi böl, paralel yap, kuyruğu kısalt.
+</Callout>
+
+## 📖 Kavram
+**Sistem tasarımı** (system design), bir yazılımın çok sayıda kullanıcıya, hızlı ve kesintisiz hizmet vermesi için parçalarını nasıl düzenleyeceğimizi planlama işidir. Tek bir bilgisayar (sunucu) iki nedenle yetmez:
+
+- **Ölçek** (scale): Çok kullanıcı gelince tek makine boğulur.
+- **Dayanıklılık** (resilience): Tek makine çökerse her şey durur.
+
+Çözüm, işi **birden çok sunucuya** dağıtmaktır. Burada üç temel kavram devreye girer.
+
+### Yük dengeleme (load balancing)
+**Yük dengeleyici** (load balancer), gelen istekleri arkadaki birden çok sunucuya **adil biçimde** dağıtan bir trafik polisidir. İstemci tek bir adresi bilir; arkada kaç sunucu olduğunu bilmez.
+
+```
+                     ┌──────────────┐
+   İstek 1 ───┐      │   Sunucu A   │
+   İstek 2 ───┤      ├──────────────┤
+   İstek 3 ───┼──►  [Yük Dengeleyici] ──►  Sunucu B
+   İstek 4 ───┤      ├──────────────┤
+   İstek 5 ───┘      │   Sunucu C   │
+                     └──────────────┘
+```
+
+Yaygın dağıtım kuralları:
+- **Round-robin** (sırayla): A, B, C, A, B, C... döngüsel.
+- **Least connections** (en az bağlantı): O an en boş sunucuya gönder.
+- **IP hash**: Aynı kullanıcı hep aynı sunucuya gitsin (oturum tutarlılığı için).
+
+### CAP teoremi
+Birden çok sunucu veriyi kopyalayınca (replication) bir ikilem doğar. **CAP teoremi** der ki: dağıtık bir sistemde aynı anda en fazla **üçten ikisini** garanti edebilirsin:
+
+- **C — Consistency (tutarlılık):** Her okuma en son yazılan veriyi görür.
+- **A — Availability (erişilebilirlik):** Her istek (eski veriyle de olsa) bir yanıt alır.
+- **P — Partition tolerance (bölünmeye dayanıklılık):** Sunucular arası ağ koparsa sistem yine de çalışır.
+
+Ağ kopması (partition) gerçek dünyada **kaçınılmazdır**, bu yüzden P'yi seçmek zorundasın. Geriye gerçek seçim kalır: **CP** mi yoksa **AP** mi?
+
+```
+        Consistency (C)
+              /\
+             /  \
+   CP ◄─────/    \─────► AP
+   (banka) /  P   \  (sosyal medya)
+          /  zorunlu \
+  Availability (A) ◄──┘
+```
+
+- **CP seçimi:** Tutarlılığı koru, gerekiyorsa yanıt vermeyi reddet. Örnek: **banka** (yanlış bakiye göstermektense "şimdi olmaz" de).
+- **AP seçimi:** Her zaman yanıt ver, veri biraz eski olabilir. Örnek: **sosyal medya beğeni sayısı** (1 saniye geç güncellense ne olur).
+
+### Tutarlılık modelleri (consistency models)
+Veri kopyaları arasında "ne kadar taze" garantisi verdiğimizi tutarlılık modeli belirler:
+
+- **Strong consistency (güçlü tutarlılık):** Yazdığın anda herkes yeni değeri görür. Yavaş ama güvenli.
+- **Eventual consistency (sonunda tutarlılık):** Kopyalar bir süre sonra eşitlenir; arada eski değer okunabilir. Hızlı ama "biraz eski" veri riski var.
+
+## 📄 Diyagram / Örnek (kavramsal)
+
+Bir alışveriş sitesini düşün. İki farklı veri, iki farklı seçim ister:
+
+```
+┌─────────────────────────────┬──────────────────────────────┐
+│  Banka bakiyesi / stok adedi │  Ürün beğeni sayısı / yorum  │
+├─────────────────────────────┼──────────────────────────────┤
+│  CP + Strong consistency     │  AP + Eventual consistency   │
+│  "Yanlış sonuç KESİNLIKLE    │  "1-2 saniye eski olsa da     │
+│   olmasın, gerekirse bekle"  │   önemli değil, hep cevap ver"│
+└─────────────────────────────┴──────────────────────────────┘
+```
+
+Yük dengeleyicinin "round-robin" mantığını saf Python ile canlandırabiliriz (bu gerçek bir ağ değil, sadece dağıtım kuralının sezgisi):
+
+<PyCell code={`from itertools import cycle
+
+sunucular = ["Sunucu-A", "Sunucu-B", "Sunucu-C"]
+dagitici = cycle(sunucular)  # sirayla doner: A, B, C, A, B, C...
+
+istekler = [f"istek-{i}" for i in range(1, 8)]
+
+for istek in istekler:
+    hedef = next(dagitici)
+    print(f"{istek}  ->  {hedef}")`} />
+
+## 🔬 Adım adım
+1. **Tek sunucu yetmez:** Kullanıcı sayısı artınca tek makine boğulur veya çökerse her şey durur.
+2. **Çoğalt:** Aynı uygulamayı birden çok sunucuda çalıştır (replication).
+3. **Önüne yük dengeleyici koy:** Gelen istekleri sunuculara dağıtsın; istemci tek adres bilsin.
+4. **CAP ikilemini gör:** Ağ kopması kaçınılmaz (P zorunlu). Geriye C mi A mı kalır.
+5. **Veriye göre seç:** Banka/stok → CP (tutarlılık). Beğeni/yorum → AP (erişilebilirlik).
+6. **Tutarlılık modelini belirle:** Güçlü tutarlılık (yavaş, güvenli) veya sonunda tutarlılık (hızlı, biraz eski).
+
+<Callout type="ipucu">
+**Pro Mod:** CAP'i tek cümleyle hatırla: "Ağ koptuğunda, eski veriyi mi gösterirsin (AP), yoksa hiç göstermez misin (CP)?" Banka eski bakiyeyi göstermez (CP); Twitter eski beğeni sayısını gösterir (AP).
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Üçünü de alırım" sanmak:** CAP teoremi tam olarak bunun imkânsız olduğunu söyler. Ağ kopması (P) gerçek dünyada zorunlu olduğu için seçim her zaman **C ile A arasındadır**. "Hem her zaman cevap ver hem de hep en taze veriyi göster" garantisi veremezsin.
+</Callout>
+
+<Callout type="uyari">
+**Yük dengeleyiciyi tek nokta sanmak:** Tek bir yük dengeleyici çökerse yine her şey durur (single point of failure). Gerçek sistemlerde yük dengeleyici de **yedeklenir**. Bir parçayı çoğaltırken onun önündeki parçayı tek bırakma.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye güçlü tutarlılık dayatmak:** Beğeni sayısı gibi önemsiz veride güçlü tutarlılık istemek sistemi gereksiz yavaşlatır. Tutarlılık modelini **verinin önemine göre** seç; her yerde en katısını kullanma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/system-design-temeli/ex1"
+  prompt="Bir round-robin dağıtıcısı yaz: 'sirayla_dagit(sunucular, istek_sayisi)' fonksiyonu, her isteği sunuculara sırayla atayıp hedef listesini döndürsün. Örnek: 2 sunucu, 5 istek -> [s0, s1, s0, s1, s0]."
+  starterCode={`def sirayla_dagit(sunucular, istek_sayisi):\n    # her istegi sunuculara sirayla ata, hedef listesini dondur\n    ...`}
+  tests={`assert sirayla_dagit(["A", "B"], 5) == ["A", "B", "A", "B", "A"]\nassert sirayla_dagit(["X", "Y", "Z"], 4) == ["X", "Y", "Z", "X"]\nassert sirayla_dagit(["S"], 3) == ["S", "S", "S"]`}
+  hintOnFail={`Modulo (%) kullan: i. istek -> sunucular[i % len(sunucular)]`}
+  solution={`def sirayla_dagit(sunucular, istek_sayisi):\n    return [sunucular[i % len(sunucular)] for i in range(istek_sayisi)]`}
+/>
+
+## 📝 Özet
+- **Sistem tasarımı:** çok kullanıcılı uygulamayı parçalara bölüp ölçek ve dayanıklılık kazandırma planı
+- **Yük dengeleme:** gelen istekleri arkadaki çok sayıda sunucuya dağıtan trafik polisi (round-robin, least connections, IP hash)
+- **CAP teoremi:** Consistency, Availability, Partition tolerance — üçünden ikisini seçebilirsin; ağ kopması (P) zorunlu olduğu için seçim C ile A arasındadır
+- **CP** (banka/stok) tutarlılığı korur; **AP** (sosyal medya) her zaman cevap verir
+- **Tutarlılık modelleri:** güçlü tutarlılık (yavaş, hep taze) vs. sonunda tutarlılık (hızlı, biraz eski)
+- Tutarlılık ve CAP seçimini **verinin önemine göre** yap; her yere en katısını dayatma

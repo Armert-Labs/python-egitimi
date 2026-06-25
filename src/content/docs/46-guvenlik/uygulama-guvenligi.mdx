@@ -1,0 +1,129 @@
+---
+title: Uygulama Güvenliği
+description: Girdi doğrulama, secret yönetimi, supply-chain ve bağımlılık güvenliği temelleri
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Uygulamanı kötü niyetli kullanımlardan korumanın temel kurallarını öğreneceksin: dışarıdan gelen veriye güvenmemek (girdi doğrulama), şifre/anahtar gibi gizli bilgileri (secret) saklamak ve kullandığın hazır paketlerin (bağımlılık) güvenli olmasına dikkat etmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kapıdaki güvenlik görevlisi:** Bir binaya herkesi sorgusuz almazsın. Kapıda bir görevli vardır: kimlik sorar, çantaya bakar, listeye uymayanı içeri almaz. Uygulaman da bir binadır. Dışarıdan gelen her veri (kullanıcının yazdığı isim, yüklediği dosya, tıkladığı bağlantı) bir **ziyaretçidir**. Onu sorgulamadan içeri alırsan, kötü niyetli biri içeride zarar verebilir. **Güvenlik**, kapıya iyi bir görevli koymaktır.
+</Callout>
+
+## 📖 Kavram
+Uygulama güvenliği koca bir alandır. Burada en sık karşına çıkacak dört temel başlığı tanıyacaksın.
+
+**1. Girdi doğrulama (input validation):** Kullanıcıdan veya başka bir programdan gelen veri her zaman *düşmanca* kabul edilir. "Yaş" alanına sayı bekliyorsan, gelen şeyin gerçekten sayı olduğunu **kontrol etmeden** kullanma. Doğrulanmamış girdi, en büyük güvenlik açıklarının kaynağıdır.
+
+**2. SQL Injection (sorgu enjeksiyonu):** Kullanıcının yazdığı metni doğrudan bir veritabanı sorgusunun içine yapıştırırsan, kullanıcı o metnin içine *komut* gizleyebilir. Çözüm: **parametreli sorgu** (parameterized query) — veriyi sorgudan ayrı tutmak.
+
+**3. Secret yönetimi (secret management):** **Secret** (gizli bilgi), şifreler, API anahtarları (API key), veritabanı parolaları gibi başkalarının görmemesi gereken değerlerdir. Bunları **asla** kodun içine yazmazsın; çevre değişkenlerinde (environment variable) veya özel bir gizli depoda tutarsın.
+
+**4. Supply-chain & bağımlılık güvenliği (dependency security):** **Bağımlılık** (dependency), `pip install` ile kurduğun hazır paketlerdir. **Supply-chain** (tedarik zinciri) saldırısı, bu paketlerden birinin içine gizlenmiş kötü kodla gelir. Paketlerini güncel tutmak ve bilinen açıkları taramak gerekir.
+
+## 📄 Örnek: Parametreli Sorgu (statik kod, okuma amaçlı)
+
+Aşağıdaki kod gerçek bir veritabanı bağlantısı gerektirdiği için tarayıcıda çalıştırılamaz, ama farkı görmen önemli.
+
+**YANLIŞ — metni doğrudan sorguya yapıştırmak (açık):**
+
+```python
+# TEHLIKELI: kullanicinin yazdigi metni sorgunun icine gomuyoruz
+kullanici_adi = girdi_al()  # diyelim kullanici sunu yazdi:  ' OR '1'='1
+sorgu = "SELECT * FROM kullanicilar WHERE ad = '" + kullanici_adi + "'"
+imlec.execute(sorgu)
+# Olusan sorgu:  SELECT * FROM kullanicilar WHERE ad = '' OR '1'='1'
+# '1'='1' her zaman dogru -> TUM kullanicilar geri doner!
+```
+
+**DOĞRU — parametreli sorgu (güvenli):**
+
+```python
+# GUVENLI: veriyi ayri gonderiyoruz, ? yer tutucu
+kullanici_adi = girdi_al()
+sorgu = "SELECT * FROM kullanicilar WHERE ad = ?"
+imlec.execute(sorgu, (kullanici_adi,))
+# Veritabani, gelen metni VERI olarak gorur, KOMUT olarak degil.
+# Kullanici ne yazarsa yazsin sorgunun anlamini bozamaz.
+```
+
+Aradaki fark tek satır gibi görünür ama dünyadaki en yaygın güvenlik açıklarından birini (SQL Injection) tamamen kapatır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bağımlılıklarındaki bilinen açıkları taramak için bir araç kur ve çalıştır:
+
+```bash
+uv pip install pip-audit
+pip-audit
+```
+
+`pip-audit`, kurulu paketlerini güvenlik veritabanlarıyla karşılaştırır ve "şu paketin şu sürümünde şu açık var, güncelle" der.
+</Callout>
+
+## 🔬 Adım adım (savunma refleksi)
+1. **Asla güvenme:** Dışarıdan gelen *her* veriyi (form, dosya, URL, başka servisten gelen yanıt) potansiyel saldırı kabul et.
+2. **Doğrula:** Beklediğin tip, uzunluk ve aralıkta mı? Sayı bekliyorsan sayıya çevrilebiliyor mu? Değilse reddet.
+3. **Ayır:** Veriyi koddan/komuttan ayrı tut. Sorgularda parametreli sorgu, komutlarda argüman listesi kullan — metin birleştirme (`+`) ile komut kurma.
+4. **Gizle:** Secret'ları koda yazma. Çevre değişkeninden oku (`os.environ`), kodu paylaşırken sızmasın.
+5. **Tara ve güncelle:** Bağımlılıklarını düzenli güncelle, `pip-audit` gibi araçlarla açık tara.
+
+Şimdi saf Python ile basit bir **girdi doğrulama** mantığını çalıştıralım — kullanıcı yaşının geçerli olup olmadığını kontrol eden bir fonksiyon:
+
+<PyCell code={`def yas_dogrula(girdi):
+    # 1) Bos mu?
+    if girdi is None or str(girdi).strip() == "":
+        return (False, "Yas bos olamaz")
+    # 2) Sayiya cevrilebiliyor mu?
+    try:
+        yas = int(girdi)
+    except ValueError:
+        return (False, "Yas bir sayi olmali")
+    # 3) Makul araliktaki mi?
+    if yas < 0 or yas > 150:
+        return (False, "Yas 0-150 arasinda olmali")
+    return (True, yas)
+
+# Birkac ornek girdiyi test edelim
+ornekler = ["25", "", "abc", "-3", "200", "42"]
+for o in ornekler:
+    sonuc = yas_dogrula(o)
+    print(repr(o), "->", sonuc)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Secret'ı koda gömmek:** `API_KEY = "sk-12345gizli"` diye kodun içine yazma. Kodu GitHub'a yüklediğinde herkes görür. Secret'lar çevre değişkeninde (`os.environ["API_KEY"]`) veya `.env` dosyasında tutulur — ve `.env` dosyası `.gitignore`'a eklenir, asla paylaşılmaz.
+</Callout>
+
+<Callout type="uyari">
+**Girdiyi tarayıcıda doğrulayıp sunucuda doğrulamamak:** Tarayıcıdaki kontrol sadece kullanıcı kolaylığı içindir; kötü niyetli biri onu kolayca atlar. Gerçek doğrulama her zaman **sunucu tarafında** da yapılmalı.
+</Callout>
+
+<Callout type="uyari">
+**Metin birleştirerek sorgu kurmak:** `"... WHERE ad = '" + ad + "'"` gibi string birleştirme SQL Injection açar. Her zaman parametreli sorgu (`?` veya `%s` yer tutucu) kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/uygulama-guvenligi/ex1"
+  prompt="kullanici_adi_dogrula(ad) yaz: ad 3-20 karakter arasinda VE sadece harf/rakam/alt-cizgi iceriyorsa True dondur, aksi halde False. Ipucu: ch.isalnum() veya ch == '_' kontrol et."
+  starterCode={`def kullanici_adi_dogrula(ad):\n    # uzunluk ve karakter kontrolu\n    pass`}
+  tests={`assert kullanici_adi_dogrula("ali_42") == True\nassert kullanici_adi_dogrula("ab") == False\nassert kullanici_adi_dogrula("kotu ad!") == False\nassert kullanici_adi_dogrula("a"*21) == False`}
+  hintOnFail={`def kullanici_adi_dogrula(ad):\n    if not (3 <= len(ad) <= 20):\n        return False\n    for ch in ad:\n        if not (ch.isalnum() or ch == '_'):\n            return False\n    return True`}
+  solution={`def kullanici_adi_dogrula(ad):\n    if not (3 <= len(ad) <= 20):\n        return False\n    for ch in ad:\n        if not (ch.isalnum() or ch == '_'):\n            return False\n    return True`}
+/>
+
+## 📝 Özet
+- Dışarıdan gelen **her veriyi düşmanca** kabul et; kullanmadan önce doğrula
+- **SQL Injection**, metni sorguya gömünce olur; çözümü **parametreli sorgu** (`?` yer tutucu)
+- **Secret** (şifre, API anahtarı) asla koda yazılmaz; çevre değişkeninde tutulur, `.gitignore`'a eklenir
+- **Bağımlılıkları** güncel tut, `pip-audit` ile bilinen açıkları tara
+- Doğrulama hem tarayıcıda hem **sunucuda** yapılmalı — tarayıcı kontrolü kolayca atlanır

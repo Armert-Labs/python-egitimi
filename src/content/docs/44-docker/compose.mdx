@@ -1,0 +1,197 @@
+---
+title: Docker Compose ve Multi-stage Build
+description: docker-compose ile çoklu servis çalıştırma, multi-stage build ile küçük ve güvenli imajlar
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki ileri konuyu öğreneceksin: **Docker Compose** ile birden fazla container'ı (örneğin uygulama + veritabanı) tek komutla birlikte çalıştırmak; ve **multi-stage build** ile imajını **küçük ve güvenli** tutmak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Orkestra şefi ve nota defteri:** Tek bir container, tek bir müzisyen gibidir. Ama gerçek uygulamalar bir **orkestradır**: bir müzisyen uygulama (web sunucusu), biri veritabanı, biri önbellek... Hepsinin **aynı anda** ve **uyum içinde** çalması gerekir.
+
+**docker-compose.yml** dosyası, orkestranın **nota defteridir**: hangi müzisyenlerin (servislerin) sahnede olacağını, kimin kiminle konuşacağını, kimin önce başlayacağını tek yerde yazarsın. `docker compose up` dersin, şef değneğe vurur, **herkes birlikte** başlar.
+</Callout>
+
+## 📖 Kavram
+**Docker Compose**, birden çok container'ı (Compose dilinde **servis**) tek bir `docker-compose.yml` dosyasında tanımlayıp tek komutla birlikte yönetmeni sağlar.
+
+Tek container yeterli değil mi? Genelde değil. Tipik bir web uygulaması:
+
+```text
+[ web servisi ]  <-->  [ veritabani servisi ]
+ (senin kodun)          (postgres)
+```
+
+Bunları `docker run` ile tek tek başlatmak, aralarındaki ağı elle kurmak yorucudur. Compose hepsini **tek dosyada** toplar, aralarında otomatik bir **ağ** kurar (servisler birbirini **adıyla** bulur).
+
+Temel `docker-compose.yml` parçaları:
+
+- `services:` → çalışacak container'ların listesi
+- `build:` veya `image:` → servis nereden gelecek (yerel Dockerfile mı, hazır imaj mı)
+- `ports:` → makine portunu container portuna bağla
+- `environment:` → ortam değişkenleri
+- `depends_on:` → hangi servis önce başlamalı
+
+## 📄 Örnek: docker-compose.yml
+
+Bir web uygulaması (kendi Dockerfile'ımızdan) + bir PostgreSQL veritabanı:
+
+```yaml
+services:
+  web:
+    build: .                 # bu klasordeki Dockerfile'dan uret
+    ports:
+      - "8000:8000"          # makine 8000 -> container 8000
+    environment:
+      DB_HOST: db            # "db" servisinin adi
+    depends_on:
+      - db                   # once db baslasin
+
+  db:
+    image: postgres:16       # hazir imaj indir
+    environment:
+      POSTGRES_PASSWORD: gizli
+    volumes:
+      - db_data:/var/lib/postgresql/data   # veri kalici olsun
+
+volumes:
+  db_data:
+```
+
+<Callout type="ipucu">
+**Servisler birbirini adıyla bulur:** Yukarıda `web` servisi, veritabanına `localhost` ile değil, servis adı olan `db` ile bağlanır. Compose, servis adlarını otomatik bir ağ adına çevirir. Bu yüzden `DB_HOST: db` yazdık.
+</Callout>
+
+## 📄 Komut Örneği
+
+```bash
+# Tum servisleri ARKA PLANDA baslat (-d = detached)
+docker compose up -d
+
+# Servisleri ve durumlarini gor
+docker compose ps
+
+# Loglari izle (web servisininkini)
+docker compose logs -f web
+
+# Hepsini durdur ve kaldir
+docker compose down
+```
+
+## 📖 Multi-stage Build: Küçük ve Güvenli İmaj
+
+İmaj ne kadar büyükse: indirmesi yavaş, depolaması pahalı ve içindeki gereksiz araçlar **güvenlik açığı** demektir. **Multi-stage build** (çok aşamalı yapı), tek Dockerfile içinde **iki aşama** kullanır:
+
+1. **Build aşaması:** Her şey kurulur, derlenir (ağır araçlar burada).
+2. **Final aşama:** Sadece **çalışmak için gerekenler** alınır, geri kalan **atılır**.
+
+```text
+1. AŞAMA (builder)        2. AŞAMA (final)
+------------------        ----------------
+[ derleyiciler ]          [ Python ]
+[ build araclari ]   -->  [ kurulu paketler ]   ← sadece bunlar tasinir
+[ kurulu paketler ]       [ senin kodun ]
+[ gecici dosyalar ]
+   (hepsi atilir)
+```
+
+```dockerfile
+# --- 1. ASAMA: paketleri kur (builder) ---
+FROM python:3.12 AS builder
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir --target=/paketler -r requirements.txt
+
+# --- 2. ASAMA: kucuk son imaj ---
+FROM python:3.12-slim
+WORKDIR /app
+
+# 1. asamadan SADECE kurulu paketleri al
+COPY --from=builder /paketler /usr/local/lib/python3.12/site-packages
+COPY . .
+
+# Guvenlik: root degil, normal kullanici olarak calis
+RUN useradd -m uygulama
+USER uygulama
+
+CMD ["python", "app.py"]
+```
+
+İki kazanç:
+
+- **Boyut:** Final imaj `slim` temel + sadece gereken paketleri içerir. Derleyiciler, geçici dosyalar dışarıda kalır → çok daha küçük.
+- **Güvenlik:** Gereksiz araç yoksa saldırı yüzeyi küçülür. Ayrıca `USER` ile **root olmayan** kullanıcı kullanmak iyi bir alışkanlıktır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu dosyalar tarayıcıda çalışmaz. Kendi makinende dene:
+
+```bash
+# Klasore docker-compose.yml + Dockerfile + kodu koy, sonra:
+docker compose up -d --build
+docker compose ps
+docker compose down
+
+# Imaj boyutlarini karsilastir (multi-stage faydasini gor):
+docker images
+```
+
+`.dockerignore` dosyası eklemeyi unutma (`.git`, `__pycache__`, `venv` gibi gereksizleri imaja sokmasın).
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Servisleri tanımla:** `docker-compose.yml` içinde `web` ve `db` gibi her container'ı bir servis olarak yaz.
+2. **Bağlantıları kur:** `depends_on` ile başlangıç sırasını, servis adlarıyla (`DB_HOST: db`) iletişimi belirle.
+3. **Tek komutla başlat:** `docker compose up -d` hepsini birlikte ayağa kaldırır, aralarındaki ağı otomatik kurar.
+4. **Multi-stage'le küçült:** Build aşamasında her şeyi kur, final aşamaya **sadece gerekeni** taşı.
+5. **Güvenliği artır:** `slim` temel kullan, `USER` ile root'tan çık, `.dockerignore` ile gereksizleri dışarıda bırak.
+
+İmaj boyutu farkını saf Python ile canlandıralım: tek aşamalı vs çok aşamalı bir imajda neyin taşındığını hesaplayalım.
+
+<PyCell code={`# Her parcanin yaklasik boyutu (MB) - temsili sayilar
+parcalar = {
+    "python-slim temel": 120,
+    "kurulu paketler":   80,
+    "senin kodun":       5,
+    "derleyiciler":      350,   # SADECE build icin gerekli
+    "gecici dosyalar":   90,    # SADECE build icin gerekli
+}
+
+# Tek asama: HER SEY final imajda kalir
+tek_asama = sum(parcalar.values())
+
+# Multi-stage: derleyici ve gecici dosyalar FINAL'e tasinmaz
+final_parcalar = ["python-slim temel", "kurulu paketler", "senin kodun"]
+multi_stage = sum(parcalar[p] for p in final_parcalar)
+
+print(f"Tek asama imaj : {tek_asama} MB")
+print(f"Multi-stage    : {multi_stage} MB")
+print(f"Kazanc         : {tek_asama - multi_stage} MB daha kucuk")
+print(f"Oran           : %{round(100 * (tek_asama - multi_stage) / tek_asama)} kuculme")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Servisler arası `localhost` kullanmak:** Compose içinde `web` servisi, `db` servisine `localhost` ile **erişemez** — her container kendi `localhost`'una sahiptir. Doğru yol: servisin **adını** kullan (`db`). Compose servis adlarını ağ adresine çevirir.
+</Callout>
+
+<Callout type="uyari">
+**Veriyi volume'süz tutmak:** Veritabanı container'ı silinince içindeki **tüm veri uçar**. Verinin kalıcı olması için `volumes` ile container dışında bir alana bağlamalısın (örnekteki `db_data` gibi).
+</Callout>
+
+<Callout type="uyari">
+**Multi-stage'i atlayıp dev imaj üretmek:** `FROM python:3.12` (slim değil) + tüm build araçlarını final imajda bırakmak yüz megabaytlarca şişme ve gereksiz güvenlik riski demektir. Final aşamaya **sadece çalışmak için gerekeni** taşı, mümkünse root yerine `USER` ile çalış.
+</Callout>
+
+## 📝 Özet
+- **Docker Compose:** birden çok container'ı (servisi) tek `docker-compose.yml` dosyasında tanımlayıp `docker compose up` ile birlikte yönetmek
+- Servisler birbirini **adıyla** bulur (`localhost` değil); `depends_on` başlangıç sırasını, `volumes` kalıcı veriyi sağlar
+- **Multi-stage build:** build aşamasında her şeyi kur, final aşamaya **sadece gerekeni** taşı → küçük imaj
+- Küçük imaj = hızlı indirme + az depolama + **daha az güvenlik açığı**
+- Güvenlik: `slim` temel, `USER` ile root'tan çık, `.dockerignore` kullan
+- Dosyalar tarayıcıda çalışmaz; Pro Mod: `docker compose up -d --build` + `docker images`

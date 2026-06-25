@@ -1,0 +1,106 @@
+---
+title: Encoding ve Scaling
+description: Kategorik veriyi sayıya çevirme (LabelEncoder/OneHot) ve özellikleri ölçekleme (StandardScaler) — neden gerekli
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modellerin neden **sadece sayı** anladığını öğreneceksin. Kategorik (metin) veriyi sayıya çevirmeyi (**encoding**) ve farklı ölçekteki sayıları ortak bir ölçeğe getirmeyi (**scaling**) `scikit-learn` ile yapacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tartı ve cetvel aynı kefede:** Diyelim bir kişiyi "boy (cm)" ve "maaş (TL)" ile tarif ediyorsun. Boy 150–200 arası, maaş 10.000–100.000 arası. Model bu iki sayıyı yan yana koyunca maaşın **büyük rakamları** boyun küçük rakamlarını ezer — sanki maaş daha "önemliymiş" gibi davranır. Oysa öyle değil, sadece birimleri farklı. **Ölçekleme** (scaling), herkesi aynı kefeye koymaktır: ikisini de benzer aralığa çekeriz. **Encoding** ise ayrı bir iş: "Ankara", "İzmir" gibi metinleri modelin anlayacağı sayılara çevirmektir.
+</Callout>
+
+## 📖 Kavram
+Makine öğrenmesi modelleri arka planda matematik (toplama, çarpma, mesafe) yapar; bu yüzden **girdiler sayı olmak zorundadır**. İki sık dönüşüm:
+
+### 1) Encoding — kategorik veriyi sayıya çevirme
+Metin kategorileri sayıya çeviririz. İki yaygın yol:
+
+- **Label Encoding** (`LabelEncoder`): Her kategoriye bir tamsayı verir. `kirmizi→0, yesil→1, mavi→2`. **Dikkat:** bu sıra **bir büyüklük ima eder** (2 > 1 > 0). Sıralı kategoriler (düşük/orta/yüksek) ve genelde **etiket** (y) için uygundur.
+- **One-Hot Encoding** (`OneHotEncoder`): Her kategori için ayrı bir 0/1 sütunu açar. `kirmizi→[1,0,0]`, `yesil→[0,1,0]`. Sahte büyüklük ilişkisi **yaratmaz**; sırasız özellikler (X) için doğru seçimdir.
+
+### 2) Scaling — sayıları ortak ölçeğe getirme
+- **StandardScaler**: Her özelliği ortalaması 0, standart sapması 1 olacak şekilde dönüştürür: `(deger - ortalama) / std`. Böylece büyük rakamlı sütunlar küçükleri ezmez. Mesafeye dayalı modeller (KNN, SVM) ve gradyan inişi için neredeyse zorunludur.
+
+<Callout type="ipucu">
+`fit` (öğren) ile `transform` (uygula) ayrımı önemli: `fit` ortalama/std gibi **istatistikleri öğrenir**, `transform` veriyi **dönüştürür**. Bunları **sadece eğitim verisinden** öğrenip teste **uygularız** (sonraki dersin sızıntı konusu).
+</Callout>
+
+## ▶️ Canlı Örnek — Encoding
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.preprocessing import LabelEncoder, OneHotEncoder
+
+renkler = [["kirmizi"], ["yesil"], ["mavi"], ["kirmizi"]]
+
+# Label encoding: her kategoriye bir sayi (LabelEncoder 1B bekler)
+le = LabelEncoder()
+etiket_sayi = le.fit_transform(["kirmizi", "yesil", "mavi", "kirmizi"])
+print("Label encoding:", etiket_sayi)
+print("Siniflar:", list(le.classes_))
+
+# One-hot encoding: her kategoriye 0/1 sutunu
+ohe = OneHotEncoder(sparse_output=False)
+onehot = ohe.fit_transform(renkler)
+print("One-hot:")
+print(onehot)`} />
+
+## ▶️ Canlı Örnek — Scaling
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.preprocessing import StandardScaler
+
+# Sutun 1: boy(cm), Sutun 2: maas(TL) - olcekleri cok farkli
+X = [[150, 10000],
+     [160, 30000],
+     [170, 50000],
+     [180, 90000]]
+
+scaler = StandardScaler()
+X_olcekli = scaler.fit_transform(X)
+
+print("Ogrenilen ortalama:", scaler.mean_)
+print("Olceklenmis veri:")
+print(X_olcekli)`} />
+
+## 🔬 Adım adım
+1. **Dönüştürücüyü oluştur:** `le = LabelEncoder()` / `scaler = StandardScaler()`.
+2. **`fit_transform` çağır:** `fit` istatistikleri (sınıf listesi, ortalama, std) öğrenir; `transform` veriyi yeni hâline çevirir. İkisini tek adımda yapan kısayol `fit_transform`'dur.
+3. **Encoding seç:** Sırasız özellik → **OneHot**; sıralı kategori veya etiket → **Label**.
+4. **Scaling uygula:** `StandardScaler` her sütundan ortalamayı çıkarıp std'ye böler. Çıktıda her sütun ~0 ortalamalı olur.
+5. Test verisine **aynı** scaler/encoder'ı (tekrar `fit` etmeden, sadece `transform`) uygula.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sırasız özelliklere Label Encoding uygulamak.** `sehir`'i `Ankara→0, İzmir→1, Bursa→2` yaparsan model "Bursa > Ankara" gibi **olmayan bir sıra** uydurur ve yanılır. Sırasız özelliklerde **One-Hot** kullan. Label encoding'i çoğunlukla **etiket (y)** için sakla.
+</Callout>
+
+<Callout type="uyari">
+**Test verisine yeniden `fit` etmek.** Scaler/encoder'ı test verisiyle tekrar `fit` edersen, ortalama/std test verisinden hesaplanır ve test bilgisi modele sızar. Doğrusu: eğitimde `fit_transform`, testte **sadece** `transform`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/encoding-scaling/ex1"
+  prompt="Verilen X'i StandardScaler ile olcekle (fit_transform kullan) ve sonucu X_olcekli degiskenine ata. Olceklenmis verinin her sutununun ortalamasi yaklasik 0 olmali."
+  starterCode={`from sklearn.preprocessing import StandardScaler\n\nX = [[2, 100], [4, 200], [6, 300], [8, 400]]\n# scaler = ...\n# X_olcekli = ...`}
+  setup={`from sklearn.preprocessing import StandardScaler\nimport numpy as np`}
+  tests={`import numpy as np\nassert np.allclose(np.array(X_olcekli).mean(axis=0), [0, 0], atol=1e-6)\nassert len(X_olcekli) == 4`}
+  packages={['scikit-learn']}
+  hintOnFail={`scaler = StandardScaler() olustur, sonra X_olcekli = scaler.fit_transform(X) cagir.`}
+  solution={`from sklearn.preprocessing import StandardScaler\n\nX = [[2, 100], [4, 200], [6, 300], [8, 400]]\nscaler = StandardScaler()\nX_olcekli = scaler.fit_transform(X)`}
+/>
+
+## 📝 Özet
+- Modeller **sadece sayı** anlar → metni **encode**, ölçekleri **scale** ederiz
+- **Label Encoding**: kategoriye tek sayı; sıra ima eder → sıralı veri / etiket için
+- **One-Hot Encoding**: her kategoriye 0/1 sütun; sahte sıra yaratmaz → sırasız özellik için
+- **StandardScaler**: `(x - ortalama) / std`; büyük rakamlı sütunların küçükleri ezmesini engeller
+- `fit` öğrenir, `transform` uygular; istatistikleri **sadece eğitimden** öğren

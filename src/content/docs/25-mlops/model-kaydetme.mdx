@@ -1,0 +1,126 @@
+---
+title: Modeli Kaydetme ve Yükleme
+description: Eğitilmiş bir makine öğrenmesi modelini diske kaydedip sonra geri yükleme — joblib ve pickle
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eğitilmiş bir **model**i (verilerden örüntü öğrenmiş program) kaydetmeyi ve sonra geri yüklemeyi öğreneceksin. Böylece modeli **bir kez eğitir**, defalarca kullanırsın — her seferinde baştan eğitmen gerekmez.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pişmiş kekin tarifi değil, kendisi:** Modeli eğitmek, mutfakta saatlerce uğraşıp bir kek pişirmek gibidir. Kek pişti — peki her acıktığında baştan mı pişireceksin? Hayır. Keki **buzdolabına koyarsın** (kaydetme), acıkınca **çıkarıp yersin** (yükleme). `joblib` senin buzdolabın: eğitilmiş modeli bir dosyaya koyar, sonra aynısını geri verir. Eğitim emeği bir kere harcanır.
+</Callout>
+
+## 📖 Kavram
+Bir modeli eğitmek pahalıdır: zaman, hesap gücü ve veri ister. Eğitim bittiğinde elimizde bellekte yaşayan bir **nesne** vardır (öğrenilmiş sayılar, ağırlıklar). Program kapanınca bu nesne kaybolur.
+
+**Serialization** (serileştirme), bir bellek nesnesini diske yazılabilecek bir bayt dizisine çevirmektir. Geri yüklemeye **deserialization** denir.
+
+scikit-learn modelleri için standart araç **joblib**'tir:
+- `joblib.dump(model, "model.joblib")` → modeli dosyaya yazar
+- `joblib.load("model.joblib")` → dosyadan geri okur
+
+`joblib`, içeride büyük **NumPy** dizilerini (modellerin ağırlıkları) verimli sakladığı için saf `pickle`'a tercih edilir. (`pickle`, Python'un genel nesne kaydetme kütüphanesidir; joblib onun üzerine kuruludur.)
+
+<Callout type="uyari">
+**Güvenlik:** `joblib`/`pickle` dosyaları yüklenirken **kod çalıştırabilir**. Tanımadığın, internetten indirdiğin `.joblib`/`.pkl` dosyalarını asla `load` etme — içine zararlı kod gizlenmiş olabilir. Sadece kendi ürettiğin veya güvendiğin kaynaktan gelen dosyaları yükle.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+Tarayıcıda gerçek bir dosya sistemi yok, bu yüzden modeli diske değil **belleğe (bytes)** kaydedeceğiz — mantık birebir aynı, sadece dosya yerine bir bellek tamponu (`io.BytesIO`) kullanıyoruz.
+
+<PyCell packages={['scikit-learn']} code={`import io
+import joblib
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
+
+# 1) Kucuk bir veri seti ile model egit
+X, y = load_iris(return_X_y=True)
+model = DecisionTreeClassifier(max_depth=3, random_state=0)
+model.fit(X, y)
+print("Egitim dogrulugu:", round(model.score(X, y), 3))
+
+# 2) Modeli BELLEGE kaydet (diske degil; mantik ayni)
+tampon = io.BytesIO()
+joblib.dump(model, tampon)
+print("Kaydedilen boyut (bayt):", len(tampon.getvalue()))`} />
+
+## 🔬 Adım adım
+1. `load_iris(...)` → küçük, hazır bir veri seti (çiçek ölçüleri) yükler. `X` özellikler, `y` etiketler.
+2. `DecisionTreeClassifier(...).fit(X, y)` → modeli eğitir; artık bellekte öğrenilmiş bir ağaç var.
+3. `io.BytesIO()` → diske yazmak yerine kullandığımız bir **bellek tamponu** (dosya gibi davranır).
+4. `joblib.dump(model, tampon)` → modeli serileştirip tampona yazar. Gerçek bilgisayarda burada `"model.joblib"` yazardın.
+5. `tampon.getvalue()` → kaydedilmiş ham baytlar. Bunu geri yükleyeceğiz.
+
+Şimdi aynı modeli geri yükleyip, yeni eğitmeden tahmin yaptıralım:
+
+<PyCell packages={['scikit-learn']} code={`import io
+import joblib
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = load_iris(return_X_y=True)
+model = DecisionTreeClassifier(max_depth=3, random_state=0).fit(X, y)
+
+# Kaydet (bellege)
+tampon = io.BytesIO()
+joblib.dump(model, tampon)
+
+# Geri yukle: tamponu basa sar ve oku
+tampon.seek(0)
+yuklenen = joblib.load(tampon)
+
+# Yeniden EGITMEDEN tahmin yapabiliyoruz
+ornek = [X[0]]            # ilk cicegin olculeri
+print("Tahmin:", yuklenen.predict(ornek))
+print("Gercek :", [y[0]])`} />
+
+Gerçek bir bilgisayarda kod çok daha kısadır — dosya adı verirsin:
+
+```python
+import joblib
+
+# Kaydet
+joblib.dump(model, "model.joblib")
+
+# Baska bir programda / sonradan geri yukle
+model = joblib.load("model.joblib")
+model.predict(yeni_veri)
+```
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sürüm uyumsuzluğu:** Modeli scikit-learn 1.3 ile kaydedip 1.6 ile yüklersen uyarı alabilir veya hata çıkabilir. Üretimde, modeli kaydederken kullandığın kütüphane sürümlerini de bir yere not et (`requirements.txt`). Aynı sürümlerle yükle.
+</Callout>
+
+<Callout type="uyari">
+**Tamponu başa sarmayı unutma:** `io.BytesIO`'ya yazdıktan sonra okumadan önce `tampon.seek(0)` yapmalısın. Yoksa imleç sondadır ve `load` boş veri okuyup hata verir. (Gerçek dosyada bu sorun yoktur; ayrı yazma/okuma açılışları olur.)
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/model-kaydetme/ex1"
+  prompt="Asagidaki egitilmis modeli (clf) joblib ile 'tampon' adli BytesIO'ya kaydet, sonra geri yukleyip 'geri' degiskenine ata. Geri yuklenen model ile X[0] icin tahmin et ve sonucu 'tahmin' degiskenine koy."
+  starterCode={`import io\nimport joblib\nfrom sklearn.datasets import load_iris\nfrom sklearn.tree import DecisionTreeClassifier\n\nX, y = load_iris(return_X_y=True)\nclf = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X, y)\n\ntampon = io.BytesIO()\n# clf'i kaydet, geri yukle (geri), X[0] icin tahmin et (tahmin)`}
+  setup={`import io\nimport joblib\nfrom sklearn.datasets import load_iris\nfrom sklearn.tree import DecisionTreeClassifier`}
+  tests={`assert geri is not clf\nassert list(geri.predict([X[0]])) == list(tahmin)\nassert list(tahmin) == list(clf.predict([X[0]]))`}
+  packages={['scikit-learn']}
+  hintOnFail={`joblib.dump(clf, tampon) ile kaydet; tampon.seek(0) yap; geri = joblib.load(tampon); tahmin = geri.predict([X[0]]).`}
+  solution={`import io\nimport joblib\nfrom sklearn.datasets import load_iris\nfrom sklearn.tree import DecisionTreeClassifier\n\nX, y = load_iris(return_X_y=True)\nclf = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X, y)\n\ntampon = io.BytesIO()\njoblib.dump(clf, tampon)\ntampon.seek(0)\ngeri = joblib.load(tampon)\ntahmin = geri.predict([X[0]])`}
+/>
+
+## 📝 Özet
+- Modeli bir kez eğit, **kaydet**, defalarca **yükle** — emeği boşa harcama
+- scikit-learn için standart: `joblib.dump(model, ...)` / `joblib.load(...)`
+- `joblib`, büyük NumPy dizilerini verimli sakladığı için `pickle`'a tercih edilir
+- **Güvenlik:** tanımadığın `.joblib`/`.pkl` dosyalarını yükleme — kod çalıştırabilir
+- Sürüm not et: kaydettiğin kütüphane sürümleriyle yükle

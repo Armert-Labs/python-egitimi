@@ -88,6 +88,11 @@ export default defineConfig({
         { label: 'pandas', items: [{ autogenerate: { directory: '18-pandas' } }] },
         { label: 'İstatistik & Olasılık', items: [{ autogenerate: { directory: '19-istatistik' } }] },
         { label: 'Görselleştirme & EDA', items: [{ autogenerate: { directory: '20-gorsellestirme' } }] },
+        { label: 'ML Temelleri', items: [{ autogenerate: { directory: '21-ml-temelleri' } }] },
+        { label: 'ML Algoritmaları', items: [{ autogenerate: { directory: '22-ml-algoritmalar' } }] },
+        { label: 'Derin Öğrenme & NLP', items: [{ autogenerate: { directory: '23-derin-ogrenme' } }] },
+        { label: 'LLM & RAG', items: [{ autogenerate: { directory: '24-llm-rag' } }] },
+        { label: 'MLOps & Üretim', items: [{ autogenerate: { directory: '25-mlops' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

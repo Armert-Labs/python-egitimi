@@ -1,0 +1,124 @@
+---
+title: Embedding — Metni Vektöre Çevirmek
+description: Embedding kavramı ve numpy ile cosine benzerliği; metinler arasındaki anlam yakınlığı nasıl ölçülür
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Embedding** (gömme) kavramını öğreneceksin: bir metni sayı listesine (**vektör**e) çevirmek. Sonra `numpy` ile iki vektörün ne kadar **benzediğini** ölçen **cosine benzerliği**ni kendi elinle hesaplayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Haritadaki şehirler:** Her kelimeyi bir haritada bir nokta gibi düşün. "Kedi" ile "köpek" birbirine yakın iki ev; "kedi" ile "uçak" ise birbirinden uzak iki şehir. Embedding tam olarak bu haritayı kurar: her metni, anlamına göre bir **konuma** (sayı listesine) yerleştirir. Anlamı yakın olan metinler haritada yakın oturur. Biz de "ne kadar yakın?" sorusunu iki nokta arasındaki **yön benzerliği** ile ölçeriz.
+</Callout>
+
+## 📖 Kavram
+**Embedding** (gömme vektörü), bir metni sabit uzunlukta bir **sayı listesine** çeviren bir temsildir. Örneğin "kedi" → `[0.2, 0.9, -0.1, ...]`. Bu sayıların tek tek anlamı yoktur; önemli olan **birlikte** oluşturdukları yön/konumdur.
+
+Temel fikir: **Anlamı benzeyen metinlerin vektörleri birbirine yakın olur.** Yakınlığı ölçmenin en yaygın yolu **cosine benzerliği**dir (kosinüs benzerliği):
+
+- İki vektör arasındaki **açıya** bakar, uzunluklarına değil.
+- Sonuç `-1` ile `1` arasındadır. `1`'e yakın = çok benzer (aynı yöne bakıyor), `0` = ilgisiz, `-1` = zıt.
+- Formül: `nokta_carpimi(a, b) / (uzunluk(a) * uzunluk(b))`
+
+Gerçek embedding'ler bir yapay zekâ modelinden çıkar (yüzlerce sayı uzunluğunda). Ama **cosine** hesabı saf matematiktir — onu burada `numpy` ile çalıştırabiliriz.
+
+## ▶️ Canlı Örnek
+
+Gerçek bir embedding modeli yerine, kavramı görmek için **elle uydurulmuş** küçük vektörler kullanalım. Sonra cosine benzerliğini `numpy` ile hesaplayalım:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a = np.array(a, dtype=float)
+    b = np.array(b, dtype=float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+# Elle uydurulmus mini "embedding"ler (gercek model degil)
+kedi  = [0.9, 0.1, 0.0]
+kopek = [0.8, 0.2, 0.1]   # kediye yakin (ikisi de hayvan)
+ucak  = [0.0, 0.1, 0.9]   # kediden uzak
+
+print("kedi vs kopek:", round(cosine(kedi, kopek), 3))
+print("kedi vs ucak :", round(cosine(kedi, ucak), 3))`} />
+
+Çıktıda "kedi vs köpek" sayısı 1'e daha yakın, "kedi vs uçak" daha düşük olur. İşte embedding'in tüm sihri budur: yakınlık = benzerlik.
+
+### Benzer yön = yüksek benzerlik
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+ayni_yon = cosine([1, 0], [2, 0])     # ayni yon, farkli uzunluk
+dik_aci  = cosine([1, 0], [0, 1])     # 90 derece -> ilgisiz
+zit_yon  = cosine([1, 0], [-1, 0])    # tam ters
+
+print("Ayni yon :", round(ayni_yon, 3))   # ~1
+print("Dik (90) :", round(dik_aci, 3))    # ~0
+print("Zit yon  :", round(zit_yon, 3))    # ~-1`} />
+
+## 🔬 Adım adım
+1. `np.dot(a, b)` → iki vektörün **nokta çarpımı**: eş konumlu sayıları çarpıp toplar.
+2. `np.linalg.norm(a)` → vektörün **uzunluğu** (boyu).
+3. Nokta çarpımını iki uzunluğun çarpımına böleriz → açının kosinüsü çıkar.
+4. Sonuç `1`'e ne kadar yakınsa, iki metin o kadar **benzer** demektir.
+
+## ⚙️ Gerçek embedding modeli (Pro Mod)
+
+Gerçekte vektörleri elle yazmazsın; bir modele metni verir, model sana yüzlerce sayılık vektörü döndürür. Bu kod tarayıcıda **çalışmaz** (model çok büyük / API ister):
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer("all-MiniLM-L6-v2")
+vektorler = model.encode(["kedi bahcede", "kopek bahcede", "ucak gokyuzunde"])
+print(vektorler.shape)   # (3, 384) -> 3 metin, her biri 384 sayi
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek embedding üretmek için modeli kendi bilgisayarına kur:
+
+```bash
+uv pip install sentence-transformers
+```
+
+İlk çalıştırmada model dosyaları (birkaç yüz MB) indirilir. Vektörler geldikten sonra **benzerliği yine bu derste öğrendiğin cosine ile** ölçersin — matematik aynı kalır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sıfır vektörle cosine hesaplanmaz.** Vektörlerden biri tamamen sıfırsa (`[0, 0, 0]`) uzunluğu 0 olur ve `0'a bölme` hatası / `nan` çıkar. Gerçek embedding'lerde bu olmaz ama elle örnek yazarken sıfır vektör verme.
+</Callout>
+
+<Callout type="uyari">
+**Sayıların tek tek anlamı yoktur.** Bir embedding'in 3. sayısının "ne demek olduğunu" sorma. Anlam, sayıların **bütünündeki yöndedir**; tek bir sayı tek başına yorumlanmaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/embedding/ex1"
+  prompt="cosine(a, b) fonksiyonunu numpy ile yaz: nokta carpimini iki vektorun uzunlugu carpimina bol. Sonra benzerlik = cosine([1,2,3],[2,4,6]) hesapla (ayni yon, sonuc ~1 cikmali)."
+  starterCode={`import numpy as np\n\ndef cosine(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    # return ...\n\nbenzerlik = cosine([1, 2, 3], [2, 4, 6])`}
+  setup={`import numpy as np`}
+  tests={`assert abs(benzerlik - 1.0) < 1e-6\nassert abs(cosine([1, 0], [0, 1])) < 1e-6`}
+  packages={['numpy']}
+  hintOnFail={`Govde: return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))`}
+  solution={`import numpy as np\n\ndef cosine(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nbenzerlik = cosine([1, 2, 3], [2, 4, 6])`}
+/>
+
+## 📝 Özet
+- **Embedding** = metni sabit uzunlukta bir **vektöre** (sayı listesi) çevirmek
+- Anlamı benzeyen metinlerin vektörleri **birbirine yakın** olur
+- **Cosine benzerliği** = `dot(a,b) / (norm(a)·norm(b))`; `1` çok benzer, `0` ilgisiz, `-1` zıt
+- Cosine matematiği `numpy` ile tarayıcıda çalışır; **gerçek embedding modeli** için Pro Mod (`uv pip install sentence-transformers`)

@@ -1,0 +1,110 @@
+---
+title: Model Değerlendirme
+description: Karmaşıklık matrisi (confusion matrix), precision/recall ve eşik (threshold) sezgisi
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Doğruluğun (accuracy) tek başına neden yanıltıcı olabileceğini göreceksin. **Karmaşıklık matrisi** (confusion matrix), **precision** (kesinlik) ve **recall** (duyarlılık) ile modeli daha derin değerlendirmeyi, ve **eşik** (threshold) kavramını sezgisel olarak öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yangın alarmı:** Bir yangın dedektörü düşün. İki tür hata yapabilir: (1) yangın **yokken** öter — rahatsız edici ama zararsız. (2) yangın **varken** susar — felaket. İkisinin "ağırlığı" çok farklı. Doğruluk bu ikisini ayırt etmez, "kaç kere doğru?" der sadece. Karmaşıklık matrisi ise **hangi tür hatayı** ne kadar yaptığını gösterir — işte asıl bilmen gereken bu.
+</Callout>
+
+## 📖 Kavram
+İki sınıflı bir problemde (örn. **pozitif** = hasta, **negatif** = sağlam) tahminler 4 kutuya düşer:
+
+|              | Tahmin: Pozitif | Tahmin: Negatif |
+|--------------|-----------------|-----------------|
+| **Gerçek Pozitif** | TP (doğru pozitif) | FN (kaçırılan) |
+| **Gerçek Negatif** | FP (yanlış alarm)  | TN (doğru negatif) |
+
+Bu tabloya **karmaşıklık matrisi** denir. Buradan iki önemli ölçü çıkar:
+
+- **Precision** (kesinlik) = TP / (TP + FP). "Pozitif dediklerimin **kaçı gerçekten** pozitif?" Yanlış alarmı az olan model yüksek precision'a sahiptir.
+- **Recall** (duyarlılık) = TP / (TP + FN). "Gerçek pozitiflerin **kaçını yakaladım**?" Hiçbirini kaçırmayan model yüksek recall'a sahiptir.
+
+**Neden accuracy yetmez?** 100 kişiden 95'i sağlam, 5'i hasta olsun. "Herkes sağlam" diyen aptal bir model **%95 doğruluk** alır — ama **tek bir hastayı** bile yakalayamaz (recall = 0). İşte bu yüzden precision/recall'a bakarız.
+
+**Eşik** (threshold): Çoğu model "pozitif" demeden önce bir **olasılık** üretir (örn. 0.73). Bu olasılık eşiği geçerse "pozitif" der. Varsayılan eşik **0.5**'tir. Eşiği **düşürürsen** → daha çok şeye "pozitif" dersin → recall artar, precision düşer. **Yükseltirsen** → tersi. Eşik, precision ile recall arasındaki **ayardır**.
+
+## ▶️ Canlı Örnek
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.metrics import confusion_matrix, precision_score, recall_score, accuracy_score
+
+# 1 = pozitif (hasta), 0 = negatif (saglam)
+y_gercek  = np.array([1, 0, 1, 1, 0, 0, 1, 0, 0, 0])
+y_tahmin  = np.array([1, 0, 0, 1, 0, 1, 1, 0, 0, 0])
+
+cm = confusion_matrix(y_gercek, y_tahmin)
+print("Karmasiklik matrisi:")
+print(cm)
+print("[[TN FP]  satir 0 = gercek negatif")
+print(" [FN TP]] satir 1 = gercek pozitif")
+
+print("Dogruluk :", round(accuracy_score(y_gercek, y_tahmin), 2))
+print("Precision:", round(precision_score(y_gercek, y_tahmin), 2))
+print("Recall   :", round(recall_score(y_gercek, y_tahmin), 2))`} />
+
+Şimdi **eşiği** elle değiştirip recall'un nasıl arttığını görelim. Model olasılık verir; biz eşiği kaydırırız:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+y_gercek = np.array([1, 0, 1, 1, 0, 0, 1, 0])
+# modelin uretttigi pozitif olma olasiliklari
+olasilik = np.array([0.9, 0.3, 0.45, 0.8, 0.2, 0.55, 0.7, 0.1])
+
+for esik in [0.5, 0.4]:
+    tahmin = (olasilik >= esik).astype(int)
+    tp = int(((tahmin == 1) & (y_gercek == 1)).sum())
+    fn = int(((tahmin == 0) & (y_gercek == 1)).sum())
+    fp = int(((tahmin == 1) & (y_gercek == 0)).sum())
+    recall = tp / (tp + fn)
+    precision = tp / (tp + fp) if (tp + fp) else 0
+    print(f"esik={esik}: recall={recall:.2f}  precision={precision:.2f}")`} />
+
+Eşik 0.5'ten 0.4'e indiğinde daha çok örneğe "pozitif" deriz: **recall yükselir, precision düşebilir.**
+
+## 🔬 Adım adım
+1. `confusion_matrix(gercek, tahmin)` → 2×2 tablo. Sol üst TN, sağ alt TP. **Köşegen = doğru**, dışı = hata.
+2. `precision_score` → "pozitif dediklerimin kaçı doğru" (yanlış alarmı cezalandırır).
+3. `recall_score` → "gerçek pozitiflerin kaçını yakaladım" (kaçırmayı cezalandırır).
+4. `(olasilik >= esik)` → eşikle olasılığı 0/1 etikete çeviririz.
+5. Eşiği **düşürmek** → recall ↑, precision ↓. Eşiği **yükseltmek** → tersi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dengesiz veride accuracy'ye güvenme.** Sınıfların biri çok nadirse (örn. dolandırıcılık), yüksek doğruluk hiçbir şey ifade etmez. Mutlaka **recall** ve **precision**'a da bak.
+</Callout>
+
+<Callout type="uyari">
+`confusion_matrix`'te **argüman sırası** `(gercek, tahmin)`. Ters verirsen matris transpoze olur, TP/FN/FP yerlerini şaşırırsın. Hep **önce gerçek**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/model-degerlendirme/ex1"
+  prompt="y_gercek ve y_tahmin verili. recall_score ile recall'u 'recall' degiskenine, precision_score ile precision'i 'precision' degiskenine ata (pozitif sinif = 1)."
+  starterCode={`import numpy as np\nfrom sklearn.metrics import recall_score, precision_score\n\ny_gercek = np.array([1, 1, 1, 0, 0, 1, 0, 0])\ny_tahmin = np.array([1, 0, 1, 0, 0, 1, 1, 0])\n# recall = ...\n# precision = ...`}
+  setup={`import numpy as np\nfrom sklearn.metrics import recall_score, precision_score`}
+  tests={`assert abs(recall - 0.75) < 0.01, "3/4 pozitif yakalandi -> recall 0.75"\nassert abs(precision - 0.75) < 0.01, "3/4 pozitif tahmin dogru -> precision 0.75"`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`recall = recall_score(y_gercek, y_tahmin); precision = precision_score(y_gercek, y_tahmin)`}
+  solution={`import numpy as np\nfrom sklearn.metrics import recall_score, precision_score\n\ny_gercek = np.array([1, 1, 1, 0, 0, 1, 0, 0])\ny_tahmin = np.array([1, 0, 1, 0, 0, 1, 1, 0])\nrecall = recall_score(y_gercek, y_tahmin)\nprecision = precision_score(y_gercek, y_tahmin)`}
+/>
+
+## 📝 Özet
+- **Karmaşıklık matrisi** = TP/FP/FN/TN'i gösteren tablo; köşegen = doğru
+- **Precision** = pozitif dediklerimin kaçı doğru (yanlış alarm az → yüksek)
+- **Recall** = gerçek pozitiflerin kaçını yakaladım (kaçırma az → yüksek)
+- **Accuracy dengesiz veride yanıltıcı** — precision/recall'a bak
+- **Eşik** (threshold): düşür → recall ↑ precision ↓; yükselt → tersi

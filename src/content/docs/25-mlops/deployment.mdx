@@ -1,0 +1,126 @@
+---
+title: Model Dağıtımı (Deployment)
+description: Eğitilmiş modeli bir tahmin ucu (API) ile dünyaya açma — FastAPI ile predict endpoint kavramı
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Deployment** (dağıtım) kavramını öğreneceksin: bilgisayarında eğittiğin modeli, başkalarının internet üzerinden kullanabileceği bir **servise** dönüştürmek. Bunun en yaygın yolu bir **tahmin ucu** (predict endpoint) açmaktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Lokanta mutfağı ve sipariş penceresi:** Modeli eğitmek, mutfakta yemek pişirmeyi öğrenmek gibidir. Ama müşteri mutfağına girmez — bir **sipariş penceresi** vardır. Müşteri pencereye sipariş (girdi verisi) bırakır, mutfak yemeği (tahmini) pişirip pencereden uzatır. **Deployment**, modeline böyle bir sipariş penceresi (API ucu) takmaktır: dışarıdan veri gelir, içeriden tahmin çıkar. Müşteri modelin nasıl çalıştığını bilmek zorunda değildir.
+</Callout>
+
+## 📖 Kavram
+**Deployment** (dağıtım), eğitilmiş modeli bir programın/servisin içine yerleştirip dış dünyanın erişimine açmaktır. En sık kullanılan biçim:
+
+- **API** (Application Programming Interface): programların birbiriyle konuşma kuralları.
+- **Endpoint** (uç): API'nin belirli bir adresi, örneğin `/predict`.
+- **Request → Response**: istemci bir **istek** (girdi verisi) gönderir; servis **yanıt** (tahmin) döndürür.
+
+Akış şöyledir:
+1. Model bir kez eğitilir ve `joblib` ile kaydedilir.
+2. Servis başlarken modeli **bir defa** yükler (her istekte değil).
+3. `/predict` ucuna veri gelince model `predict` çağrılır, sonuç JSON olarak döner.
+
+Python'da bunu yapmanın popüler yolu **FastAPI**'dır: hızlı, az kodla API yazdıran modern bir web çerçevesi. Sunucuyu çalıştırmak için **uvicorn** kullanılır.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — bir web sunucusu başlatmak gerçek bir işletim sistemi ortamı ister. Ama deployment'ın iskeleti tam olarak budur:
+
+```python
+# app.py
+import joblib
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+# Model SUNUCU BASLARKEN bir kez yuklenir (her istekte degil!)
+model = joblib.load("model.joblib")
+
+# Gelen verinin sekli: 4 sayisal ozellik
+class Girdi(BaseModel):
+    ozellikler: list[float]
+
+@app.post("/predict")
+def predict(girdi: Girdi):
+    tahmin = model.predict([girdi.ozellikler])
+    return {"tahmin": int(tahmin[0])}
+```
+
+Sunucuyu çalıştırmak (terminalde):
+
+```bash
+uvicorn app:app --reload
+```
+
+Sonra başka bir programdan bu uca istek atılır — örneğin `curl` ile:
+
+```bash
+curl -X POST http://127.0.0.1:8000/predict \
+     -H "Content-Type: application/json" \
+     -d '{"ozellikler": [5.1, 3.5, 1.4, 0.2]}'
+# Yanit: {"tahmin": 0}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu kendi bilgisayarında çalıştırmak istersen önce paketleri kur:
+
+```bash
+uv pip install fastapi uvicorn
+```
+
+Sonra `app.py` dosyasını oluştur, modelini `model.joblib` olarak kaydet (önceki ders) ve `uvicorn app:app --reload` ile başlat. Tarayıcından `http://127.0.0.1:8000/docs` adresine girersen FastAPI'nin otomatik ürettiği test arayüzünü görürsün.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Yükle:** Servis açılırken `joblib.load(...)` ile model belleğe **bir kez** alınır. Her istekte yeniden yüklemek yavaş olurdu.
+2. **Girdiyi tanımla:** `pydantic`'in `BaseModel`'i gelen verinin şeklini doğrular (4 sayı bekliyoruz, biri eksikse otomatik hata döner).
+3. **Uç:** `@app.post("/predict")` → bu adrese POST isteği gelince çalışacak fonksiyonu işaretler.
+4. **Tahmin:** Fonksiyon `model.predict(...)` çağırır, sonucu **JSON** (sözlük) olarak döndürür.
+5. **Çalıştır:** `uvicorn` sunucuyu ayağa kaldırır; artık herhangi bir istemci (tarayıcı, mobil uygulama, başka bir servis) bu uca istek atabilir.
+
+Tarayıcı ortamımızda gerçek sunucu yok, ama bir uç fonksiyonunun **iç mantığını** (girdi al → tahmin et → JSON döndür) saf Python'la canlandırabiliriz:
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier
+
+# Sunucu "baslarken" model bir kez hazirlanir
+X, y = load_iris(return_X_y=True)
+model = DecisionTreeClassifier(max_depth=3, random_state=0).fit(X, y)
+
+# /predict ucunun ic mantigini taklit eden fonksiyon
+def predict_endpoint(istek):
+    ozellikler = istek["ozellikler"]
+    tahmin = model.predict([ozellikler])
+    return {"tahmin": int(tahmin[0])}
+
+# Bir "istek" geldigini varsayalim (JSON yerine sozluk)
+istek = {"ozellikler": [5.1, 3.5, 1.4, 0.2]}
+yanit = predict_endpoint(istek)
+print("Yanit:", yanit)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Modeli her istekte yüklemek:** `joblib.load(...)` çağrısını `/predict` fonksiyonunun **içine** koyarsan her istekte dosya tekrar okunur — servis çok yavaşlar. Model, sunucu başlarken **bir kez** yüklenmeli, fonksiyon dışında.
+</Callout>
+
+<Callout type="uyari">
+**Girdiyi doğrulamamak:** Dışarıdan gelen veriye güvenme. Yanlış sayıda özellik, eksik alan veya yanlış tip gelirse model çöker. `pydantic` modeli (`BaseModel`) tam da bu yüzden vardır: gelen veriyi otomatik kontrol eder, hatalıysa düzgün bir hata mesajı döndürür.
+</Callout>
+
+## 📝 Özet
+- **Deployment:** eğitilmiş modeli dış dünyaya açan bir **servise** dönüştürmek
+- En yaygın biçim: bir **tahmin ucu** (`/predict` endpoint) — veri gir, tahmin çık
+- Python'da popüler araç: **FastAPI** (+ **uvicorn** sunucusu)
+- Model, sunucu başlarken **bir kez** yüklenir; her istekte değil
+- Gelen veriyi `pydantic` ile **doğrula** — dış girdiye güvenme
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn`

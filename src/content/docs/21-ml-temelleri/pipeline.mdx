@@ -1,0 +1,123 @@
+---
+title: Pipeline ve Veri Sızıntısı
+description: sklearn Pipeline + ColumnTransformer ile adımları zincirleme ve veri sızıntısını (leakage) önleme
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ön işleme (scaling, encoding) ve modeli tek bir **Pipeline** (boru hattı) içinde zincirlemeyi öğreneceksin. Böylece **veri sızıntısı** (data leakage) denen sinsi hatayı kendiliğinden önlersin. Farklı sütunlara farklı işlem uygulayan **ColumnTransformer**'ı da göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınav cevabını çalışırken görmek:** Sınava çalışırken yanlışlıkla cevap anahtarına baksaydın, çalışma notların harika çıkardı ama sınavda yine de bilmezdin — çünkü "öğrenme" hile karışmıştı. **Veri sızıntısı** budur: ölçekleme/dönüştürme istatistiklerini **tüm veriden** (test dahil) hesaplarsan, test bilgisi gizlice eğitime sızar. Skorun parlak görünür ama gerçekte yanıltıcıdır. **Pipeline**, "cevap anahtarına bakmayı" senin için imkânsız hâle getiren disiplinli bir çalışma planıdır.
+</Callout>
+
+## 📖 Kavram
+Önceki derslerde adımları elle yaptık: önce `scaler.fit_transform`, sonra `model.fit`. Bu zincir uzadıkça iki risk doğar:
+
+1. **Sızıntı riski:** `fit_transform`'u yanlışlıkla tüm veriye (test dahil) uygularsan, ölçekleme istatistikleri teste de bakar → sızıntı.
+2. **Tekrar/karmaşa:** Aynı adımları teste de tek tek uygulamayı unutabilirsin.
+
+**Pipeline**, adımları **sırayla bağlayan** tek bir nesnedir. Onu çağırdığında:
+- `pipe.fit(X_train, y_train)` → her ön işleme adımını **sadece eğitim verisinden** `fit` eder, sonra modeli eğitir.
+- `pipe.predict(X_test)` → aynı (eğitimden öğrenilmiş) dönüşümleri teste **uygular**, sonra tahmin verir.
+
+Sızıntı önleme **otomatik** olur: pipeline ön işlemeyi her zaman doğru sırada ve sadece eğitimden öğrenir.
+
+**ColumnTransformer**, farklı sütun gruplarına farklı işlem uygulamanı sağlar: sayısal sütunlara `StandardScaler`, kategorik sütunlara `OneHotEncoder` gibi — tek seferde.
+
+## ▶️ Canlı Örnek — Pipeline
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score
+
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+# Olcekleme + model TEK bir zincirde
+pipe = Pipeline([
+    ("scaler", StandardScaler()),
+    ("knn", KNeighborsClassifier(n_neighbors=3, n_jobs=1)),
+])
+
+# fit: scaler SADECE egitimden ogrenir, sonra model egitilir
+pipe.fit(X_train, y_train)
+
+# predict: ayni donusumler teste uygulanir, sonra tahmin
+tahmin = pipe.predict(X_test)
+print("Dogruluk:", accuracy_score(y_test, tahmin))`} />
+
+## ▶️ Canlı Örnek — ColumnTransformer
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+import numpy as np
+
+# 0. sutun = yas (sayisal), 1. sutun = sehir (kategorik)
+X = np.array([
+    [25, "Ankara"],
+    [30, "Izmir"],
+    [22, "Ankara"],
+    [40, "Bursa"],
+], dtype=object)
+
+on_isleme = ColumnTransformer([
+    ("sayisal", StandardScaler(), [0]),
+    ("kategorik", OneHotEncoder(sparse_output=False), [1]),
+])
+
+sonuc = on_isleme.fit_transform(X)
+print("Donusturulmus veri:")
+print(sonuc)`} />
+
+## 🔬 Adım adım
+1. **Adımları listele:** `Pipeline([("ad1", adim1), ("ad2", adim2), ...])`. Her adım `(isim, nesne)` çifti; son adım genelde modeldir.
+2. **`pipe.fit(X_train, y_train)`:** Pipeline sırayla `scaler.fit_transform(X_train)` → `knn.fit(...)` yapar. Önemli: scaler **sadece** eğitim verisini görür.
+3. **`pipe.predict(X_test)`:** Teste, eğitimden öğrenilmiş `scaler.transform`'u uygular, sonra modelle tahmin eder. Sızıntı imkânsızdır.
+4. **ColumnTransformer:** `(isim, dönüştürücü, sütun_indeksleri)` üçlüleriyle her sütun grubuna ayrı işlem tanımlar. Sayısal sütuna `StandardScaler`, kategorik sütuna `OneHotEncoder`.
+5. İstersen ColumnTransformer'ı da bir Pipeline'ın ilk adımı yapabilirsin → uçtan uca temiz akış.
+
+<Callout type="ipucu">
+Pipeline'ın en büyük faydası: ön işlemeyi ve modeli **tek nesne** gibi kullanırsın. `train_test_split` sonrası tek `pipe.fit` çağrısı yeter; teste dönüşümleri uygulamayı asla unutmazsın ve sızıntı kapısı kapalı kalır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bölmeden önce ölçeklemek (klasik sızıntı).** `StandardScaler().fit_transform(X)`'i **tüm** veriye uygulayıp sonra `train_test_split` yaparsan, ölçekleme ortalaması test verisini de görmüştür → sızıntı. Doğru sıra: **önce böl, sonra (sadece eğitimle) ölçekle**. Pipeline bunu kendiliğinden halleder.
+</Callout>
+
+<Callout type="uyari">
+**Pipeline adımlarını ters sıraya koymak.** Adımlar **yukarıdan aşağı** çalışır; model **en son** olmalı. Ön işlemeyi modelden sonra koyarsan ya hata alırsın ya da anlamsız sonuç. Sıra: önce dönüştürücüler, en sonda tahminci.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/pipeline/ex1"
+  prompt="StandardScaler + KNeighborsClassifier(n_neighbors=3, n_jobs=1) adimlarini bir Pipeline'da birlestir (degisken adi: pipe). load_iris bolunmusunu kullanip egit ve test dogrulugunu 'skor' degiskenine ata. Skor 0.8'den buyuk olmali."
+  starterCode={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)\n# pipe = Pipeline([...])\n# pipe.fit(...)\n# skor = ...`}
+  setup={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.metrics import accuracy_score`}
+  tests={`assert skor > 0.8\nassert hasattr(pipe, "predict")`}
+  packages={['scikit-learn']}
+  hintOnFail={`pipe = Pipeline([("scaler", StandardScaler()), ("knn", KNeighborsClassifier(n_neighbors=3, n_jobs=1))]); pipe.fit(X_train, y_train); skor = accuracy_score(y_test, pipe.predict(X_test))`}
+  solution={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)\npipe = Pipeline([("scaler", StandardScaler()), ("knn", KNeighborsClassifier(n_neighbors=3, n_jobs=1))])\npipe.fit(X_train, y_train)\nskor = accuracy_score(y_test, pipe.predict(X_test))`}
+/>
+
+## 📝 Özet
+- **Pipeline** ön işleme + modeli **tek zincirde** birleştirir: `Pipeline([("ad", nesne), ...])`
+- `pipe.fit` ön işlemeyi **sadece eğitimden** öğrenir → **veri sızıntısı** otomatik önlenir
+- **Veri sızıntısı**: test bilgisinin eğitime kaçması; en sık nedeni bölmeden önce ölçekleme
+- **ColumnTransformer**: sayısal sütuna scaler, kategorik sütuna one-hot gibi sütun-bazlı işlem
+- Kural: **önce böl, sonra eğitimle ön işle**; modeli pipeline'ın en son adımına koy

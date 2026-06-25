@@ -1,0 +1,115 @@
+---
+title: MLOps Kavramı — Deney Takibi ve Model Registry
+description: Deney takibi, model registry ve yeniden üretilebilirlik — MLflow ile MLOps'a kavramsal bakış
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**MLOps**'un (Machine Learning Operations) ne olduğunu kavramsal olarak öğreneceksin: makine öğrenmesi projelerini düzenli, tekrarlanabilir ve takip edilebilir kılan çalışma disiplini. Üç temel fikre odaklanacağız: **deney takibi**, **model registry** ve **yeniden üretilebilirlik**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bilim insanının laboratuvar defteri:** İyi bir bilim insanı her deneyini deftere yazar: hangi malzeme, hangi miktar, hangi sonuç. Aksi halde "geçen ay işe yarayan o karışım neydi?" diye saatlerce uğraşır. ML'de de yüzlerce model denersin — farklı ayarlar, farklı sonuçlar. **MLOps**, o laboratuvar defteridir: her denemeyi (ayarlar + sonuç) kaydeder, en iyisini bir rafa (registry) koyar ve istediğinde aynı sonucu **birebir tekrar üretebilmeni** sağlar.
+</Callout>
+
+## 📖 Kavram
+**MLOps**, DevOps fikirlerinin makine öğrenmesine uyarlanmış hâlidir: model geliştirme, dağıtım ve bakımını düzenli ve otomatik kılar. Üç temel taşı:
+
+- **Deney takibi (experiment tracking):** Her eğitim denemesinin **parametrelerini** (öğrenme hızı, ağaç derinliği…), **metriklerini** (doğruluk, hata) ve çıktı modelini kaydetmek. Böylece "hangi ayar en iyiydi?" sorusu tahmin değil, **kayıt** işi olur.
+- **Model registry (model kayıt deposu):** Eğitilmiş modellerin **sürümlendiği** merkezi raf. "v1, v2, v3… şu an üretimde olan v2" gibi. Hangi sürümün nerede olduğu nettir; geri almak (rollback) kolaydır.
+- **Yeniden üretilebilirlik (reproducibility):** Aynı veri + aynı kod + aynı ayarlar → **aynı sonuç**. Bunun için veri sürümü, kod (git) sürümü, kütüphane sürümleri ve rastgelelik tohumu (`random_state`) sabitlenir.
+
+Bu işleri yapan popüler bir açık kaynak araç **MLflow**'dur. Tek başına bir kütüphane olarak deneyleri loglar, modelleri saklar ve registry sunar.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — MLflow bizim offline ortamımızda yok ve genelde bir takip sunucusuna yazar. Ama deney takibinin tipik görünümü tam olarak budur:
+
+```python
+import mlflow
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.datasets import load_iris
+
+X, y = load_iris(return_X_y=True)
+
+with mlflow.start_run():
+    derinlik = 3
+    model = DecisionTreeClassifier(max_depth=derinlik, random_state=0)
+    model.fit(X, y)
+    dogruluk = model.score(X, y)
+
+    # Parametreyi, metrigi ve modeli KAYDET
+    mlflow.log_param("max_depth", derinlik)
+    mlflow.log_metric("accuracy", dogruluk)
+    mlflow.sklearn.log_model(model, "model")
+```
+
+Bir modeli **registry**'ye sürümlü olarak kaydetmek:
+
+```python
+# Egitilmis modeli "IrisSiniflandirici" adiyla registry'ye ekle
+mlflow.register_model(
+    "runs:/<run_id>/model",
+    "IrisSiniflandirici",
+)
+# Artik v1, v2... olarak surumlenir; uretimdeki surumu isaretleyebilirsin
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bunu kendi bilgisayarında denemek istersen:
+
+```bash
+uv pip install mlflow
+```
+
+Sonra `mlflow ui` komutuyla yerel takip arayüzünü `http://127.0.0.1:5000` adresinde açar, denediğin tüm modelleri (parametre + metrik) yan yana karşılaştırabilirsin. Yukarıdaki Python kodunu çalıştırınca her `start_run` bloğu arayüzde bir satır olarak görünür.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Run başlat:** `mlflow.start_run()` bir deney "koşusu" açar — bundan sonrası bu koşunun defter sayfasıdır.
+2. **Parametreleri logla:** `log_param(...)` ile denediğin ayarları yazarsın (örn. `max_depth=3`).
+3. **Metrikleri logla:** `log_metric(...)` ile sonucu yazarsın (örn. `accuracy=0.97`).
+4. **Modeli sakla:** `log_model(...)` eğitilmiş modeli koşuya bağlar — sonra geri yüklenebilir.
+5. **Registry'ye al:** En iyi koşunun modelini `register_model(...)` ile sürümlü rafa koyarsın; üretime bu sürüm gider.
+6. **Karşılaştır:** Onlarca koşuyu arayüzde yan yana görüp en iyisini seçersin — hafızana değil **kayda** güvenirsin.
+
+Yeniden üretilebilirliğin neden tohuma (seed) bağlı olduğunu tarayıcıda görebiliriz — `random_state` sabitlenince **aynı** sonuç çıkar:
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.ensemble import RandomForestClassifier
+
+X, y = load_iris(return_X_y=True)
+
+def egit(seed):
+    m = RandomForestClassifier(n_estimators=10, random_state=seed, n_jobs=1)
+    m.fit(X, y)
+    return round(m.score(X, y), 6)
+
+# Ayni seed -> ayni sonuc (yeniden uretilebilir)
+print("seed=0 (1. kez):", egit(0))
+print("seed=0 (2. kez):", egit(0))
+# Farkli seed -> sonuc degisebilir
+print("seed=1        :", egit(1))`} />
+
+İlk iki satır **birebir aynı** çıkar: aynı tohum, aynı sonuç. İşte yeniden üretilebilirliğin temeli budur — rastgeleliği sabitlemek.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"En iyi modeli aklımda tutarım" yanılgısı:** 30 deneme yaptıktan sonra hangi ayarın en iyi sonucu verdiğini hatırlayamazsın. Deney takibi olmadan bilim değil, tahmin yaparsın. Parametre ve metrikleri her zaman **kaydet**.
+</Callout>
+
+<Callout type="uyari">
+**Tohum (seed) sabitlememek:** `random_state` vermezsen her çalıştırmada sonuç biraz değişir; "aynı kodu çalıştırdım, farklı sonuç aldım" deyip saatlerce hata ararsın. Yeniden üretilebilirlik için tohumu, veri sürümünü ve kütüphane sürümlerini **sabitle**.
+</Callout>
+
+## 📝 Özet
+- **MLOps:** ML projelerini düzenli, tekrarlanabilir ve takip edilebilir kılan disiplin
+- **Deney takibi:** her denemenin parametre + metrik + modelini kaydetmek
+- **Model registry:** eğitilmiş modellerin sürümlendiği merkezi raf (rollback kolay)
+- **Yeniden üretilebilirlik:** aynı veri + kod + ayar + tohum → aynı sonuç
+- Popüler araç **MLflow** tarayıcıda çalışmaz; Pro Mod: `uv pip install mlflow`, sonra `mlflow ui`

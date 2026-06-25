@@ -1,0 +1,164 @@
+---
+title: RAG — Önce Getir, Sonra Üret
+description: RAG nedir ve mini bir RAG akışı — numpy ile en yakın metni cosine ile bulup LLM'e bağlam olarak vermek
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**RAG** (Retrieval-Augmented Generation, "getirmeyle güçlendirilmiş üretim") fikrini öğreneceksin: LLM'e cevap üretmeden **önce** ilgili metni getirip bağlam olarak vermek. `numpy` ve önceki dersteki **cosine** ile mini bir RAG akışının "getirme" adımını kendin yazacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Açık kitap sınavı:** LLM tek başına, sadece ezberinden cevap veren bir öğrenci gibidir — bazen uydurur. RAG ise ona sınavda **doğru kitabı açıp ilgili sayfayı önüne koymaktır**. Önce "bu soruya en uygun sayfa hangisi?" diye kitaplıkta arar (**getir**), sonra o sayfaya bakarak cevabı yazar (**üret**). Böylece öğrenci uydurmaz, elindeki kaynağa dayanır.
+</Callout>
+
+## 📖 Kavram
+**RAG**, bir LLM'in cevabını **dış bir bilgi kaynağıyla** güçlendirme yöntemidir. İki adımdan oluşur:
+
+1. **Getir (Retrieve):** Kullanıcının sorusunu bir vektöre çevir (**embedding**), elindeki belgelerin vektörleriyle **cosine benzerliği** hesapla, **en yakın** belge(leri) seç.
+2. **Üret (Generate):** Seçtiğin belgeyi, soruyla birlikte LLM'e **bağlam** olarak ver. LLM artık ezberinden değil, önüne konan metinden cevap üretir.
+
+Neden işe yarar?
+
+- LLM'in eğitimden sonraki / özel bilgileri (şirket içi belgeler, güncel veriler) **bağlam penceresine** sığacak kadar küçük tutulur.
+- Cevap kaynağa dayandığı için **halüsinasyon** azalır; "bunu nereden buldun?" sorusunun cevabı vardır.
+
+Bu derste **getirme** adımını çalıştırılabilir yapacağız. Çünkü o adım saf cosine matematiğidir — `numpy` ile tarayıcıda döner. Gerçek "üretme" (LLM çağrısı) ve gerçek vektör veritabanı Pro Mod'dur.
+
+## ▶️ Canlı Örnek — Getirme Adımı
+
+Diyelim küçük bir "bilgi tabanımız" var (her belge elle uydurulmuş bir vektörle temsil ediliyor). Soru gelince, **en yakın belgeyi** cosine ile buluyoruz:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+# Mini bilgi tabani: (metin, elle uydurulmus embedding)
+belgeler = [
+    ("Kediler gece gorebilir.",      [0.9, 0.1, 0.0]),
+    ("Ucaklar gokyuzunde ucar.",     [0.0, 0.1, 0.9]),
+    ("Kopekler sadik hayvanlardir.", [0.8, 0.2, 0.1]),
+]
+
+# Sorunun embedding'i (hayvanlarla ilgili -> ilk eksene yakin)
+soru_vec = [0.85, 0.15, 0.05]
+
+# Her belgeye benzerligi hesapla
+skorlar = [(metin, cosine(soru_vec, vec)) for metin, vec in belgeler]
+for metin, skor in skorlar:
+    print(round(skor, 3), "->", metin)
+
+# En yuksek skorlu belge = getirilen baglam
+en_yakin = max(skorlar, key=lambda p: p[1])
+print("\\nGetirilen baglam:", en_yakin[0])`} />
+
+### Birden çok belge getirmek (top-k)
+
+Çoğu zaman tek değil, **en iyi k** belgeyi getirip hepsini bağlam yaparız:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+belgeler = [
+    ("Kediler gece gorebilir.",      [0.9, 0.1, 0.0]),
+    ("Ucaklar gokyuzunde ucar.",     [0.0, 0.1, 0.9]),
+    ("Kopekler sadik hayvanlardir.", [0.8, 0.2, 0.1]),
+    ("Baliklar suda yuzer.",         [0.5, 0.5, 0.2]),
+]
+soru_vec = [0.85, 0.15, 0.05]
+
+skorlar = [(m, cosine(soru_vec, v)) for m, v in belgeler]
+skorlar.sort(key=lambda p: p[1], reverse=True)   # yuksekten dusuge
+
+k = 2
+print("En yakin", k, "belge:")
+for metin, skor in skorlar[:k]:
+    print(" ", round(skor, 3), "->", metin)`} />
+
+## 🔬 Adım adım
+1. Her belge önceden bir **embedding**'e çevrilir (burada elle uydurduk).
+2. Soru da bir embedding'e çevrilir (`soru_vec`).
+3. Soruyla her belge arasında **cosine benzerliği** hesaplanır.
+4. En yüksek skorlu (en yakın) belge(ler) **getirilir** → `max` ya da sıralayıp `top-k`.
+5. Getirilen metin, soruyla birlikte LLM'e **bağlam** olarak verilir (üretme adımı — aşağıda Pro Mod).
+
+## ⚙️ Gerçek üretme + vektör DB (Pro Mod)
+
+Gerçek RAG'de embedding'ler bir modelden, arama da bir **vektör veritabanından** gelir; cevabı LLM üretir. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+import chromadb
+from openai import OpenAI
+
+db = chromadb.Client()
+koleksiyon = db.create_collection("belgeler")
+koleksiyon.add(
+    documents=["Kediler gece gorebilir.", "Ucaklar gokyuzunde ucar."],
+    ids=["b1", "b2"],
+)
+
+# 1) GETIR: en yakin belgeleri bul
+sonuc = koleksiyon.query(query_texts=["kediler karanlikta gorur mu"], n_results=1)
+baglam = sonuc["documents"][0][0]
+
+# 2) URET: baglami soruyla birlikte LLM'e ver
+client = OpenAI(api_key="GIZLI_ANAHTAR")
+cevap = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[
+        {"role": "system", "content": "Sadece verilen baglama dayanarak cevapla."},
+        {"role": "user", "content": f"Baglam: {baglam}\\n\\nSoru: Kediler karanlikta gorur mu?"},
+    ],
+)
+print(cevap.choices[0].message.content)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek bir vektör veritabanı ve LLM istemcisi kurmak için:
+
+```bash
+uv pip install chromadb openai
+```
+
+`chromadb` embedding üretip benzerlik aramasını senin yerine yapar; `openai` ise üretme adımını çağırır. Bu derste yazdığın **cosine getirme** mantığı, o veritabanının içinde olan biten şeyin ta kendisidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Getirilen belgeyi LLM'e vermeyi unutma.** Sadece en yakın belgeyi bulup soruyu tek başına LLM'e sorarsan RAG yapmış olmazsın — model yine ezberinden uydurabilir. Asıl iş, **bulunan metni bağlam olarak geçirmektir**.
+</Callout>
+
+<Callout type="uyari">
+**Çok büyük top-k bağlamı taşırır.** İlgisiz çok belge getirmek bağlam penceresini doldurur ve modeli yanıltır. Az ama **isabetli** belge, çok ama gürültülü belgeden iyidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/rag-kavram/ex1"
+  prompt="belgeler listesindeki (metin, vektor) ciftleri icinde, soru_vec'e cosine'a gore EN YAKIN metni bul ve 'getirilen' degiskenine ata."
+  starterCode={`import numpy as np\n\ndef cosine(a, b):\n    a, b = np.array(a, float), np.array(b, float)\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nbelgeler = [\n    ("elma tatlidir", [1.0, 0.0]),\n    ("araba hizlidir", [0.0, 1.0]),\n]\nsoru_vec = [0.9, 0.1]\n# getirilen = ...`}
+  setup={`import numpy as np`}
+  tests={`assert getirilen == "elma tatlidir"`}
+  packages={['numpy']}
+  hintOnFail={`skorlar = [(m, cosine(soru_vec, v)) for m, v in belgeler]; getirilen = max(skorlar, key=lambda p: p[1])[0]`}
+  solution={`import numpy as np\n\ndef cosine(a, b):\n    a, b = np.array(a, float), np.array(b, float)\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nbelgeler = [\n    ("elma tatlidir", [1.0, 0.0]),\n    ("araba hizlidir", [0.0, 1.0]),\n]\nsoru_vec = [0.9, 0.1]\nskorlar = [(m, cosine(soru_vec, v)) for m, v in belgeler]\ngetirilen = max(skorlar, key=lambda p: p[1])[0]`}
+/>
+
+## 📝 Özet
+- **RAG** = önce **getir** (ilgili belgeyi bul), sonra **üret** (LLM'e bağlam ver)
+- Getirme = soruyu vektöre çevir, belgelerle **cosine** karşılaştır, en yakını seç (`top-k`)
+- RAG, LLM'i kaynağa bağladığı için **halüsinasyonu azaltır**
+- Getirme adımı `numpy` ile tarayıcıda çalışır; gerçek **vektör DB + üretme** için Pro Mod (`uv pip install chromadb openai`)

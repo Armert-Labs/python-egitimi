@@ -1,0 +1,106 @@
+---
+title: Çapraz Doğrulama
+description: cross_val_score ile güvenilir ölçüm, aşırı öğrenme (overfitting) vs yetersiz öğrenme
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Çapraz doğrulama** (cross-validation — veriyi birden çok kez bölerek ölçme) ile bir modelin gerçek başarısını **güvenilir** biçimde ölçmeyi öğreneceksin. **Aşırı öğrenme** (overfitting) ve **yetersiz öğrenme** (underfitting) arasındaki farkı kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek sınav vs. çok sınav:** Bir öğrencinin başarısını **tek bir sınavla** ölçersen, o gün şanslı (ya da şanssız) olabilir — sonuç yanıltıcı. Onun yerine **beş ayrı sınav** yapıp ortalamasını alırsan, gerçek seviyesini çok daha iyi anlarsın. Çapraz doğrulama tam budur: veriyi farklı şekillerde defalarca bölüp her seferinde test eder, sonuçların ortalamasını alır.
+</Callout>
+
+## 📖 Kavram
+Önceki derslerde veriyi **tek seferde** eğitim/test diye böldük. Sorun: bölme şansa bağlı. Kolay örnekler teste düşerse skor şişer, zorları düşerse skor düşer. **Tek bir bölme = güvensiz ölçüm.**
+
+**Çapraz doğrulama** (özellikle **k-fold**): Veriyi `k` eşit parçaya böler. Sırayla her parçayı **test**, geri kalanını **eğitim** yapar. Yani `k` kez eğitir-test eder, `k` skor üretir. Bu skorların **ortalaması** gerçek başarıya çok daha yakındır.
+
+Modelin yaşadığı iki temel hastalık:
+- **Yetersiz öğrenme** (underfitting): Model **fazla basit**, örüntüyü bile yakalayamaz. Hem eğitimde hem testte kötü. (Düz çizgiyle kıvrımlı veriyi açıklamaya çalışmak gibi.)
+- **Aşırı öğrenme** (overfitting): Model **fazla karmaşık**, eğitim verisini **ezberler**, gürültüye bile uyar. Eğitimde mükemmel, **yeni veride berbat**. (Soruları değil cevap anahtarını ezberleyen öğrenci gibi.)
+
+İyi model **ikisinin arasındadır**: eğitimde de testte de iyi.
+
+## ▶️ Canlı Örnek
+
+<Callout type="ipucu">
+Tarayıcıda `n_jobs` her zaman **1** olmalı (paralel çalışma yok). Bu yüzden `cross_val_score`'da `n_jobs=1` yazıyoruz — bu kuralı asla `-1` yapma.
+</Callout>
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+
+X, y = load_iris(return_X_y=True)
+model = LogisticRegression(max_iter=200)
+
+# Veriyi 5 parcaya bol, 5 kez egit-test et
+skorlar = cross_val_score(model, X, y, cv=5, n_jobs=1)
+
+print("Her parcanin skoru:", skorlar.round(3))
+print("Ortalama dogruluk :", round(skorlar.mean(), 3))
+print("Sapma (ne kadar oynak):", round(skorlar.std(), 3))`} />
+
+Şimdi **aşırı öğrenmeyi** canlı görelim. Çok derin bir karar ağacı eğitim verisini ezberler:
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import accuracy_score
+
+X, y = load_iris(return_X_y=True)
+X_eg, X_te, y_eg, y_te = train_test_split(X, y, test_size=0.4, random_state=0)
+
+for derinlik in [1, 3, None]:   # None = sinirsiz derinlik (ezberlemeye musait)
+    model = DecisionTreeClassifier(max_depth=derinlik, random_state=0)
+    model.fit(X_eg, y_eg)
+    egitim = accuracy_score(y_eg, model.predict(X_eg))
+    test   = accuracy_score(y_te, model.predict(X_te))
+    etiket = "sinirsiz" if derinlik is None else f"derinlik={derinlik}"
+    print(f"{etiket:>12}: egitim={egitim:.2f}  test={test:.2f}")`} />
+
+`derinlik=1` → çok basit, ikisinde de düşük (**yetersiz öğrenme**). Sınırsız derinlik → eğitim 1.00 ama test daha düşük (**aşırı öğrenmenin** işareti: eğitim ile test arası açılır).
+
+## 🔬 Adım adım
+1. `cross_val_score(model, X, y, cv=5, n_jobs=1)` → veriyi **5 parçaya** böler, 5 kez eğitir-test eder, **5 skor** döndürür.
+2. `skorlar.mean()` → bu 5 skorun ortalaması = güvenilir başarı tahmini.
+3. `skorlar.std()` → skorların ne kadar oynadığı; küçükse model **kararlı**.
+4. **Yetersiz öğrenme** işareti: eğitim **ve** test skoru ikisi de düşük.
+5. **Aşırı öğrenme** işareti: eğitim skoru çok yüksek **ama** test skoru belirgin düşük (arada büyük açıklık).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+Tarayıcıda **`n_jobs=-1` ya da 1'den büyük yazma!** Pyodide'de gerçek thread yok, paralel çalışma çöker. `cross_val_score`'da her zaman `n_jobs=1` (ya da hiç yazma, varsayılan 1'dir).
+</Callout>
+
+<Callout type="uyari">
+"Eğitim skorum %100!" sevindirici değil, **şüphe vericidir** — büyük ihtimalle aşırı öğrenme. Asıl bakman gereken **test/çapraz doğrulama** skorudur. Eğitim ile test arası açıldıkça ezber artıyor demektir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/cross-validation/ex1"
+  prompt="iris verisinde KNeighborsClassifier(n_neighbors=3) icin 5-katli capraz dogrulama yap (cv=5, n_jobs=1). Skorlarin ortalamasini 'ortalama' degiskenine ata."
+  starterCode={`from sklearn.datasets import load_iris\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_iris(return_X_y=True)\nmodel = KNeighborsClassifier(n_neighbors=3)\n# skorlar = cross_val_score(...)\n# ortalama = ...`}
+  setup={`from sklearn.datasets import load_iris\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.model_selection import cross_val_score`}
+  tests={`assert ortalama > 0.9, "iris/KNN capraz dogrulama ortalamasi 0.95 civari"`}
+  packages={['scikit-learn']}
+  hintOnFail={`skorlar = cross_val_score(model, X, y, cv=5, n_jobs=1); ortalama = skorlar.mean()`}
+  solution={`from sklearn.datasets import load_iris\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_iris(return_X_y=True)\nmodel = KNeighborsClassifier(n_neighbors=3)\nskorlar = cross_val_score(model, X, y, cv=5, n_jobs=1)\nortalama = skorlar.mean()`}
+/>
+
+## 📝 Özet
+- **Çapraz doğrulama** = veriyi `k` kez bölüp ortalama almak → güvenilir ölçüm
+- `cross_val_score(model, X, y, cv=5, n_jobs=1)` → 5 skor, `.mean()` = gerçek başarı
+- **Yetersiz öğrenme**: model fazla basit, hem eğitim hem test düşük
+- **Aşırı öğrenme**: model ezberlemiş, eğitim yüksek **ama** test düşük
+- Tarayıcıda **`n_jobs=1`** — asla `-1` yazma

@@ -1,0 +1,145 @@
+---
+title: Prompt Mühendisliği ve RAG Değerlendirme
+description: İyi prompt yazmanın temel ipuçları ve bir RAG cevabını değerlendirme — faithfulness ve ilgililik kavramları
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki şey öğreneceksin: (1) **Prompt mühendisliği** — modele ne istediğini iyi anlatmanın temel ipuçları, ve (2) bir RAG cevabının **iyi mi** olduğunu ölçmenin iki ölçütü: **faithfulness** (kaynağa sadakat) ve **ilgililik** (soruyla alaka).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yeni başlayan bir stajyere talimat vermek:** LLM çok çalışkan ama hiç inisiyatif almayan bir stajyer gibidir. "Bir şeyler yap" dersen ortalığı karıştırır. Ama "Şu metni 3 maddede özetle, her madde 10 kelimeyi geçmesin, resmi dil kullan" dersen tam istediğini yapar. **Prompt** = stajyere verdiğin talimat. Ne kadar net, örnekli ve sınırlı olursa, sonuç o kadar iyidir.
+</Callout>
+
+## 📖 Kavram
+
+### Prompt mühendisliğinin temel ipuçları
+**Prompt** (yönerge), modele verdiğin metin talimatıdır. İyi prompt yazmanın birkaç temel kuralı:
+
+- **Net ol:** Ne istediğini açıkça söyle. "Özetle" yerine "3 maddede, her biri tek cümle olacak şekilde özetle".
+- **Rol ver:** "Sen deneyimli bir tarih öğretmenisin" gibi bir rol modelin tonunu ayarlar.
+- **Örnek ver (few-shot):** Bir-iki örnek girdi/çıktı göstermek, modele beklenen biçimi öğretir.
+- **Biçim belirt:** "Cevabı JSON olarak ver" / "madde işaretleriyle yaz" gibi çıktı kalıbını söyle.
+- **Sınır koy:** "En fazla 50 kelime", "sadece verilen bağlamı kullan" gibi kısıtlar uydurmayı azaltır.
+- **Adım adım iste:** Zor sorularda "adım adım düşün" demek doğruluğu artırabilir.
+
+### RAG cevabını değerlendirme
+Bir RAG sistemi cevap üretti — peki **iyi mi**? İki temel ölçüt:
+
+- **Faithfulness** (sadakat / dayanıklılık): Cevap, **getirilen bağlama** sadık mı? Cevaptaki her iddia kaynakta var mı, yoksa model uydurdu mu? Bağlamda olmayan bir şey söylüyorsa faithfulness düşüktür.
+- **İlgililik** (relevance): Getirilen bağlam ve üretilen cevap, gerçekten **sorulan soruyla** alakalı mı? Doğru ama konu dışı bir cevap, ilgililiği düşük bir cevaptır.
+
+İkisi farklı şeydir: Cevap kaynağa sadık olabilir (faithful) ama soruyla ilgisiz olabilir; ya da soruyla ilgili görünüp kaynakta olmayan şey uydurabilir. İyi bir RAG cevabı **hem sadık hem ilgili** olmalıdır.
+
+## ▶️ Canlı Örnek — Basit Bir Değerlendirme Sezgisi
+
+Gerçek değerlendirme genelde başka bir LLM'e "bu cevap bağlama sadık mı?" diye sordurarak yapılır (Pro Mod). Ama **çok kaba** bir sezgiyi saf Python ile gösterebiliriz: cevaptaki kelimelerin ne kadarı bağlamda **geçiyor**? (kelime örtüşmesi → kaba bir faithfulness işareti).
+
+<PyCell code={`def kelime_kumesi(metin):
+    return set(metin.lower().split())
+
+def kaba_faithfulness(cevap, baglam):
+    c = kelime_kumesi(cevap)
+    b = kelime_kumesi(baglam)
+    if not c:
+        return 0.0
+    # cevaptaki kelimelerin ne kadari baglamda var?
+    ortusen = c & b
+    return len(ortusen) / len(c)
+
+baglam = "kediler gece iyi gorur cunku gozleri isiga duyarlidir"
+
+sadik_cevap   = "kediler gece iyi gorur"           # hepsi baglamda
+uydurma_cevap = "kediler gece kor olur ve havlar"  # baglamda yok
+
+print("Sadik cevap  :", round(kaba_faithfulness(sadik_cevap, baglam), 2))
+print("Uydurma cevap:", round(kaba_faithfulness(uydurma_cevap, baglam), 2))`} />
+
+Sadık cevabın skoru yüksek (kelimeleri bağlamda var), uydurma cevabınki düşük çıkar. Bu sadece bir **sezgi**dir — gerçek faithfulness anlamı da kontrol eder, sadece kelime saymaz.
+
+### İlgililik için de aynı kaba mantık
+
+<PyCell code={`def kelime_kumesi(metin):
+    return set(metin.lower().split())
+
+def kaba_ilgililik(soru, cevap):
+    s = kelime_kumesi(soru)
+    c = kelime_kumesi(cevap)
+    ortak = s & c
+    return len(ortak) / len(s) if s else 0.0
+
+soru = "kediler gece gorur mu"
+ilgili   = "evet kediler gece gorur"
+ilgisiz  = "ucaklar gokyuzunde ucar"
+
+print("Ilgili cevap :", round(kaba_ilgililik(soru, ilgili), 2))
+print("Ilgisiz cevap:", round(kaba_ilgililik(soru, ilgisiz), 2))`} />
+
+## 🔬 Adım adım
+1. **Faithfulness:** cevaptaki iddiaları al, her birinin **bağlamda** desteklenip desteklenmediğine bak. (Kaba taklit: kelime örtüşmesi.)
+2. **İlgililik:** cevabın/bağlamın **soruyla** alakasına bak. (Kaba taklit: soru–cevap kelime örtüşmesi.)
+3. Gerçekte bu iki ölçütü bir **LLM-yargıç** (LLM-as-a-judge) anlam düzeyinde puanlar; kelime saymak sadece sezgi içindir.
+
+## ⚙️ Gerçek değerlendirme (Pro Mod)
+
+Gerçek RAG değerlendirmesi anlam düzeyinde yapılır — genelde bir başka LLM'e cevabı puanlatarak. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from ragas import evaluate
+from ragas.metrics import faithfulness, answer_relevancy
+from datasets import Dataset
+
+veri = Dataset.from_dict({
+    "question": ["Kediler gece gorur mu?"],
+    "answer": ["Evet, kediler gece iyi gorur."],
+    "contexts": [["Kediler gece iyi gorur cunku gozleri isiga duyarlidir."]],
+})
+
+sonuc = evaluate(veri, metrics=[faithfulness, answer_relevancy])
+print(sonuc)   # her metrik icin 0-1 arasi puan
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** RAG cevaplarını gerçek metriklerle ölçmek için:
+
+```bash
+uv pip install ragas datasets
+```
+
+`ragas` faithfulness ve answer_relevancy gibi ölçütleri bir LLM yardımıyla otomatik puanlar. Çalıştırmak için bir LLM API anahtarı da gerekir (puanlamayı o yapar).
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Belirsiz prompt = belirsiz cevap.** "Bana bunun hakkında bilgi ver" gibi muğlak yönergeler dağınık sonuç üretir. Biçim, uzunluk ve kapsamı **sen** belirtmezsen model tahmin eder — çoğu zaman istediğin gibi olmaz.
+</Callout>
+
+<Callout type="uyari">
+**Sadık ≠ ilgili.** Bir cevap kaynağa tıpatıp sadık olup soruyla hiç ilgisiz olabilir (yanlış paragrafı getirmişsindir). İyi RAG için **iki ölçütü birlikte** kontrol et; sadece birine bakma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/prompt-degerlendirme/ex1"
+  prompt="kaba_faithfulness(cevap, baglam) yaz: cevaptaki kelimelerin kacta kaci baglamda da geciyor (kucuk harfe cevirip split ile kelimelere bol, kume kesisimi / cevap kelime sayisi). Sonra skor = kaba_faithfulness('kedi gorur', 'kedi gece gorur') hesapla."
+  starterCode={`def kaba_faithfulness(cevap, baglam):\n    c = set(cevap.lower().split())\n    b = set(baglam.lower().split())\n    # return ...\n\nskor = kaba_faithfulness("kedi gorur", "kedi gece gorur")`}
+  tests={`assert abs(skor - 1.0) < 1e-9\nassert abs(kaba_faithfulness("ucak", "kedi gece gorur")) < 1e-9`}
+  hintOnFail={`return len(c & b) / len(c) if c else 0.0`}
+  solution={`def kaba_faithfulness(cevap, baglam):\n    c = set(cevap.lower().split())\n    b = set(baglam.lower().split())\n    return len(c & b) / len(c) if c else 0.0\n\nskor = kaba_faithfulness("kedi gorur", "kedi gece gorur")`}
+/>
+
+## 📝 Özet
+- **Prompt mühendisliği:** net ol, rol ver, örnek göster, biçim belirt, sınır koy, adım adım iste
+- **Faithfulness** = cevap **getirilen bağlama** sadık mı (uydurma yok mu)
+- **İlgililik** = bağlam/cevap **soruyla** alakalı mı
+- Sadık ≠ ilgili; iyi RAG cevabı **ikisini birden** sağlar
+- Kelime örtüşmesi sadece sezgidir; gerçek değerlendirme bir **LLM-yargıç** ile yapılır → Pro Mod (`uv pip install ragas datasets`)

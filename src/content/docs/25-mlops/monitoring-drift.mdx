@@ -1,0 +1,125 @@
+---
+title: İzleme ve Veri Kayması (Drift)
+description: Üretimdeki modeli izleme ve veri kaymasını (drift) ölçme — PSI ve KS testi sezgisi
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir model üretime çıktıktan sonra işin bitmediğini öğreneceksin. **İzleme** (monitoring) ile modelin sağlığını takip eder, **veri kayması** (data drift) ile gelen verinin zamanla değişip değişmediğini ölçersin. Basit bir drift metriğini NumPy/SciPy ile hesaplayacağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mevsime göre giyinmek:** Diyelim ki bir model "bugün ne giyilmeli?" sorusunu yazın verilerinden öğrendi — hep tişört önerdi. Sonra kış geldi. Model hâlâ tişört öneriyor çünkü kimse ona "dünya değişti" demedi. **Veri kayması**, gelen verinin (mevsimin) eğitim zamanındakinden farklılaşmasıdır. **İzleme**, "hava soğudu mu?" diye sürekli termometreye bakmaktır. Termometre değişimi gösterince modeli yeniden eğitmek (yeni mevsime göre öğretmek) gerekir.
+</Callout>
+
+## 📖 Kavram
+Model üretimde çalışırken iki şeyi izleriz:
+
+- **Operasyonel metrikler:** Yanıt süresi, hata oranı, istek sayısı (servis sağlıklı mı?).
+- **Veri/model kalitesi:** Gelen veri eğitimdekine benziyor mu? Tahminlerin dağılımı değişti mi?
+
+**Veri kayması (data drift):** Üretimde gelen verinin istatistiksel dağılımının, modelin eğitildiği veriden uzaklaşmasıdır. Drift olunca model **yanlışlamaya** başlar — ama hata sessizdir, çünkü model yine de bir tahmin döndürür. Bu yüzden ölçmek gerekir.
+
+İki yaygın drift ölçütü:
+
+- **KS testi** (Kolmogorov–Smirnov): İki örneklemin dağılımları **aynı mı** diye bakar. Çıkan **istatistik** ne kadar büyükse, iki dağılım o kadar farklıdır. (SciPy'de `ks_2samp`.)
+- **PSI** (Population Stability Index): Veriyi kovalara böler, her kovadaki **oran değişimini** toplar. Pratik bir başparmak kuralı:
+  - PSI &lt; 0.1 → kayma **yok** (stabil)
+  - 0.1 ≤ PSI &lt; 0.2 → **hafif** kayma (izle)
+  - PSI ≥ 0.2 → **belirgin** kayma (modeli gözden geçir)
+
+## ▶️ Canlı Örnek — KS Testi ile Kayma
+
+İki örneklem üretelim: biri "eğitim zamanı" (referans), diğeri "üretim" (yeni gelen veri). Üretim verisini bilerek kaydırıp KS'in bunu yakalayıp yakalamadığına bakalım.
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.stats import ks_2samp
+
+rng = np.random.default_rng(0)
+
+# Referans: egitim zamani verisi (ortalama 50)
+referans = rng.normal(loc=50, scale=10, size=500)
+
+# Uretim-A: ayni dagilim (kayma YOK beklenir)
+uretim_ayni = rng.normal(loc=50, scale=10, size=500)
+
+# Uretim-B: kaymis dagilim (ortalama 60'a kaydi)
+uretim_kaymis = rng.normal(loc=60, scale=10, size=500)
+
+ist1, p1 = ks_2samp(referans, uretim_ayni)
+ist2, p2 = ks_2samp(referans, uretim_kaymis)
+
+print("Ayni  -> KS:", round(ist1, 3), "| p-deger:", round(p1, 3))
+print("Kaymis-> KS:", round(ist2, 3), "| p-deger:", round(p2, 3))`} />
+
+KS istatistiği kaymış veride çok daha büyük, p-değeri ise çok küçük (≈0) çıkar — yani "dağılımlar aynı" varsayımı çürür. Bu bir **kayma alarmıdır**.
+
+## 🔬 Adım adım
+1. `referans` → modelin eğitildiği veriyi temsil eder (ortalama 50).
+2. `uretim_ayni` → aynı dağılımdan; gerçek üretimde "her şey yolunda" durumu.
+3. `uretim_kaymis` → ortalaması 60'a kaymış; üretimde dünyanın değiştiği durum.
+4. `ks_2samp(a, b)` → iki örneklemi karşılaştırır; **istatistik** (fark büyüklüğü) ve **p-değeri** döndürür.
+5. Küçük p-değeri (örn. &lt; 0.05) → "dağılımlar aynı değil" → **drift var** demektir.
+
+Şimdi PSI'yı elle hesaplayalım — kovalara bölüp oran değişimlerini toplama mantığını görmek için:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def psi(referans, uretim, kova_sayisi=10):
+    # Referansin yuzdelik dilimlerine gore kova sinirlari belirle
+    sinirlar = np.percentile(referans, np.linspace(0, 100, kova_sayisi + 1))
+    sinirlar[0], sinirlar[-1] = -np.inf, np.inf  # uclari sonsuz yap
+
+    ref_oran = np.histogram(referans, bins=sinirlar)[0] / len(referans)
+    uret_oran = np.histogram(uretim, bins=sinirlar)[0] / len(uretim)
+
+    # Sifira bolmeyi onlemek icin kucuk bir taban ekle
+    ref_oran = np.clip(ref_oran, 1e-6, None)
+    uret_oran = np.clip(uret_oran, 1e-6, None)
+
+    return np.sum((uret_oran - ref_oran) * np.log(uret_oran / ref_oran))
+
+rng = np.random.default_rng(0)
+referans = rng.normal(50, 10, 1000)
+ayni     = rng.normal(50, 10, 1000)
+kaymis   = rng.normal(60, 10, 1000)
+
+print("PSI (ayni)  :", round(psi(referans, ayni), 4))
+print("PSI (kaymis):", round(psi(referans, kaymis), 4))`} />
+
+`ayni` için PSI küçük (≈0, stabil), `kaymis` için büyük (≥0.2, belirgin kayma) çıkar — başparmak kuralıyla tam örtüşür.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Modeli kurup unutmak:** En sık hata, modeli üretime çıkarıp bir daha bakmamaktır. Drift sessizdir — model hata fırlatmaz, sadece **yanlış** tahmin etmeye başlar. Düzenli izleme olmadan bunu fark edemezsin. Drift, performansın kötüleşmesinin habercisidir.
+</Callout>
+
+<Callout type="uyari">
+**Tek bir alarmla panik:** Küçük örneklemlerde rastgele dalgalanma normaldir. PSI/KS değerlerini **eşiklerle** ve **zaman içinde trend** olarak yorumla; tek bir yüksek değerle modeli hemen çöpe atma. Önce daha çok veriyle teyit et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/monitoring-drift/ex1"
+  prompt="Verilen referans ve uretim dizileri icin ks_2samp ile KS istatistigini hesapla. Istatistigi 'ks_ist', p-degerini 'p_deger' degiskenine ata. Ayrica p-deger 0.05'ten kucukse 'kayma_var' True olsun."
+  starterCode={`import numpy as np\nfrom scipy.stats import ks_2samp\n\nrng = np.random.default_rng(1)\nreferans = rng.normal(0, 1, 300)\nuretim   = rng.normal(2, 1, 300)  # bariz kaymis\n\n# ks_ist, p_deger = ...\n# kayma_var = ...`}
+  setup={`import numpy as np\nfrom scipy.stats import ks_2samp`}
+  tests={`assert 0 <= ks_ist <= 1\nassert p_deger < 0.05\nassert kayma_var is True`}
+  packages={['numpy', 'scipy']}
+  hintOnFail={`ks_ist, p_deger = ks_2samp(referans, uretim); kayma_var = p_deger < 0.05`}
+  solution={`import numpy as np\nfrom scipy.stats import ks_2samp\n\nrng = np.random.default_rng(1)\nreferans = rng.normal(0, 1, 300)\nuretim   = rng.normal(2, 1, 300)\n\nks_ist, p_deger = ks_2samp(referans, uretim)\nkayma_var = p_deger < 0.05`}
+/>
+
+## 📝 Özet
+- Model üretime çıkınca iş bitmez: **izleme** (monitoring) şarttır
+- **Veri kayması (drift):** gelen verinin eğitim verisinden uzaklaşması — sessiz ama tehlikeli
+- **KS testi:** iki dağılım aynı mı? Büyük istatistik / küçük p-değeri → kayma
+- **PSI:** kovalara böl, oran değişimlerini topla. &lt;0.1 stabil, ≥0.2 belirgin kayma
+- Drift görülünce çözüm genellikle modeli **yeni veriyle yeniden eğitmektir**

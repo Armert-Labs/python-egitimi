@@ -1,6 +1,59 @@
 // astro.config.mjs
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { generateSW } from 'workbox-build';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+function pwaIntegration() {
+  return {
+    name: 'pwa-offline',
+    hooks: {
+      'astro:build:done': async ({ dir }) => {
+        const distDir = fileURLToPath(dir);
+
+        // Write manifest.webmanifest
+        const manifest = {
+          name: 'Python Öğretici',
+          short_name: 'PyOgretici',
+          description: 'Tarayıcıda çalışan offline Python eğitimi',
+          theme_color: '#1e1e2e',
+          background_color: '#1e1e2e',
+          display: 'standalone',
+          start_url: '/',
+          icons: [
+            { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+            { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+            { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+          ],
+        };
+        await writeFile(
+          path.join(distDir, 'manifest.webmanifest'),
+          JSON.stringify(manifest, null, 2),
+        );
+
+        // Write registerSW.js (auto-register)
+        const registerSW = `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'})})}`;
+        await writeFile(path.join(distDir, 'registerSW.js'), registerSW);
+
+        // Generate SW via workbox-build
+        const { count, size } = await generateSW({
+          globDirectory: distDir,
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,zip,data,json,mjs}'],
+          maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
+          swDest: path.join(distDir, 'sw.js'),
+          navigateFallback: '/',
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          runtimeCaching: [],
+        });
+        console.log(`[pwa] SW generated: ${count} files precached (${(size / 1024 / 1024).toFixed(1)} MB)`);
+      },
+    },
+  };
+}
 
 export default defineConfig({
   output: 'static',
@@ -12,8 +65,8 @@ export default defineConfig({
         root: { label: 'Türkçe', lang: 'tr' },
       },
       pagefind: true,
-      // T10'da PWA, T2'de COOP/COEP vite header'ları eklenecek
     }),
+    pwaIntegration(),
   ],
   vite: {
     worker: { format: 'es' },

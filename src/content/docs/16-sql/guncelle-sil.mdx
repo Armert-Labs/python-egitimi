@@ -1,0 +1,102 @@
+---
+title: Güncelle ve Sil (UPDATE / DELETE)
+description: UPDATE ile veriyi değiştirme, DELETE ile satır silme ve WHERE'in önemi
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Var olan veriyi değiştirmeyi (`UPDATE`) ve istemediğin satırları silmeyi (`DELETE`) öğreneceksin. En kritik kuralı kavrayacaksın: **`WHERE` olmadan tüm tabloyu etkilersin.**
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dolaptaki kartı düzeltmek:** `UPDATE` bir kartı çıkarıp üzerindeki bir bilgiyi silgiyle düzeltmek gibidir ("Ayşe'nin şehrini İstanbul yap"). `DELETE` ise kartı çekmeceden tamamen çıkarıp çöpe atmaktır. İkisinde de `WHERE` "hangi kart?" sorusunun cevabıdır. `WHERE` yazmazsan, dolap **bütün kartları** düzeltir veya **bütün kartları** çöpe atar — geri dönüşü yoktur.
+</Callout>
+
+## 📖 Kavram
+**UPDATE** mevcut satırların bir değerini değiştirir:
+
+```
+UPDATE tablo SET sütun = yeni_değer WHERE koşul
+```
+
+**DELETE** satırları siler:
+
+```
+DELETE FROM tablo WHERE koşul
+```
+
+Her ikisinde de `WHERE`, **hangi satırların** etkileneceğini belirler. `WHERE` yoksa **tüm** satırlar etkilenir.
+
+<Callout type="uyari">
+`WHERE`'siz `UPDATE` veya `DELETE` en sık yapılan ve en pahalı hatadır. `DELETE FROM ogrenciler` → tablodaki **her** satırı siler. Önce her zaman aynı `WHERE` ile bir `SELECT` çalıştırıp "neyi etkileyeceğimi" gör.
+</Callout>
+
+## ▶️ Canlı Örnek — Değiştir ve Sil
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")
+imlec.executemany("INSERT INTO ogrenciler VALUES (?,?,?,?)", [
+    (1, 'Ayşe', 12, 'Ankara'),
+    (2, 'Mehmet', 13, 'İzmir'),
+    (3, 'Zeynep', 11, 'Ankara'),
+])
+
+# UPDATE: Ayşe'nin (id=1) şehrini değiştir
+imlec.execute("UPDATE ogrenciler SET sehir = 'İstanbul' WHERE id = 1")
+
+# DELETE: yaşı 12'den küçük olanları sil (Zeynep gider)
+imlec.execute("DELETE FROM ogrenciler WHERE yas < 12")
+
+print("--- Kalan tablo ---")
+imlec.execute("SELECT * FROM ogrenciler")
+for satir in imlec.fetchall():
+    print(satir)`} />
+
+<Callout type="ipucu">
+Yukarıdaki `executemany` satırındaki `?` bir **yer tutucudur** — değeri güvenli biçimde sorguya yerleştirir; ayrıntısını "Python ile sqlite3" dersinde göreceğiz.
+</Callout>
+
+## 🔬 Adım adım
+1. `UPDATE ogrenciler SET sehir = 'İstanbul' WHERE id = 1` → sadece `id` 1 olan satırın `sehir` değerini değiştirir. Ayşe artık İstanbul'da.
+2. `DELETE FROM ogrenciler WHERE yas < 12` → yaşı 12'den küçük tüm satırları siler. Burada sadece Zeynep (11) silinir.
+3. Son `SELECT *` → kalan satırları gösterir: Ayşe (İstanbul) ve Mehmet (İzmir).
+
+<Callout type="ipucu">
+Bir sütunu başka bir sütuna/değere göre de güncelleyebilirsin: `UPDATE ogrenciler SET yas = yas + 1 WHERE sehir = 'Ankara'` → Ankaralı herkesin yaşını 1 artırır (doğum günü!).
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`WHERE` unutmak:** `UPDATE ogrenciler SET sehir = 'İstanbul'` → **herkesin** şehrini İstanbul yapar. Niyetin tek kişiyse mutlaka `WHERE id = 1` ekle.
+
+**`DELETE` ile sütun seçmeye çalışmak:** `DELETE` satır siler, sütun değil. `DELETE ad FROM ...` yanlıştır; tek bir alanı "boşaltmak" istiyorsan `UPDATE ... SET ad = NULL WHERE ...` kullan.
+
+**Geri alma beklemek:** `DELETE` çalıştığında veri gider. Gerçek projelerde kalıcı veritabanlarında bu işlemler `commit` ile kesinleşir; yanlış silmeden korunmak için önce `SELECT` ile kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/guncelle-sil/ex1"
+  prompt="id=2 (Mehmet) olan öğrencinin yaşını 20 yap. Sonra şehri 'İzmir' olan TÜM öğrencileri sil. Son olarak kalan satırları yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")\nimlec.executemany("INSERT INTO ogrenciler VALUES (?,?,?,?)", [(1,'Ayşe',12,'Ankara'),(2,'Mehmet',13,'İzmir'),(3,'Zeynep',11,'Ankara')])`}
+  starterCode={`# 1) UPDATE ... SET yas = 20 WHERE id = 2\n# 2) DELETE FROM ogrenciler WHERE sehir = 'İzmir'\n# 3) SELECT * ile kalanları yazdır\n`}
+  expectStdout={`(1, 'Ayşe', 12, 'Ankara')\n(3, 'Zeynep', 11, 'Ankara')`}
+  hintOnFail={`Önce imlec.execute("UPDATE ogrenciler SET yas = 20 WHERE id = 2"), sonra imlec.execute("DELETE FROM ogrenciler WHERE sehir = 'İzmir'"), sonra SELECT * ile fetchall döngüsü.`}
+  solution={`imlec.execute("UPDATE ogrenciler SET yas = 20 WHERE id = 2")\nimlec.execute("DELETE FROM ogrenciler WHERE sehir = 'İzmir'")\nimlec.execute("SELECT * FROM ogrenciler")\nfor satir in imlec.fetchall():\n    print(satir)`}
+/>
+
+## 📝 Özet
+- `UPDATE tablo SET sütun = değer WHERE koşul` → mevcut satırları değiştirir.
+- `DELETE FROM tablo WHERE koşul` → satır siler.
+- `WHERE` her ikisinde de "hangi satırlar" demektir; **`WHERE` yoksa tüm tablo etkilenir.**
+- Güvenli alışkanlık: silmeden/güncellemeden önce aynı `WHERE` ile `SELECT` çalıştır.

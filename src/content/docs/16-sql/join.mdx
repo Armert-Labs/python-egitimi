@@ -1,0 +1,108 @@
+---
+title: İki Tabloyu Birleştirme (JOIN)
+description: JOIN ile iki tabloyu ortak sütun üzerinden birleştirme
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veriyi neden birden çok tabloda tuttuğumuzu anlayacak ve iki tabloyu **ortak bir sütun** üzerinden `JOIN` ile birleştirerek tek bir sonuç oluşturmayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki listeyi eşleştirmek:** Elinde iki defter var. Birincide öğrenciler ve her birinin **sınıf numarası** yazıyor. İkincide ise sınıf numaraları ve **sınıf adları** (örn. 1 → "Yıldızlar"). "Ayşe hangi sınıfta?" diye sormak için iki deftere bakıp **sınıf numarasından** eşleştirme yaparsın. `JOIN` tam olarak bunu yapar: ortak sütunu kullanıp iki tablonun satırlarını yan yana getirir.
+</Callout>
+
+## 📖 Kavram
+Veriyi bölmek tekrarı önler. Her öğrencinin yanına sınıf adını tekrar tekrar yazmak yerine, sınıfları **ayrı bir tabloda** bir kez tutar, öğrenciye sadece `sinif_id` veririz. Buna **ilişki** (relation) denir.
+
+`JOIN`, iki tabloyu ortak sütundan eşleştirir:
+
+```
+SELECT o.ad, s.sinif_adi
+FROM ogrenciler o
+JOIN siniflar s ON o.sinif_id = s.id
+```
+
+- `FROM ogrenciler o` → `ogrenciler` tablosuna kısaca `o` diyoruz (takma ad / alias).
+- `JOIN siniflar s` → `siniflar` tablosuna `s` diyoruz.
+- `ON o.sinif_id = s.id` → eşleştirme kuralı: öğrencinin `sinif_id`'si, sınıfın `id`'sine eşit olduğunda satırları birleştir.
+
+<Callout type="ipucu">
+İki tabloda da aynı isimli sütun olabilir (ör. ikisinde de `id` var). Takma adlarla `o.id` ve `s.id` diyerek hangi tablonunkini kastettiğini netleştirirsin. Takma ad olmadan da `ogrenciler.sinif_id` yazabilirsin ama kısası daha okunaklıdır.
+</Callout>
+
+## ▶️ Canlı Örnek — Öğrenci + Sınıf
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+
+# İki tablo: ogrenciler ve siniflar
+imlec.execute("CREATE TABLE siniflar (id INTEGER, sinif_adi TEXT)")
+imlec.executemany("INSERT INTO siniflar VALUES (?, ?)", [
+    (1, 'Yıldızlar'),
+    (2, 'Güneşler'),
+])
+
+imlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, sinif_id INTEGER)")
+imlec.executemany("INSERT INTO ogrenciler VALUES (?, ?, ?)", [
+    (1, 'Ayşe', 1),
+    (2, 'Mehmet', 2),
+    (3, 'Zeynep', 1),
+])
+
+# JOIN: her öğrencinin yanına sınıf adını getir
+imlec.execute("""
+SELECT o.ad, s.sinif_adi
+FROM ogrenciler o
+JOIN siniflar s ON o.sinif_id = s.id
+ORDER BY o.ad
+""")
+
+for ad, sinif in imlec.fetchall():
+    print(ad, "->", sinif)`} />
+
+## 🔬 Adım adım
+1. İki tablo kurduk: `siniflar` (id, sinif_adi) ve `ogrenciler` (id, ad, sinif_id).
+2. Öğrencideki `sinif_id`, sınıf tablosundaki `id`'ye işaret eder — bu, iki tabloyu bağlayan köprüdür.
+3. `JOIN siniflar s ON o.sinif_id = s.id` → her öğrenci için, `sinif_id`'sine uyan sınıf satırını bulur ve yan yana koyar.
+4. `SELECT o.ad, s.sinif_adi` → sonuçtan sadece öğrencinin adını ve sınıf adını seçer.
+5. Sonuç: `Ayşe -> Yıldızlar`, `Mehmet -> Güneşler`, `Zeynep -> Yıldızlar`.
+
+<Callout type="ipucu">
+`JOIN`'i diğer komutlarla birleştirebilirsin: `WHERE s.sinif_adi = 'Yıldızlar'` ile sadece o sınıftakileri, `GROUP BY s.sinif_adi` ile her sınıftaki kişi sayısını alabilirsin. JOIN sadece tabloları birleştirir; gerisi tanıdık SQL.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`ON` koşulunu unutmak:** `JOIN` yazıp `ON ...` koymazsan (ya da yanlış sütunları eşleştirirsen) her satır her satırla eşleşir → kocaman, anlamsız bir sonuç çıkar (buna "kartezyen çarpım" denir). Doğru köprü sütununu yaz: `ON o.sinif_id = s.id`.
+
+**Yanlış sütunları eşleştirmek:** `ON o.id = s.id` burada yanlıştır; öğrencinin `id`'si ile sınıfın `id`'si farklı şeylerdir. Bağ kuran sütun `o.sinif_id`'dir.
+
+**Eşi olmayan satırlar:** Bir öğrencinin `sinif_id`'si hiçbir sınıfa uymuyorsa, normal `JOIN`'de o öğrenci sonuçta **görünmez**. "Eşi olmasa bile soldaki tablonun hepsini getir" istiyorsan `LEFT JOIN` kullanılır (ileri konu).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/join/ex1"
+  prompt="İki tablo hazır: urunler (ad, kategori_id) ve kategoriler (id, kategori_adi). Her ürünü 'ÜRÜN - KATEGORİ' biçiminde, ürün adına göre alfabetik yazdır. Örn: 'Elma - Meyve'."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE kategoriler (id INTEGER, kategori_adi TEXT)")\nimlec.executemany("INSERT INTO kategoriler VALUES (?,?)", [(1,'Meyve'),(2,'Sebze')])\nimlec.execute("CREATE TABLE urunler (id INTEGER, ad TEXT, kategori_id INTEGER)")\nimlec.executemany("INSERT INTO urunler VALUES (?,?,?)", [(1,'Elma',1),(2,'Havuç',2),(3,'Muz',1)])`}
+  starterCode={`# SELECT u.ad, k.kategori_adi\n# FROM urunler u JOIN kategoriler k ON u.kategori_id = k.id\n# ORDER BY u.ad\n# for ad, kat in imlec.fetchall(): print(f"{ad} - {kat}")\n`}
+  expectStdout={`Elma - Meyve\nHavuç - Sebze\nMuz - Meyve`}
+  hintOnFail={`imlec.execute("SELECT u.ad, k.kategori_adi FROM urunler u JOIN kategoriler k ON u.kategori_id = k.id ORDER BY u.ad") sonra fetchall döngüsünde print(f"{ad} - {kat}").`}
+  solution={`imlec.execute("SELECT u.ad, k.kategori_adi FROM urunler u JOIN kategoriler k ON u.kategori_id = k.id ORDER BY u.ad")\nfor ad, kat in imlec.fetchall():\n    print(f"{ad} - {kat}")`}
+/>
+
+## 📝 Özet
+- Veriyi tekrar etmemek için ayrı tablolarda tutar, bir **ortak sütunla** bağlarız (ilişki).
+- `JOIN ... ON sol.sütun = sag.sütun` → iki tabloyu ortak sütundan eşleştirir.
+- Takma adlar (`ogrenciler o`, `siniflar s`) sütunları kısa ve net yazmanı sağlar.
+- `JOIN`, `WHERE` / `ORDER BY` / `GROUP BY` ile birlikte kullanılabilir.

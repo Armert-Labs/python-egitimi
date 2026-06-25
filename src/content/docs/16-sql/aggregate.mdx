@@ -1,0 +1,107 @@
+---
+title: Özet Fonksiyonlar ve GROUP BY
+description: COUNT, SUM, AVG, MIN, MAX ile hesap; GROUP BY ile gruplara göre özet
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek tek satırlar yerine **özetler** çıkarmayı öğreneceksin: kaç tane var (`COUNT`), toplam (`SUM`), ortalama (`AVG`), en küçük/büyük (`MIN`/`MAX`). Sonra `GROUP BY` ile bunları **gruplara göre** hesaplayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıf karnesini çıkarmak:** Tek tek her öğrencinin notuna bakmak yerine öğretmen "kaç öğrenci var?", "sınıf ortalaması kaç?", "en yüksek not kaç?" diye **özet** sorar. `GROUP BY` ise "her **şehir** için ayrı ayrı ortalama" demektir — kartları önce şehir şehir kümelere ayırır, sonra her küme için hesabı yapar.
+</Callout>
+
+## 📖 Kavram
+**Özet fonksiyonları** (aggregate functions) birçok satırı **tek bir sonuca** indirger:
+
+| Fonksiyon | Anlamı |
+|-----------|--------|
+| `COUNT(*)` | satır sayısı |
+| `SUM(sütun)` | toplam |
+| `AVG(sütun)` | ortalama |
+| `MIN(sütun)` | en küçük |
+| `MAX(sütun)` | en büyük |
+
+**GROUP BY sütun** → satırları o sütunun değerine göre gruplara böler ve özet fonksiyonunu **her grup için ayrı** hesaplar.
+
+```
+SELECT sehir, AVG(yas)
+FROM ogrenciler
+GROUP BY sehir
+```
+
+<Callout type="ipucu">
+Bir grubun adını da görmek istiyorsan, onu hem `SELECT`'e hem `GROUP BY`'a yaz: `SELECT sehir, COUNT(*) ... GROUP BY sehir`. Böylece "hangi şehir, kaç kişi" birlikte gelir.
+</Callout>
+
+## ▶️ Canlı Örnek — Özet ve Gruplama
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")
+imlec.executemany("INSERT INTO ogrenciler VALUES (?,?,?,?)", [
+    (1, 'Ayşe', 12, 'Ankara'),
+    (2, 'Mehmet', 13, 'İzmir'),
+    (3, 'Zeynep', 11, 'Ankara'),
+    (4, 'Can', 14, 'İzmir'),
+    (5, 'Elif', 12, 'Ankara'),
+])
+
+# Tüm tabloda özet
+imlec.execute("SELECT COUNT(*), AVG(yas), MIN(yas), MAX(yas) FROM ogrenciler")
+sayi, ortalama, en_kucuk, en_buyuk = imlec.fetchone()
+print("Öğrenci sayısı:", sayi)
+print("Yaş ortalaması:", round(ortalama, 1))
+print("En küçük / en büyük yaş:", en_kucuk, "/", en_buyuk)
+
+print("--- Şehir başına kişi sayısı ve yaş ortalaması ---")
+imlec.execute("SELECT sehir, COUNT(*), AVG(yas) FROM ogrenciler GROUP BY sehir")
+for sehir, adet, ort in imlec.fetchall():
+    print(sehir, "->", adet, "kişi, ortalama yaş", round(ort, 1))`} />
+
+## 🔬 Adım adım
+1. `COUNT(*)` → tablodaki satır sayısını verir (burada 5).
+2. `AVG(yas)`, `MIN(yas)`, `MAX(yas)` → yaş sütunu üzerinde sırasıyla ortalama, en küçük, en büyük.
+3. `fetchone()` → tek satırlık sonucu döndürür. Onu `sayi, ortalama, ...` diye paketten çıkardık (tuple unpacking).
+4. `GROUP BY sehir` → satırları şehre göre kümeler: Ankara grubu (3 kişi), İzmir grubu (2 kişi).
+5. Özet fonksiyonları her grup için **ayrı ayrı** hesaplanır → her şehir bir satır olarak döner.
+
+<Callout type="ipucu">
+Grupları kendi içinde filtrelemek için `HAVING` kullanılır: `... GROUP BY sehir HAVING COUNT(*) >= 3` → sadece 3 ve üzeri kişisi olan şehirler. `WHERE` satırları gruplamadan **önce**, `HAVING` gruplardan **sonra** süzer.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`GROUP BY` olmadan normal sütunla özet karıştırmak:** `SELECT ad, COUNT(*) FROM ogrenciler` mantıksızdır — `COUNT(*)` tek sayı, `ad` ise her satırda farklı. Özet fonksiyonu kullanırken yanına yazdığın normal sütunlar `GROUP BY`'da da olmalı.
+
+**Grupları `WHERE` ile süzmeye çalışmak:** `WHERE COUNT(*) > 2` hata verir. Grup koşulu için `HAVING COUNT(*) > 2` kullan.
+
+**`AVG`'nin boş/NULL davranışı:** `AVG` ve `SUM`, `NULL` değerleri saymaz; bu yüzden ortalama beklediğinden farklı çıkabilir. Sayım için `COUNT(sütun)` yalnız dolu değerleri sayarken `COUNT(*)` tüm satırları sayar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/aggregate/ex1"
+  prompt="Aşağıdaki tabloda HER şehir için kişi sayısını hesapla, şehir adına göre alfabetik sırala ve 'SEHIR: SAYI' biçiminde yazdır. Örn: 'Ankara: 3'."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")\nimlec.executemany("INSERT INTO ogrenciler VALUES (?,?,?,?)", [(1,'Ayşe',12,'Ankara'),(2,'Mehmet',13,'İzmir'),(3,'Zeynep',11,'Ankara'),(4,'Can',14,'İzmir'),(5,'Elif',12,'Ankara')])`}
+  starterCode={`# SELECT sehir, COUNT(*) FROM ogrenciler GROUP BY sehir ORDER BY sehir\n# for sehir, adet in imlec.fetchall():\n#     print(f"{sehir}: {adet}")\n`}
+  expectStdout={`Ankara: 3\nİzmir: 2`}
+  hintOnFail={`imlec.execute("SELECT sehir, COUNT(*) FROM ogrenciler GROUP BY sehir ORDER BY sehir") sonra fetchall döngüsünde print(f"{sehir}: {adet}").`}
+  solution={`imlec.execute("SELECT sehir, COUNT(*) FROM ogrenciler GROUP BY sehir ORDER BY sehir")\nfor sehir, adet in imlec.fetchall():\n    print(f"{sehir}: {adet}")`}
+/>
+
+## 📝 Özet
+- Özet fonksiyonları çok satırı tek sonuca indirir: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`.
+- `GROUP BY sütun` → satırları gruplara ayırır, özeti her grup için ayrı hesaplar.
+- Grup adını da görmek için onu `SELECT` ve `GROUP BY`'a birlikte yaz.
+- Satır filtresi `WHERE` (gruplamadan önce), grup filtresi `HAVING` (gruplamadan sonra).

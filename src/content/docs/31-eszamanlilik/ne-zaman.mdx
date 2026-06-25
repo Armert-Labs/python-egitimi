@@ -1,0 +1,149 @@
+---
+title: Ne Zaman Hangisi? (thread, process, async)
+description: I/O-bound vs CPU-bound ayrımı ve ne zaman threading, ne zaman multiprocessing, ne zaman async seçeceğine dair karar tablosu
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İşinin türünü tanımayı öğreneceksin: **I/O-bound** (bekleme ağırlıklı) mı, **CPU-bound** (hesap ağırlıklı) mı? Buna göre üç araçtan hangisini seçeceğine — `threading`, `multiprocessing`, `async` — net bir karar tablosuyla karar vereceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Postacı mı, matematikçi mi?**
+
+- **I/O-bound iş = postacı.** İşinin çoğu *beklemek*tir: zile basar, kapının açılmasını bekler; mektubu verir, imza bekler. Eli çoğu zaman boştur. Tek postacıya 10 adres verirsen, her kapıda beklerken sıradakine geçebilir → **çok iş, az çekirdek** ile halledilir. Burada `threading` ya da `async` parlar.
+- **CPU-bound iş = matematikçi.** İşinin çoğu *düşünmek/hesaplamak*tır: kağıt kalem, durmadan çalışır. Hiç boş anı yoktur. 10 problemi tek matematikçi sırayla yapar; hızlanması için **gerçekten 10 matematikçi** (10 çekirdek) gerekir. Burada `multiprocessing` parlar.
+</Callout>
+
+## 📖 Kavram
+
+**I/O-bound** (Input/Output bound — girdi/çıktı sınırlı): Programın çoğu zamanını *dış bir şeyi beklemekle* geçirdiği iş. İnternetten veri indirme, dosya okuma/yazma, veritabanı sorgusu, API çağrısı. CPU çoğunlukla boştur, "cevap gelsin" diye bekler.
+
+**CPU-bound** (CPU bound — işlemci sınırlı): Programın çoğu zamanını *hesap yapmakla* geçirdiği iş. Sayı kırma, görüntü/video işleme, sıralama, ağır döngüler, şifre kırma. CPU sürekli meşguldür.
+
+Üç araç:
+
+- **`threading`** — Aynı süreç içinde birden çok thread. Hafif, veri paylaşımı kolay. GIL yüzünden **CPU-bound'da paralelleşmez**, ama I/O-bound'da beklemeleri örtüştürür.
+- **`multiprocessing`** — Birden çok ayrı süreç (process), her biri kendi yorumlayıcısı ve kendi GIL'iyle. **Gerçek paralellik** sağlar → CPU-bound'un çözümü. Bedeli: süreç başlatmak ve veri taşımak pahalıdır.
+- **`async` / `asyncio`** — Tek thread, tek süreç; bekleme noktalarında (`await`) başka göreve geçer. Binlerce I/O işini tek thread'de verimle yürütür. CPU-bound'a faydası **yoktur** (tek thread hesabı paralelleştirmez).
+
+### 🗺️ Karar Tablosu
+
+| İşin türü | Örnek | Seçim | Neden |
+|---|---|---|---|
+| I/O-bound, az sayıda iş | 5 dosya indir | `threading` | Basit, beklemeler örtüşür |
+| I/O-bound, çok sayıda iş | 5.000 API çağrısı | `async` / `asyncio` | Binlerce beklemeyi tek thread'de ucuzca yönetir |
+| CPU-bound | Matris çarpımı, video kodlama | `multiprocessing` | Çok çekirdekte gerçek paralellik (GIL aşılır) |
+| CPU-bound + dizi/matris | Büyük sayısal hesap | **NumPy (vektörel)** | Önce algoritmayı hızlandır; C katmanı zaten hızlı |
+| Karışık (hem bekleme hem hesap) | İndir + işle | `async` + `process havuzu` | I/O'yu async, ağır hesabı process'e yolla |
+
+<Callout type="ipucu">
+İlk soru her zaman: **"Bu iş çoğunlukla bekliyor mu, hesaplıyor mu?"** Bu tek soru aracını %90 belirler. Beklemekse → thread/async. Hesaplamaksa → process (ya da NumPy ile vektörleştir).
+</Callout>
+
+## ▶️ Canlı Örnek
+
+Bir işin CPU-bound mu I/O-bound mu olduğunu **ölçerek** anlayabiliriz. Aşağıda `timeit` ile saf hesabın (CPU-bound) ne kadar çekirdek meşgul ettiğini ölçüyoruz — bu kod tarayıcıda çalışır:
+
+<PyCell code={`import timeit
+
+# CPU-bound örnek: saf hesap, hiç bekleme yok
+def hesap():
+    return sum(i * i for i in range(200_000))
+
+# 50 kez çalıştırıp ortalama süreyi ölç
+sure = timeit.timeit(hesap, number=50) / 50
+print(f"CPU-bound is ortalama: {sure*1000:.2f} ms")
+print("Bu surenin tamami HESAPLA gecti -> CPU-bound")
+print("Karar: hizlandirmak icin multiprocessing veya NumPy")`} />
+
+CPU-bound bir işte aynı hesabı NumPy ile **vektörel** yaparsak (C katmanı, döngüsüz) ne kadar hızlandığını görelim — bu da tarayıcıda çalışır:
+
+<PyCell code={`import numpy as np
+import timeit
+
+def saf_python():
+    return sum(i * i for i in range(200_000))
+
+def numpy_vektorel():
+    a = np.arange(200_000)
+    return int((a * a).sum())
+
+t_py = timeit.timeit(saf_python, number=20) / 20
+t_np = timeit.timeit(numpy_vektorel, number=20) / 20
+
+print(f"Saf Python: {t_py*1000:.2f} ms")
+print(f"NumPy:      {t_np*1000:.2f} ms")
+print(f"Hizlanma:   ~{t_py/t_np:.1f}x")
+print("Ders: CPU-bound'da once algoritmayi/vektorlestirmeyi dusun.")`} />
+
+I/O-bound işleri `async` ile yazmanın **sözdizimini** görelim. Aşağıdaki kod kavramı gösterir; gerçek async I/O için yerel çalıştırma gerekir:
+
+```python
+import asyncio
+import aiohttp  # gerçek ağ için (Pro Mod)
+
+async def sayfa_indir(session, url):
+    # 'await' = "burası bekleme noktası, bu sırada başka göreve geç"
+    async with session.get(url) as cevap:
+        return len(await cevap.text())
+
+async def main():
+    urller = ["https://example.com"] * 100
+    async with aiohttp.ClientSession() as session:
+        # 100 indirmeyi AYNI ANDA başlat, hepsi beklerken örtüşür
+        gorevler = [sayfa_indir(session, u) for u in urller]
+        sonuclar = await asyncio.gather(*gorevler)
+    print("Toplam karakter:", sum(sonuclar))
+
+asyncio.run(main())  # programı başlatır
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Yukarıdaki async kodu tarayıcıda çalışmaz — Pyodide'de zaten çalışan bir event loop olduğu için `asyncio.run()` "running event loop" hatası verir, ayrıca `aiohttp` gerçek ağ ister. Yerelde `uv run python` ile dene. 100 indirmenin, tek tek (sıralı) yapmaya göre kaç kat hızlı bittiğini ölç — I/O-bound'da async'in gücü buradadır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Sınıflandır:** İş çoğunlukla bekliyor mu (I/O), hesaplıyor mu (CPU)? Emin değilsen `timeit`/`cProfile` ile ölç.
+2. **I/O-bound + az iş** → `threading`. Kurulumu basit, beklemeler örtüşür.
+3. **I/O-bound + çok iş (yüzlerce/binlerce)** → `async`/`asyncio`. Tek thread'de binlerce beklemeyi ucuza yönetir.
+4. **CPU-bound** → `multiprocessing`. Her süreç kendi GIL'iyle çekirdekleri gerçekten paralel kullanır.
+5. **CPU-bound + sayısal** → önce **NumPy ile vektörleştir**. Çoğu zaman process'e gerek bile kalmaz; C katmanı zaten hızlıdır ve GIL'i bırakır.
+6. **Karışık** → katmanla: I/O'yu async yürüt, ağır hesabı bir process havuzuna (`ProcessPoolExecutor`) gönder.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CPU-bound işe `threading` ya da `async` uygulamak.** İkisi de GIL'i aşmaz; CPU-bound iş hızlanmaz, kod karmaşıklaşır. CPU-bound'un cevabı `multiprocessing` (ya da NumPy/C).
+</Callout>
+
+<Callout type="uyari">
+**I/O-bound işe hemen `multiprocessing` koymak.** Süreç başlatmak ve süreçler arası veri taşımak pahalıdır. Sadece beklenen bir iş için bu maliyet boşunadır; `threading`/`async` daha hafif ve hızlıdır.
+</Callout>
+
+<Callout type="uyari">
+**Önce ölçmeden araç seçmek.** "Galiba yavaş" diye thread/process eklemek çoğu zaman işi karmaşıklaştırır, hızlandırmaz. Önce `timeit`/`cProfile` ile darboğazın I/O mu CPU mu olduğunu ölç, sonra araç seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/ne-zaman/ex1"
+  prompt="senaryolar sözlüğünde her işin türü var: 'io' ya da 'cpu'. Her iş için doğru aracı seçip 'kararlar' adında YENİ bir sözlüğe yaz: 'io' ise 'threading', 'cpu' ise 'multiprocessing'."
+  starterCode={`senaryolar = {\n    "log_indir": "io",\n    "model_egit": "cpu",\n    "db_sorgu": "io",\n    "resim_isle": "cpu",\n}\n# kararlar = ...`}
+  tests={`assert kararlar == {"log_indir": "threading", "model_egit": "multiprocessing", "db_sorgu": "threading", "resim_isle": "multiprocessing"}`}
+  hintOnFail={`kararlar = {ad: ("threading" if tur == "io" else "multiprocessing") for ad, tur in senaryolar.items()}`}
+  solution={`senaryolar = {\n    "log_indir": "io",\n    "model_egit": "cpu",\n    "db_sorgu": "io",\n    "resim_isle": "cpu",\n}\nkararlar = {ad: ("threading" if tur == "io" else "multiprocessing") for ad, tur in senaryolar.items()}`}
+/>
+
+## 📝 Özet
+- İlk soru: **bekleme mi (I/O), hesap mı (CPU)?** Aracı bu belirler.
+- **I/O-bound, az iş** → `threading`. **I/O-bound, çok iş** → `async`/`asyncio`.
+- **CPU-bound** → `multiprocessing` (gerçek paralellik). Sayısalsa önce **NumPy ile vektörleştir**.
+- **Karışık** → katmanla: I/O async, ağır hesap process havuzunda.
+- Araç seçmeden önce **ölç** (`timeit`/`cProfile`); tahminle değil veriyle karar ver.

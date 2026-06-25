@@ -1,0 +1,94 @@
+---
+title: threading - Aynı Anda Birden Çok İş
+description: threading modülü ile I/O-bound işleri aynı anda yürütme; thread kavramı, örnek ve sık hatalar
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir programın aynı anda birden fazla işi yürütmesini sağlayan **thread** (iş parçacığı) kavramını öğreneceksin. `threading` modülünün özellikle **I/O-bound** (girdi/çıktı ağırlıklı, yani çoğu zaman *beklediği* işler) işlerde neden işe yaradığını anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfaktaki tek aşçı:** Sen tek bir aşçısın (programın). Suyu kaynamaya koydun. Su kaynayana kadar 5 dakika *boş bekleyebilirsin*... ya da bu sırada gidip salatayı doğrayabilirsin. İşte **thread** budur: bir iş "beklemeye" geçtiğinde, sen başka bir işe geçersin. Toplam süre kısalır çünkü beklemeleri üst üste bindirdin.
+</Callout>
+
+## 📖 Kavram
+**Thread** (iş parçacığı), bir programın içinde bağımsız akabilen küçük bir iş yolu demektir. Bir programda birden çok thread olabilir ve bunlar **sırayla değil, dönüşümlü** olarak çalışır.
+
+`threading` modülü bunu sağlayan standart kütüphanedir:
+
+- **I/O-bound iş:** Çoğu zaman *bekleyen* iş — dosya okuma, internetten veri çekme, veritabanı sorgusu. Burada thread çok işe yarar, çünkü biri beklerken diğeri çalışır.
+- **CPU-bound iş:** Çoğu zaman *hesap yapan* iş — büyük çarpımlar, sayı kırma. Burada thread **fayda etmez** (sebebini birazdan GIL ile açıklayacağız); bunun için bir sonraki ders `multiprocessing` var.
+
+<Callout type="uyari">
+**GIL (Global Interpreter Lock):** CPython'da aynı anda yalnızca *tek bir thread* gerçek Python kodu çalıştırabilir. Yani thread'ler hesabı *gerçekten paralel* yapmaz; sadece biri beklerken sıra diğerine geçer. Bekleme (I/O) çok varsa harika; saf hesap varsa kazanç yok.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Tarayıcıdaki Python (Pyodide) **gerçek thread oluşturamaz**. Aşağıdaki kod gerçek paralelliği bu sayfada *çalıştırmaz*. Kendi bilgisayarında bir dosyaya kaydedip `uv run python dosya.py` (veya `python dosya.py`) ile çalıştırırsan etkisini görürsün.
+</Callout>
+
+```python
+import threading
+import time
+
+def is_yap(ad, saniye):
+    print(f"{ad} basladi")
+    time.sleep(saniye)   # "bekleme" — I/O taklidi
+    print(f"{ad} bitti")
+
+# İki thread oluştur
+t1 = threading.Thread(target=is_yap, args=("Cay", 2))
+t2 = threading.Thread(target=is_yap, args=("Salata", 2))
+
+baslangic = time.time()
+
+t1.start()   # thread'i başlat
+t2.start()
+
+t1.join()    # bitmesini bekle
+t2.join()
+
+print(f"Toplam sure: {time.time() - baslangic:.1f} sn")
+# Beklenen: ~2 saniye (4 değil!), çünkü iki bekleme üst üste bindi
+```
+
+## 🔬 Adım adım
+1. `threading.Thread(target=..., args=...)` → çalışacak fonksiyonu ve ona gidecek argümanları belirler. Henüz çalışmaz, sadece *hazırlar*.
+2. `t1.start()` → thread'i fiilen başlatır. `is_yap` fonksiyonu ayrı bir yolda akmaya başlar.
+3. İki thread de `time.sleep` ile beklemeye geçince, Python sırayı diğerine verir; beklemeler aynı anda akar.
+4. `t1.join()` → "bu thread bitene kadar ana programı beklet" demektir. `join` olmazsa ana program thread'ler bitmeden devam edebilir.
+5. Sonuç: iki 2 saniyelik bekleme *art arda* değil *üst üste* yaşandığı için toplam ~4 değil ~2 saniyedir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **`join` unutmak:** `start` edip `join` etmezsen ana program thread'ler bitmeden son satıra koşabilir ve yanlış sonuç ölçersin.
+- **CPU-bound işte thread beklemek:** Saf hesap (örn. milyonlarca toplama) yapan thread'ler GIL yüzünden hızlanmaz. Orada `multiprocessing` gerekir.
+- **`target=is_yap()` yazmak:** Parantez koyarsan fonksiyonu *hemen çağırırsın*. Doğrusu `target=is_yap` (parantezsiz); argümanlar `args=(...)` ile gider.
+- **Paylaşılan veriye kilitsiz dokunmak:** İki thread aynı listeye/sayaca aynı anda yazarsa veri bozulur. Gerekirse `threading.Lock()` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/threading/ex1"
+  prompt="Bir 'sayac' listesi düşün: [10, 20, 30]. Bu listedeki her sayıyı 2 ile çarpıp 'sonuc' adlı yeni bir listeye koy. (Burada gerçek thread değil, mantığı kuruyoruz: liste işleme.)"
+  starterCode={`sayac = [10, 20, 30]\n# sonuc = ...`}
+  tests={`assert sonuc == [20, 40, 60]`}
+  hintOnFail={`sonuc = [x * 2 for x in sayac]`}
+  solution={`sayac = [10, 20, 30]\nsonuc = [x * 2 for x in sayac]`}
+/>
+
+## 📝 Özet
+- **Thread**, program içinde bağımsız akabilen bir iş yoludur.
+- `threading` özellikle **I/O-bound** (bekleme ağırlıklı) işlerde işe yarar: biri beklerken diğeri çalışır.
+- `Thread(target=..., args=...)` → `start()` → `join()` temel akıştır.
+- **GIL** yüzünden saf hesap (CPU-bound) thread'lerle hızlanmaz → bir sonraki ders: `multiprocessing`.

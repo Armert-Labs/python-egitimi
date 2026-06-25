@@ -1,0 +1,119 @@
+---
+title: Performans Düşüncesi
+description: Önce ölç sonra optimize et; erken optimizasyondan kaçın, timeit ile basit ölçüm yap
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **performans** (programın ne kadar hızlı çalıştığı) konusunda doğru düşünme alışkanlığını kazanacaksın: önce **ölç** (profiling: hangi kısmın ne kadar sürdüğünü saymak), sonra optimize et. "Bu kesin yavaştır" diye **tahmin etmeden** `timeit` ile basit ölçüm yapmayı ve hız kararı verirken **Big-O** (girdi büyüdükçe işin nasıl arttığı) hatırlatmasını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doktora gitmeden ilaç içmek:** Başın ağrıyor ve "kesin şu yüzdendir" deyip rastgele ilaç içiyorsun. Bazen tutar, çoğu zaman boşa içersin, hatta zarar verirsin. Akıllısı önce **ölçüm** yaptırmaktır: ateş, tansiyon, tahlil. Sonra sadece gerçek soruna ilaç verirsin.
+
+Kodda da aynısı: "Bu satır yavaştır" diye saatlerce uğraşmak, doktora gitmeden ilaç içmek gibidir. Önce **kronometreyle ölç** (`timeit`), gerçek yavaş yeri gör, sonra *sadece* onu düzelt. Tahmin neredeyse her zaman yanıltır.
+</Callout>
+
+## 📖 Kavram
+**Erken optimizasyon** (premature optimization): Daha kod yavaş mı değil mi bilmeden, "ileride lazım olur" diye kodu karmaşıklaştırmak. Bu çoğu zaman **zaman kaybıdır** çünkü:
+- Kod genelde **yeterince hızlıdır**; hiç sorun olmayan yeri hızlandırmak boşunadır.
+- Karmaşık "hızlı" kod okunması zor olur, hata yapma ihtimalin artar.
+- Gerçek darboğaz (bottleneck: zamanı yiyen asıl yer) genelde beklediğin yer **değildir**.
+
+**Altın kural:** *Önce çalışsın, sonra ölç, en son hızlandır.* Hızlandırmaya başlamadan önce mutlaka **ölç**.
+
+**`timeit`** küçük bir kod parçasını çok kez çalıştırıp toplam süresini verir. Neden çok kez? Tek seferlik ölçüm yanıltıcıdır (bilgisayar o an başka işle meşgul olabilir); birçok tekrarın ortalaması güvenilirdir.
+
+**Big-O hatırlatması:** Bir işin hızını düşünürken sadece "kaç saniye" değil, **girdi büyüyünce ne olur**'a bak. `O(n²)` bir kod 10 elemanda hızlı görünür ama 10.000 elemanda kilitlenir. Bazen en iyi "optimizasyon" daha iyi bir **algoritma/veri yapısı** seçmektir, mikro ayar değil. (Liste içinde arama `O(n)`, `set`/`dict` içinde arama `O(1)` — bunu hatırla.)
+
+## ▶️ Canlı Örnek
+Aynı işi yapan iki yöntemi `timeit` ile kıyaslayalım: bir sayının listede olup olmadığını **liste** ile mi yoksa **set** ile mi aramak hızlı? Bu bir Big-O kararıdır (`O(n)` vs `O(1)`).
+
+<PyCell code={`import timeit
+
+hazirlik_liste = "veri = list(range(10000))"
+hazirlik_set   = "veri = set(range(10000))"
+
+# 9999 sayisini ariyoruz (en kotu durum: sonda)
+ara = "9999 in veri"
+
+t_liste = timeit.timeit(ara, setup=hazirlik_liste, number=2000)
+t_set   = timeit.timeit(ara, setup=hazirlik_set,   number=2000)
+
+print("Liste icinde arama (O(n)):", round(t_liste, 4), "saniye")
+print("Set icinde arama   (O(1)):", round(t_set, 4), "saniye")
+print("Set yaklasik", round(t_liste / t_set, 1), "kat daha hizli")`} />
+
+Sonuç `set`'in açık ara önde olduğunu gösterir. Ama önemli olan: bunu *tahmin etmedik*, **ölçtük**. Ve fark mikro ayardan değil, daha iyi **veri yapısı** seçiminden (Big-O kararı) geldi.
+
+Şimdi en sık yapılan basit ölçümü görelim: bir kodun gerçekten ne kadar sürdüğünü `timeit` ile sayma.
+
+<PyCell code={`import timeit
+
+dongu = """
+toplam = 0
+for i in range(1000):
+    toplam += i
+"""
+
+yerlesik = "toplam = sum(range(1000))"
+
+t1 = timeit.timeit(dongu, number=2000)
+t2 = timeit.timeit(yerlesik, number=2000)
+
+print("Dongu :", round(t1, 4), "saniye")
+print("sum() :", round(t2, 4), "saniye")
+print("sum() yaklasik", round(t1 / t2, 1), "kat daha hizli")`} />
+
+Yerleşik (built-in) `sum` C ile yazıldığı için neredeyse her zaman önde. Yine **ölçerek** gördük, varsayarak değil.
+
+## 🔬 Adım Adım
+1. **Önce çalışsın:** Kodun doğru sonucu versin. Hız sonraki adım.
+2. **Yavaş mı gerçekten?** "Yavaş hissi"ni bir sayıya çevir. Sorun yoksa hiç optimize etme.
+3. **Ölç:** `timeit.timeit(kod, number=N)` ile kıyas yapacağın iki yolu da ölç.
+4. **Karşılaştır:** Hangisi daha az saniye sürüyor onu seç. Tek ölçüme değil, tutarlı sonuca güven.
+5. **Big-O'yu düşün:** Mikro ayar yerine daha iyi algoritma/veri yapısı (örn. `set`) seni `O(n²)`'den `O(n)`'e taşıyabilir — asıl kazanç oradadır.
+
+<Callout type="ipucu">
+**`number` ne işe yarar?** `timeit.timeit(kod, number=2000)` kodu 2000 kez çalıştırıp *toplam* süreyi verir. Kod çok hızlıysa `number`'ı artır (örn. 100000), yoksa süre 0'a yakın çıkar ve kıyas anlamsızlaşır. `setup=` ise sadece bir kez çalışan hazırlık kodudur (ölçüme dahil edilmez).
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçmeden optimize etme (erken optimizasyon).** "Bu satır kesin yavaştır" diye saatlerce uğraşıp sonunda toplam sürenin %1'ini kurtarmak boşa emektir. Önce ölç; gerçek darboğaz çoğu zaman beklediğin yer değildir.
+</Callout>
+
+<Callout type="uyari">
+**Tek ölçüme güvenme.** Tek seferlik süre, bilgisayarın o anki yüküne göre değişir. `timeit` zaten çok tekrar yapar; sen de kritik kıyasları birkaç kez çalıştırıp tutarlı mı diye bak.
+</Callout>
+
+<Callout type="uyari">
+**Okunabilirliği hıza feda etme.** Kazanç milisaniyeyse ama kod artık anlaşılmıyorsa, kötü bir takas yaptın demektir. Net kod > "akıllı ama esrarengiz" kod. Hız gerçekten gerekiyorsa ölç, kanıtla, sonra değiştir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="34-performans/performans-dusunce/ex1"
+  prompt="timeit ile basit ölçüm yap. number=3000 ile 'toplam = sum(range(800))' kodunu çalıştır ve geçen toplam süreyi 'sure' değişkenine ata. sure bir float olmalı ve negatif olmamalı."
+  setup={`import timeit`}
+  starterCode={`# sure = timeit.timeit(...) ile olc\nsure = None`}
+  tests={`assert isinstance(sure, float)\nassert sure >= 0`}
+  hintOnFail={`sure = timeit.timeit("toplam = sum(range(800))", number=3000) yaz. Donen deger toplam suredir (float).`}
+  solution={`sure = timeit.timeit("toplam = sum(range(800))", number=3000)`}
+/>
+
+## 📝 Özet
+- **Önce çalışsın, sonra ölç, en son hızlandır.** Tahminle değil ölçümle karar ver.
+- **Erken optimizasyon** zaman kaybıdır: kod genelde yeterince hızlıdır, gerçek darboğaz beklediğin yer değildir.
+- `timeit.timeit(kod, number=N)` bir parçayı N kez çalıştırıp toplam süreyi verir; küçük kıyaslar için idealdir (`setup=` hazırlık kodu).
+- **Big-O'yu hatırla:** En büyük kazanç çoğu zaman daha iyi algoritma/veri yapısından gelir (`set`/`dict` = `O(1)` arama), mikro ayardan değil.
+- Hızı okunabilirliğe feda etme; gerçekten gerekliyse ölç ve kanıtla.

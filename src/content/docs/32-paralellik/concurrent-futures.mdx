@@ -1,0 +1,104 @@
+---
+title: concurrent.futures - Tek Kapıdan Paralellik
+description: concurrent.futures ile ThreadPoolExecutor ve ProcessPoolExecutor kullanarak yüksek seviyeli paralellik
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`threading` ve `multiprocessing`'i tek, sade bir arayüzle kullanmayı öğreneceksin: `concurrent.futures`. Aynı kodla, sadece *executor*'ı değiştirerek hem thread hem process paralelliğine geçmeyi göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek bir iş asansörü:** Önceki iki derste işçileri (thread/process) tek tek elinle çağırıp `start`/`join` yapıyordun. `concurrent.futures` bir **iş asansörü** gibidir: işleri içine atarsın, asansör onları işçilere dağıtır, biten sonuçları sana geri getirir. Sen sadece "şu işleri yap, sonuçları topla" dersin; başlat-bekle detayını asansör halleder.
+</Callout>
+
+## 📖 Kavram
+**`concurrent.futures`**, paralelliği yüksek seviyeden yöneten standart modüldür. İki **executor** (iş yürütücü) sunar:
+
+- **`ThreadPoolExecutor`** → arkada **thread** kullanır → **I/O-bound** (bekleme ağırlıklı) işler için.
+- **`ProcessPoolExecutor`** → arkada **process** kullanır → **CPU-bound** (hesap ağırlıklı) işler için.
+
+Güzel yanı: **aynı kod**. Sadece executor adını değiştirirsin, geri kalan her şey aynı kalır.
+
+İki temel yöntem:
+- `executor.map(fonksiyon, liste)` → tıpkı `map` gibi, sonuçları *sırayla* döndürür.
+- `executor.submit(fonksiyon, arg)` → tek bir iş gönderir, geriye bir **`Future`** (geleceğe dair söz: "sonuç birazdan hazır olacak") nesnesi verir; `.result()` ile sonucu alırsın.
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Tarayıcıdaki Python (Pyodide) gerçek thread/process oluşturamadığı için bu kod burada paralel çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile çalıştır. `ProcessPoolExecutor` kullanırken kodu **`if __name__ == "__main__":` içinde** tut.
+</Callout>
+
+```python
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+import time
+
+def indir(url):
+    print(f"indiriliyor: {url}")
+    time.sleep(2)          # I/O taklidi (bekleme)
+    return f"{url} -> tamam"
+
+urller = ["sayfa1", "sayfa2", "sayfa3"]
+
+# I/O-bound iş → ThreadPoolExecutor
+baslangic = time.time()
+with ThreadPoolExecutor(max_workers=3) as executor:
+    sonuclar = list(executor.map(indir, urller))
+print(sonuclar)
+print(f"Sure: {time.time() - baslangic:.1f} sn")   # ~2 sn (6 değil)
+```
+
+Aynı işi **CPU-bound** bir hesapta yapacak olsaydık, tek değişiklik şu olurdu:
+
+```python
+# Sadece executor'ı değiştir — gerisi aynı:
+with ProcessPoolExecutor(max_workers=3) as executor:
+    sonuclar = list(executor.map(agir_hesap, sayilar))
+```
+
+`submit` + `Future` kullanımı da şöyledir:
+
+```python
+with ThreadPoolExecutor() as executor:
+    gelecek = executor.submit(indir, "sayfa1")   # bir Future döner
+    print(gelecek.result())                       # sonuç hazır olunca verir
+```
+
+## 🔬 Adım adım
+1. `with ThreadPoolExecutor(max_workers=3) as executor:` → 3 işçilik bir havuz açar; blok bitince düzgünce kapanır.
+2. `executor.map(indir, urller)` → listedeki her elemanı bir işçiye dağıtır. Üç `indir` aynı anda beklemeye girdiği için toplam ~2 saniye sürer.
+3. `list(...)` → `map` tembel (lazy) çalışır; sonuçları görmek için listeye çeviririz. Sonuçlar **giriş sırasıyla** gelir.
+4. CPU-bound işe geçmek için sadece `ThreadPoolExecutor` yerine `ProcessPoolExecutor` yazarız — kodun mantığı değişmez.
+5. `submit` tek iş gönderir ve hemen bir `Future` döner; gerçek sonucu `.result()` çağırınca (gerekiyorsa bekleyerek) alırız.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Yanlış executor seçmek:** CPU-bound işe `ThreadPoolExecutor` koyarsan GIL yüzünden hızlanmaz; I/O-bound işe `ProcessPoolExecutor` koyarsan process maliyeti boşa gider. İşin türünü doğru seç.
+- **`map` sonucunu listeye çevirmemek:** `executor.map(...)` tembeldir; `list(...)` ya da bir döngüyle gezmezsen iş tetiklenmemiş gibi görünebilir.
+- **`ProcessPoolExecutor` için `__main__` korumasını unutmak:** Process tabanlı executor'da da kod **`if __name__ == "__main__":`** içinde olmalı.
+- **`with` bloğu kullanmamak:** `with` olmadan executor'ı `shutdown()` etmeyi unutursan işçiler temizlenmez. Her zaman `with` tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/concurrent-futures/ex1"
+  prompt="executor.map mantığını sıralı kuralım: [3, 5, 7] listesindeki her sayıyı bir 'isle' fonksiyonundan geçir (sayının 10 katını döndürsün) ve sonuçları 'ciktilar' listesine al."
+  starterCode={`girisler = [3, 5, 7]\ndef isle(n):\n    return n * 10\n# ciktilar = ...`}
+  tests={`assert ciktilar == [30, 50, 70]`}
+  hintOnFail={`ciktilar = [isle(n) for n in girisler]`}
+  solution={`girisler = [3, 5, 7]\ndef isle(n):\n    return n * 10\nciktilar = [isle(n) for n in girisler]`}
+/>
+
+## 📝 Özet
+- `concurrent.futures` paralelliği **tek, sade arayüzden** yönetir.
+- **`ThreadPoolExecutor`** → I/O-bound; **`ProcessPoolExecutor`** → CPU-bound. Aralarında geçmek için sadece executor adını değiştirirsin.
+- `executor.map(fn, liste)` → toplu, sıralı sonuç; `executor.submit(fn, arg)` → tek iş + `Future` (`.result()` ile sonuç).
+- Her zaman `with` bloğu kullan; `ProcessPoolExecutor`'da `__main__` korumasını unutma.

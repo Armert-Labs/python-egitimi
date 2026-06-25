@@ -1,0 +1,136 @@
+---
+title: GIL (Global Interpreter Lock)
+description: GIL nedir, Python thread'leri neden aynı anda gerçek paralel çalışmaz ve bunun pratikteki sonuçları
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python'daki **GIL**'i (Global Interpreter Lock — Genel Yorumlayıcı Kilidi) öğreneceksin: ne olduğunu, neden var olduğunu ve Python thread'lerinin neden çoğu zaman aynı anda *gerçek* paralel çalışamadığını anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek mikrofonlu toplantı:** Büyük bir toplantı odasında 4 kişi (thread) var ve hepsi konuşmak istiyor. Ama odada tek bir **konuşma çubuğu** (mikrofon) var. Kuralı şu: çubuğu kim tutarsa o konuşur, ötekiler susar.
+
+Çubuk elden ele çok hızlı dolaşır — herkes sırayla biraz konuşur. Dışarıdan bakınca "tartışma akıyor" gibi görünür ama **bir anda tek kişi konuşur**. 4 kişi olması, 4 kat hızlı konuşulduğu anlamına gelmez; çubuk tek olduğu için yine sıra sıradır.
+
+İşte bu konuşma çubuğu **GIL**'dir. Python'da aynı anda Python kodu çalıştırabilen tek bir "izin" vardır.
+</Callout>
+
+## 📖 Kavram
+
+**GIL** (Global Interpreter Lock), CPython yorumlayıcısında (Python'un en yaygın sürümü) bulunan bir **kilit**tir. Kural basit: *aynı anda yalnızca bir thread Python bytecode'u çalıştırabilir.*
+
+Bir programda 4 thread başlatsan bile, CPython her an bu thread'lerden yalnız birinin Python kodunu işletmesine izin verir. Diğerleri GIL'i alana kadar bekler. GIL sürekli el değiştirir, bu yüzden thread'ler **eşzamanlı** (iç içe) çalışır ama **paralel** (gerçekten aynı anda) çalışmaz.
+
+**Neden var?** GIL, CPython'ın bellek yönetimini (özellikle referans sayımı / reference counting) basit ve güvenli tutmak için vardır. Tek kilit sayesinde yorumlayıcının iç veri yapıları aynı anda iki thread tarafından bozulmaz. Bedeli: çok çekirdekli CPU'da saf Python hesabı tek çekirdekteymiş gibi çalışır.
+
+**Sonuç — en kritik nokta:**
+
+| İşin türü | GIL engel mi? | Çözüm |
+|---|---|---|
+| CPU-bound (hesap: sayı kırma, döngüler) | **Evet**, thread'ler paralelleşmez | `multiprocessing` (ayrı süreçler) |
+| I/O-bound (bekleme: internet, disk) | **Hayır**, beklerken GIL bırakılır | `threading` ya da `async` |
+
+<Callout type="ipucu">
+Püf nokta: Bir thread internetten veri beklerken (I/O) veya `time.sleep` ile uyurken **GIL'i bırakır**. O yüzden GIL, bekleme ağırlıklı işlerde sorun olmaz; thread'ler beklerken sıra ötekilere geçer. GIL asıl, çekirdeği sürekli meşgul eden **hesap** işlerinde paralelliği öldürür.
+</Callout>
+
+## 🧩 Örnek
+
+GIL'in etkisini görmek için CPU-bound bir işi (saf hesap) tek thread ve "çok thread" ile çalıştırmayı düşünelim. Aşağıdaki kod **tarayıcıda gerçek paralel çalışmaz** (Pyodide'de gerçek thread yoktur), bu yüzden statik gösterilmiştir — yerel makinende `uv run python` ile çalıştırırsan GIL'in etkisini ölçebilirsin:
+
+```python
+import threading, time
+
+def agir_hesap(n):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+N = 20_000_000
+
+# 1) Tek thread, iki kez sırayla
+t0 = time.perf_counter()
+agir_hesap(N)
+agir_hesap(N)
+print("Sirali:", round(time.perf_counter() - t0, 2), "sn")
+
+# 2) İki thread aynı anda (sanırsın)
+t0 = time.perf_counter()
+t1 = threading.Thread(target=agir_hesap, args=(N,))
+t2 = threading.Thread(target=agir_hesap, args=(N,))
+t1.start(); t2.start()
+t1.join(); t2.join()
+print("2 thread:", round(time.perf_counter() - t0, 2), "sn")
+```
+
+Beklenti: İki thread'li süre, sıralı süreden **neredeyse hiç hızlı olmaz** — hatta GIL'in el değiştirme maliyeti yüzünden biraz yavaş bile olabilir. Çünkü hesap CPU-bound; GIL yüzünden iki thread aynı anda çalışamaz.
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Yukarıdaki kodu kopyalayıp `uv run python dosya.py` ile çalıştır. CPU-bound işte `threading`'in hızlandırmadığını kendi gözünle ölç. Sonra `threading.Thread` yerine `multiprocessing.Process` koyarak gerçek paralelliği (çok çekirdek) gör — süre yarıya inecektir.
+</Callout>
+
+GIL'in **bırakıldığı** I/O örneğini ise düz hesapla taklit edebiliriz. Aşağıda GIL'in mantığını sezdiren küçük, çalışan bir simülasyon var:
+
+<PyCell code={`# GIL'i "tek konuşma çubuğu" olarak modelleyelim.
+# 4 thread var ama çubuk (GIL) tek; aynı anda 1 tanesi "çalışır".
+threadler = ["T1", "T2", "T3", "T4"]
+cubugu_tutan = None
+plan = []
+
+# GIL elden ele dolaşır: her dilimde tek thread çalışır
+for dilim in range(8):
+    secilen = threadler[dilim % len(threadler)]
+    cubugu_tutan = secilen
+    plan.append(cubugu_tutan)
+
+print("GIL kimde? (zaman dilimine göre):")
+print(" -> ".join(plan))
+print()
+# Aynı dilimde kaç thread çalışıyor? Her zaman 1.
+print("Bir dilimde aynı anda calisan thread sayisi:", 1)`} />
+
+## 🔬 Adım adım
+1. CPython her an **tek bir GIL** tutar; Python kodu çalıştırmak için thread'in onu alması gerekir.
+2. GIL düzenli aralıklarla (belli sayıda bytecode veya zaman dilimi sonunda) bırakılır ve başka bir thread alır → eşzamanlılık.
+3. **CPU-bound** işte thread sürekli hesap yapar, GIL'i çok seyrek bırakır. İkinci thread bekler → paralellik yok, hız kazancı yok.
+4. **I/O-bound** işte thread, internet/disk beklerken GIL'i *bırakır*. Beklenen sürede başka thread çalışır → bekleme süreleri örtüşür, hız kazancı **var**.
+5. Gerçek paralel hesap istiyorsan thread değil **`multiprocessing`** kullan: her süreç (process) kendi yorumlayıcısına ve kendi GIL'ine sahiptir, çekirdekler gerçekten paralel çalışır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Thread açtım, kodum hızlanır" sanmak.** CPU-bound işte `threading` GIL yüzünden hız getirmez. Sayı kırma, görüntü işleme, ağır döngüler için `multiprocessing`'e geç.
+</Callout>
+
+<Callout type="uyari">
+**GIL'i tek başına suçlamak.** GIL I/O-bound işlerde *engel değildir*; orada thread'ler gayet işe yarar. "GIL kötü" genellemesi yanlış — GIL yalnızca CPU-bound paralellikte sınırlayıcıdır.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod / geleceğe not:** Python 3.13 ile birlikte deneysel **free-threading** (GIL'siz, `--disable-gil` derlemesi) seçeneği geldi. Ayrıca **NumPy** gibi kütüphaneler ağır C kodu içinde GIL'i bırakır; bu yüzden NumPy hesapları thread'lerle paralelleşebilir. Yani GIL "her zaman duvar" değildir — C katmanına inen kütüphaneler onu aşabilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/gil/ex1"
+  prompt="gorevler listesinde her görevin (ad, tur) çifti var; tur 'cpu' veya 'io'. GIL nedeniyle threading'in HIZLANDIRAMAYACAĞI görevlerin (yani 'cpu' olanların) adlarını 'gil_engelli' listesine ata."
+  starterCode={`gorevler = [\n    ("video_kodla", "cpu"),\n    ("sayfa_indir", "io"),\n    ("sifre_kir", "cpu"),\n    ("dosya_oku", "io"),\n]\n# gil_engelli = ...`}
+  tests={`assert sorted(gil_engelli) == ["sifre_kir", "video_kodla"]`}
+  hintOnFail={`gil_engelli = [ad for ad, tur in gorevler if tur == "cpu"]`}
+  solution={`gorevler = [\n    ("video_kodla", "cpu"),\n    ("sayfa_indir", "io"),\n    ("sifre_kir", "cpu"),\n    ("dosya_oku", "io"),\n]\ngil_engelli = [ad for ad, tur in gorevler if tur == "cpu"]`}
+/>
+
+## 📝 Özet
+- **GIL** = aynı anda yalnız **bir** thread'in Python kodu çalıştırmasına izin veren tek kilit (tek konuşma çubuğu).
+- Bu yüzden Python thread'leri **eşzamanlı** çalışır ama **CPU-bound** işte **paralel çalışmaz**.
+- **I/O-bound** işte thread beklerken GIL'i bırakır → orada thread/async işe yarar.
+- Gerçek hesap paralelliği için **`multiprocessing`** (her süreç kendi GIL'i) gerekir.
+- C'ye inen kütüphaneler (NumPy) ve yeni free-threading derlemesi GIL'i kısmen aşabilir.

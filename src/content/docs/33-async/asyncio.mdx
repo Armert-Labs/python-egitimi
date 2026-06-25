@@ -1,0 +1,154 @@
+---
+title: asyncio.gather ile Eşzamanlılık
+description: asyncio.gather ile birden çok işi aynı anda bekleme; sıralı (await await) ile eşzamanlı (gather) arasındaki süre farkı
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **`asyncio.gather`** (birden çok coroutine'i aynı anda başlatıp hepsinin bitmesini bekleyen araç) ile **eşzamanlılığı** öğreneceksin. **Sıralı** (işleri tek tek bekleme) ile **eşzamanlı** (hepsini aynı anda bekleme) arasındaki süre farkını net göreceksin. Bir önceki dersteki `async/await` bilgini doğrudan kullanacağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çamaşır makineleri:** Üç çamaşır makinen var ve her biri 1 saat çalışıyor.
+
+**Sıralı yol:** 1. makineyi başlatırsın, **1 saat bekler** bitince, 2. makineyi başlatır 1 saat beklersin, sonra 3.'yü. Toplam: **3 saat**. Oysa hiçbiri seni yormuyordu, sadece sırayla başlattın.
+
+**Eşzamanlı yol:** Üç makineyi de **aynı anda** başlatırsın ve hepsinin bitmesini birlikte beklersin. Toplam: **1 saat**. Makineler paralel "bekliyor", sen sadece en uzununu beklersin.
+
+`asyncio.gather`, "şu işleri **hepsini birden** başlat ve hepsi bitince bana haber ver" demektir.
+</Callout>
+
+## 📖 Kavram
+Bir önceki derste işleri `await` ile **tek tek** bekledik. İki işi peş peşe `await` edersen, ikincisi birincinin tamamen bitmesini bekler - bu **sıralı**dır:
+
+```
+await is_yap(1)   # bitsin
+await is_yap(2)   # sonra bu başlasın -> süreler TOPLANIR
+```
+
+`asyncio.gather`, birden çok coroutine'i **aynı anda** başlatır; toplam süre, en uzun işin süresi kadar olur:
+
+```
+import asyncio
+
+async def is_yap(saniye):
+    await asyncio.sleep(saniye)
+    return saniye
+
+async def main():
+    # üçü AYNI ANDA başlar, hepsi bitince sonuclar listesi döner
+    sonuclar = await asyncio.gather(
+        is_yap(1),
+        is_yap(2),
+        is_yap(3),
+    )
+    print(sonuclar)   # [1, 2, 3]
+```
+
+İki nokta önemli:
+
+- `gather`'a coroutine'leri **çağırarak** (parantezli) verirsin; o hepsini event loop'a görev olarak ekler.
+- `gather`'ın döndürdüğü liste, **verdiğin sırayı** korur - ilk biten değil, ilk verdiğin önce gelir.
+
+<Callout type="ipucu">
+**Eşzamanlı ≠ paralel.** `gather` hâlâ **tek thread** kullanır; işler gerçekten aynı anda CPU'da koşmaz. Olan şu: bir iş `await` ile duraklayınca event loop diğerine geçer. Bu yüzden async, **bekleme (ağ, disk, sleep)** içeren işlerde muhteşemdir; ama saf CPU hesabını (örneğin büyük çarpım) hızlandırmaz.
+</Callout>
+
+## 📄 Örnek (statik - Pro Mod'da çalıştır)
+
+Aşağıdaki kod aynı işi iki kez yapar: önce **sıralı**, sonra **eşzamanlı**. Süre farkını yazdırır. **Tarayıcıda çalışmaz** (sebebi aşağıda), yerelde dene:
+
+```python
+import asyncio
+import time
+
+async def indir(ad, saniye):
+    print(f"{ad} basladi")
+    await asyncio.sleep(saniye)     # ag'dan indiriyormus gibi bekle
+    print(f"{ad} bitti")
+    return ad
+
+async def sirali():
+    t = time.perf_counter()
+    await indir("A", 1)
+    await indir("B", 1)
+    await indir("C", 1)
+    print("Sirali sure:", round(time.perf_counter() - t, 1), "sn")
+
+async def eszamanli():
+    t = time.perf_counter()
+    await asyncio.gather(
+        indir("A", 1),
+        indir("B", 1),
+        indir("C", 1),
+    )
+    print("Eszamanli sure:", round(time.perf_counter() - t, 1), "sn")
+
+async def main():
+    await sirali()       # ~3.0 sn
+    await eszamanli()    # ~1.0 sn
+
+asyncio.run(main())
+```
+
+Beklenen çıktı (özet):
+
+```
+Sirali sure: 3.0 sn
+Eszamanli sure: 1.0 sn
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu sayfadaki Pyodide motoru kendi event loop'unu çalıştırdığı için `asyncio.run(...)` hata verir. Dosyayı `indir.py` olarak kaydet ve çalıştır:
+
+```
+uv run python indir.py
+```
+
+3 saniye yerine ~1 saniyede bittiğini kendi gözünle göreceksin - `gather`'ın kazandırdığı budur.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Sıralı bölüm:** `await indir("A", 1)` çağrılır; A bitene kadar (1 sn) B başlamaz. Üç iş **toplam 3 saniye** sürer.
+2. **Eşzamanlı bölüm:** `asyncio.gather(...)` üç coroutine'i de **aynı anda** event loop'a verir.
+3. Üçü de hemen başlar ("A basladi", "B basladi", "C basladi" art arda yazılır).
+4. Üçü de `await asyncio.sleep(1)` ile **aynı anda** bekler. Event loop bu sürede sadece bekler, en uzununu sayar.
+5. Yaklaşık 1 saniye sonra üçü birden biter; `gather` `["A", "B", "C"]` listesini döndürür.
+6. Sonuç: aynı iş **3 kat hızlı** tamamlanır - çünkü beklemeler üst üste bindi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`gather` içinde `await` yazmak.** `await asyncio.gather(is_yap(1), is_yap(2))` doğru. Ama `gather(await is_yap(1), await is_yap(2))` yazarsan işleri yine **tek tek** await etmiş olursun; `gather`'a sonuçlar gider, eşzamanlılık kaybolur. Coroutine'leri **await'siz** (sadece çağırarak) gather'a ver.
+</Callout>
+
+<Callout type="uyari">
+**Saf hesabı async'le hızlandırmaya çalışmak.** `gather`, içinde `await` (bekleme) olan işleri hızlandırır. Eğer işlerin sadece CPU yakıyorsa (büyük döngü, ağır matematik) `await` noktası olmadığı için event loop sıra değiştiremez; async hiçbir hız kazandırmaz. Onun yerine `multiprocessing` gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+`gather`'ın döndürdüğü liste, verdiğin sırayı korur. Bu alıştırma o mantığı sade Python ile pekiştirir (tarayıcıda çalışır).
+
+<Exercise
+  id="33-async/asyncio/ex1"
+  prompt="gather, verdigin coroutine'lerin sonuclarini ayni sirayla bir liste olarak doner. Asagida her isin sonucunu ureten 'isle' fonksiyonu var. 3, 1, 2 girdilerini sirayla isleyip sonuclari 'sonuclar' adli bir listede topla (cikti: [6, 2, 4])."
+  starterCode={`def isle(n):\n    return n * 2\n\n# sonuclar = [...]  (isle(3), isle(1), isle(2) sirasiyla)`}
+  tests={`assert sonuclar == [6, 2, 4]\nassert isle(5) == 10`}
+  hintOnFail={`sonuclar = [isle(3), isle(1), isle(2)] yaz. gather da tam boyle sirayi korur: ilk verdigin once gelir.`}
+  solution={`def isle(n):\n    return n * 2\n\nsonuclar = [isle(3), isle(1), isle(2)]`}
+/>
+
+## 📝 Özet
+- **Sıralı** (`await` peş peşe) işlerin süreleri **toplanır**; iş sayısı kadar yavaşlar.
+- **`asyncio.gather(...)`** işleri **aynı anda** başlatır; toplam süre ~**en uzun işin süresi** olur.
+- `gather`'a coroutine'leri **await'siz, çağırarak** verirsin; dönen liste **verdiğin sırayı** korur.
+- **Eşzamanlı ≠ paralel:** hâlâ tek thread'tir; kazanç yalnızca **bekleme (I/O)** içeren işlerde olur.
+- Saf CPU hesabı için async değil, `multiprocessing` gerekir - bunu `asyncio.run` ile **yerelde (Pro Mod)** test et.

@@ -1,0 +1,93 @@
+---
+title: multiprocessing - Gerçek Paralellik
+description: multiprocessing modülü ile CPU-bound işlerde ayrı süreçler kullanarak gerçek paralellik
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Saf hesap yapan (**CPU-bound**) işlerde **gerçek paralellik** kurmayı öğreneceksin. `threading`'in GIL yüzünden hızlandıramadığı yerde, `multiprocessing` modülünün neden ve nasıl çözüm olduğunu anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek aşçı yerine birçok aşçı:** Önceki derste tek aşçıydın (tek **çekirdek/core**). Bekleme varsa idare ediyordun. Ama 100 kilo patatesi *doğraman* gerekiyorsa (saf iş, bekleme yok), tek elin yetmez. Çözüm: 4 ayrı aşçı (4 ayrı **süreç/process**) tutarsın, her biri kendi tezgâhında çalışır. İş 4'e bölünür, süre 4'e iner.
+</Callout>
+
+## 📖 Kavram
+**Process** (süreç), işletim sisteminin başlattığı *bağımsız bir program kopyası*dır. Her process'in kendi belleği ve kendi Python yorumlayıcısı vardır — dolayısıyla **kendi GIL'i** vardır.
+
+- `threading` → tek bellek, tek GIL → hesap paralel akmaz.
+- `multiprocessing` → her process ayrı GIL → **birden çok çekirdek aynı anda gerçekten hesap yapar.**
+
+Bu yüzden `multiprocessing`, **CPU-bound** işlerin (sayı kırma, görüntü işleme, büyük döngüler) doğru aracıdır.
+
+<Callout type="ipucu">
+**Çekirdek sayısı sınırdır:** Bilgisayarın 4 çekirdekliyse, 4 process'ten fazlası ek hız getirmez (hatta yönetim maliyetiyle yavaşlatır). `os.cpu_count()` ile çekirdek sayısını öğrenebilirsin.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Tarayıcıdaki Python (Pyodide) **gerçek process oluşturamaz**. Aşağıdaki kod bu sayfada paralel çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile çalıştır. Ayrıca `multiprocessing` kodunu **`if __name__ == "__main__":` bloğu içinde** çalıştırmak zorunludur (sebebini "Sık Hatalar"da göreceksin).
+</Callout>
+
+```python
+import multiprocessing
+import time
+
+def agir_hesap(n):
+    # CPU-bound: saf hesap, hiç bekleme yok
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+if __name__ == "__main__":
+    sayilar = [10_000_000, 10_000_000, 10_000_000, 10_000_000]
+
+    baslangic = time.time()
+    # Pool: bir "havuz" işçi (process) açar, işi onlara dağıtır
+    with multiprocessing.Pool(processes=4) as havuz:
+        sonuclar = havuz.map(agir_hesap, sayilar)
+    print(f"Paralel sure: {time.time() - baslangic:.2f} sn")
+    print(sonuclar[0])
+    # 4 çekirdekte ~4 kat hızlı biter (tek tek yapmaya kıyasla)
+```
+
+## 🔬 Adım adım
+1. `agir_hesap` saf hesap yapar — hiç `sleep`/bekleme yok. Bu yüzden `threading` burada işe yaramazdı; GIL'e takılırdı.
+2. `if __name__ == "__main__":` → process'ler dosyayı yeniden *import ettiği* için, bu koruma olmadan sonsuz döngü/çakışma olur. Zorunlu.
+3. `Pool(processes=4)` → 4 ayrı işçi süreç açar; her biri kendi çekirdeğinde, kendi GIL'iyle çalışır.
+4. `havuz.map(agir_hesap, sayilar)` → listedeki her elemanı bir işçiye dağıtır, sonuçları *sırayla* toplar. Tıpkı normal `map` gibi ama paralel.
+5. `with ... as havuz` → blok bitince havuz düzgünce kapanır (işçiler temizlenir).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **`if __name__ == "__main__":` unutmak:** Özellikle Windows/macOS'ta process'ler dosyayı yeniden import eder; koruma yoksa program kendini sonsuz başlatır. **Her zaman** bu blok içinde çalıştır.
+- **I/O-bound işte process kullanmak:** Sadece bekleyen işler için process *gereksiz* maliyettir; orada `threading` daha hafiftir. Process açmak pahalıdır.
+- **Çok fazla process açmak:** Çekirdek sayından fazla işçi hız getirmez; bağlam değişimi yavaşlatır. `os.cpu_count()` kadarı iyi bir başlangıçtır.
+- **Belleğin paylaşılmadığını unutmak:** Her process'in kendi belleği var. Bir process'teki global değişkeni değiştirmek diğerini etkilemez; veri `return`/`Queue`/`Pipe` ile taşınır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/multiprocessing/ex1"
+  prompt="Paralel işlerken her parçaya bir 'görev' veririz. [1, 2, 3, 4] sayılarının her birinin karesini hesaplayıp 'kareler' listesine koy. (Mantığı kuruyoruz; map fikrinin sıralı hali.)"
+  starterCode={`gorevler = [1, 2, 3, 4]\n# kareler = ...`}
+  tests={`assert kareler == [1, 4, 9, 16]`}
+  hintOnFail={`kareler = [x * x for x in gorevler]`}
+  solution={`gorevler = [1, 2, 3, 4]\nkareler = [x * x for x in gorevler]`}
+/>
+
+## 📝 Özet
+- **Process**, kendi belleği ve kendi GIL'i olan bağımsız bir program kopyasıdır.
+- `multiprocessing` **CPU-bound** (saf hesap) işlerde **gerçek paralellik** sağlar; birden çok çekirdek aynı anda çalışır.
+- `Pool(processes=N)` + `havuz.map(...)` işi işçilere dağıtmanın kolay yoludur.
+- Kodu **mutlaka** `if __name__ == "__main__":` içinde çalıştır.
+- Bekleme ağırlıklı (I/O) işlerde process gereksizdir → orada `threading`.

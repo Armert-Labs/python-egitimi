@@ -1,0 +1,116 @@
+---
+title: Native Hızlandırma (Farkındalık)
+description: Cython, numba, PyPy ve free-threading ne zaman gerekir; nadir kullanılan ileri yöntemlere kavramsal bakış
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu ders bir **farkındalık** dersidir: kodu C hızına yaklaştıran ileri yöntemleri (**Cython**, **numba**, **PyPy**) ve Python'ın yeni **free-threading** (serbest iş parçacığı, 3.13+) özelliğini *tanıyacaksın*. Amaç bunları ezberlemek değil; **ne işe yaradıklarını ve ne zaman gerekeceklerini** (genelde nadir) bilmek. Çoğu zaman ihtiyacın yoktur — ama gerektiğinde "bir yol var" diyebilmen için.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bisiklet, araba, uçak:** Şehir içinde markete giderken bisiklet (saf Python) yeterlidir; hızlı, kolay, sorunsuz. Şehirler arası gidiyorsan araba (NumPy vektörizasyonu) lazım. Ama okyanus aşıyorsan uçak (Cython/numba/PyPy) gerekir — pahalı, hazırlığı uzun, herkese her gün gerekmez.
+
+Çoğu görev "markete gitmek"tir; bisiklet yeter. Native hızlandırmaya başvurmak, *gerçekten* okyanus aştığını **ölçerek kanıtladıktan** sonra mantıklıdır. Önce uçak kiralamak israftır.
+</Callout>
+
+## 📖 Kavram
+Bu yöntemler, saf Python'ın yorumlama yükünü azaltıp kodu **makine koduna** yaklaştırır. Hepsi **nadir** gerekir; önce profiling + vektörizasyon dener, yetmezse buralara bakarsın.
+
+**Cython** — Python'a benzeyen ama tiplerini (`int`, `double`) belirttiğin bir dil. Kodu **C'ye derler**, derlenmiş hızlı bir modül üretir. Ne zaman? Vektörize edilemeyen, ağır sayısal döngüler için; ama bir **derleme adımı** ve ek kurulum gerektirir.
+
+**numba** — Fonksiyonun başına bir **dekoratör** (`@njit`) koyarsın, numba o fonksiyonu çalışma anında **JIT** (Just-In-Time: tam zamanında derleme) ile makine koduna çevirir. Cython'dan az emekle, sayısal/NumPy ağırlıklı kodda büyük hız verir. Ne zaman? Vektörize edemediğin ağır sayısal döngülerde.
+
+**PyPy** — CPython'un yerine geçen **alternatif bir Python yorumlayıcısı**. Senin kodun çoğu değişmeden, sadece `python` yerine `pypy` ile çalışır ve uzun süren saf-Python programlarını JIT ile hızlandırır. Ne zaman? Çok sayıda Python döngüsü olan, NumPy'a dayanmayan uygulamalarda.
+
+**free-threading (3.13+)** — Python'ın uzun yıllar süren **GIL** (Global Interpreter Lock: aynı anda tek bir thread'in Python kodu çalıştırmasına izin veren kilit) kısıtlamasını kaldırabilen yeni ve **deneysel** bir mod. Amacı, birden çok CPU çekirdeğini Python thread'leriyle **gerçekten paralel** kullanabilmek. Henüz yeni, her kütüphane uyumlu değil; **farkında ol, ama günlük işte beklemeden kullanma.**
+
+<Callout type="ipucu">
+**Pro Mod (yerel çalıştırma):** Bu derstteki kod blokları tarayıcıda **çalıştırılamaz** — Cython derleme, numba JIT, PyPy ve free-threading **kendi bilgisayarında** kurulum ister. Bunları denemek için yerelde `uv run python ...` (veya ilgili araç) kullan. Buradaki kodlar **kavramı göstermek** içindir, "Çalıştır" düğmesi yoktur.
+</Callout>
+
+## 📄 Örnek (kavramsal, statik)
+Aşağıdaki bloklar **çalıştırmak için değil, fikri görmek içindir.** Aynı "yavaş döngü" probleminin üç yöntemle nasıl ele alındığına bak.
+
+**numba ile (`@njit` dekoratörü):**
+
+```python
+# Pro Mod: pip install numba; yerelde calistir (uv run python)
+from numba import njit
+
+@njit  # bu fonksiyonu JIT ile makine koduna cevir
+def topla_kareler(n):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+print(topla_kareler(10_000_000))  # ilk cagri derler, sonrakiler cok hizli
+```
+
+**Cython ile (tipleri belirtiriz, C'ye derlenir):**
+
+```python
+# Pro Mod: bu bir .pyx dosyasidir; once derlenir (cythonize), sonra import edilir
+# cython: language_level=3
+def topla_kareler(int n):
+    cdef long toplam = 0      # C tipi: derleyici icin net
+    cdef int i
+    for i in range(n):
+        toplam += i * i
+    return toplam
+```
+
+**PyPy ile (kod aynı, yorumlayıcı değişir):**
+
+```python
+# Pro Mod: kodu degistirmeden farkli yorumlayiciyla calistir
+# python  topla.py   ->  yavas (CPython)
+# pypy    topla.py   ->  ayni kod, uzun donguler cok daha hizli
+def topla_kareler(n):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+print(topla_kareler(10_000_000))
+```
+
+Üçünde de hedef aynı: vektörize edilemeyen ağır döngüyü makine koduna yaklaştırmak. Yöntem farkı, emek/kurulum farkıdır.
+
+## 🔬 Adım Adım
+Bir kodun yavaş olduğunu düşünüyorsan, native hızlandırmaya atlamadan önce sırayı izle:
+1. **Ölç (profiling):** `cProfile`/`timeit` ile gerçek darboğazı bul. Belki sorun sandığın yerde bile değildir.
+2. **Algoritma/veri yapısı:** Daha iyi bir yaklaşım (`set`/`dict`, daha düşük Big-O) çoğu zaman en büyük kazançtır.
+3. **Vektörizasyon:** Sayısal işse NumPy ile döngüyü diziye çevir. Çoğu durum burada biter.
+4. **numba/Cython:** Vektörize *edilemeyen* ağır sayısal döngü kaldıysa, `@njit` (az emek) veya Cython (derleme) dene.
+5. **PyPy:** NumPy'a dayanmayan, çok döngülü saf-Python uygulamada yorumlayıcıyı değiştirmeyi düşün.
+6. **free-threading:** Gerçek çok çekirdekli paralellik şartsa farkında ol; ama deneysel olduğunu unutma.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçmeden native'e atlama.** Cython/numba kurmak, derlemekle uğraşmak ciddi emektir. Önce profiling + vektörizasyon dene; sorunun %90'ı orada çözülür. Native hızlandırma, *gerçekten gerektiğini kanıtladığın* son adımdır.
+</Callout>
+
+<Callout type="uyari">
+**Tarayıcıda çalışmaz beklentisi.** Cython derleme, numba JIT, PyPy ve free-threading **yerel kurulum** ister; bu yüzden bu derste "Çalıştır" düğmesi yok. Denemek istiyorsan **Pro Mod**: kendi makinende `uv run python` ile çalıştır.
+</Callout>
+
+<Callout type="uyari">
+**free-threading'i "hazır" sanma.** GIL'siz mod (3.13+) **deneysel**; bazı kütüphaneler henüz uyumlu değil ve bazı durumlarda yavaşlama bile olabilir. Farkında ol, üretim koduna körü körüne koyma.
+</Callout>
+
+## 📝 Özet
+- Bu yöntemler kodu **makine koduna** yaklaştırır ama **nadir** gerekir; çoğu işte profiling + vektörizasyon yeter.
+- **Cython**: tip belirtip **C'ye derleme**; **numba**: `@njit` ile çalışma anında **JIT**; **PyPy**: kodu değiştirmeden **alternatif yorumlayıcı**.
+- **free-threading (3.13+)**: **GIL**'i kaldırıp gerçek çok çekirdekli paralellik hedefler; henüz **deneysel**, farkında ol.
+- Sıra: **ölç → algoritma → vektörize → (gerekirse) numba/Cython/PyPy**. Native, kanıtlanmış son adımdır.
+- Bunlar **Pro Mod**: yerelde `uv run python` ile çalışır; tarayıcıda değil.

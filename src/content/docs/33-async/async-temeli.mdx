@@ -1,0 +1,128 @@
+---
+title: Async Temeli
+description: async/await nedir, coroutine (eş-yordam) ve event loop sezgisi - bekleme süresini boşa harcamadan iş yapmak
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **async/await** (asenkron programlama: bir iş beklerken başka işlerle ilgilenebilme) kavramını öğreneceksin. Bir **coroutine** (eş-yordam: çalışırken durup sonra kaldığı yerden devam edebilen özel fonksiyon) nedir, **event loop** (olay döngüsü: kimin sırasının geldiğine karar veren yönetici) nasıl çalışır göreceksin. Amacımız *daha hızlı hesaplamak* değil, **beklerken boş durmamak**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Akıllı garson:** Bir lokantada tek garson düşün. **Senkron** (sıralı) garson, 1. masaya gider, sipariş alır, mutfağa söyler ve **yemek pişene kadar mutfakta dikilip bekler**. Ancak yemek geldikten sonra 2. masaya geçer. Çok zaman boşa gider.
+
+**Async garson** ise akıllıdır: 1. masadan siparişi alır, mutfağa verir ve **yemeği beklemeden** 2. masaya, sonra 3. masaya gider, onların da siparişini alır. Bir masanın yemeği hazır olunca o masaya götürür. Garson hâlâ **tek kişi** (tek thread), ama **bekleme anlarını** başka işlerle doldurduğu için herkese çok daha hızlı hizmet verir.
+
+`await` (bekle), garsonun "bu yemek pişerken ben başka masaya bakabilirim" dediği andır.
+</Callout>
+
+## 📖 Kavram
+Normal bir fonksiyon `def` ile başlar ve çağrıldığında baştan sona kesintisiz çalışır. Bir **coroutine** ise `async def` ile tanımlanır ve içinde `await` gördüğü yerde **duraklayabilir**, kontrolü event loop'a geri verir, sonra kaldığı yerden devam eder.
+
+```
+import asyncio
+
+async def selam(isim):          # async def -> bu bir coroutine
+    print("Merhaba", isim)
+    await asyncio.sleep(1)      # 1 saniye "bekle" - ama boş durma
+    print("Görüşürüz", isim)
+```
+
+Üç anahtar parça:
+
+- **`async def`** → "bu fonksiyon bir coroutine'dir, duraklayabilir" demek.
+- **`await`** → "şu iş bitene kadar bekle; bu sırada event loop başka işlere bakabilir" demek. Sadece `async def` içinde kullanılır.
+- **`asyncio.run(...)`** → coroutine'i başlatan ve event loop'u kuran giriş noktasıdır.
+
+Önemli: `selam("Ada")` yazmak fonksiyonu **çalıştırmaz**, sadece bir coroutine **nesnesi** üretir. Onu gerçekten çalıştırmak için `await` etmen ya da `asyncio.run` ile başlatman gerekir.
+
+```
+asyncio.run(selam("Ada"))
+```
+
+<Callout type="ipucu">
+**Event loop** (olay döngüsü), tüm coroutine'leri elinde tutan ve "şu an kimin sırası?" sorusunu sürekli soran bir yöneticidir. Bir coroutine `await` ile duraklayınca, event loop hazır olan başka bir coroutine'e geçer. Tek thread'de çalışmasına rağmen işler iç içe geçtiği için sistem hızlı görünür.
+</Callout>
+
+## 📄 Örnek (statik - Pro Mod'da çalıştır)
+
+Aşağıdaki kod bir coroutine tanımlar ve `asyncio.run` ile başlatır. **Bu kod tarayıcıda çalışmaz** (sebebi aşağıda), o yüzden kendi bilgisayarında dene:
+
+```python
+import asyncio
+
+async def kahve_yap():
+    print("Kahve makinesi başladı...")
+    await asyncio.sleep(2)        # kahve demleniyor (boş beklemiyoruz)
+    print("Kahve hazır!")
+    return "☕"
+
+async def main():
+    sonuc = await kahve_yap()      # coroutine'i await ile çalıştır
+    print("Aldım:", sonuc)
+
+asyncio.run(main())                # event loop'u kur ve main'i başlat
+```
+
+Beklenen çıktı:
+
+```
+Kahve makinesi başladı...
+Kahve hazır!
+Aldım: ☕
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu sayfadaki çalıştırma motoru (Pyodide) tarayıcının içinde zaten kendi event loop'unu çalıştırdığı için `asyncio.run(...)` "asyncio.run() cannot be called from a running event loop" hatası verir. Async kodu **kendi bilgisayarında** çalıştırmak için dosyayı `kahve.py` olarak kaydet ve şunu yaz:
+
+```
+uv run python kahve.py
+```
+
+(ya da `python kahve.py`). Async'in gerçek gücünü ancak yerelde, gerçek bekleme/I/O ile görürsün.
+</Callout>
+
+## 🔬 Adım Adım
+1. `async def kahve_yap()` → bir coroutine tanımlanır. Henüz **hiçbir şey çalışmaz**.
+2. `asyncio.run(main())` → Python bir event loop kurar ve `main` coroutine'ini ona verir.
+3. `main` içinde `await kahve_yap()` → `kahve_yap` çalışmaya başlar, "Kahve makinesi başladı" yazılır.
+4. `await asyncio.sleep(2)` → coroutine duraklar, kontrol event loop'a döner. (Başka iş olsaydı şimdi ona geçerdi.)
+5. 2 saniye sonra kaldığı yerden devam eder: "Kahve hazır!" yazar ve `"☕"` döndürür.
+6. `main`, dönen değeri alır ("Aldım: ☕") ve program biter.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`await`'i unutmak.** `kahve_yap()` yazıp `await` koymazsan coroutine **çalışmaz**; elinde sadece bir coroutine nesnesi kalır ve Python sana `coroutine ... was never awaited` uyarısı verir. Kural: bir coroutine'i çağırıyorsan ya `await` et ya da `asyncio.gather`/`asyncio.run`'a ver.
+</Callout>
+
+<Callout type="uyari">
+**`await`'i normal `def` içinde kullanmak.** `await` yalnızca `async def` ile tanımlanmış bir fonksiyonun içinde geçerlidir. Sıradan bir fonksiyonda yazarsan `SyntaxError` alırsın. Önce fonksiyonu `async def` yap.
+</Callout>
+
+## ✏️ Alıştırma
+
+Bu alıştırma async **syntax**'ını pekiştirir; gerçek bekleme yerine sade Python ile mantığı kurarız (tarayıcıda çalışır).
+
+<Exercise
+  id="33-async/async-temeli/ex1"
+  prompt="Bir coroutine'i await etmek, onun döndürdüğü değeri almak demektir. Aşağıdaki 'topla' fonksiyonu iki sayının toplamını döndürüyor. 'sonuc' değişkenine topla(3, 4)'ün döndürdüğü değeri ata."
+  starterCode={`def topla(a, b):\n    return a + b\n\n# sonuc = ...  (topla(3, 4) sonucunu ata)`}
+  tests={`assert sonuc == 7\nassert topla(10, 5) == 15`}
+  hintOnFail={`sonuc = topla(3, 4) yaz. async kodda bu, sonuc = await topla(3, 4) ile aynı fikirdir: dönen değeri alırsın.`}
+  solution={`def topla(a, b):\n    return a + b\n\nsonuc = topla(3, 4)`}
+/>
+
+## 📝 Özet
+- **Coroutine** (`async def`), çalışırken duraklayıp sonra devam edebilen özel fonksiyondur.
+- **`await`**, "bu iş bitene kadar bekle, bu sırada başka işlere bakılabilir" demektir; sadece `async def` içinde kullanılır.
+- **Event loop**, kimin sırasının geldiğine karar veren yöneticidir; tek thread'de işleri iç içe yürütür.
+- Async, hesaplamayı hızlandırmaz; **bekleme (I/O) anlarını boşa harcamamayı** sağlar.
+- `asyncio.run(...)` async programını başlatır - tarayıcıda değil, **yerelde (Pro Mod)** çalıştır.

@@ -98,6 +98,10 @@ export default defineConfig({
         { label: 'Modern Tooling', items: [{ autogenerate: { directory: '28-tooling' } }] },
         { label: 'Temiz Kod & Tasarım', items: [{ autogenerate: { directory: '29-temiz-kod' } }] },
         { label: 'Hata Ayıklama & Gözlem', items: [{ autogenerate: { directory: '30-debugging' } }] },
+        { label: 'Eşzamanlılık Temelleri', items: [{ autogenerate: { directory: '31-eszamanlilik' } }] },
+        { label: 'Paralellik (Thread & Process)', items: [{ autogenerate: { directory: '32-paralellik' } }] },
+        { label: 'async / await', items: [{ autogenerate: { directory: '33-async' } }] },
+        { label: 'Performans', items: [{ autogenerate: { directory: '34-performans' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

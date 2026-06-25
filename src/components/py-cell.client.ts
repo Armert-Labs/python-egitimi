@@ -1,12 +1,13 @@
 import { EditorView, basicSetup } from 'codemirror';
 import { python } from '@codemirror/lang-python';
+import { oneDark } from '@codemirror/theme-one-dark';
 import { PyRuntime } from '../runtime/py-runtime';
 
 function mountCell(cell: HTMLElement) {
   if (cell.dataset.mounted) return;
   cell.dataset.mounted = 'true';
   const host = cell.querySelector<HTMLElement>('[data-pyog-editor]')!;
-  const view = new EditorView({ doc: host.dataset.initial ?? '', extensions: [basicSetup, python()], parent: host });
+  const view = new EditorView({ doc: host.dataset.initial ?? '', extensions: [basicSetup, oneDark, python()], parent: host });
   const out = cell.querySelector<HTMLElement>('[data-pyog-output]')!;
   const figs = cell.querySelector<HTMLElement>('[data-pyog-figures]')!;
   const runBtn = cell.querySelector<HTMLButtonElement>('[data-pyog-run]')!;

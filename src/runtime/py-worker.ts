@@ -45,8 +45,10 @@ def _pyog_run(code, ns):
 const ready = (async () => {
   const { loadPyodide } = await import(/* @vite-ignore */ '/assets/pyodide/pyodide.mjs');
   pyodide = await loadPyodide({ indexURL: '/assets/pyodide/' });
-  pyodide.setStdout({ batched: (s: string) => outBuf.push(s) });
-  pyodide.setStderr({ batched: (s: string) => errBuf.push(s) });
+  // batched callback satır içeriğini newline OLMADAN verir (newline'da tetiklenir);
+  // print'in gerçek davranışını korumak için her satıra '\n' ekle.
+  pyodide.setStdout({ batched: (s: string) => outBuf.push(s + '\n') });
+  pyodide.setStderr({ batched: (s: string) => errBuf.push(s + '\n') });
   await pyodide.loadPackage(['numpy', 'matplotlib']);
   await pyodide.runPythonAsync(PY_HELPER);
   sharedNs = pyodide.globals.get('dict')();

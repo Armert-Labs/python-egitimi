@@ -66,6 +66,7 @@ export default defineConfig({
         root: { label: 'Türkçe', lang: 'tr' },
       },
       pagefind: true,
+      customCss: ['./src/styles/pyog.css'],
       sidebar: [
         {
           label: 'Başlangıç',

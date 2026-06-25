@@ -34,7 +34,20 @@ for (const f of core) {
 const lockData = JSON.parse(await readFile(join(dst, 'pyodide-lock.json'), 'utf8'));
 const packages = lockData.packages ?? {};
 
-const WANTED_RE = /^(numpy|matplotlib|contourpy|cycler|fonttools|kiwisolver|packaging|pillow|pyparsing|python[-_]dateutil|pytz|six)$/;
+// Kök paketler — bağımlılıkları (depends) lockfile'dan transitif olarak çözülür.
+// Veri bilimi + ML yığını: numpy/pandas/scipy/scikit-learn/matplotlib/statsmodels.
+const ROOTS = ['numpy', 'matplotlib', 'pandas', 'scipy', 'scikit-learn', 'statsmodels'];
+
+const lc = (s) => s.toLowerCase();
+const keyOf = (name) => Object.keys(packages).find((k) => lc(k) === lc(name));
+const want = new Set();
+const queue = [...ROOTS];
+while (queue.length) {
+  const key = keyOf(queue.pop());
+  if (!key || want.has(key)) continue;
+  want.add(key);
+  for (const dep of packages[key].depends ?? []) queue.push(dep);
+}
 
 // CDN base for 314.0.0 wheels
 const CDN_BASE = 'https://cdn.jsdelivr.net/pyodide/v314.0.0/full';
@@ -60,7 +73,9 @@ function download(url, destPath) {
 }
 
 let downloadedWheels = 0;
-const wheelEntries = Object.entries(packages).filter(([name]) => WANTED_RE.test(name));
+const wheelEntries = [...want]
+  .map((k) => [k, packages[k]])
+  .filter(([, p]) => p?.file_name?.endsWith('.whl'));
 
 for (const [name, pkg] of wheelEntries) {
   const fileName = pkg.file_name;

@@ -1,0 +1,158 @@
+---
+title: Veri Ambarı (Data Warehouse)
+description: Veri ambarı nedir, star schema (yıldız şema), OLAP ile OLTP farkı — analiz için tasarlanmış veri deposu
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Veri ambarı** (data warehouse) kavramını öğreneceksin: şirketin tüm verisini **analiz** için bir araya getiren büyük deposu. Yanında iki temel kavram: **star schema** (yıldız şema) ve **OLAP ile OLTP** farkı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfak tezgâhı vs. kiler:**
+
+- **OLTP** (günlük veritabanı) = **mutfak tezgâhı**. Sürekli hareket var: sipariş geliyor, ödeme alınıyor, stok düşüyor. Tek tek, küçük ve hızlı işlemler. Tezgâh düzenli olmalı ki çarpışma olmasın.
+- **Veri ambarı / OLAP** = **kiler / depo**. Buraya her akşam tezgâhtan olan biten taşınır. Burada tek tek satış yapmazsın; "bu ay kaç kilo un harcadık, hangi yemek en çok satıldı" diye **toplu raporlar** çıkarırsın.
+
+Tezgâh hız için, kiler ise geriye dönük analiz için tasarlanmıştır. İkisi farklı şekilde dizilir.
+</Callout>
+
+## 📖 Kavram
+
+İki farklı dünya vardır:
+
+| | **OLTP** | **OLAP** |
+|---|---|---|
+| Açılım | Online **Transaction** Processing | Online **Analytical** Processing |
+| İşi | Günlük işlemler (sipariş, ödeme) | Analiz, raporlama |
+| Tipik soru | "Bu siparişi ekle" | "Geçen yıl bölge bazında satış?" |
+| Veri | Güncel, sürekli değişen | Çoğunlukla geçmiş, okunur |
+| Tasarım | **Normalize** (tekrarsız) | **Denormalize** (analize hızlı) |
+
+- **Veri ambarı** (data warehouse), farklı kaynaklardan (uygulama veritabanı, ödeme sistemi, web kayıtları) gelen veriyi **analiz için** tek yerde toplayan veritabanıdır. OLAP iş yükünü taşır.
+- **Normalleştirme** (normalization): Veriyi tekrar olmayacak şekilde küçük tablolara bölmek. OLTP'de iyidir (güncelleme kolay). Ama analiz sorgusu çok **JOIN** gerektirir, yavaşlar.
+
+### Star Schema (Yıldız Şema)
+
+Veri ambarında en yaygın tasarım **star schema**'dır. Ortada bir **fact tablosu**, etrafında **dimension tabloları** vardır — şekli yıldıza benzer.
+
+- **Fact tablosu** (olgu tablosu): Ölçülen **sayısal olaylar**. Örn: her satış satırı → `miktar`, `tutar`. Çok sayıda satır içerir.
+- **Dimension tablosu** (boyut tablosu): Olayın **bağlamı / açıklaması**. Örn: hangi ürün, hangi müşteri, hangi tarih. Fact tablosu bunlara **anahtarla** bağlanır.
+
+```
+            ┌─────────────┐
+            │ dim_urun    │
+            └──────┬──────┘
+                   │
+┌──────────┐   ┌───┴──────────┐   ┌──────────────┐
+│ dim_tarih├───┤ fact_satis   ├───┤ dim_musteri  │
+└──────────┘   │ (miktar,     │   └──────────────┘
+               │  tutar)      │
+               └───┬──────────┘
+                   │
+            ┌──────┴──────┐
+            │ dim_magaza  │
+            └─────────────┘
+```
+
+Bir analiz sorusu — "Hangi şehirde, hangi ürün kategorisinde, hangi ayda ne kadar sattık?" — fact tablosunu birkaç dimension'a bağlayarak tek seferde yanıtlanır.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+Bir star schema SQL'de kabaca şöyle tanımlanır (gerçek bir ambar motorunda çalışır, tarayıcıda değil):
+
+```sql
+-- Boyut (dimension) tabloları: olayın bağlamı
+CREATE TABLE dim_urun    (urun_id INT, ad TEXT, kategori TEXT);
+CREATE TABLE dim_magaza  (magaza_id INT, sehir TEXT);
+CREATE TABLE dim_tarih   (tarih_id INT, yil INT, ay INT);
+
+-- Olgu (fact) tablosu: ölçülen sayısal olaylar
+CREATE TABLE fact_satis (
+    urun_id   INT,
+    magaza_id INT,
+    tarih_id  INT,
+    miktar    INT,
+    tutar     NUMERIC
+);
+
+-- Tipik OLAP sorgusu: şehir + kategori bazında aylık toplam
+SELECT m.sehir, u.kategori, t.ay, SUM(f.tutar) AS toplam
+FROM fact_satis f
+JOIN dim_magaza m ON f.magaza_id = m.magaza_id
+JOIN dim_urun   u ON f.urun_id   = u.urun_id
+JOIN dim_tarih  t ON f.tarih_id  = t.tarih_id
+GROUP BY m.sehir, u.kategori, t.ay;
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek bir ambar denemek istersen, kendi makinende çalışan **DuckDB** harika bir başlangıçtır (sunucu kurmaya gerek yok, tek dosya):
+
+```bash
+uv pip install duckdb
+```
+
+Yukarıdaki `CREATE TABLE` ve `SELECT` cümlelerini bir Python script'inde `duckdb.sql(...)` ile çalıştırabilirsin. Büyük ölçekte ise bulut ambarları kullanılır: **BigQuery**, **Snowflake**, **Redshift**.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Ayır:** Günlük işlemler (OLTP) için ayrı, analiz (OLAP) için ayrı veritabanı kullanılır. Ağır raporları canlı sistemde çalıştırmak onu yavaşlatır.
+2. **Taşı:** Veri, düzenli aralıklarla (genelde gece) OLTP'den ambara aktarılır — bu işin adı ETL'dir (sonraki ders).
+3. **Modelle:** Ambarda veri **star schema** ile dizilir: ortada `fact_satis`, etrafında `dim_urun`, `dim_musteri`, `dim_tarih`...
+4. **Sorgula:** Analist "şehir × kategori × ay" gibi gruplamalarla toplu raporlar çıkarır (`GROUP BY`, `SUM`).
+
+Gerçek bir ambar motoru tarayıcıda yok, ama bir fact + dimension birleştirmesinin **mantığını** saf Python'la canlandırabiliriz: fact satırlarını şehir bazında toplayalım (mini bir OLAP `GROUP BY`):
+
+<PyCell code={`# dimension: magaza_id -> sehir
+dim_magaza = {1: "Istanbul", 2: "Ankara", 3: "Istanbul"}
+
+# fact: her satis bir olay (magaza_id, tutar)
+fact_satis = [
+    {"magaza_id": 1, "tutar": 100},
+    {"magaza_id": 2, "tutar": 50},
+    {"magaza_id": 3, "tutar": 80},
+    {"magaza_id": 1, "tutar": 20},
+]
+
+# OLAP sorgusu: sehir bazinda toplam tutar (JOIN + GROUP BY mantigi)
+toplam = {}
+for satir in fact_satis:
+    sehir = dim_magaza[satir["magaza_id"]]   # fact -> dimension baglantisi (JOIN)
+    toplam[sehir] = toplam.get(sehir, 0) + satir["tutar"]
+
+for sehir, t in toplam.items():
+    print(sehir, "->", t)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ağır analiz sorgularını canlı (OLTP) veritabanında çalıştırmak:** "Son 3 yılın tüm satışlarını topla" gibi bir rapor, müşterilerin alışveriş yaptığı canlı veritabanını kilitleyebilir, siteyi yavaşlatır. Analiz işi ayrı bir **ambara** taşınmalı; canlı sistem hafif kalmalı.
+</Callout>
+
+<Callout type="uyari">
+**Ambarı OLTP gibi aşırı normalize etmek:** Veri ambarında amacın hızlı **okuma/analiz**dir. Her şeyi tertemiz, tekrarsız küçük tablolara bölersen analiz sorgusu onlarca JOIN'e döner ve yavaşlar. Star schema bilerek biraz **denormalize**dir (dimension'larda tekrar olabilir) — bu bir hata değil, tasarım tercihidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/veri-ambari/ex1"
+  prompt="fact listesindeki satışları, dim sözlüğüyle kategoriye eşleyip kategori bazında toplam tutarı döndüren olap_topla(fact, dim) yaz. Sonuç: kategori -> toplam tutar sözlüğü."
+  starterCode={`def olap_topla(fact, dim):\n    # fact: [{"urun_id": .., "tutar": ..}, ...]\n    # dim:  {urun_id: kategori}\n    # donus: {kategori: toplam_tutar}\n    ...`}
+  tests={`dim = {1: "icecek", 2: "kitap", 3: "icecek"}\nfact = [\n    {"urun_id": 1, "tutar": 30},\n    {"urun_id": 2, "tutar": 50},\n    {"urun_id": 3, "tutar": 20},\n]\nr = olap_topla(fact, dim)\nassert r == {"icecek": 50, "kitap": 50}`}
+  hintOnFail={`sonuc = {}\nfor s in fact:\n    kat = dim[s["urun_id"]]\n    sonuc[kat] = sonuc.get(kat, 0) + s["tutar"]\nreturn sonuc`}
+  solution={`def olap_topla(fact, dim):\n    sonuc = {}\n    for s in fact:\n        kat = dim[s["urun_id"]]\n        sonuc[kat] = sonuc.get(kat, 0) + s["tutar"]\n    return sonuc`}
+/>
+
+## 📝 Özet
+- **OLTP** = günlük işlemler (sipariş/ödeme), hızlı küçük yazmalar, normalize
+- **OLAP / veri ambarı** = analiz/raporlama, toplu okuma, denormalize
+- **Veri ambarı** = farklı kaynakları analiz için tek yerde toplayan depo
+- **Star schema** = ortada **fact** (sayısal olaylar), etrafında **dimension** (bağlam) tabloları
+- Ağır analizi canlı sistemde değil, ayrı ambarda çalıştır
+- Pro Mod: yerelde `uv pip install duckdb`; bulutta BigQuery/Snowflake/Redshift

@@ -1,0 +1,152 @@
+---
+title: Pagination ve Kimlik Doğrulama
+description: Pagination (offset vs keyset/cursor) ve kimlik doğrulama (JWT/OAuth2) kavramları
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki önemli API kavramını öğreneceksin: **Pagination** (sayfalama — büyük listeyi parça parça verme) ve **kimlik doğrulama** (authentication — "sen kimsin?" sorusunu yanıtlama). Sayfalamada **offset** ve **keyset/cursor** yöntemlerini, kimlik doğrulamada ise **JWT** ve **OAuth2** kavramlarını göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kitap okuma vs. konser bileti:** **Pagination** bir kitabı okumak gibidir — 1000 sayfayı tek seferde yutmazsın, her seferinde birkaç sayfa okur, sonra "kaldığın yere" işaret koyarsın. **Kimlik doğrulama** ise konsere girmektir — kapıda **biletini** (token) gösterirsin, görevli onu kontrol eder ve seni içeri alır. Her şarkıda bilet almazsın; bir kez kontrol edilir, sonra elindeki **bileklik** (token) seni içeride tutar. JWT, üzerinde sahte olmadığını kanıtlayan özel bir mühür bulunan bilekliktir.
+</Callout>
+
+## 📖 Kavram
+
+### Pagination (Sayfalama)
+Bir API'de milyonlarca kayıt olabilir. Hepsini tek yanıtta göndermek hem yavaş hem de belleği doldurur. Çözüm: veriyi **sayfalara** bölmek. İki ana yöntem var.
+
+**1) Offset (kaydır) yöntemi** — "kaçıncıdan başla, kaç tane al":
+
+```text
+GET /urunler?offset=0&limit=10    -> 1-10 arası
+GET /urunler?offset=10&limit=10   -> 11-20 arası
+GET /urunler?offset=20&limit=10   -> 21-30 arası
+```
+
+Basittir ("3. sayfaya git" kolay), ama iki sorunu vardır: (a) çok büyük `offset`'lerde veritabanı yavaşlar (ilk 100.000 kaydı sayıp atması gerekir); (b) sen sayfalar arasında gezerken araya **yeni kayıt eklenirse** kaymalar olur, aynı kaydı iki kez görebilir ya da atlayabilirsin.
+
+**2) Keyset / Cursor (imleç) yöntemi** — "şu son gördüğüm kayıttan sonrasını ver":
+
+```text
+GET /urunler?limit=10                  -> ilk 10 (son id: 10)
+GET /urunler?after=10&limit=10         -> id>10 olan 10 tane (son id: 20)
+GET /urunler?after=20&limit=10         -> id>20 olan 10 tane
+```
+
+Burada "kaçıncı" değil, "neyden sonra" sorulur. Büyük verilerde **hızlıdır** (atlamak için saymaz, doğrudan o id'den devam eder) ve araya kayıt eklense bile **kaymaz**. Karşılığında "doğrudan 50. sayfaya git" yapmak zordur — sadece ileri/geri akış vardır.
+
+| | Offset | Keyset/Cursor |
+|---|--------|----------------|
+| Mantık | "kaçıncıdan başla" | "neyden sonra" |
+| Rastgele sayfa | Kolay | Zor |
+| Büyük veride hız | Yavaşlar | Hızlı |
+| Araya kayıt eklenince | Kayar | Kaymaz |
+
+### Kimlik Doğrulama (Authentication)
+API'lerin çoğu herkese açık değildir — "sen kimsin?" diye sorar. İki kavram:
+
+- **JWT** (JSON Web Token): İçinde kullanıcı bilgisi olan, **dijital mühürle** imzalanmış bir metin parçası. Sunucu giriş yaptığında sana bir JWT verir; sonraki her istekte onu `Authorization: Bearer <token>` başlığında gönderirsin. Sunucu mührü kontrol eder — sahteyse reddeder. Avantajı: sunucunun her seferinde veritabanına bakması gerekmez, mührü doğrulaması yeter.
+- **OAuth2**: "Google ile giriş yap" gibi düğmelerin arkasındaki **yetkilendirme protokolü**. Şifreni üçüncü bir uygulamaya vermeden, ona sınırlı bir izin (token) vermeni sağlar. Örneğin bir uygulama Google takvimine erişmek isterse, sen Google'da onaylarsın ve uygulama şifreni hiç görmeden bir erişim token'ı alır.
+
+<Callout type="ipucu">
+**Authentication vs. Authorization farkı:** Authentication (kimlik doğrulama) = "**Sen kimsin?**" (bilet kontrolü). Authorization (yetkilendirme) = "**Neye iznin var?**" (VIP mi, normal mi?). JWT genelde ikisini birden taşır: kim olduğunu ve nelere erişebileceğini.
+</Callout>
+
+## 📄 Statik Örnek (JWT'li bir istek)
+
+Bir JWT, üç parçadan oluşan, noktayla ayrılmış bir metindir (`başlık.veri.imza`). İstekte şöyle gönderilir:
+
+```http
+GET /hesabim HTTP/1.1
+Host: api.ornek.com
+Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJrdWxsYW5pY2kiOiJBeXNlIn0.s5x...mZ4
+```
+
+Sunucu kodu kavramsal olarak şuna benzer (gerçek imza doğrulama bir kütüphane ister, tarayıcıda çalışmaz):
+
+```python
+# Kavramsal — gercek JWT dogrulama PyJWT gibi bir kutuphane ister
+import jwt   # PyJWT
+
+GIZLI_ANAHTAR = "cok-gizli"
+
+def korumali_uc(authorization_basligi):
+    # "Bearer xxx" -> "xxx"
+    token = authorization_basligi.removeprefix("Bearer ")
+    try:
+        veri = jwt.decode(token, GIZLI_ANAHTAR, algorithms=["HS256"])
+    except jwt.InvalidTokenError:
+        return 401, "Gecersiz token"   # kimlik dogrulanamadi
+    return 200, f"Hos geldin {veri['kullanici']}"
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** JWT üretip doğrulamayı kendi bilgisayarında denemek istersen `PyJWT` paketini kur:
+
+```bash
+uv pip install pyjwt
+```
+
+`jwt.encode({"kullanici": "Ayse"}, "cok-gizli", algorithm="HS256")` ile token üretip `jwt.decode(...)` ile geri çözebilirsin. Yanlış anahtarla çözmeye çalışınca `InvalidTokenError` aldığını gör — mühür işte budur.
+</Callout>
+
+## 🔬 Adım adım (cursor sayfalama mantığı)
+Cursor yönteminin mantığı saf Python'la canlandırılabilir: "şu id'den sonraki N kaydı ver". Tarayıcıda **çalışır**:
+
+<PyCell code={`# Sirali kayitlar (id'ye gore artan)
+kayitlar = [{"id": i, "ad": f"urun-{i}"} for i in range(1, 26)]  # 1..25
+
+def sayfa_getir(after=0, limit=5):
+    # after'dan BUYUK id'leri sec, ilk 'limit' tanesini al
+    secilenler = [k for k in kayitlar if k["id"] > after][:limit]
+    # Bir sonraki sayfa icin imlec = bu sayfanin son id'si
+    sonraki_imlec = secilenler[-1]["id"] if secilenler else None
+    return {"veri": secilenler, "sonraki": sonraki_imlec}
+
+# Ilk sayfa
+s1 = sayfa_getir(after=0, limit=5)
+print("Sayfa 1:", [k["id"] for k in s1["veri"]], "-> sonraki:", s1["sonraki"])
+
+# Bir onceki sayfanin 'sonraki' degerini kullanarak devam et
+s2 = sayfa_getir(after=s1["sonraki"], limit=5)
+print("Sayfa 2:", [k["id"] for k in s2["veri"]], "-> sonraki:", s2["sonraki"])`} />
+
+1. `after` parametresi "en son gördüğüm id" demektir; ondan **büyük** kayıtlar seçilir.
+2. İlk `limit` tane alınır; bu sayfanın **son id'si** bir sonraki sayfanın `after`'ı olur.
+3. "Kaçıncı kayıt?" diye saymaya gerek yok — doğrudan o id'den devam ettiği için büyük veride hızlıdır.
+4. Araya yeni kayıt eklense bile "son gördüğüm id'den sonrası" tanımı bozulmaz; offset'in aksine **kaymaz**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Büyük offset'lerle derin sayfalama:** Milyonlarca kayıtta `offset=900000` kullanmak veritabanını dize getirir — ilk 900.000 kaydı sayıp atması gerekir. Çok büyük veri ya da sonsuz kaydırma (infinite scroll) için **cursor/keyset** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Token'ı güvensiz tutmak / şifrelemeyle karıştırmak:** JWT **imzalıdır ama şifreli değildir** — içindeki bilgi okunabilir (base64). Token'a şifre gibi gizli veri koyma. Ayrıca token'ı URL'de ya da loglarda açıkça taşıma; `Authorization` başlığında ve HTTPS üzerinden gönder. Token sızarsa, onu ele geçiren kişi senin yerine giriş yapabilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/pagination-auth/ex1"
+  prompt="cursor_sayfa(idler, after, limit) yaz: idler sirali bir liste; after'dan BUYUK olanların ilk 'limit' tanesini liste olarak döndür. (Örn: [1,2,3,4,5], after=2, limit=2 -> [3,4])"
+  starterCode={`def cursor_sayfa(idler, after, limit):\n    # after'dan buyuk id'lerin ilk 'limit' tanesi\n    pass\n\nprint(cursor_sayfa([1,2,3,4,5], 2, 2))\nprint(cursor_sayfa([10,20,30], 0, 5))`}
+  tests={`assert cursor_sayfa([1,2,3,4,5], 2, 2) == [3, 4]\nassert cursor_sayfa([1,2,3,4,5], 0, 3) == [1, 2, 3]\nassert cursor_sayfa([10,20,30], 0, 5) == [10, 20, 30]\nassert cursor_sayfa([1,2,3], 3, 2) == []`}
+  hintOnFail={`return [i for i in idler if i > after][:limit]`}
+  solution={`def cursor_sayfa(idler, after, limit):\n    return [i for i in idler if i > after][:limit]\n\nprint(cursor_sayfa([1,2,3,4,5], 2, 2))\nprint(cursor_sayfa([10,20,30], 0, 5))`}
+/>
+
+## 📝 Özet
+- **Pagination:** büyük listeyi parça parça verme. **Offset** ("kaçıncıdan başla") basittir ama büyük veride yavaşlar ve kayar; **keyset/cursor** ("neyden sonra") hızlıdır ve kaymaz.
+- **Authentication** = "sen kimsin?"; **Authorization** = "neye iznin var?".
+- **JWT:** imzalı (mühürlü) ama **şifresiz** token; her istekte `Authorization: Bearer ...` başlığında gider.
+- **OAuth2:** şifreyi paylaşmadan üçüncü uygulamaya sınırlı izin verme protokolü ("Google ile giriş").
+- Token'ı gizli veri taşımak için kullanma ve HTTPS üzerinden taşı. Pro Mod: `uv pip install pyjwt`.

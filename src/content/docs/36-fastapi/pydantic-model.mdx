@@ -1,0 +1,139 @@
+---
+title: Pydantic Modelleri
+description: Request/response modelleri (Pydantic), otomatik doğrulama ve OpenAPI dokümantasyonu
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Pydantic** (gelen verinin şeklini tanımlayıp otomatik doğrulayan kütüphane) ile bir **request modeli** (istemcinin gönderdiği verinin biçimi) ve **response modeli** (servisin döndürdüğü verinin biçimi) tanımlamayı öğreneceksin. Ayrıca FastAPI'nin bu modellerden **OpenAPI** (API'nin standart tarifi) dokümantasyonunu nasıl otomatik ürettiğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo gönderi formu:** Bir kargo şubesine paket göndereceksin. Görevli sana bir form uzatır: "Alıcı adı", "telefon", "ağırlık (kg)". Telefon kısmına harf yazarsan veya ağırlığı boş bırakırsan görevli formu geri verir: "Burası eksik/yanlış." **Pydantic modeli** işte bu formdur: hangi alanların geleceğini ve her birinin tipini (sayı mı, metin mi) önceden söyler. Yanlış doldurulan istek içeri **hiç girmeden** geri çevrilir — mutfağı bozuk veriyle uğraştırmaz.
+</Callout>
+
+## 📖 Kavram
+Bir API'ye genelde **POST** isteğiyle veri gönderilir (ör. yeni kullanıcı kaydı). Bu verinin **gövdesi** (request body — isteğin içindeki JSON) belirli bir şekilde olmalıdır. Pydantic'te bunu bir sınıfla tanımlarsın:
+
+- `class Kullanici(BaseModel):` → `BaseModel`'den türeyen bir sınıf bir **şema** (veri tarifi) olur.
+- Her alan `ad: str`, `yas: int` gibi **tip ipucu** (alanın türü) ile yazılır.
+- `= None` veya `= 0` gibi varsayılan veren alanlar **isteğe bağlı** olur.
+
+FastAPI bu modeli üç iş için kullanır:
+
+1. **Doğrulama** (validation): Gelen JSON modele uymazsa otomatik `422` hatası döner (sen tek satır kod yazmadan).
+2. **Dönüştürme** (parsing): `"25"` metnini `yas: int` için otomatik `25` sayısına çevirir.
+3. **Dokümantasyon**: Modellerden **OpenAPI** şeması üretir; `/docs` adresinde interaktif bir test arayüzü belirir.
+
+**Response modeli** ise `@app.post(..., response_model=...)` ile verilir: yanıtın hangi alanları içereceğini garantiler (ör. şifreyi yanıttan ayıklar).
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Aşağıdaki kod gerçek bir web sunucusu ister, tarayıcıda çalışmaz:
+
+```python
+# app.py
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI()
+
+# Request modeli: istemcinin gonderecegi verinin sekli
+class KullaniciGiris(BaseModel):
+    ad: str
+    yas: int
+    eposta: str | None = None   # istege bagli
+
+# Response modeli: servisin dondurecegi verinin sekli
+class KullaniciCikis(BaseModel):
+    ad: str
+    yetiskin_mi: bool
+
+@app.post("/kullanici", response_model=KullaniciCikis)
+def kayit(kullanici: KullaniciGiris):
+    return {
+        "ad": kullanici.ad,
+        "yetiskin_mi": kullanici.yas >= 18,
+    }
+```
+
+İstek göndermek (terminalde):
+
+```bash
+curl -X POST http://127.0.0.1:8000/kullanici \
+     -H "Content-Type: application/json" \
+     -d '{"ad": "Ayse", "yas": 20}'
+# Yanit: {"ad":"Ayse","yetiskin_mi":true}
+
+# Yanlis tip gonderirsen FastAPI otomatik hata dondurur:
+curl -X POST http://127.0.0.1:8000/kullanici \
+     -H "Content-Type: application/json" \
+     -d '{"ad": "Ayse", "yas": "yirmi"}'
+# Yanit: 422 Unprocessable Entity (yas sayi olmali)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Paketleri kur (Pydantic, FastAPI ile birlikte gelir):
+
+```bash
+uv pip install fastapi uvicorn
+```
+
+`uvicorn app:app --reload` ile başlat, sonra `http://127.0.0.1:8000/docs` adresine gir. Orada `KullaniciGiris` modelinin alanlarını gör, "Try it out" düğmesiyle gerçek istek gönder. Bu arayüzün tamamı senin Pydantic modellerinden **otomatik** üretilir — ayrıca dokümantasyon yazmana gerek yok.
+</Callout>
+
+## 🔬 Adım adım
+1. `class KullaniciGiris(BaseModel)` → gelen verinin **şemasını** tanımlar. Hangi alanlar, hangi tipler?
+2. `eposta: str | None = None` → bu alan isteğe bağlı; gelmezse `None` olur.
+3. `def kayit(kullanici: KullaniciGiris)` → FastAPI gelen JSON'u **otomatik** bu modele çevirir. Hatalıysa fonksiyon hiç çalışmaz, `422` döner.
+4. `response_model=KullaniciCikis` → yanıtın sadece `ad` ve `yetiskin_mi` içereceğini garantiler; fazla alan varsa ayıklanır.
+5. Fonksiyon içinde `kullanici.yas` gibi alanlara **nokta** ile erişirsin (sözlük değil, nesne).
+
+Doğrulama mantığını saf Python'la canlandırabiliriz — gerçek Pydantic'i değil, onun yaptığı işi taklit ederek:
+
+<PyCell code={`# Pydantic'in yaptigi dogrulama isini elle taklit edelim
+def kullanici_dogrula(veri):
+    if "ad" not in veri or "yas" not in veri:
+        return {"hata": "ad ve yas zorunlu"}
+    if not isinstance(veri["yas"], int):
+        return {"hata": "yas sayi olmali"}
+    # Gecerliyse response modeline donustur
+    return {"ad": veri["ad"], "yetiskin_mi": veri["yas"] >= 18}
+
+print(kullanici_dogrula({"ad": "Ayse", "yas": 20}))
+print(kullanici_dogrula({"ad": "Veli", "yas": 15}))
+print(kullanici_dogrula({"ad": "Can", "yas": "yirmi"}))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tip ipucunu unutmak:** `class Kullanici(BaseModel)` içinde `ad = "x"` yazarsan (tip yok) Pydantic bunu alan saymaz, **varsayılan değerli bir sınıf değişkeni** sanır. Doğrusu `ad: str` (tip ipucu zorunlu). Tip yoksa doğrulama da olmaz.
+</Callout>
+
+<Callout type="uyari">
+**Şifre gibi gizli alanı yanıtta sızdırmak:** Request modelinde `sifre: str` varsa ve `response_model` belirtmezsen, kullanıcının şifresini yanıtta geri gönderebilirsin. Mutlaka ayrı bir **response modeli** tanımla; yanıtta sadece güvenli alanlar dönsün.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/pydantic-model/ex1"
+  prompt="Bir doğrulama fonksiyonu yaz: urun_dogrula(veri) sözlüğünde 'isim' (metin) ve 'fiyat' (sayı) olmalı. Eksikse {'hata': 'eksik alan'}, fiyat negatifse {'hata': 'fiyat negatif olamaz'}, geçerliyse {'isim': ..., 'fiyat': ..., 'kdvli': fiyat*1.2} döndür."
+  starterCode={`def urun_dogrula(veri):\n    pass`}
+  tests={`assert urun_dogrula({"isim": "kalem"}) == {"hata": "eksik alan"}\nassert urun_dogrula({"isim": "kalem", "fiyat": -5}) == {"hata": "fiyat negatif olamaz"}\nr = urun_dogrula({"isim": "kalem", "fiyat": 10})\nassert r["isim"] == "kalem" and abs(r["kdvli"] - 12.0) < 0.001`}
+  hintOnFail={`Once 'isim' ve 'fiyat' anahtarlari var mi diye bak, sonra fiyat < 0 kontrolu, en son sozlugu kur.`}
+  solution={`def urun_dogrula(veri):\n    if "isim" not in veri or "fiyat" not in veri:\n        return {"hata": "eksik alan"}\n    if veri["fiyat"] < 0:\n        return {"hata": "fiyat negatif olamaz"}\n    return {"isim": veri["isim"], "fiyat": veri["fiyat"], "kdvli": veri["fiyat"] * 1.2}`}
+/>
+
+## 📝 Özet
+- **Pydantic modeli:** gelen/giden verinin şeklini tanımlayan sınıf (`BaseModel`)
+- **Request modeli:** istemcinin gönderdiği verinin tarifi; FastAPI otomatik **doğrular** (hatalıysa `422`)
+- **Response modeli:** `response_model=...` ile yanıtın biçimini garantiler (gizli alanları ayıklar)
+- Her alanda **tip ipucu** zorunlu (`ad: str`); varsayılan değerli alanlar isteğe bağlı
+- Modellerden **OpenAPI** şeması ve `/docs` arayüzü **otomatik** üretilir
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn`

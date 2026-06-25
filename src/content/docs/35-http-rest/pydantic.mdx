@@ -1,0 +1,143 @@
+---
+title: Pydantic ile Veri Doğrulama
+description: Pydantic ile gelen veriyi modelleme ve doğrulama — tip kontrolü, otomatik çevrim ve doğrulama mantığı
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Pydantic**'i (Python'da veri doğrulama kütüphanesi) öğreneceksin: API'ye dışarıdan gelen veriyi nasıl güvenle kontrol ederiz? Bir **model** (verinin olması gereken şeklini anlatan sınıf) tanımlayıp, gelen verinin doğru tipte ve eksiksiz olduğunu **otomatik** doğrulamayı göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havalimanı pasaport kontrolü:** Bir API'ye gelen veri, ülkeye giriş yapmaya çalışan bir yolcu gibidir. **Pydantic modeli**, pasaport kontrol memurudur: "Adın metin mi? Yaşın sayı mı ve 0'dan büyük mü? E-postan geçerli mi?" diye tek tek bakar. Her şey uygunsa yolcuyu **temiz, doğrulanmış** halde içeri alır. Bir alan eksik ya da yanlış tipteyse yolcuyu kapıda durdurur ve **net bir hata** verir: "yas alanı sayı olmalı". Böylece içeriye (program mantığına) asla bozuk veri sızmaz.
+</Callout>
+
+## 📖 Kavram
+Dışarıdan gelen veriye **asla güvenilmez** — eksik alan, yanlış tip ya da kötü niyetli içerik gelebilir. Bunu elle kontrol etmek (`if`, `isinstance` zinciri) hem uzun hem hata yapmaya açıktır. **Pydantic** bu işi otomatikleştirir.
+
+Bir model, normal bir Python sınıfıdır ama her alanın **tipini** belirtirsin:
+
+```python
+from pydantic import BaseModel
+
+class Kullanici(BaseModel):
+    ad: str
+    yas: int
+    aktif: bool = True   # varsayilan deger -> bu alan zorunlu degil
+```
+
+Bu model sayesinde:
+- **Tip kontrolü:** `yas` mutlaka tam sayı olmalı.
+- **Otomatik çevrim:** `"42"` (metin) gelirse Pydantic onu `42` (sayı) yapar — uygunsa.
+- **Zorunluluk:** Varsayılanı olmayan alanlar (`ad`, `yas`) **zorunludur**; eksikse hata verir.
+- **Net hata:** Veri uygunsuzsa `ValidationError` ile hangi alanın neden yanlış olduğunu söyler.
+
+## 📄 Statik Örnek (Pydantic kodu)
+
+Pydantic harici bir kütüphanedir; tarayıcıda **kurulu değildir** ve burada çalıştırılamaz. Ama kullanımı tam olarak şöyledir:
+
+```python
+from pydantic import BaseModel, ValidationError
+
+class Kullanici(BaseModel):
+    ad: str
+    yas: int
+    aktif: bool = True
+
+# Gecerli veri (yas metin ama Pydantic int'e cevirir)
+k = Kullanici(ad="Ayse", yas="11")
+print(k.ad, k.yas, k.aktif)   # Ayse 11 True
+print(type(k.yas))            # <class 'int'>  -> otomatik cevrildi
+
+# Gecersiz veri -> ValidationError
+try:
+    Kullanici(ad="Mehmet", yas="abc")   # "abc" sayiya cevrilemez
+except ValidationError as e:
+    print("Hata yakalandi:", e)
+```
+
+API kodunda model genelde gövdeyi doğrulamak için kullanılır (önceki MLOps dersindeki `Girdi` gibi). FastAPI ile birlikte, gelen JSON otomatik olarak modele dönüştürülüp doğrulanır — sen sadece modeli yazarsın.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu kendi bilgisayarında çalıştırmak için Pydantic'i kur:
+
+```bash
+uv pip install pydantic
+```
+
+Sonra yukarıdaki kodu bir `.py` dosyasına yaz. Geçerli ve geçersiz veriler deneyerek `ValidationError`'ın hangi alan için ne mesaj verdiğini gör — Pydantic'in hata mesajları çok açıklayıcıdır.
+</Callout>
+
+## 🔬 Adım adım (doğrulama mantığını saf Python ile)
+Pydantic'in **arkasındaki fikir** saf Python'la canlandırılabilir: gelen sözlüğü kurallara göre kontrol et, uygunsa "temiz" veriyi döndür, değilse hatayı söyle. Bu fonksiyon Pydantic'in minik bir taklididir ve tarayıcıda **çalışır**:
+
+<PyCell code={`def kullanici_dogrula(veri):
+    hatalar = []
+
+    # 1) ad: zorunlu ve metin olmali
+    ad = veri.get("ad")
+    if ad is None:
+        hatalar.append("ad zorunludur")
+    elif not isinstance(ad, str):
+        hatalar.append("ad metin olmali")
+
+    # 2) yas: zorunlu, sayiya cevrilebilmeli ve >= 0
+    yas = veri.get("yas")
+    if yas is None:
+        hatalar.append("yas zorunludur")
+    else:
+        try:
+            yas = int(yas)            # "11" -> 11 (otomatik cevrim)
+            if yas < 0:
+                hatalar.append("yas negatif olamaz")
+        except (ValueError, TypeError):
+            hatalar.append("yas bir sayi olmali")
+
+    if hatalar:
+        return {"gecerli": False, "hatalar": hatalar}
+    return {"gecerli": True, "veri": {"ad": ad, "yas": yas}}
+
+# Gecerli (yas metin ama int'e cevriliyor)
+print(kullanici_dogrula({"ad": "Ayse", "yas": "11"}))
+# Gecersiz: yas sayi degil
+print(kullanici_dogrula({"ad": "Mehmet", "yas": "abc"}))
+# Gecersiz: ad eksik
+print(kullanici_dogrula({"yas": 9}))`} />
+
+1. Her alan için kural kontrolü yapılır, hatalar bir listede toplanır.
+2. `yas` metin gelse bile `int(...)` ile sayıya çevrilmeye çalışılır — Pydantic'in otomatik çevrimi gibi.
+3. Liste boşsa veri **geçerli**, temizlenmiş haliyle döner; doluysa **tüm** hatalar birden bildirilir.
+4. Gerçek Pydantic bunların hepsini, çok daha fazla tip ve kuralla, senin yerine yapar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Gelen veriyi doğrulamadan kullanmak:** `veri["yas"] + 1` deyip "nasılsa sayıdır" varsaymak tehlikelidir. Dışarıdan `"abc"` gelirse program çöker (500 hatası). Önce doğrula, sonra kullan — Pydantic tam bu yüzden vardır.
+</Callout>
+
+<Callout type="uyari">
+**İlk hatada durmak:** Sadece ilk hatayı bildirip durmak kullanıcıyı yorar (her seferinde tek hatayı düzeltip tekrar gönderir). İyi doğrulama, **tüm** hataları tek seferde toplayıp bildirir — yukarıdaki `hatalar` listesi gibi. Pydantic de bütün hataları birden döndürür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/pydantic/ex1"
+  prompt="fiyat_dogrula(deger) yaz: deger sayiya cevrilebilir ve >= 0 ise float'a cevirip döndür; degilse None döndür. ('19.9' -> 19.9, 'abc' -> None, -5 -> None)"
+  starterCode={`def fiyat_dogrula(deger):\n    # sayiya cevrilebilir ve >= 0 -> float dondur\n    # aksi halde None dondur\n    pass\n\nprint(fiyat_dogrula(\"19.9\"))\nprint(fiyat_dogrula(\"abc\"))\nprint(fiyat_dogrula(-5))`}
+  tests={`assert fiyat_dogrula("19.9") == 19.9\nassert fiyat_dogrula(10) == 10.0\nassert fiyat_dogrula("abc") is None\nassert fiyat_dogrula(-5) is None\nassert fiyat_dogrula(0) == 0.0`}
+  hintOnFail={`try: s = float(deger) except (ValueError, TypeError): return None  /  return s if s >= 0 else None`}
+  solution={`def fiyat_dogrula(deger):\n    try:\n        sayi = float(deger)\n    except (ValueError, TypeError):\n        return None\n    if sayi < 0:\n        return None\n    return sayi\n\nprint(fiyat_dogrula("19.9"))\nprint(fiyat_dogrula("abc"))\nprint(fiyat_dogrula(-5))`}
+/>
+
+## 📝 Özet
+- **Pydantic:** gelen veriyi bir **model** (tipli sınıf) ile otomatik doğrulayan kütüphane.
+- **`BaseModel`** alt sınıfında her alanın tipini yazarsın; Pydantic tipi kontrol eder, uygunsa **çevirir**, eksikse/yanlışsa `ValidationError` verir.
+- Dışarıdan gelen veriye **asla güvenme** — önce doğrula, sonra kullan.
+- İyi doğrulama **tüm** hataları tek seferde bildirir.
+- Pydantic tarayıcıda çalışmaz; doğrulama **mantığını** saf Python'la canlandırabiliriz. Pro Mod: `uv pip install pydantic`.

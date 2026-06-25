@@ -1,0 +1,166 @@
+---
+title: NoSQL (Redis & MongoDB)
+description: NoSQL ne zaman, neden? İlişkisel veritabanı ile doküman/anahtar-değer modellerinin karşılaştırması
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**NoSQL** (Not Only SQL — sadece SQL değil) veritabanlarını öğreneceksin: ne olduklarını, ne zaman **ilişkisel** (tablolu, SQL'li) bir veritabanı yerine bir **doküman** (MongoDB) ya da **anahtar-değer** (Redis) veritabanı seçeceğini.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üç farklı dolap:**
+
+- **İlişkisel veritabanı** = bir **Excel arşivi**. Her şeyin sütunları, satırları, kuralları bellidir. "Müşteri" tablosu ile "Sipariş" tablosu birbirine bağlıdır. Düzenli ama kalıba uymak zorundasın.
+- **Doküman veritabanı (MongoDB)** = bir **klasör dolabı**. Her müşterinin kendi klasörü var; içine ne istersen koyarsın (adresi, siparişleri, notları hepsi bir arada). İki klasör birebir aynı olmak zorunda değil.
+- **Anahtar-değer veritabanı (Redis)** = bir **vestiyer**. Bir numara (anahtar) verirsin, karşılığında paltonu (değer) anında alırsın. Çok hızlı ama "şu renkteki tüm paltoları getir" diye soramazsın.
+</Callout>
+
+## 📖 Kavram
+
+**SQL / ilişkisel veritabanı** (PostgreSQL, MySQL): Veriyi **tablolar** halinde tutar. Önceden bir **şema** (schema — sütunların adı ve tipi) tanımlarsın. Tablolar birbirine **anahtarlarla** bağlanır. Güçlü yanı: tutarlılık ve karmaşık sorgular (JOIN).
+
+**NoSQL**, "ilişkisel olmayan" veritabanlarının şemsiye adıdır. En yaygın iki türü:
+
+| Tür | Örnek | Veriyi nasıl tutar? | En iyi olduğu iş |
+|-----|-------|---------------------|------------------|
+| **Doküman** | MongoDB | JSON benzeri esnek belgeler | Şekli değişen, iç içe veri |
+| **Anahtar-değer** | Redis | `anahtar → değer` eşleşmesi | Çok hızlı önbellek, sayaç, oturum |
+
+İki anahtar kavram:
+
+- **Şema esnekliği** (schema-less): Doküman veritabanında her kayıt farklı alanlara sahip olabilir. Önceden sütun tanımlamak zorunda değilsin.
+- **Önbellek** (cache): Sık istenen veriyi, asıl (yavaş) veritabanı yerine bellekte (RAM) tutup anında vermek. Redis'in en yaygın işi budur.
+
+### Ne zaman NoSQL?
+
+- **Redis seç:** Veriye **çok hızlı** ve sık erişmen lazımsa (önbellek), bir sayacı saniyede binlerce kez artıracaksan, oturum (session) bilgisi tutacaksan.
+- **MongoDB seç:** Verinin **şekli değişkense** (her ürünün farklı özellikleri var), iç içe veriyi tek parça okumak istiyorsan, hızlı prototip yapıyorsan.
+- **İlişkisel (SQL) seç:** Veriler arası **ilişkiler** önemliyse (banka, muhasebe), **tutarlılık** kritikse, karmaşık raporlar/JOIN gerekiyorsa. Şüphedeyken **SQL ile başla** — çoğu proje için yeterlidir.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek bir Redis/MongoDB sunucusuna ağ üzerinden bağlanmak gerçek bir ortam ister. Ama kullanım deseni tam olarak budur.
+
+**Redis — anahtar-değer (vestiyer):**
+
+```python
+import redis
+
+r = redis.Redis(host="localhost", port=6379)
+
+# Bir değeri sakla (10 saniye sonra kendiliğinden silinsin)
+r.set("kullanici:42:isim", "Ayşe", ex=10)
+
+# Anahtarla anında geri al
+print(r.get("kullanici:42:isim"))   # b'Ayşe'
+
+# Sayaç: her ziyarette 1 artır (atomik, çok hızlı)
+r.incr("sayfa:anasayfa:ziyaret")
+```
+
+**MongoDB — doküman (klasör dolabı):**
+
+```python
+from pymongo import MongoClient
+
+client = MongoClient("mongodb://localhost:27017")
+db = client["magaza"]
+
+# Her ürün farklı alanlara sahip olabilir — şema zorunlu değil
+db.urunler.insert_one({
+    "ad": "Kahve",
+    "fiyat": 45,
+    "etiketler": ["icecek", "sicak"],   # iç içe liste
+})
+db.urunler.insert_one({
+    "ad": "Defter",
+    "fiyat": 20,
+    "sayfa_sayisi": 80,                 # bu üründe olan, kahvede olmayan alan
+})
+
+# Fiyatı 30'dan büyük ürünleri bul
+for urun in db.urunler.find({"fiyat": {"$gt": 30}}):
+    print(urun["ad"])
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu kendi bilgisayarında denemek istersen önce sürücü paketlerini kur:
+
+```bash
+uv pip install redis pymongo
+```
+
+Sonra bir Redis ya da MongoDB sunucusuna ihtiyacın olur. En kolayı Docker ile:
+
+```bash
+docker run -p 6379:6379 redis
+docker run -p 27017:27017 mongo
+```
+
+Sunucu ayağa kalkınca yukarıdaki kod çalışır.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Soruyu sor:** Verim arası ilişkiler ve katı kurallar önemli mi? → **SQL**.
+2. **Şekil değişken mi?** Her kayıt farklı alanlara sahip olacaksa → **MongoDB** (doküman).
+3. **Hız mı kritik?** Aynı veriye saniyede binlerce kez erişip yazacaksan (önbellek, sayaç, oturum) → **Redis**.
+4. **Çoğu zaman ikisini birden** kullanırsın: asıl veri PostgreSQL'de durur, sık istenen kısmı Redis'te **önbelleklenir**.
+
+NoSQL sunucusu tarayıcıda yok, ama bir **anahtar-değer deposunun** (Redis benzeri) iç mantığını saf Python sözlüğüyle canlandırabiliriz — `set`, `get`, ve sayaç (`incr`):
+
+<PyCell code={`# Basit bir anahtar-değer deposu (Redis'in zihinsel modeli)
+depo = {}
+
+def kv_set(anahtar, deger):
+    depo[anahtar] = deger
+
+def kv_get(anahtar):
+    return depo.get(anahtar)   # yoksa None döner
+
+def kv_incr(anahtar):
+    depo[anahtar] = depo.get(anahtar, 0) + 1
+    return depo[anahtar]
+
+kv_set("kullanici:42:isim", "Ayşe")
+print("isim:", kv_get("kullanici:42:isim"))
+print("eksik anahtar:", kv_get("yok"))   # None
+
+kv_incr("ziyaret")
+kv_incr("ziyaret")
+kv_incr("ziyaret")
+print("ziyaret sayisi:", kv_get("ziyaret"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"NoSQL daha modern, hep onu kullanayım" yanılgısı:** NoSQL, SQL'in yerine geçen "yeni sürüm" değildir. Farklı bir araçtır. İlişkilerin ve tutarlılığın önemli olduğu çoğu uygulamada (sipariş, ödeme, üyelik) ilişkisel veritabanı hâlâ en doğru seçimdir. Şüphedeyken SQL ile başla.
+</Callout>
+
+<Callout type="uyari">
+**Redis'i kalıcı ana veritabanı sanmak:** Redis veriyi öncelikle **bellekte** (RAM) tutar; çok hızlıdır ama bellek pahalıdır ve sınırlıdır. Onu genelde **önbellek** ya da geçici veri (oturum, sayaç) için kullanırsın — kalıcı "tek doğru kaynak" değil. Asıl veri başka bir veritabanında durmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/nosql/ex1"
+  prompt="Bir 'onbellek' sözlüğü kullanan get_kullanici(id) fonksiyonu yaz. Önce önbelleğe bak; varsa oradan döndür. Yoksa 'kaynak' sözlüğünden al, önbelleğe yaz, sonra döndür. yok olan id için None dönsün."
+  starterCode={`kaynak = {1: "Ayşe", 2: "Mehmet"}\nonbellek = {}\n\ndef get_kullanici(id):\n    # once onbellege bak\n    # yoksa kaynaktan al, onbellege yaz\n    ...`}
+  tests={`assert get_kullanici(1) == "Ayşe"\nassert onbellek.get(1) == "Ayşe"\nassert get_kullanici(2) == "Mehmet"\nassert get_kullanici(99) is None`}
+  hintOnFail={`if id in onbellek:\n    return onbellek[id]\nif id in kaynak:\n    onbellek[id] = kaynak[id]\n    return onbellek[id]\nreturn None`}
+  solution={`kaynak = {1: "Ayşe", 2: "Mehmet"}\nonbellek = {}\n\ndef get_kullanici(id):\n    if id in onbellek:\n        return onbellek[id]\n    if id in kaynak:\n        onbellek[id] = kaynak[id]\n        return onbellek[id]\n    return None`}
+/>
+
+## 📝 Özet
+- **NoSQL** = ilişkisel olmayan veritabanlarının şemsiye adı (Not Only SQL)
+- **Redis** = anahtar-değer (vestiyer): çok hızlı, önbellek/sayaç/oturum için
+- **MongoDB** = doküman (klasör dolabı): esnek şema, iç içe veri için
+- **İlişkisel (SQL)** = ilişkiler ve tutarlılık kritikse; şüphedeyken bununla başla
+- Genelde **birlikte** kullanılır: asıl veri SQL'de, sık erişilen kısım Redis'te önbellekte
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install redis pymongo`

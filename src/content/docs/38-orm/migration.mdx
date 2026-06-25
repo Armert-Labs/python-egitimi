@@ -1,0 +1,133 @@
+---
+title: Şema Göçü (Migration)
+description: Alembic ile şema değişimini güvenle yönetme — expand-contract ile zero-downtime
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Migration** (şema göçü) kavramını ve **Alembic** aracını öğreneceksin: veritabanının **şema**sını (tabloların ve sütunların yapısı) zamanla, adım adım ve geri alınabilir biçimde değiştirmek. Ayrıca **expand-contract** desenini sezeceksin: uygulamayı hiç durdurmadan (zero-downtime) şema değiştirmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Binaya kat eklemek (tahliye etmeden):** Veritabanın içinde "oturan" canlı bir uygulama var. Tüm binayı yıkıp baştan yapamazsın — insanlar içeride. Bunun yerine **adım adım** tadilat yaparsın: önce yeni odayı eklersin (kimse zarar görmez), insanları yavaş yavaş yeni odaya taşırsın, en son eski odayı kaparsın. Her adım küçük, geri alınabilir ve kimseyi sokağa atmaz. **Migration** binaya bu kontrollü tadilattır; **Alembic** ise tadilat günlüğünü tutan ustabaşıdır.
+</Callout>
+
+## 📖 Kavram
+- **Şema** (schema): veritabanının yapısı — hangi tablolar, hangi sütunlar, hangi tipler.
+- **Migration** (göç): şemada bir değişiklik adımı (örn. "kullanicilar tablosuna telefon sütunu ekle"). Her migration'ın bir **upgrade** (ileri al) ve bir **downgrade** (geri al) tarafı vardır.
+- **Alembic:** SQLAlchemy ile birlikte gelen migration aracı. Model değişikliklerini algılayıp sürüm sürüm (versiyonlu) migration dosyaları üretir.
+
+**Neden migration?** Üretimdeki (production) bir veritabanını elle değiştirmek tehlikelidir. Migration'lar değişimi **versiyonlar**, **tekrarlanabilir** ve **geri alınabilir** yapar — tıpkı kod için Git gibi.
+
+**Expand-contract (genişlet-daralt) deseni** — uygulamayı durdurmadan şema değiştirmenin sezgisi:
+1. **Expand (genişlet):** Yeni sütunu/tabloyu **ekle**, ama eskisini koru. Eski ve yeni kod aynı anda çalışabilir.
+2. **Migrate (taşı):** Veriyi ve kodu yavaşça yeni yapıya geçir; yeni kodu dağıt.
+3. **Contract (daralt):** Artık kullanılmayan eski sütunu/tabloyu **kaldır**.
+
+Her adım kendi başına güvenlidir; hiçbir anda uygulama "yarısı eski yarısı yeni" şema yüzünden çökmez.
+
+## 📄 Komut Örneği (statik — çalıştırılamaz)
+
+Alembic terminalden çalışan bir araçtır; **tarayıcıda çalışmaz**. Tipik akış:
+
+```bash
+# 1) Alembic'i projede baslat (bir kez)
+alembic init alembic
+
+# 2) Modeli degistirdikten sonra otomatik migration uret
+alembic revision --autogenerate -m "telefon sutunu ekle"
+
+# 3) Migration'i veritabanina uygula (ileri al)
+alembic upgrade head
+
+# 4) Gerekirse bir adim geri al
+alembic downgrade -1
+```
+
+Üretilen bir migration dosyası şuna benzer (Alembic otomatik yazar):
+
+```python
+# versions/abc123_telefon_sutunu_ekle.py
+from alembic import op
+import sqlalchemy as sa
+
+def upgrade():
+    # EXPAND: yeni sutun nullable eklenir (eski satirlar bozulmaz)
+    op.add_column("kullanicilar", sa.Column("telefon", sa.String(20), nullable=True))
+
+def downgrade():
+    # Geri alma: sutunu kaldir
+    op.drop_column("kullanicilar", "telefon")
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Alembic, SQLAlchemy ile birlikte kullanılır:
+
+```bash
+uv pip install alembic
+```
+
+`alembic init alembic` projende bir `alembic/` klasörü ve `alembic.ini` oluşturur. `alembic/env.py` içinde modellerinin `Base.metadata`'sını gösterirsen `--autogenerate` model değişikliklerini kendisi yakalar. Migration dosyalarını **Git'e ekle** — ekip arkadaşların ve üretim ortamı aynı sıralı adımları çalıştırsın.
+</Callout>
+
+## 🔬 Adım adım (expand-contract)
+1. **Expand:** Yeni `telefon` sütununu `nullable=True` olarak ekle. Eski satırlarda `NULL` olur, eski kod hiç fark etmez.
+2. **Çift yazım:** Yeni kod hem eski hem yeni alanı doldurur; eski kod hâlâ ayakta. Hiçbir an şema uyuşmazlığı yok.
+3. **Geri doldur (backfill):** Eski satırların `telefon` alanını yavaşça doldur.
+4. **Kod geçişi:** Tüm sunucular yeni koda geçtikten sonra eski alana bağımlılık kalmaz.
+5. **Contract:** Artık gereksiz eski sütunu ayrı bir migration'la kaldır.
+
+Tarayıcıda gerçek Alembic yok; ama migration'ın **versiyon zinciri** mantığını saf Python'la canlandırabiliriz: her migration bir adım, sırayla uygulanır, geri alınabilir.
+
+<PyCell code={`# Her migration: (isim, ileri_al, geri_al)
+sema = set()  # mevcut sutunlar (sema durumu)
+
+migrationlar = [
+    ("temel", lambda s: s | {"id", "ad"}, lambda s: s - {"ad"}),
+    ("email_ekle", lambda s: s | {"email"}, lambda s: s - {"email"}),
+    ("telefon_ekle", lambda s: s | {"telefon"}, lambda s: s - {"telefon"}),
+]
+
+# upgrade head: tum migrationlari sirayla uygula
+for isim, upgrade, _ in migrationlar:
+    sema = upgrade(sema)
+    print(f"upgrade {isim:14s} -> {sorted(sema)}")
+
+# downgrade -1: son migration'i geri al
+son_isim, _, downgrade = migrationlar[-1]
+sema = downgrade(sema)
+print(f"downgrade {son_isim:12s} -> {sorted(sema)}")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tek seferde yıkıcı değişiklik:** Bir sütunu doğrudan silmek ya da `NOT NULL` yeni sütunu varsayılansız eklemek üretimde uygulamayı **anında çökertebilir** (eski kod o sütunu hâlâ kullanıyordur). Bunun yerine expand-contract: önce ekle (nullable), geçişi tamamla, en son kaldır.
+</Callout>
+
+<Callout type="uyari">
+**Migration'ı elle veritabanında "düzeltmek":** Üretim veritabanına elle `ALTER TABLE` çekip Alembic'in versiyon tablosunu güncellememek, şema ile migration geçmişini **uyumsuz** bırakır. Her değişiklik bir migration dosyası olmalı; elle müdahale etme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/migration/ex1"
+  prompt="uygula(sema, migrationlar) fonksiyonu: her migration bir (isim, fonksiyon) ciftidir; fonksiyonlari sema set'ine sirayla uygulayip son semayi dondursun. 'sonuc' = uygula(set(), migrationlar)."
+  starterCode={`migrationlar = [\n    ("a", lambda s: s | {"id"}),\n    ("b", lambda s: s | {"ad"}),\n    ("c", lambda s: s | {"email"}),\n]\n\ndef uygula(sema, migrationlar):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc == {"id", "ad", "email"}`}
+  hintOnFail={`for isim, fn in migrationlar:\n    sema = fn(sema)\nreturn sema`}
+  solution={`migrationlar = [\n    ("a", lambda s: s | {"id"}),\n    ("b", lambda s: s | {"ad"}),\n    ("c", lambda s: s | {"email"}),\n]\n\ndef uygula(sema, migrationlar):\n    for isim, fn in migrationlar:\n        sema = fn(sema)\n    return sema\n\nsonuc = uygula(set(), migrationlar)`}
+/>
+
+## 📝 Özet
+- **Migration:** şemayı adım adım, versiyonlu ve geri alınabilir biçimde değiştirme
+- **Alembic:** SQLAlchemy'nin migration aracı — `revision --autogenerate`, `upgrade`, `downgrade`
+- Her migration'ın `upgrade` ve `downgrade` tarafı vardır (Git gibi versiyonlanır)
+- **Expand-contract:** önce ekle (nullable), geçişi tamamla, en son kaldır → zero-downtime
+- Tek seferde yıkıcı değişiklik yapma; veritabanını elle düzeltme
+- Pro Mod: `uv pip install alembic`; migration dosyalarını Git'e ekle

@@ -102,6 +102,12 @@ export default defineConfig({
         { label: 'Paralellik (Thread & Process)', items: [{ autogenerate: { directory: '32-paralellik' } }] },
         { label: 'async / await', items: [{ autogenerate: { directory: '33-async' } }] },
         { label: 'Performans', items: [{ autogenerate: { directory: '34-performans' } }] },
+        { label: 'HTTP & REST', items: [{ autogenerate: { directory: '35-http-rest' } }] },
+        { label: 'FastAPI', items: [{ autogenerate: { directory: '36-fastapi' } }] },
+        { label: 'Flask & Django', items: [{ autogenerate: { directory: '37-flask-django' } }] },
+        { label: 'Veri Katmanı (ORM)', items: [{ autogenerate: { directory: '38-orm' } }] },
+        { label: 'İleri Backend', items: [{ autogenerate: { directory: '39-ileri-backend' } }] },
+        { label: 'NoSQL & Veri Mühendisliği', items: [{ autogenerate: { directory: '40-veri-muhendisligi' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

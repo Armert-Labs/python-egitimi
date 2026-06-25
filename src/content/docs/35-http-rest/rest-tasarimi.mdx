@@ -1,0 +1,135 @@
+---
+title: REST API Tasarımı
+description: REST nedir, kaynak (resource) kavramı, URL yapısı, idempotency ve iyi/kötü API tasarımı
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**REST**'i (Representational State Transfer — web API'lerinin en yaygın tasarım stili) öğreneceksin: bir API'nin adreslerini (URL'ler) ve metotlarını **düzenli, tahmin edilebilir** bir şekilde nasıl tasarlarız? **Kaynak** (resource) kavramı, **URL yapısı** ve **idempotency** (aynı işlemi tekrarlamanın güvenliği) konularına bakacağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane rafları:** Bir REST API, iyi düzenlenmiş bir kütüphane gibidir. Her **kitap türü** bir **raf** (kaynak) — "romanlar rafı", "çocuk kitapları rafı". Her rafın bir adresi var: `/romanlar`. Tek bir kitap istersen numarasını verirsin: `/romanlar/42`. Yapmak istediğin işi (al, ekle, değiştir, çıkar) **fiille** (HTTP metodu) söylersin. Kötü bir kütüphanede ise her kitap rastgele bir yere konmuştur ve nereye bakacağını asla bilemezsin. REST, kütüphaneyi düzenli tutmaktır.
+</Callout>
+
+## 📖 Kavram
+REST'in temel fikri: API'nin sunduğu her şey bir **kaynaktır** (resource — bir "şey", örneğin bir kullanıcı, bir ürün, bir sipariş). Her kaynağın bir **adresi** (URL) vardır ve onun üzerinde **HTTP metotlarıyla** işlem yaparsın.
+
+**Altın kural:** URL'ler **kaynağı** (isim) anlatır, **eylemi** (fiil) değil. Eylemi HTTP metodu söyler.
+
+| İşlem | Metot | URL | Anlamı |
+|-------|-------|-----|--------|
+| Tüm ürünleri listele | GET | `/urunler` | Koleksiyonu oku |
+| Tek bir ürünü getir | GET | `/urunler/42` | id=42'yi oku |
+| Yeni ürün ekle | POST | `/urunler` | Koleksiyona ekle |
+| 42'yi tümüyle güncelle | PUT | `/urunler/42` | id=42'yi değiştir |
+| 42'yi sil | DELETE | `/urunler/42` | id=42'yi sil |
+
+**Idempotency** (idempotentlik — "aynı işlemi tekrarlamak sonucu değiştirmez"): Bir isteği bir kez de göndersen on kez de göndersen sonuç **aynı** kalıyorsa o işlem idempotenttir.
+
+- **GET** idempotenttir → 5 kere okumak bir şeyi değiştirmez.
+- **PUT** idempotenttir → "42'nin fiyatını 100 yap" isteğini 5 kere yollasan da fiyat 100 kalır.
+- **DELETE** idempotenttir → 42'yi silmek; ikinci silme isteği "zaten yok" der, sonuç yine "42 yok".
+- **POST** idempotent **değildir** → her POST yeni bir kayıt oluşturur. 5 kere POST atarsan 5 ürün oluşur!
+
+<Callout type="ipucu">
+Idempotency neden önemli? İnternet güvenilmezdir. İstek gitti ama yanıt yolda kayboldu mu? İdempotent bir işlemi **gönül rahatlığıyla tekrar** deneyebilirsin — zarar yok. POST'ta ise tekrar denersen yanlışlıkla iki kayıt oluşturabilirsin (örneğin iki kez sipariş!).
+</Callout>
+
+## 📄 Örnek (iyi tasarım vs. kötü tasarım)
+
+Aynı işi yapan iki API. Biri RESTful, biri değil:
+
+```text
+❌ KÖTÜ (fiil URL'de, metot hep GET, düzensiz)
+GET  /getUser?id=5
+GET  /createUser?name=Ayse
+GET  /deleteUserById?id=5
+GET  /updateUserName?id=5&name=Ayse
+POST /user_list_all
+
+✅ İYİ (kaynak isim, eylem metotta, tutarlı)
+GET    /users          -> tüm kullanıcılar
+GET    /users/5        -> 5 numaralı kullanıcı
+POST   /users          -> yeni kullanıcı oluştur
+PUT    /users/5        -> 5'i güncelle
+DELETE /users/5        -> 5'i sil
+```
+
+İyi tasarımda kalıbı bir kez öğrenirsin, geri kalan her kaynak (`/products`, `/orders`, `/comments`) aynı kurala uyar. Tahmin edilebilirlik, REST'in en büyük gücüdür.
+
+İç içe kaynaklar da aynı mantıkla yazılır — "5 numaralı kullanıcının siparişleri":
+
+```text
+GET    /users/5/orders        -> 5'in tüm siparişleri
+GET    /users/5/orders/12     -> 5'in 12 numaralı siparişi
+POST   /users/5/orders        -> 5'e yeni sipariş ekle
+```
+
+## 🔬 Adım adım (bir URL'i parçalara ayırma)
+Bir REST yönlendiricisinin (router) yaptığı iş, gelen URL'i parçalayıp "hangi kaynak, hangi id?" sorusunu yanıtlamaktır. Bunu saf Python'la canlandıralım:
+
+<PyCell code={`def url_coz(metot, url):
+    # "/users/5" -> ["users", "5"]
+    parcalar = [p for p in url.split("/") if p != ""]
+
+    if len(parcalar) == 1:
+        kaynak = parcalar[0]
+        if metot == "GET":
+            return f"{kaynak} koleksiyonunu listele"
+        if metot == "POST":
+            return f"{kaynak} icine yeni kayit olustur"
+
+    if len(parcalar) == 2:
+        kaynak, kimlik = parcalar
+        if metot == "GET":
+            return f"{kaynak}: {kimlik} numaraliyi getir"
+        if metot == "PUT":
+            return f"{kaynak}: {kimlik} numaraliyi guncelle"
+        if metot == "DELETE":
+            return f"{kaynak}: {kimlik} numaraliyi sil"
+
+    return "Taninmayan istek"
+
+print(url_coz("GET", "/users"))
+print(url_coz("GET", "/users/5"))
+print(url_coz("POST", "/users"))
+print(url_coz("DELETE", "/users/5"))`} />
+
+1. URL `/` karakterinden bölünür, boş parçalar atılır.
+2. **Tek parça** (`/users`) → bütün koleksiyon. GET listeler, POST ekler.
+3. **İki parça** (`/users/5`) → tek bir kayıt. GET getirir, PUT günceller, DELETE siler.
+4. Eylemi her zaman **metot** belirler; URL sadece "neyin" üzerinde çalıştığımızı söyler.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**URL'e fiil koymak:** `/getUsers`, `/createUser`, `/deleteOrder` gibi adresler REST değildir. Kaynak adı **isim** olmalı (`/users`, `/orders`), eylemi **HTTP metodu** taşır. Fiili metot söylediği için URL'de tekrarlamak gereksizdir.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye POST kullanmak:** "Nasılsa çalışıyor" diye silme/güncellemeyi de POST ile yapmak idempotency'yi bozar. Ağ koptuğunda isteği güvenle tekrar deneyemezsin ve yanlışlıkla mükerrer (çift) işlem oluşur. Doğru metodu seçmek sadece "şıklık" değil, **güvenliktir**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/rest-tasarimi/ex1"
+  prompt="idempotent_mi(metot) fonksiyonu yaz: GET, PUT, DELETE için True; POST için False döndürsün (büyük harf gelir)."
+  starterCode={`def idempotent_mi(metot):\n    # GET, PUT, DELETE -> True\n    # POST -> False\n    pass\n\nprint(idempotent_mi(\"GET\"))\nprint(idempotent_mi(\"POST\"))\nprint(idempotent_mi(\"DELETE\"))`}
+  tests={`assert idempotent_mi("GET") == True\nassert idempotent_mi("PUT") == True\nassert idempotent_mi("DELETE") == True\nassert idempotent_mi("POST") == False`}
+  hintOnFail={`return metot in ("GET", "PUT", "DELETE")  # POST listede yok, otomatik False olur`}
+  solution={`def idempotent_mi(metot):\n    return metot in ("GET", "PUT", "DELETE")\n\nprint(idempotent_mi("GET"))\nprint(idempotent_mi("POST"))\nprint(idempotent_mi("DELETE"))`}
+/>
+
+## 📝 Özet
+- **REST:** API'leri kaynak (resource) ve HTTP metotları etrafında tasarlama stili.
+- **Kaynak = isim:** URL'ler `/users`, `/users/5` gibi **isimlerdir**; eylemi metot söyler.
+- **Kalıp tutarlı:** Bir kez öğren, her kaynakta aynı (`/products`, `/orders`...).
+- **Idempotency:** GET/PUT/DELETE tekrarlanabilir (güvenli); POST her seferinde yeni kayıt oluşturur.
+- İyi tasarım = **tahmin edilebilir** tasarım.

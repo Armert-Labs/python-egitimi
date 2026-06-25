@@ -1,0 +1,119 @@
+---
+title: Web Güvenliği (OWASP)
+description: SQL injection, XSS ve CSRF saldırıları ile savunma yöntemleri — parametreli sorgu kavramı
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Üç yaygın web saldırısını ve savunmasını öğreneceksin: **SQL injection** (veritabanı sorgusuna kötü kod sızdırma), **XSS** (Cross-Site Scripting — sayfaya kötü betik enjekte etme) ve **CSRF** (Cross-Site Request Forgery — kullanıcı adına izinsiz istek attırma). Bunlar **OWASP**'ın (web güvenliği konusunda standart belirleyen topluluk) en sık uyardığı tehlikelerdendir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sahte not yazıp imzanı taklit etmek:** Üç saldırı da aynı temele dayanır: **veri ile komutu karıştırmak.** SQL injection, "şu öğrenciyi bul" notuna gizlice "...ve tüm notları sil" eklemektir — okul (veritabanı) ikisini ayırt edemezse hepsini uygular. XSS, sınıf panosuna (web sayfası) kötü bir afiş asmaktır; afişe bakan herkesin cebinden bir şey çalar. CSRF ise senin imzanı taklit edip okul müdürüne sahte bir dilekçe göndermektir — müdür imzaya güvendiği için isteği yerine getirir. Savunmanın özü hep aynı: **veriyi komuttan ayrı tut, gelenin gerçekten kullanıcıdan geldiğini doğrula.**
+</Callout>
+
+## 📖 Kavram
+
+**SQL injection** (SQL enjeksiyonu): Kullanıcıdan gelen metin, doğrudan birleştirilerek bir SQL sorgusunun içine konursa saldırgan o metne SQL komutu yazabilir. Örneğin arama kutusuna `'; DROP TABLE kullanicilar; --` yazıp tabloyu sildirebilir. **Savunma: parametreli sorgu** (parameterized query) — veriyi sorgu metnine birleştirmek yerine ayrı bir parametre olarak verirsin; veritabanı onu *kesinlikle veri* olarak görür, asla komut olarak değil.
+
+**XSS** (Cross-Site Scripting): Kullanıcıdan gelen metin (yorum, isim) sayfaya olduğu gibi basılırsa, saldırgan `<script>...</script>` yazıp diğer kullanıcıların tarayıcısında kötü kod çalıştırabilir (çerez çalma, sahte form). **Savunma: çıktı kaçışı** (output escaping) — metni sayfaya basarken `<` gibi karakterleri `&lt;` gibi zararsız hale getirmek, böylece tarayıcı onu kod değil **yazı** olarak gösterir.
+
+**CSRF** (Cross-Site Request Forgery): Kullanıcı bir siteye girişliyken, kötü bir başka site onun tarayıcısına o siteye gizlice istek attırabilir (örn. "para gönder" formu). Site bunun gerçekten kullanıcıdan geldiğini sanır. **Savunma: CSRF token** — her formda, yalnızca asıl sitenin bildiği gizli bir jeton bulunur; istek bu jetonu taşımıyorsa reddedilir.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Gerçek veritabanı sürücüsü tarayıcıda **çalışmaz**; iskeleti görmen yeterli.
+
+**Tehlikeli (asla böyle yapma) — SQL injection açığı:**
+
+```python
+# YANLIS: kullanici girdisini dogrudan birlestirmek
+kullanici_adi = istek["ad"]
+sorgu = "SELECT * FROM kullanicilar WHERE ad = '" + kullanici_adi + "'"
+# kullanici "' OR '1'='1" yazarsa tum kayitlar doner!
+cursor.execute(sorgu)
+```
+
+**Güvenli — parametreli sorgu:**
+
+```python
+# DOGRU: girdi ayri bir parametre olarak verilir
+kullanici_adi = istek["ad"]
+sorgu = "SELECT * FROM kullanicilar WHERE ad = ?"
+cursor.execute(sorgu, (kullanici_adi,))   # ? yerine guvenle yerlesir
+# girdi ne yazarsa yazsin SADECE veri olarak gorulur, komut olamaz
+```
+
+XSS savunması (çıktı kaçışı) ve CSRF token, çerçevelerde genelde hazır gelir:
+
+```python
+# XSS: sablon motorları (Jinja2 vb.) ciktiyi otomatik kacirir (escape)
+# <script> -> &lt;script&gt;  olur, tarayici kod degil yazi gosterir
+
+# CSRF: her forma gizli bir token konur ve sunucuda dogrulanir
+# <input type="hidden" name="csrf_token" value="...">
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kavramları gerçek bir çerçevede denemek istersen:
+
+```bash
+uv pip install flask flask-wtf
+```
+
+Flask'ta `flask-wtf` CSRF korumasını otomatik ekler; şablon motoru **Jinja2** çıktıyı varsayılan olarak escape eder (XSS savunması); veritabanı için **SQLAlchemy** parametreli sorguları zaten kendi yapar. Yani modern çerçeveler bu savunmaları sana hazır verir — yeter ki **kapatma** ve girdiyi elle birleştirme.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Girdiye asla güvenme:** Kullanıcıdan gelen her şey (form, URL, başlık) düşmanca olabilir.
+2. **SQL'de ayır:** Veriyi sorgu metnine **birleştirme**; `?` / parametre kullan. Veritabanı veriyi komuttan ayrı tutar.
+3. **Çıktıda kaçış yap:** Kullanıcı metnini sayfaya basarken **escape** et; `<script>` zararsız yazıya dönsün.
+4. **İsteği doğrula:** Durum değiştiren formlara **CSRF token** koy; jeton yoksa veya yanlışsa isteği reddet.
+5. **Çerçevenin korumalarını açık tut:** Modern araçlar bu üçünü hazır sunar; güvenlik için onları kapatma.
+
+Bir "girdi temizleme / doğrulama" mantığı saf Python'la canlandırılabilir — gerçek veritabanı olmadan:
+
+<PyCell code={`# Bir kullanici adinin guvenli olup olmadigini dogrulama mantigi
+import re
+
+def guvenli_mi(ad):
+    # sadece harf, rakam ve alt cizgiye izin ver; SQL/HTML ozel karakterleri reddet
+    return bool(re.fullmatch(r"[A-Za-z0-9_]+", ad))
+
+ornekler = ["ayse", "ali_99", "' OR '1'='1", "<script>"]
+for ad in ornekler:
+    print(ad, "->", "guvenli" if guvenli_mi(ad) else "REDDET")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Girdiyi sorguya elle birleştirmek:** `"... WHERE ad = '" + ad + "'"` yazmak en yaygın ve en tehlikeli hatadır. "Benim kullanıcılarım iyi niyetli" varsayma — **her zaman** parametreli sorgu kullan. Bu, tek bir alışkanlıkla SQL injection'ı tamamen kapatır.
+</Callout>
+
+<Callout type="uyari">
+**Sadece istemci tarafında doğrulama yapmak:** Tarayıcıdaki (JavaScript) kontroller kullanıcı deneyimi içindir; saldırgan onları kolayca atlar ve sunucuya doğrudan istek atar. Tüm güvenlik kontrolleri (doğrulama, escape, CSRF, yetki) **sunucu tarafında** tekrar yapılmalıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/web-guvenligi/ex1"
+  prompt="Basit bir CSRF kontrolü yaz: istekteki token ('gelen_token') sunucudaki beklenen token ('beklenen_token') ile AYNIYSA 'istek_kabul' True, değilse False olsun."
+  starterCode={`beklenen_token = "abc123"\ngelen_token = "abc123"\n# istek_kabul = ...`}
+  tests={`assert istek_kabul == True`}
+  hintOnFail={`istek_kabul = gelen_token == beklenen_token`}
+  solution={`beklenen_token = "abc123"\ngelen_token = "abc123"\nistek_kabul = gelen_token == beklenen_token`}
+/>
+
+## 📝 Özet
+- **OWASP:** web güvenliğinde en sık tehlikeleri listeleyen standart kaynak
+- **SQL injection:** girdiyi sorguya birleştirme açığı → savunma **parametreli sorgu** (`?` ile)
+- **XSS:** sayfaya kötü betik enjekte etme → savunma **çıktı kaçışı** (escape)
+- **CSRF:** kullanıcı adına izinsiz istek → savunma **CSRF token**
+- Ortak ilke: **veriyi komuttan ayır, girdiye güvenme, kontrolü sunucuda yap**
+- Veritabanı/çerçeve kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install flask flask-wtf`

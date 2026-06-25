@@ -1,0 +1,141 @@
+---
+title: FastAPI Temeli
+description: İlk FastAPI uygulaması — endpoint, path parametresi ve query parametresi kavramları
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**FastAPI** (modern, hızlı bir web çerçevesi — Python ile API yazmanı sağlar) ile ilk uygulamanı kuracaksın: bir **endpoint** (uç — API'nin belirli bir adresi) tanımlamayı, **path parametresi** (adres içine gömülü değişken) ve **query parametresi** (adresin sonuna `?` ile eklenen ayar) okumayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otelin resepsiyonu:** Bir otel düşün. Her odanın bir kapısı (endpoint) var. `/oda/12` dediğinde "12 numaralı oda" demiş olursun — buradaki `12` **path parametresidir**, hangi kapıyı çaldığını söyler. Resepsiyona "12 numaralı odayı istiyorum ama **kahvaltı dahil** olsun" dediğinde, "kahvaltı dahil" kısmı **query parametresidir**: kapı aynı, ama isteğine bir ayar eklersin. FastAPI, gelen ziyaretçinin hangi kapıyı çaldığını ve ne ayar istediğini senin için ayırır.
+</Callout>
+
+## 📖 Kavram
+**API** (Application Programming Interface — programların birbiriyle konuşma kuralları) bir sürü **endpoint**'ten oluşur. Her endpoint bir **yol** (path, adres) ve bir **HTTP metodu** ile tanımlanır:
+
+- **GET**: veri okumak için ("bana şunu ver")
+- **POST**: veri göndermek için ("şunu kaydet")
+
+FastAPI'de bir endpoint, bir Python fonksiyonunun üstüne **dekoratör** (fonksiyonun davranışını süsleyen `@` işaretli satır) koyarak tanımlanır:
+
+- `@app.get("/")` → ana sayfa ucu
+- `@app.get("/selam/{isim}")` → `{isim}` bir **path parametresidir**, adrese gömülüdür
+- `?sayi=3` → bir **query parametresidir**, adresin sonuna eklenir
+
+İki parametre türünün farkı:
+
+| Tür | Nerede | Örnek | Anlamı |
+|-----|--------|-------|--------|
+| Path | Adresin içinde | `/urun/5` | Hangi kaynak (zorunlu) |
+| Query | `?` sonrası | `/urun/5?renk=mavi` | Ek ayar (genelde isteğe bağlı) |
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Aşağıdaki kod gerçek bir **web sunucusu** ister, bu yüzden tarayıcıda çalışmaz. Ama ilk FastAPI uygulamasının iskeleti tam olarak budur:
+
+```python
+# app.py
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/")
+def ana_sayfa():
+    return {"mesaj": "Merhaba FastAPI"}
+
+# Path parametresi: {isim} adrese gomulu
+@app.get("/selam/{isim}")
+def selam_ver(isim: str):
+    return {"selam": f"Merhaba {isim}"}
+
+# Query parametresi: ?kez=3 adresin sonuna eklenir
+@app.get("/tekrarla")
+def tekrarla(metin: str, kez: int = 1):
+    return {"sonuc": metin * kez}
+```
+
+Sunucuyu çalıştırmak (terminalde):
+
+```bash
+uvicorn app:app --reload
+```
+
+Sonra tarayıcıdan adreslere bakarsın:
+
+```bash
+# Ana sayfa
+curl http://127.0.0.1:8000/
+# Yanit: {"mesaj":"Merhaba FastAPI"}
+
+# Path parametresi
+curl http://127.0.0.1:8000/selam/Ayse
+# Yanit: {"selam":"Merhaba Ayse"}
+
+# Query parametresi (?metin=...&kez=...)
+curl "http://127.0.0.1:8000/tekrarla?metin=ab&kez=3"
+# Yanit: {"sonuc":"ababab"}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu kendi bilgisayarında çalıştırmak istersen önce paketleri kur:
+
+```bash
+uv pip install fastapi uvicorn
+```
+
+Sonra `app.py` dosyasını oluştur ve `uvicorn app:app --reload` ile başlat. Tarayıcından `http://127.0.0.1:8000/docs` adresine girersen FastAPI'nin **otomatik** ürettiği test arayüzünü (interaktif dokümantasyon) görürsün — tek satır ekstra kod yazmadan!
+</Callout>
+
+## 🔬 Adım adım
+1. `app = FastAPI()` → uygulama nesnesini oluşturur. Tüm endpoint'leri buna bağlarsın.
+2. `@app.get("/")` → "/" adresine GET isteği gelince altındaki fonksiyon çalışır.
+3. `return {"mesaj": "..."}` → bir sözlük döndürürsün; FastAPI bunu otomatik **JSON**'a (web'in ortak veri formatı) çevirir.
+4. `{isim}` adreste süslü parantez içindeyse **path parametresidir**; fonksiyona `isim: str` olarak gelir.
+5. Fonksiyon parametresinin **varsayılan değeri** varsa (`kez: int = 1`) bu bir **query parametresidir** ve isteğe bağlıdır.
+6. `uvicorn` sunucuyu ayağa kaldırır; artık herhangi bir tarayıcı veya program bu uçlara istek atabilir.
+
+Tarayıcı ortamımızda gerçek sunucu yok, ama bir endpoint fonksiyonunun **iç mantığını** (parametreleri al → işle → sözlük döndür) saf Python'la canlandırabiliriz:
+
+<PyCell code={`# Bir endpoint fonksiyonunun ic mantigi (FastAPI olmadan)
+def tekrarla(metin, kez=1):
+    return {"sonuc": metin * kez}
+
+# Bir "istek" geldigini varsayalim
+print(tekrarla("ab", 3))
+print(tekrarla("merhaba"))   # kez varsayilan 1`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`uvicorn app:app` yazımını karıştırmak:** İlk `app` **dosya adıdır** (`app.py`), ikinci `app` o dosyanın içindeki **`app = FastAPI()` değişkenidir**. Dosyan `main.py` ise komut `uvicorn main:app` olur. Aradaki iki nokta üst üste "şu dosyadaki şu değişken" demektir.
+</Callout>
+
+<Callout type="uyari">
+**Tip ipucu unutmak:** `def selam_ver(isim):` yazıp tip vermezsen FastAPI metni doğrular ama `def tekrarla(metin, kez=1):` gibi sayısal bir parametrede tip vermezsen `?kez=3` metin olarak gelir. `kez: int` yazarsan FastAPI gelen `"3"` metnini otomatik **sayıya çevirir** ve yanlış değer gelirse düzgün hata döndürür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/fastapi-temeli/ex1"
+  prompt="Bir endpoint'in iç mantığını yaz: selam_endpoint(isim, resmi=False) fonksiyonu, resmi True ise {'selam': 'Sayın isim'}, değilse {'selam': 'Merhaba isim'} sözlüğü döndürsün. isim yerine gerçek değer gelmeli."
+  starterCode={`def selam_endpoint(isim, resmi=False):\n    # bir sozluk dondur\n    pass`}
+  tests={`assert selam_endpoint("Ayse") == {"selam": "Merhaba Ayse"}\nassert selam_endpoint("Veli", True) == {"selam": "Sayin Veli"}`}
+  hintOnFail={`Once 'Merhaba ' + isim veya 'Sayin ' + isim metnini hazirla, sonra {'selam': metin} dondur.`}
+  solution={`def selam_endpoint(isim, resmi=False):\n    if resmi:\n        return {"selam": "Sayin " + isim}\n    return {"selam": "Merhaba " + isim}`}
+/>
+
+## 📝 Özet
+- **FastAPI:** az kodla API yazdıran modern web çerçevesi
+- **Endpoint:** bir yol (path) + HTTP metodu; `@app.get(...)` ile tanımlanır
+- **Path parametresi:** adrese gömülü değişken (`/selam/{isim}`), zorunlu
+- **Query parametresi:** `?` sonrası ayar (`?kez=3`), genelde isteğe bağlı (varsayılan değerli)
+- Sözlük döndürürsün, FastAPI **JSON**'a çevirir
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn`, sonra `uvicorn app:app --reload`

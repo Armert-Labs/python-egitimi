@@ -1,0 +1,133 @@
+---
+title: SQLAlchemy ile Veriye Erişim
+description: SQLAlchemy 2.0 — model tanımı, session ve select ile sorgu
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**SQLAlchemy** 2.0 ile veritabanına Python nesneleri üzerinden erişmeyi öğreneceksin: bir **model** (tabloyu temsil eden sınıf) tanımlamak, bir **session** (veritabanı oturumu) açmak ve `select` ile sorgu yazmak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane ve görevli:** Veritabanı kocaman bir kütüphane (raflar dolusu kitap = satırlar). Sen rafların arasına girmezsin; bankodaki **görevliye** (session) "şu yazarın kitaplarını getir" dersin (select sorgusu). Görevli gider, kitapları bulur, sana getirir. İşin bitince görevli "tamam, kaydettim" der (commit) ya da "boş ver, geri koy" der (rollback). **Session**, seninle veritabanı arasındaki bu görevlidir: her iş bir oturumda yürür.
+</Callout>
+
+## 📖 Kavram
+SQLAlchemy 2.0'da üç temel parça vardır:
+
+- **Engine** (motor): veritabanına bağlantı kuran nesne. `create_engine("sqlite:///...")` ile oluşturulur. Hangi veritabanı (SQLite/PostgreSQL) olduğunu adres (URL) belirler.
+- **Model** (model): bir tabloyu temsil eden sınıf. `DeclarativeBase`'den türetilir; sütunlar `Mapped[...]` tip ipucu ve `mapped_column(...)` ile yazılır.
+- **Session** (oturum): sorguları yürüten ve değişiklikleri biriktiren nesne. `session.add(...)` ekler, `session.commit()` kalıcı kaydeder.
+
+Sorgular `select(Model)` ile kurulur, `session.scalars(...)` ile çalıştırılır. Bu **2.0 stili**dir (eski `session.query(...)` stilinin yerini almıştır).
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** çünkü SQLAlchemy gerçek bir veritabanı sürücüsü ister. Ama 2.0 stili bir uygulamanın iskeleti tam olarak budur:
+
+```python
+# models.py
+from sqlalchemy import create_engine, select, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
+
+# Tum modellerin atasi
+class Base(DeclarativeBase):
+    pass
+
+# Bir TABLOYU temsil eden model
+class Kullanici(Base):
+    __tablename__ = "kullanicilar"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ad: Mapped[str] = mapped_column(String(50))
+    email: Mapped[str] = mapped_column(String(120), unique=True)
+
+# Engine: veritabani baglantisi (burada yerel SQLite dosyasi)
+engine = create_engine("sqlite:///uygulama.db")
+Base.metadata.create_all(engine)  # Tablolari olusturur
+
+# Session ile EKLEME
+with Session(engine) as session:
+    session.add(Kullanici(ad="Ayse", email="ayse@ornek.com"))
+    session.add(Kullanici(ad="Mehmet", email="mehmet@ornek.com"))
+    session.commit()  # Kalici kaydet
+
+# Session ile SORGU (select — 2.0 stili)
+with Session(engine) as session:
+    sorgu = select(Kullanici).where(Kullanici.ad == "Ayse")
+    kullanici = session.scalars(sorgu).first()
+    print(kullanici.email)  # ayse@ornek.com
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu kendi bilgisayarında çalıştırmak için:
+
+```bash
+uv pip install sqlalchemy
+```
+
+`models.py` dosyasını oluştur ve `python models.py` ile çalıştır. SQLite kullandığımız için ekstra bir veritabanı sunucusu kurmana gerek yok — `uygulama.db` adında bir dosya kendiliğinden oluşur. PostgreSQL'e geçmek istersen sadece URL'i (`postgresql+psycopg://...`) ve sürücüyü (`uv pip install psycopg`) değiştirirsin; modeller aynı kalır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Base:** `DeclarativeBase`'den bir `Base` sınıfı türetilir — tüm modellerin ortak atası.
+2. **Model:** `Kullanici(Base)` sınıfı `__tablename__` ve `Mapped`/`mapped_column` ile sütunları tanımlar. `primary_key=True` benzersiz kimliktir.
+3. **Engine + create_all:** `create_engine(URL)` bağlantıyı, `Base.metadata.create_all` ise tabloları (yoksa) oluşturur.
+4. **Ekle:** `with Session(engine) as session:` bloğunda `session.add(nesne)` + `session.commit()`.
+5. **Sorgula:** `select(Kullanici).where(...)` sorguyu kurar, `session.scalars(...).first()` ilk sonucu nesne olarak döndürür.
+
+Tarayıcıda gerçek SQLAlchemy yok; ama bir model + session mantığını **saf Python**'la canlandırabiliriz: nesneleri "ekleyip" sonra filtreleyerek "sorgulamak".
+
+<PyCell code={`# Modeli temsil eden basit sinif (SQLAlchemy modeli gibi)
+class Kullanici:
+    def __init__(self, ad, email):
+        self.ad = ad
+        self.email = email
+
+# 'session' yerine basit bir liste (veritabani taklidi)
+session = []
+
+# session.add(...) + commit taklidi
+session.append(Kullanici("Ayse", "ayse@ornek.com"))
+session.append(Kullanici("Mehmet", "mehmet@ornek.com"))
+
+# select(Kullanici).where(ad == "Ayse") mantiginin taklidi
+def select_where(kayitlar, ad):
+    return [k for k in kayitlar if k.ad == ad]
+
+sonuc = select_where(session, "Ayse")
+print("Bulunan:", sonuc[0].email)
+print("Toplam kayit:", len(session))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**commit'i unutmak:** `session.add(...)` yapıp `session.commit()` çağırmazsan değişiklik veritabanına **yazılmaz** — oturum kapanınca kaybolur. Görevliye kitabı verdin ama "kaydet" demedin.
+</Callout>
+
+<Callout type="uyari">
+**Session'ı paylaşmak / açık bırakmak:** Bir `Session`'ı uzun süre açık tutmak ya da birden çok iş parçacığıyla paylaşmak hata kaynağıdır. Her iş birimi için kısa ömürlü bir session aç (`with Session(engine) as session:`), işin bitince kapansın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/sqlalchemy/ex1"
+  prompt="kayitlar listesinde Kullanici nesneleri var. select_email fonksiyonu: ad'i verilen kullanicinin email'ini dondursun (yoksa None). 'sonuc' = select_email(kayitlar, 'Mehmet')."
+  starterCode={`class Kullanici:\n    def __init__(self, ad, email):\n        self.ad = ad\n        self.email = email\n\nkayitlar = [Kullanici("Ayse", "ayse@x.com"), Kullanici("Mehmet", "mehmet@x.com")]\n\ndef select_email(kayitlar, ad):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc == "mehmet@x.com"\nassert select_email(kayitlar, "Yok") is None`}
+  hintOnFail={`for k in kayitlar:\n    if k.ad == ad:\n        return k.email\nreturn None`}
+  solution={`class Kullanici:\n    def __init__(self, ad, email):\n        self.ad = ad\n        self.email = email\n\nkayitlar = [Kullanici("Ayse", "ayse@x.com"), Kullanici("Mehmet", "mehmet@x.com")]\n\ndef select_email(kayitlar, ad):\n    for k in kayitlar:\n        if k.ad == ad:\n            return k.email\n    return None\n\nsonuc = select_email(kayitlar, "Mehmet")`}
+/>
+
+## 📝 Özet
+- **SQLAlchemy 2.0:** Python'ın en yaygın ORM'i
+- **Model:** `DeclarativeBase` + `Mapped`/`mapped_column` ile tablo = sınıf
+- **Engine:** `create_engine(URL)` bağlantıyı kurar, `create_all` tabloları oluşturur
+- **Session:** `add` + `commit` yazar; `select(...).where(...)` + `scalars()` okur
+- `commit`'i unutma; session'ı kısa ömürlü tut
+- Pro Mod: `uv pip install sqlalchemy` (SQLite ekstra sunucu istemez)

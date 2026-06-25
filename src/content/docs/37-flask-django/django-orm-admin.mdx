@@ -1,0 +1,158 @@
+---
+title: Django ORM, Admin ve DRF
+description: ORM ile model→tablo, hazır admin paneli ve DRF ile REST API
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Django'nun en güçlü üç parçasını öğreneceksin: **ORM** (Python ile veritabanı konuşması), hazır gelen **admin paneli** (kod yazmadan veri yönetimi) ve **DRF** (REST API yazma kütüphanesi).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yabancı dil bilen bir tercüman:** Veritabanı kendi dilini (SQL) konuşur; sen Python konuşursun. **ORM** (Object-Relational Mapping) aradaki tercümandır: sen `Yazi.objects.all()` dersin, tercüman bunu `SELECT * FROM yazi` cümlesine çevirip veritabanına söyler, gelen cevabı tekrar Python nesnelerine çevirir. Sen hiç SQL öğrenmek zorunda kalmazsın — tercümanla Python'ca konuşursun, o gerisini halleder.
+</Callout>
+
+## 📖 Kavram
+Üç parça:
+
+- **ORM** (Object-Relational Mapping): Python nesneleri ile veritabanı tabloları arasındaki köprü. Model sınıfın bir **tabloya**, her nesne bir **satıra**, her alan bir **sütuna** karşılık gelir. SQL yazmadan `.all()`, `.filter()`, `.get()` ile veri çekersin.
+- **Admin paneli:** Django'nun hazır getirdiği yönetim arayüzü. Modelini kaydettiğinde tarayıcıdan veri ekleyip silebileceğin bir panel otomatik oluşur. Tek bir SQL satırı yazmadan içerik yönetirsin.
+- **DRF** (Django REST Framework): Django üstüne kurulan, **REST API** (programların JSON ile konuştuğu uç noktalar) yazmayı kolaylaştıran ek kütüphane. Mobil uygulama veya başka bir servis verini JSON olarak çeksin diye kullanılır.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek bir veritabanı ve Django ortamı ister.
+
+**ORM ile sorgular** (Python, SQL değil):
+
+```python
+from blog.models import Yazi
+
+Yazi.objects.all()                      # tum yazilar
+Yazi.objects.filter(yayinda=True)       # sadece yayindakiler
+Yazi.objects.get(id=3)                  # tek bir yazi (id=3)
+Yazi.objects.create(baslik="Yeni", icerik="...")  # yeni satir ekle
+Yazi.objects.filter(baslik__contains="Python")    # basliginda "Python" gecenler
+```
+
+**Admin paneline modeli kaydetmek** (tek satırla panel hazır):
+
+```python
+# admin.py
+from django.contrib import admin
+from .models import Yazi
+
+admin.site.register(Yazi)   # artik /admin/ panelinden Yazi yonetilebilir
+```
+
+**DRF ile REST API** (model → JSON uç noktası):
+
+```python
+# serializers.py — modeli JSON'a ceviren tanim
+from rest_framework import serializers
+from .models import Yazi
+
+class YaziSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Yazi
+        fields = ["id", "baslik", "icerik"]
+```
+
+```python
+# views.py — JSON dondiren API view'i
+from rest_framework import viewsets
+from .models import Yazi
+from .serializers import YaziSerializer
+
+class YaziViewSet(viewsets.ModelViewSet):
+    queryset = Yazi.objects.all()
+    serializer_class = YaziSerializer
+```
+
+Admin kullanıcısı oluşturma (terminalde):
+
+```bash
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** ORM ve admin Django ile birlikte gelir. REST API için ek kütüphane gerekir:
+
+```bash
+uv pip install django djangorestframework
+```
+
+Admin paneli için `python manage.py createsuperuser` ile yönetici hesabı aç, sonra `http://127.0.0.1:8000/admin/` adresine gir. DRF kurduktan sonra `settings.py` içindeki `INSTALLED_APPS` listesine `"rest_framework"` eklemeyi unutma.
+</Callout>
+
+## 🔬 Adım adım
+1. **Model → tablo:** Model sınıfını yazıp `migrate` çalıştırınca ORM, sınıfa karşılık bir tablo oluşturur.
+2. **ORM ile veri:** `Yazi.objects.filter(...)` çağrısı arka planda SQL'e çevrilir; sonuç Python nesneleri olarak gelir.
+3. **Admin'e kaydet:** `admin.site.register(Yazi)` → tek satırla, kod yazmadan yönetilebilen bir panel açılır.
+4. **Serializer:** DRF'de model verisini JSON'a (ve geri) çeviren tanım. Hangi alanların görüneceğini sen seçersin.
+5. **API view:** `ModelViewSet` → liste, ekle, güncelle, sil işlemlerinin tümünü tek sınıfla, JSON olarak sunar.
+
+Tarayıcıda gerçek veritabanı yok, ama ORM'in `filter` mantığını ve bir serializer'ın (nesneyi JSON'a çevirme) **iç fikrini** saf Python'la canlandırabiliriz:
+
+<PyCell code={`import json
+
+# "Veritabani" yerine bir liste (her sozluk bir satir)
+yazilar = [
+    {"id": 1, "baslik": "Python", "yayinda": True},
+    {"id": 2, "baslik": "Taslak", "yayinda": False},
+    {"id": 3, "baslik": "Django", "yayinda": True},
+]
+
+# ORM .filter(yayinda=True) mantigini taklit et
+def filter_yayinda(kayitlar):
+    return [k for k in kayitlar if k["yayinda"]]
+
+# Serializer: sadece secili alanlari JSON'a cevir
+def serialize(kayit):
+    return {"id": kayit["id"], "baslik": kayit["baslik"]}
+
+secilenler = filter_yayinda(yazilar)
+cikti = [serialize(k) for k in secilenler]
+print(json.dumps(cikti, ensure_ascii=False))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`.get()` ile çoklu/eksik sonuç:** `Yazi.objects.get(...)` tam olarak **tek** bir sonuç bekler. Koşula uyan hiç kayıt yoksa `DoesNotExist`, birden fazla varsa `MultipleObjectsReturned` hatası verir. Birden çok sonuç bekliyorsan `.filter()` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Admin'e kaydetmeyi unutmak:** Modelini `admin.py` içinde `admin.site.register(...)` ile kaydetmezsen admin panelinde görünmez. Panelde bir model eksikse ilk bakacağın yer burasıdır.
+</Callout>
+
+<Callout type="uyari">
+**Serializer alanlarını dışarıya açmak:** Serializer'da `fields` listesine parola/gizli alanları koyarsan API bunları herkese JSON olarak döndürür. Yalnızca dışarı çıkması güvenli alanları listele.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/django-orm-admin/ex1"
+  prompt="Bir 'serialize' fonksiyonu yaz: bir kayıt sözlüğünden SADECE 'id' ve 'baslik' alanlarını içeren yeni bir sözlük döndürsün (parola gibi alanları dışarı sızdırmasın)."
+  starterCode={`def serialize(kayit):\n    # sadece id ve baslik alanlarini dondur\n    pass\n\nkayit = {"id": 5, "baslik": "Merhaba", "parola": "gizli123"}\nprint(serialize(kayit))`}
+  tests={`assert serialize({"id": 5, "baslik": "Merhaba", "parola": "gizli123"}) == {"id": 5, "baslik": "Merhaba"}
+assert serialize({"id": 1, "baslik": "X", "extra": 9}) == {"id": 1, "baslik": "X"}
+assert "parola" not in serialize({"id": 2, "baslik": "Y", "parola": "p"})`}
+  hintOnFail={`return {"id": kayit["id"], "baslik": kayit["baslik"]}`}
+  solution={`def serialize(kayit):\n    return {"id": kayit["id"], "baslik": kayit["baslik"]}\n\nkayit = {"id": 5, "baslik": "Merhaba", "parola": "gizli123"}\nprint(serialize(kayit))`}
+/>
+
+## 📝 Özet
+- **ORM:** Python ↔ veritabanı tercümanı; SQL yazmadan `.all()`, `.filter()`, `.get()`
+- Model = tablo, nesne = satır, alan = sütun
+- **Admin paneli:** `admin.site.register(...)` ile kod yazmadan veri yönetimi
+- **DRF:** Django üstünde REST API (JSON uçları) yazmayı kolaylaştırır
+- **Serializer:** model verisini JSON'a çevirir; sadece güvenli alanları aç
+- Sunucu/DB kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install django djangorestframework`
+</content>

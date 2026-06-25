@@ -1,0 +1,168 @@
+---
+title: "Ölçek Kararı: pandas → DuckDB → Dask → PySpark"
+description: Veri büyüdükçe hangi aracı seçmeli — pandas, DuckDB, Dask ve PySpark ne zaman, neden
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Ölçek kararını** öğreneceksin: Verin büyüdükçe hangi aracı seçeceğini. **pandas** mı, **DuckDB** mu, **Dask** mı, yoksa **PySpark** mı? Doğru cevap çoğu zaman "en küçüğüyle başla, gerekince büyüt".
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Taşıma aracı seçmek:**
+
+- **pandas** = **el arabası**. Küçük yükü tek başına, hemen taşırsın. Pratik ve hızlı — ama yük arabaya sığmazsa devrilir.
+- **DuckDB** = **kamyonet**. Aynı tek kişi (tek bilgisayar) ama çok daha akıllı yüklenmiş; el arabasının kaldıramadığı yükü, diske taşa taşa götürür.
+- **Dask** = **birkaç el arabası, birkaç kişi**. İşi parçalayıp aynı anda birden çok arabayla taşırsın.
+- **PySpark** = **bir kamyon filosu + lojistik merkezi**. Onlarca makineye dağıtılmış dev yük için. Güçlü ama kurması ve yönetmesi zahmetli.
+
+Marketten bir poşet ekmek için kamyon filosu çağırmazsın. **İhtiyacın kadar büyük** aracı seç.
+</Callout>
+
+## 📖 Kavram
+
+Soru her zaman "**verim belleğe (RAM) sığıyor mu?**" ile başlar.
+
+| Araç | Çalışma yeri | Tipik veri boyutu | Ne zaman? |
+|------|--------------|-------------------|-----------|
+| **pandas** | Tek makine, **bellekte** | ~birkaç GB'a kadar | Veri RAM'e sığıyorsa; varsayılan seçim |
+| **DuckDB** | Tek makine, **diske taşabilir** | ~yüzlerce GB | Tek makine ama RAM'e sığmıyor; SQL ile analiz |
+| **Dask** | Tek makine (çok çekirdek) veya küçük küme | GB–TB | pandas API'si tanıdık ama veri büyük/paralel |
+| **PySpark** | **Dağıtık küme** (çok makine) | TB ve üstü | Gerçekten devasa veri; birden çok makine şart |
+
+Anahtar kavramlar:
+
+- **In-memory** (bellek içi): pandas tüm veriyi RAM'e yükler. RAM biterse program çöker (`MemoryError`).
+- **Out-of-core** (bellek dışı): DuckDB gibi araçlar, RAM'e sığmayan veriyi parça parça diskten okuyup işleyebilir.
+- **Dağıtık işleme** (distributed): PySpark işi birden çok makineye böler; veri tek makineye sığmadığında devreye girer. Ama küme kurmak, ayarlamak ve hata ayıklamak ek yük getirir.
+
+### Karar kuralı (basitten karmaşığa)
+
+1. **pandas ile başla.** Veri birkaç GB'ın altındaysa ve RAM'e sığıyorsa, başka bir şeye gerek yok.
+2. **RAM'e sığmıyor ama tek makine yetiyor mu?** → **DuckDB**. Aynı laptopta, SQL ile, diske taşarak çalışır. Çoğu "büyük ama dev değil" veri için en iyi tatlı nokta.
+3. **pandas API'si lazım ama paralel/daha büyük mü?** → **Dask** (pandas'a çok benzeyen kod, çok çekirdek/küme).
+4. **Veri gerçekten tek makineye sığmayacak kadar devasa mı (TB+)?** → **PySpark**. Ancak o zaman kümenin getirdiği karmaşıklığa değer.
+
+<Callout type="ipucu">
+Çoğu projede insanlar fazla erken PySpark'a atlar. Modern bir laptop epey güçlüdür; **DuckDB** çoğu "büyük veri" sandığın işi tek makinede halleder. Önce küçük araçları tüket.
+</Callout>
+
+## 📄 Statik Kod Örneği (aynı işin farklı ölçeklerde görünümü)
+
+Aynı analizi (toplam satış) dört araçta görelim. **pandas** ve **DuckDB** tek makinede kolayca kurulur; **Dask/PySpark** ek ortam ister.
+
+**pandas — küçük veri, bellekte:**
+
+```python
+import pandas as pd
+
+df = pd.read_csv("satis.csv")          # tüm veri RAM'e
+print(df.groupby("sehir")["tutar"].sum())
+```
+
+**DuckDB — RAM'e sığmayabilir, SQL ile, diske taşar:**
+
+```python
+import duckdb
+
+# Dosyayı RAM'e tümden yüklemeden, doğrudan SQL ile sorgula
+duckdb.sql("""
+    SELECT sehir, SUM(tutar) AS toplam
+    FROM 'satis.csv'
+    GROUP BY sehir
+""").show()
+```
+
+**Dask — pandas'a benzer, parçalı/paralel:**
+
+```python
+import dask.dataframe as dd
+
+df = dd.read_csv("satis-*.csv")        # birçok dosya, parça parça
+sonuc = df.groupby("sehir")["tutar"].sum()
+print(sonuc.compute())                 # hesap .compute() ile tetiklenir
+```
+
+**PySpark — dağıtık küme:**
+
+```python
+from pyspark.sql import SparkSession
+
+spark = SparkSession.builder.getOrCreate()
+df = spark.read.csv("satis.csv", header=True, inferSchema=True)
+df.groupBy("sehir").sum("tutar").show()
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** İhtiyacına göre kur — hepsini birden değil:
+
+```bash
+uv pip install pandas duckdb        # tek makine, cogu is icin yeterli
+uv pip install "dask[dataframe]"    # paralel/parçalı
+uv pip install pyspark              # dağıtık (Java/JVM de gerekir)
+```
+
+PySpark ayrıca bir Java kurulumu ister ve ayarı en zahmetlisidir — gerçekten gerekene kadar erteleyebilirsin.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Boyutu ölç:** Verin kaç GB? RAM'in kaç GB? Veri RAM'in altındaysa → pandas, bitti.
+2. **Taşmıyor ama büyük mü?** Tek makinede kal, **DuckDB**'ye geç (SQL, out-of-core).
+3. **pandas kodunu büyütmek mi istiyorsun?** **Dask** neredeyse aynı API'yi paralel verir.
+4. **Tek makine artık yetmiyor (TB+)?** O zaman **PySpark** ve bir küme. Karmaşıklığı bilerek kabul et.
+5. **Erken optimizasyon yapma:** En küçük araçla başla, tıkanınca bir üst basamağa çık.
+
+Hangi aracı seçeceğine karar veren **mantığı** saf Python'la kuralım — veri boyutu ve makine sayısına göre öneri veren bir fonksiyon:
+
+<PyCell code={`def arac_sec(veri_gb, ram_gb, makine_sayisi):
+    # Veri RAM'e rahat sigiyorsa pandas yeter
+    if veri_gb <= ram_gb:
+        return "pandas"
+    # Tek makine ama RAM'e sigmiyor: DuckDB (diske tasar)
+    if makine_sayisi == 1:
+        return "DuckDB"
+    # Birkac makine, orta olcek: Dask
+    if veri_gb < 1000:
+        return "Dask"
+    # Gercekten devasa, dagitik: PySpark
+    return "PySpark"
+
+print(arac_sec(veri_gb=2,    ram_gb=16, makine_sayisi=1))   # pandas
+print(arac_sec(veri_gb=200,  ram_gb=16, makine_sayisi=1))   # DuckDB
+print(arac_sec(veri_gb=500,  ram_gb=16, makine_sayisi=10))  # Dask
+print(arac_sec(veri_gb=5000, ram_gb=64, makine_sayisi=50))  # PySpark`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Fazla erken PySpark'a atlamak:** "Büyük veri" deyince akla hemen Spark gelir, ama bir küme kurmak, ayarlamak ve hata ayıklamak ciddi zaman alır. Birkaç GB'lık veri için bu tamamen israftır — pandas ya da DuckDB saniyeler içinde işi bitirir. Aracı **veriye göre** seç, modaya göre değil.
+</Callout>
+
+<Callout type="uyari">
+**RAM'i unutup pandas'ı zorlamak:** 50 GB'lık bir CSV'yi `pd.read_csv` ile açmaya çalışırsan program `MemoryError` ile çöker, çünkü pandas her şeyi RAM'e yükler. Veri RAM'den büyükse pandas yanlış araçtır; **DuckDB** (out-of-core) ya da parçalı okuma gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/olcek-karari/ex1"
+  prompt="veri boyutu, ram ve makine sayısına göre araç öneren oneri(veri_gb, ram_gb, makineler) yaz. Kural: veri<=ram -> 'pandas'; tek makine -> 'DuckDB'; veri<1000 -> 'Dask'; aksi 'PySpark'."
+  starterCode={`def oneri(veri_gb, ram_gb, makineler):\n    # sirasiyla kontrol et\n    ...`}
+  tests={`assert oneri(2, 16, 1) == "pandas"\nassert oneri(100, 16, 1) == "DuckDB"\nassert oneri(300, 16, 8) == "Dask"\nassert oneri(4000, 64, 40) == "PySpark"`}
+  hintOnFail={`if veri_gb <= ram_gb:\n    return "pandas"\nif makineler == 1:\n    return "DuckDB"\nif veri_gb < 1000:\n    return "Dask"\nreturn "PySpark"`}
+  solution={`def oneri(veri_gb, ram_gb, makineler):\n    if veri_gb <= ram_gb:\n        return "pandas"\n    if makineler == 1:\n        return "DuckDB"\n    if veri_gb < 1000:\n        return "Dask"\n    return "PySpark"`}
+/>
+
+## 📝 Özet
+- Soru hep şu: **veri RAM'e sığıyor mu?**
+- **pandas** = tek makine, bellekte, birkaç GB'a kadar — varsayılan başlangıç
+- **DuckDB** = tek makine ama RAM'e sığmıyor; SQL ile, diske taşarak (out-of-core)
+- **Dask** = pandas'a benzer API, paralel/parçalı, GB–TB
+- **PySpark** = dağıtık küme, TB+; güçlü ama kurması/yönetmesi zahmetli
+- **En küçük araçla başla, tıkanınca büyüt** — fazla erken PySpark israftır
+- Pro Mod: `uv pip install pandas duckdb` (çoğu iş için yeter)

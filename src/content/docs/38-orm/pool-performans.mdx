@@ -1,0 +1,135 @@
+---
+title: Pool ve ORM Performansı
+description: Connection pool boyutlandırma ve N+1 sorgu tuzağı — ORM'i hızlı kullanmak
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki kritik performans konusunu öğreneceksin: **connection pool** (bağlantı havuzu) boyutlandırması ve **N+1 sorgu** tuzağı. İkisi de ORM'i yavaşlatan en yaygın sebeplerdir; ikisinin de çözümü basittir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Banka veznesi ve kuyruk:** Veritabanına her bağlanmak, bankada yeni bir vezne açmak gibi pahalıdır. Bu yüzden önceden birkaç **vezne** (bağlantı) açık tutarsın — bu açık veznelerin kümesi **connection pool**'dur. Müşteri (istek) gelir, boş vezneyi kullanır, işi bitince vezneyi kapatmaz, **havuza geri bırakır**. Az vezne açarsan kuyruk uzar (istekler bekler); çok açarsan banka (veritabanı) tıkanır. Doğru sayıyı bulmak iştir.
+</Callout>
+
+## 📖 Kavram
+
+### Connection pool (bağlantı havuzu)
+Veritabanı bağlantısı **kurmak pahalıdır** (el sıkışma, kimlik doğrulama). **Pool**, hazır bağlantıları açık tutup yeniden kullanır. SQLAlchemy `create_engine`'de iki ana ayar:
+
+- **pool_size:** havuzda sürekli açık tutulan bağlantı sayısı.
+- **max_overflow:** yoğun anda geçici olarak açılabilecek ek bağlantı sayısı.
+
+Toplam üst sınır = `pool_size + max_overflow`. Bu sayı, **veritabanının kabul ettiği maksimum bağlantıyı aşmamalı** (yoksa veritabanı yeni bağlantıları reddeder).
+
+### N+1 sorgu tuzağı
+Bir listedeki her öğe için **ayrı bir sorgu** atmak. Örneğin 100 kullanıcıyı çekmek için 1 sorgu, sonra her kullanıcının siparişlerini ayrı ayrı çekmek için 100 sorgu daha = **1 + N** sorgu. Tek bir **JOIN** ya da toplu yükleme (`selectinload`) ile bunu 1-2 sorguya indirebilirsin.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Pool ayarı `create_engine`'de yapılır (**tarayıcıda çalışmaz**):
+
+```python
+from sqlalchemy import create_engine
+
+engine = create_engine(
+    "postgresql+psycopg://kullanici:sifre@localhost/uygulama",
+    pool_size=5,        # surekli acik 5 baglanti
+    max_overflow=10,    # yogunlukta +10 gecici (toplam ust sinir 15)
+    pool_timeout=30,    # bos baglanti yoksa en fazla 30 sn bekle
+    pool_pre_ping=True, # kullanmadan once baglanti canli mi diye yokla
+)
+```
+
+N+1 tuzağı ve çözümü (statik karşılaştırma):
+
+```python
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+# KOTU (N+1): her kullanicinin siparisleri AYRI sorgu ceker
+kullanicilar = session.scalars(select(Kullanici)).all()
+for k in kullanicilar:
+    print(k.ad, len(k.siparisler))  # her dongude yeni sorgu!
+
+# IYI: siparisleri TOPLU yukle (1-2 sorgu)
+sorgu = select(Kullanici).options(selectinload(Kullanici.siparisler))
+kullanicilar = session.scalars(sorgu).all()
+for k in kullanicilar:
+    print(k.ad, len(k.siparisler))  # ek sorgu yok
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Pool ve `selectinload` SQLAlchemy'nin parçasıdır:
+
+```bash
+uv pip install sqlalchemy
+```
+
+Pool davranışını izlemek için `create_engine(..., echo_pool=True)` ekleyebilirsin; N+1'i yakalamak için `echo=True` ile üretilen SQL'i terminalde say. Aynı döngüde onlarca neredeyse aynı `SELECT` görüyorsan N+1 vardır.
+</Callout>
+
+## 🔬 Adım adım
+
+### Pool boyutlandırma sezgisi
+1. Veritabanının `max_connections` sınırını öğren (örn. PostgreSQL varsayılanı ~100).
+2. Kaç uygulama örneğin (process/worker) çalışıyor? Her birinin kendi havuzu vardır.
+3. **Kural:** `(pool_size + max_overflow) × worker_sayısı ≤ veritabanı_sınırı` (biraz pay bırak).
+4. Çok küçük havuz → istekler bağlantı bekler (kuyruk). Çok büyük → veritabanı tıkanır.
+
+### N+1'i fark etme
+Bir döngü içinde, her tur ilişkili veriye (`k.siparisler`) eriştiğinde ORM **tembel yükleme** (lazy loading) ile yeni bir sorgu atabilir. Çözüm: ilişkiyi **önceden** toplu yükle (`selectinload`/`joinedload`).
+
+Aşağıda toplam bağlantı bütçesini hesaplayan ve "N+1 mi yoksa toplu mu?" sorgu sayısını karşılaştıran saf-Python örnek:
+
+<PyCell code={`# 1) Pool butcesi: guvenli mi?
+def toplam_baglanti(pool_size, max_overflow, worker):
+    return (pool_size + max_overflow) * worker
+
+db_limiti = 100
+toplam = toplam_baglanti(pool_size=5, max_overflow=10, worker=4)
+print("Tepe baglanti ihtiyaci:", toplam, "/ DB limiti:", db_limiti)
+print("Guvenli mi?", toplam <= db_limiti)
+
+# 2) N+1 vs toplu: sorgu sayisi
+n = 100  # kullanici sayisi
+n_plus_1 = 1 + n          # 1 liste + her biri icin 1
+toplu = 2                 # 1 liste + 1 toplu iliski yuklemesi
+print("N+1 sorgu sayisi:", n_plus_1)
+print("Toplu yukleme sorgu sayisi:", toplu)
+print("Kazanc (kat):", n_plus_1 // toplu)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Pool'u sınırsız büyütmek:** "Daha çok bağlantı = daha hızlı" yanlıştır. Her worker'ın havuzu ayrı; `(pool_size+max_overflow)×worker` veritabanı sınırını aşarsa veritabanı bağlantıları reddeder ve uygulama çöker. Önce veritabanı sınırını hesapla, ona göre dağıt.
+</Callout>
+
+<Callout type="uyari">
+**N+1'i görmezden gelmek:** Geliştirmede 10 kayıtla her şey hızlı görünür; üretimde 10.000 kayıtla aynı kod yüzlerce/binlerce sorgu atıp servisi dondurur. İlişkili veriye döngüde erişiyorsan `selectinload`/`joinedload` ile **önceden** yükle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/pool-performans/ex1"
+  prompt="guvenli_mi(pool_size, max_overflow, worker, db_limiti): tepe baglanti ihtiyaci ((pool_size+max_overflow)*worker) db_limiti'ni asMIYORSA True dondursun. 'sonuc' = guvenli_mi(5, 10, 4, 100)."
+  starterCode={`def guvenli_mi(pool_size, max_overflow, worker, db_limiti):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc is True\nassert guvenli_mi(20, 20, 4, 100) is False`}
+  hintOnFail={`tepe = (pool_size + max_overflow) * worker\nreturn tepe <= db_limiti`}
+  solution={`def guvenli_mi(pool_size, max_overflow, worker, db_limiti):\n    tepe = (pool_size + max_overflow) * worker\n    return tepe <= db_limiti\n\nsonuc = guvenli_mi(5, 10, 4, 100)`}
+/>
+
+## 📝 Özet
+- **Connection pool:** bağlantıları açık tutup yeniden kullanır (kurmak pahalıdır)
+- `pool_size` + `max_overflow` = tepe bağlantı; `×worker ≤ veritabanı sınırı` olmalı
+- Pool'u sınırsız büyütme; veritabanı sınırını aşma
+- **N+1 tuzağı:** liste + her öğe için ayrı sorgu = `1+N` sorgu
+- Çözüm: ilişkiyi `selectinload`/`joinedload` ile **önceden toplu** yükle
+- N+1, az veriyle gizlenir, çok veriyle servisi çökertir — erken yakala
+- Pro Mod: `uv pip install sqlalchemy` (`echo=True` / `echo_pool=True` ile izle)

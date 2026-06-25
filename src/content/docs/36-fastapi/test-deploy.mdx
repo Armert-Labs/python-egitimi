@@ -1,0 +1,150 @@
+---
+title: Test ve Dağıtım
+description: FastAPI'yi TestClient ile test etme, async endpoint ve uvicorn/gunicorn ile deployment
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+FastAPI uygulamanı **test etmeyi** (`TestClient` ile gerçek sunucu açmadan istek atma), **async endpoint** (aynı anda birçok işi bekleten, beklemede tıkanmayan uç) yazmayı ve uygulamayı gerçek dünyaya **dağıtmayı** (deployment — `uvicorn`/`gunicorn` ile yayına alma) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran provası ve açılış günü:** Restoranı açmadan önce **prova servisi** yaparsın: gerçek müşteri yok, ekip kendi aralarında sipariş verip mutfağı dener. **TestClient** bu provadır — sunucuyu internete açmadan, kod içinde sahte istekler atıp her şeyin doğru çalıştığını görürsün. **Async** ise tek garsonun aynı anda birçok masaya bakabilmesidir: bir masanın yemeğini beklerken durup kalmaz, o sırada başka masanın siparişini alır. **Deployment** ise açılış günüdür: kapıları gerçek müşterilere açarsın — bunu `uvicorn`/`gunicorn` yapar.
+</Callout>
+
+## 📖 Kavram
+**Test**, kodun beklendiği gibi çalıştığını otomatik kontrol eden koddur. FastAPI'de `TestClient` (Starlette'in sağladığı test istemcisi) ile sunucuyu **gerçekten ağda açmadan** uygulamana istek atarsın:
+
+- `client.get("/")` → sahte bir GET isteği gönderir.
+- `response.status_code` → dönen **HTTP durum kodunu** (200 başarı, 404 bulunamadı, 422 doğrulama hatası) verir.
+- `response.json()` → dönen JSON gövdesini sözlük olarak verir.
+
+**Async endpoint**: `def` yerine `async def` ile yazılır. Endpoint bir şeyi **beklerken** (ör. veritabanı yanıtı, başka bir API) sunucu o sırada başka istekleri işleyebilir. Beklemenin olduğu yerde `await` kullanılır. CPU yoğun işte (saf hesap) async fayda etmez; faydası **I/O** (giriş/çıkış — ağ, disk beklemesi) işlerindedir.
+
+**Deployment** araçları:
+
+- **uvicorn**: tek bir **ASGI** (modern async sunucu arayüzü) sunucusu — geliştirme ve küçük yük için.
+- **gunicorn**: birden çok **worker** (işçi süreç) yönetir; her worker bir uvicorn çalıştırır — üretim (production) için. Çok çekirdeği böyle kullanırsın.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Test kodu — `TestClient` ile, sunucuyu ağda açmadan:
+
+```python
+# test_app.py
+from fastapi.testclient import TestClient
+from app import app
+
+client = TestClient(app)
+
+def test_ana_sayfa():
+    yanit = client.get("/")
+    assert yanit.status_code == 200
+    assert yanit.json() == {"mesaj": "Merhaba FastAPI"}
+
+def test_eksik_alan():
+    # Yas eksik gonderirsek 422 (dogrulama hatasi) bekleriz
+    yanit = client.post("/kullanici", json={"ad": "Ayse"})
+    assert yanit.status_code == 422
+```
+
+Async endpoint:
+
+```python
+# app.py (async ornek)
+import asyncio
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/yavas-veri")
+async def yavas_veri():
+    # Gercekte: veritabani/baska API beklemesi
+    await asyncio.sleep(1)   # beklerken sunucu BASKA istekleri isler
+    return {"durum": "hazir"}
+```
+
+Çalıştırma ve deployment (terminalde):
+
+```bash
+# Testleri calistir
+pytest
+
+# Gelistirme sunucusu (tek surec, otomatik yenileme)
+uvicorn app:app --reload
+
+# Uretim: gunicorn 4 worker ile uvicorn'u yonetir
+gunicorn app:app -w 4 -k uvicorn.workers.UvicornWorker
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Test ve üretim araçlarını kur:
+
+```bash
+uv pip install fastapi uvicorn gunicorn pytest httpx
+```
+
+(`TestClient` arka planda `httpx` kullanır.) `pytest` ile testleri çalıştır; her şey yeşilse `gunicorn app:app -w 4 -k uvicorn.workers.UvicornWorker` ile üretime yakın bir sunucu açabilirsin. Worker sayısı için pratik kural: `(çekirdek sayısı × 2) + 1`.
+</Callout>
+
+## 🔬 Adım adım
+1. `client = TestClient(app)` → uygulamanı sarar; artık ağa çıkmadan istek atabilirsin.
+2. `client.get("/")` → endpoint'i çağırır, gerçek bir `response` nesnesi döndürür.
+3. `assert yanit.status_code == 200` → durum kodunu kontrol et (200 = başarı).
+4. `assert yanit.json() == {...}` → gövdenin doğru olduğunu kontrol et.
+5. `async def` + `await` → endpoint beklerken sunucu **tıkanmaz**, başka istekleri işler.
+6. **uvicorn** geliştirme için; **gunicorn + uvicorn worker** üretim için çoklu süreç sağlar.
+
+Bir testin kalbi — durum kodu seçme mantığı — saf Python'la canlanır:
+
+<PyCell code={`# Bir endpoint'in durum kodu seçme mantigi (gercek sunucu yok)
+def kullanici_getir(kullanicilar, kimlik):
+    if kimlik not in kullanicilar:
+        return {"durum": 404, "govde": {"detay": "bulunamadi"}}
+    return {"durum": 200, "govde": kullanicilar[kimlik]}
+
+veritabani = {1: {"ad": "Ayse"}, 2: {"ad": "Veli"}}
+
+# "Test" tarzinda kontrol
+yanit = kullanici_getir(veritabani, 1)
+assert yanit["durum"] == 200
+print("Var olan:", yanit)
+
+yanit = kullanici_getir(veritabani, 99)
+assert yanit["durum"] == 404
+print("Olmayan:", yanit)
+print("Tum testler gecti")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`async def` içinde bloklayan (bekleten) işlem yapmak:** `async def` yazıp içinde `time.sleep(5)` gibi senkron bir bekleme kullanırsan, tüm sunucu o 5 saniye **donar** — async'in tüm avantajı kaybolur. Async fonksiyonda `await asyncio.sleep(...)` gibi `await`'li, bloklamayan çağrılar kullan.
+</Callout>
+
+<Callout type="uyari">
+**Test için gerçek sunucu açmaya çalışmak:** Testte `uvicorn` başlatıp gerçek porta istek atmak gereksiz ve kırılgandır. `TestClient(app)` sunucuyu ağa açmadan, doğrudan uygulamayı çağırır — hızlı ve güvenilirdir. Testlerde bunu kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/test-deploy/ex1"
+  prompt="Bir endpoint'in durum kodu mantığını yaz: urun_getir(stok, kod) fonksiyonu, kod stok sözlüğünde varsa {'durum': 200, 'govde': stok[kod]}, yoksa {'durum': 404, 'govde': {'detay': 'urun yok'}} döndürsün."
+  starterCode={`def urun_getir(stok, kod):\n    pass`}
+  tests={`s = {"a1": {"ad": "kalem"}, "b2": {"ad": "defter"}}\nassert urun_getir(s, "a1") == {"durum": 200, "govde": {"ad": "kalem"}}\nassert urun_getir(s, "zzz") == {"durum": 404, "govde": {"detay": "urun yok"}}`}
+  hintOnFail={`Once 'kod in stok' kontrolu yap. Varsa 200 ve stok[kod], yoksa 404 ve {'detay': 'urun yok'} dondur.`}
+  solution={`def urun_getir(stok, kod):\n    if kod in stok:\n        return {"durum": 200, "govde": stok[kod]}\n    return {"durum": 404, "govde": {"detay": "urun yok"}}`}
+/>
+
+## 📝 Özet
+- **TestClient:** sunucuyu ağda açmadan uygulamana istek atıp `status_code` ve `json()` kontrol etmeni sağlar
+- HTTP durum kodları: **200** başarı, **404** bulunamadı, **422** doğrulama hatası
+- **async endpoint** (`async def` + `await`): beklerken sunucu tıkanmaz; faydası **I/O** işlerinde
+- `async def` içinde **bloklayan** çağrı kullanma — tüm sunucuyu dondurur
+- **Deployment:** geliştirmede `uvicorn`, üretimde `gunicorn` + uvicorn worker (çoklu süreç)
+- Sunucu/test kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn gunicorn pytest httpx`

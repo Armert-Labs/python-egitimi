@@ -1,0 +1,139 @@
+---
+title: Arka Plan Görevleri ve Celery
+description: Uzun işleri sonraya atma — Celery, kuyruk (queue) ve worker kavramları
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Arka plan görevleri**ni (background tasks) öğreneceksin: kullanıcıyı bekletmemek için uzun süren işleri (e-posta gönderme, video işleme, rapor üretme) hemen yapmak yerine bir **kuyruğa** atıp sonraya bırakmak. Bunu Python'da yapmanın popüler yolu **Celery** + bir **kuyruk** (queue) sistemidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoranda sipariş fişi:** Garson siparişini alır ama mutfakta yemek pişene kadar masanda dikilip beklemez — fişi mutfağa **asar** ve başka masalara bakmaya gider. Aşçı (worker) fişleri sırayla alıp yemekleri pişirir; yemek hazır olunca sana getirilir. **Kuyruk** o fiş askısıdır, **worker** aşçıdır. Sen (web sunucusu) hemen serbest kalırsın, iş arka planda yapılır.
+</Callout>
+
+## 📖 Kavram
+
+Bir web isteği geldiğinde sunucu **hızlı cevap vermeli**. Ama bazı işler uzun sürer (10 sn süren bir rapor, bir video sıkıştırma). Bunları isteğin *içinde* yaparsan kullanıcı 10 saniye ekrana bakar ve sunucu o sırede başka isteklere bakamaz. Çözüm: işi **arka plana** atmak.
+
+Bunun parçaları:
+
+- **Task (görev):** Arka planda çalışacak fonksiyon (örn. `eposta_gonder`).
+- **Queue (kuyruk):** Yapılacak görevlerin sırayla beklediği liste. Genelde **Redis** veya **RabbitMQ** ile tutulur (buna *broker* denir).
+- **Worker (işçi):** Kuyruktan görev alıp çalıştıran ayrı bir program. Web sunucusundan **bağımsız** çalışır.
+- **Celery:** Python'da bu sistemi kuran kütüphane — görevi kuyruğa koymayı ve worker'ların çalıştırmasını yönetir.
+
+Akış: web sunucusu görevi kuyruğa **atar** (saniyenin altında biter) → kullanıcıya hemen "işin alındı" der → worker görevi kuyruktan alır → arka planda çalıştırır.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Celery gerçek bir broker (Redis/RabbitMQ) ve ayrı bir worker süreci ister; **tarayıcıda çalışmaz**. İskeleti:
+
+```python
+# tasks.py
+from celery import Celery
+
+# Broker olarak Redis kullaniyoruz (kuyruk burada tutulur)
+app = Celery("isler", broker="redis://localhost:6379/0")
+
+@app.task
+def eposta_gonder(adres, konu):
+    # ... gercekte uzun suren is (SMTP baglanti vs.)
+    print(f"{adres} adresine '{konu}' gonderildi")
+    return "tamam"
+```
+
+Web tarafında görevi **kuyruğa atmak** (çalıştırmadan!):
+
+```python
+# views.py
+from tasks import eposta_gonder
+
+def kayit_ol(istek):
+    # ... kullaniciyi kaydet ...
+    eposta_gonder.delay("ayse@ornek.com", "Hos geldin!")  # KUYRUGA AT
+    return {"durum": "kayit alindi"}  # kullaniciya HEMEN don
+```
+
+Dikkat: `eposta_gonder.delay(...)` görevi *hemen çalıştırmaz*, sadece **kuyruğa koyar**. Worker onu arka planda alır.
+
+Worker'ı başlatmak ayrı bir komuttur (terminalde):
+
+```bash
+celery -A tasks worker --loglevel=info
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Önce paketleri kur:
+
+```bash
+uv pip install celery redis
+```
+
+Broker için bir Redis lazım (en kolayı `docker run -p 6379:6379 redis`). Sonra iki ayrı terminal aç: birinde web uygulamanı, diğerinde `celery -A tasks worker --loglevel=info` ile worker'ı çalıştır. `eposta_gonder.delay(...)` çağrısının saniyenin altında dönüp işi worker'a bıraktığını göreceksin.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Görevi tanımla:** Uzun süren işi `@app.task` ile işaretlenmiş bir fonksiyona koy.
+2. **Kuyruğa at:** Web isteğinde `.delay(...)` çağırırsın; görev **kuyruğa** yazılır, çalışmaz.
+3. **Hemen dön:** Kullanıcıya "işin alındı" cevabı saniyenin altında gider; o beklemez.
+4. **Worker çeker:** Ayrı çalışan worker, kuyruktan ilk görevi alır.
+5. **Arka planda çalıştır:** Worker görevi yürütür; sonucu (isteğe bağlı) bir *result backend*'e yazar. Hata olursa görev tekrar denenebilir.
+
+Kuyruğun *iç mantığı* (sıraya ekle, sırayla işle — FIFO) saf Python'la canlandırılabilir:
+
+<PyCell code={`from collections import deque
+
+# Kuyruk: ilk giren ilk cikar (FIFO)
+kuyruk = deque()
+
+def gorev_ekle(ad):           # web sunucusu kuyruga atar
+    kuyruk.append(ad)
+    print("Kuyruga eklendi:", ad)
+
+def worker_calistir():        # worker sirayla isler
+    while kuyruk:
+        gorev = kuyruk.popleft()
+        print("Isleniyor:", gorev)
+
+# Web istekleri gorevleri kuyruga atar (hizli)
+gorev_ekle("eposta:ayse")
+gorev_ekle("rapor:nisan")
+gorev_ekle("video:sun.mp4")
+
+# Worker arka planda hepsini sirayla isler
+worker_calistir()`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Uzun işi isteğin içinde yapmak:** Video işleme gibi bir işi `.delay()` kullanmadan doğrudan web fonksiyonunda çalıştırırsan kullanıcı dakikalarca bekler ve sunucu o süre boyunca o isteğe kilitlenir. Uzun her iş kuyruğa gitmeli; web sunucusu hızlı cevap için vardır.
+</Callout>
+
+<Callout type="uyari">
+**Görevin başarısız olabileceğini unutmak:** Worker'lar çöker, e-posta sunucusu yanıt vermeyebilir. Görevler **idempotent** (aynı görev iki kez çalışsa bile zarar vermeyecek) olmalı ve hata durumunda tekrar denenebilmeli. "Kuyruğa attım, kesin olur" varsayımı yanlıştır — sonucu izlemek/yeniden denemek gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/background-celery/ex1"
+  prompt="Bir FIFO kuyrugu işle: 'gelen_gorevler' listesindeki görevleri sırayla (ilk giren ilk çıkar) alıp 'islenen' listesine ekle. Sonuçta islenen, gelen_gorevler ile aynı sırada olmalı."
+  starterCode={`gelen_gorevler = ["eposta", "rapor", "video"]\nislenen = []\n# gelen_gorevler'i sirayla isleyip islenen'e ekle`}
+  tests={`assert islenen == ["eposta", "rapor", "video"]`}
+  hintOnFail={`for gorev in gelen_gorevler:\n    islenen.append(gorev)`}
+  solution={`gelen_gorevler = ["eposta", "rapor", "video"]\nislenen = []\nfor gorev in gelen_gorevler:\n    islenen.append(gorev)`}
+/>
+
+## 📝 Özet
+- **Arka plan görevi:** uzun işi isteğin içinde değil, sonraya atıp kullanıcıyı bekletmemek
+- **Queue (kuyruk):** yapılacak görevlerin sıraya girdiği yer (FIFO); broker olarak Redis/RabbitMQ
+- **Worker:** kuyruktan görev alıp çalıştıran, web sunucusundan bağımsız program
+- **Celery:** Python'da bu sistemi kuran kütüphane; `.delay()` görevi **kuyruğa atar**, çalıştırmaz
+- Görevler hata verebilir — idempotent ve tekrar denenebilir olmalı
+- Celery kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install celery redis` + bir Redis broker

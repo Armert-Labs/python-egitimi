@@ -1,0 +1,121 @@
+---
+title: HTTP Temelleri
+description: HTTP nedir, istek/yanıt döngüsü, GET/POST/PUT/DELETE metotları ve 200/404/500 durum kodları
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**HTTP**'yi (HyperText Transfer Protocol — web'in konuşma dili) öğreneceksin: bir programın internet üzerinden başka bir programdan veri istemesi nasıl olur? **İstek** (request) gönderip **yanıt** (response) almanın kuralları, en sık kullanılan **metotlar** (GET/POST/PUT/DELETE) ve **durum kodları** (200/404/500).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Lokantada sipariş:** Sen müşterisin (tarayıcı / program), mutfak ise sunucu (server). Garsona bir **sipariş** verirsin — "1 köfte lütfen". Bu senin **isteğindir** (request). Mutfak siparişi hazırlar ve garson sana tabağı getirir — bu **yanıttır** (response). Garson tabakla birlikte bir de **fiş** uzatır: "✅ Hazır" (200), "❌ Bu yemek menüde yok" (404), ya da "🔥 Mutfakta yangın çıktı" (500). İşte bu fiş, **durum kodudur** (status code). HTTP, bu sipariş-fiş alışverişinin kurallarıdır.
+</Callout>
+
+## 📖 Kavram
+**HTTP**, iki bilgisayarın (genelde bir **istemci** / client ve bir **sunucu** / server) metin tabanlı mesajlarla konuşmasını sağlayan bir **protokoldür** (anlaşma/kurallar bütünü). Her konuşma tek bir kalıba uyar:
+
+1. İstemci bir **istek** gönderir → "şu adresteki şeyi bana ver".
+2. Sunucu bir **yanıt** döndürür → "buyur, işte veri" veya "olmadı, şu sebepten".
+
+Her isteğin bir **metodu** (method — ne yapmak istediğini söyleyen fiil) vardır:
+
+| Metot | Anlamı | Lokanta benzetmesi |
+|-------|--------|--------------------|
+| **GET** | Veri **oku/getir** | "Menüyü göster" |
+| **POST** | Yeni veri **oluştur** | "Yeni sipariş ver" |
+| **PUT** | Var olanı **güncelle** | "Siparişimi tamamen değiştir" |
+| **DELETE** | Veri **sil** | "Siparişimi iptal et" |
+
+Her yanıtın bir **durum kodu** vardır (3 haneli sayı). En çok karşılaşacakların:
+
+| Kod | Grup | Anlamı |
+|-----|------|--------|
+| **200** | Başarı (2xx) | Tamam, her şey yolunda |
+| **201** | Başarı (2xx) | Oluşturuldu (POST sonrası) |
+| **404** | İstemci hatası (4xx) | Bulunamadı (yanlış adres istedin) |
+| **400** | İstemci hatası (4xx) | Hatalı istek (sen yanlış gönderdin) |
+| **500** | Sunucu hatası (5xx) | Sunucu çöktü (suç sunucuda) |
+
+<Callout type="ipucu">
+Durum kodunun **ilk hanesi** sana grubu söyler: **2**xx = başarı, **3**xx = yönlendirme, **4**xx = "sen hata yaptın", **5**xx = "sunucu hata yaptı". Sadece ilk haneye bakarak bile ne olduğunu kabaca anlarsın.
+</Callout>
+
+## 📄 Örnek (bir HTTP isteğinin görünümü)
+
+Gerçek bir HTTP isteği, aslında düz metindir. Tarayıcının arka planda gönderdiği şey kabaca şuna benzer:
+
+```http
+GET /kullanicilar/5 HTTP/1.1
+Host: ornek-api.com
+Accept: application/json
+```
+
+Sunucunun döndürdüğü yanıt da metindir — bir **durum satırı**, birkaç **başlık** (header) ve **gövde** (body):
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"id": 5, "ad": "Ayşe"}
+```
+
+İlk satırdaki `200 OK` durum kodudur. Gövdedeki `{...}` ise istenen veridir (genelde **JSON** biçiminde — sonraki derslerde göreceğiz).
+
+## 🔬 Adım adım
+Tarayıcıda gerçek bir sunucu çalıştıramayız (sunucu kodu Pyodide'de çalışmaz), ama bir sunucunun **karar mantığını** saf Python'la canlandırabiliriz. Aşağıdaki fonksiyon, gelen bir isteğe hangi durum kodunu döndüreceğine karar verir — gerçek sunucuların kalbindeki mantık tam olarak budur:
+
+<PyCell code={`# Elimizdeki "veritabani": id -> kullanici adi
+kullanicilar = {1: "Ayse", 2: "Mehmet", 3: "Zeynep"}
+
+def sunucu_yanit_ver(metot, istenen_id):
+    # GET: veri oku
+    if metot == "GET":
+        if istenen_id in kullanicilar:
+            return 200, kullanicilar[istenen_id]   # bulundu
+        else:
+            return 404, "Kullanici bulunamadi"       # yok
+    # Desteklenmeyen metot -> sunucu bunu beceremiyor
+    return 500, "Sunucu hatasi"
+
+# Birkac istek deneyelim
+print(sunucu_yanit_ver("GET", 1))    # var
+print(sunucu_yanit_ver("GET", 99))   # yok
+print(sunucu_yanit_ver("PATCH", 1))  # bilinmeyen metot`} />
+
+1. `sunucu_yanit_ver("GET", 1)` → 1 numara sözlükte var → `(200, "Ayse")` döner.
+2. `sunucu_yanit_ver("GET", 99)` → 99 yok → `(404, ...)` döner. İstemci hatası: var olmayan bir şey istedin.
+3. `sunucu_yanit_ver("PATCH", 1)` → fonksiyon `PATCH` metodunu tanımıyor → `(500, ...)`. Burada hata sunucudadır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**404 ile 500'ü karıştırmak:** 404 "senin istediğin şey yok" demektir (suç istemcide). 500 ise "sunucunun içinde bir şey patladı" demektir (suç sunucuda). Bir kaynak bulunamadığında 500 döndürmek yanlıştır — bu, kullanan kişiyi yanıltır ve gerçek bir sunucu çökmesini gizler.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış metot seçmek:** Veri okumak için **POST** kullanmak (örneğin bir listeyi getirmek için POST atmak) yaygın bir hatadır. Okuma için **GET**, oluşturma için **POST**. Metodu fiile göre seç: "getir mi, ekle mi, güncelle mi, sil mi?"
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/http-temelleri/ex1"
+  prompt="durum_kodu(stok) fonksiyonu yaz: stok > 0 ise 200, stok == 0 ise 404, stok negatifse 500 döndürsün."
+  starterCode={`def durum_kodu(stok):\n    # stok > 0 -> 200\n    # stok == 0 -> 404\n    # stok < 0 -> 500\n    pass\n\nprint(durum_kodu(5))\nprint(durum_kodu(0))\nprint(durum_kodu(-3))`}
+  tests={`assert durum_kodu(5) == 200\nassert durum_kodu(10) == 200\nassert durum_kodu(0) == 404\nassert durum_kodu(-3) == 500`}
+  hintOnFail={`if stok > 0: return 200  /  elif stok == 0: return 404  /  else: return 500`}
+  solution={`def durum_kodu(stok):\n    if stok > 0:\n        return 200\n    elif stok == 0:\n        return 404\n    else:\n        return 500\n\nprint(durum_kodu(5))\nprint(durum_kodu(0))\nprint(durum_kodu(-3))`}
+/>
+
+## 📝 Özet
+- **HTTP:** istemci ile sunucunun konuşma kurallarıdır — her zaman **istek → yanıt**.
+- **Metotlar:** GET (oku), POST (oluştur), PUT (güncelle), DELETE (sil).
+- **Durum kodları:** 2xx başarı, 4xx istemci hatası, 5xx sunucu hatası. 200 tamam, 404 bulunamadı, 500 sunucu çöktü.
+- İlk haneye bakarak yanıtın türünü kabaca anlayabilirsin.
+- Sunucunun kalbi, gelen isteğe **hangi kodu döndüreceğine karar veren** bir mantıktır.

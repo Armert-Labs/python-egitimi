@@ -1,0 +1,160 @@
+---
+title: Dependency Injection ve Kimlik Doğrulama
+description: Depends ile bağımlılık enjeksiyonu ve JWT tabanlı kimlik doğrulama (authentication)
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Dependency injection** (bağımlılık enjeksiyonu — bir fonksiyonun ihtiyaç duyduğu şeyleri dışarıdan otomatik alması) kavramını ve FastAPI'nin `Depends` aracını öğreneceksin. Sonra bir endpoint'i **kimlik doğrulama** (authentication — "sen kimsin?" kontrolü) ile korumayı, bunu **JWT** (JSON Web Token — kullanıcının kimliğini taşıyan imzalı dijital bilet) ile yapmayı göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Konser bileti ve giriş kapısı:** Bir konsere gidiyorsun. Kapıda bir görevli var — onun tek işi biletini kontrol etmek. **Depends**, "bu kapıdan geçen herkes önce şu görevliden onay alsın" demektir: kontrol mantığını tek yere yazar, her kapıya tekrar tekrar yazmazsın. **JWT** ise biletin kendisidir: üzerinde adın yazılı, ama özel bir mühürle (imza) damgalanmış. Sahte bilet basamazsın çünkü mührü taklit edemezsin. Görevli mührün gerçek olup olmadığına bakar; gerçekse seni "Ahmet" olarak içeri alır.
+</Callout>
+
+## 📖 Kavram
+**Dependency** (bağımlılık), bir endpoint'in çalışmadan önce ihtiyaç duyduğu bir ön hazırlıktır: veritabanı bağlantısı, ayarlar veya "kullanıcı giriş yapmış mı?" kontrolü. FastAPI'de bunu `Depends(...)` ile bağlarsın:
+
+- Bir fonksiyon yazarsın (ör. `aktif_kullanici`).
+- Endpoint'in parametresine `kullanici = Depends(aktif_kullanici)` koyarsın.
+- FastAPI endpoint çalışmadan **önce** o fonksiyonu çalıştırır, sonucu enjekte eder.
+
+**Authentication** (kimlik doğrulama) ile **authorization** (yetkilendirme — "buna iznin var mı?") farklıdır: ilki kim olduğunu, ikincisi neye erişebileceğini sorar.
+
+**JWT** üç parçadan oluşur (`.` ile ayrılır):
+
+1. **Header**: hangi algoritma kullanıldı?
+2. **Payload**: kim bu kullanıcı (ör. `{"kullanici": "ayse"}`), bilet ne zaman geçersiz olur?
+3. **Signature** (imza): sunucunun **gizli anahtarı** ile üretilen mühür. İçeriği değiştirirsen imza tutmaz.
+
+Akış: Kullanıcı giriş yapar → sunucu bir JWT üretir → istemci her istekte bu token'ı `Authorization` başlığında gönderir → `Depends` ile bağlı doğrulayıcı token'ı kontrol eder.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Aşağıdaki kod gerçek bir web sunucusu ve `jose`/`PyJWT` kütüphanesi ister, tarayıcıda çalışmaz:
+
+```python
+# app.py
+from fastapi import FastAPI, Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+from jose import jwt, JWTError
+
+app = FastAPI()
+GIZLI_ANAHTAR = "cok-gizli-anahtar"   # gercekte ortam degiskeninde tutulur
+ALGO = "HS256"
+
+# Token'i istegin Authorization basligindan okur
+oauth2 = OAuth2PasswordBearer(tokenUrl="giris")
+
+# Bir DEPENDENCY: her korumali ucta calisir
+def aktif_kullanici(token: str = Depends(oauth2)):
+    try:
+        veri = jwt.decode(token, GIZLI_ANAHTAR, algorithms=[ALGO])
+        return veri["kullanici"]
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Gecersiz token")
+
+@app.get("/profil")
+def profil(kullanici: str = Depends(aktif_kullanici)):
+    # Buraya sadece gecerli token ile gelinebilir
+    return {"kullanici": kullanici, "mesaj": "Profilin"}
+```
+
+Token üretmek (giriş anında):
+
+```python
+from datetime import datetime, timedelta
+from jose import jwt
+
+def token_uret(kullanici_adi):
+    payload = {
+        "kullanici": kullanici_adi,
+        "exp": datetime.utcnow() + timedelta(minutes=30),  # 30 dk sonra gecersiz
+    }
+    return jwt.encode(payload, GIZLI_ANAHTAR, algorithm=ALGO)
+```
+
+Korumalı uca istek (terminalde):
+
+```bash
+# Token olmadan -> 401
+curl http://127.0.0.1:8000/profil
+# Yanit: {"detail":"Not authenticated"}
+
+# Token ile -> basarili
+curl http://127.0.0.1:8000/profil \
+     -H "Authorization: Bearer <buraya_jwt>"
+# Yanit: {"kullanici":"ayse","mesaj":"Profilin"}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** JWT için bir kütüphane gerekir:
+
+```bash
+uv pip install fastapi uvicorn "python-jose[cryptography]"
+```
+
+`uvicorn app:app --reload` ile başlat, `http://127.0.0.1:8000/docs` adresine gir. Sağ üstteki **Authorize** düğmesiyle token gir, sonra korumalı uçları dene. **Gizli anahtarı asla koda gömme** — gerçek projede ortam değişkeninde (`.env`) tut.
+</Callout>
+
+## 🔬 Adım adım
+1. `oauth2 = OAuth2PasswordBearer(...)` → gelen isteğin `Authorization: Bearer ...` başlığından token'ı çeker.
+2. `aktif_kullanici(...)` bir **dependency**'dir: token'ı çözer, geçerliyse kullanıcı adını döndürür, değilse `401` hatası fırlatır.
+3. `@app.get("/profil")` içindeki `Depends(aktif_kullanici)` → FastAPI bu fonksiyonu endpoint'ten **önce** çalıştırır. Hata fırlarsa endpoint hiç çalışmaz.
+4. Endpoint'e gelen `kullanici` değeri artık doğrulanmış kimliktir — güvenle kullanabilirsin.
+5. JWT'nin **imzası** sayesinde içeriği kurcalayan biri yakalanır; çünkü gizli anahtar olmadan geçerli imza üretilemez.
+
+Bir doğrulayıcının iç mantığını (token var mı → geçerli mi → kim?) saf Python'la canlandırabiliriz:
+
+<PyCell code={`# Gercek JWT yok; "token gecerli mi, kim bu kullanici?" mantigini taklit edelim
+GECERLI_TOKENLAR = {"abc123": "ayse", "xyz789": "veli"}
+
+def aktif_kullanici(token):
+    # FastAPI'de gecersizse HTTPException(401) firlatilir
+    if token not in GECERLI_TOKENLAR:
+        return {"durum": 401, "detay": "Gecersiz token"}
+    return {"durum": 200, "kullanici": GECERLI_TOKENLAR[token]}
+
+def profil_endpoint(token):
+    sonuc = aktif_kullanici(token)
+    if sonuc["durum"] != 200:
+        return sonuc
+    return {"durum": 200, "kullanici": sonuc["kullanici"], "mesaj": "Profilin"}
+
+print(profil_endpoint("abc123"))
+print(profil_endpoint("sahte"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Gizli anahtarı koda gömmek:** `GIZLI_ANAHTAR = "..."` doğrudan kodda dururken kodu GitHub'a yüklersen, herkes geçerli token üretebilir. Gizli anahtar **ortam değişkeninde** (`os.environ`) tutulmalı, repoda asla bulunmamalı.
+</Callout>
+
+<Callout type="uyari">
+**Token'ı süresiz yapmak:** Payload'a `exp` (son kullanma) koymazsan, bir kez çalınan token sonsuza dek geçerli kalır. Her token'a kısa bir süre ver (ör. 30 dk), uzun oturum gerekiyorsa ayrı bir **refresh token** mekanizması kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/dependency-auth/ex1"
+  prompt="Bir kimlik doğrulama mantığı yaz: dogrula(token, gecerli) fonksiyonu, gecerli sözlüğünde (token -> kullanıcı) token varsa {'durum': 200, 'kullanici': ad}, yoksa {'durum': 401, 'detay': 'yetkisiz'} döndürsün."
+  starterCode={`def dogrula(token, gecerli):\n    pass`}
+  tests={`g = {"t1": "ayse", "t2": "veli"}\nassert dogrula("t1", g) == {"durum": 200, "kullanici": "ayse"}\nassert dogrula("yok", g) == {"durum": 401, "detay": "yetkisiz"}`}
+  hintOnFail={`Once token gecerli sozlukte mi diye bak: 'token in gecerli'. Varsa kullaniciyi al, yoksa 401 dondur.`}
+  solution={`def dogrula(token, gecerli):\n    if token in gecerli:\n        return {"durum": 200, "kullanici": gecerli[token]}\n    return {"durum": 401, "detay": "yetkisiz"}`}
+/>
+
+## 📝 Özet
+- **Dependency injection:** endpoint'in ihtiyaçlarını `Depends(...)` ile dışarıdan otomatik alması
+- Ortak mantığı (giriş kontrolü, DB bağlantısı) tek yere yazıp her uçta yeniden kullanırsın
+- **Authentication** = "sen kimsin?", **authorization** = "iznin var mı?" — farklı şeyler
+- **JWT:** kullanıcının kimliğini taşıyan **imzalı** dijital bilet (header + payload + signature)
+- Akış: giriş → token üret → her istekte gönder → `Depends` ile doğrula
+- Gizli anahtarı **ortam değişkeninde** tut, token'a **son kullanma** (`exp`) ver
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn "python-jose[cryptography]"`

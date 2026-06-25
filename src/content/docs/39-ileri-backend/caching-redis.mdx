@@ -1,0 +1,130 @@
+---
+title: Caching, Redis ve Rate Limiting
+description: Önbellek ile hızlanma, Redis hafıza deposu ve hız sınırlama kavramları
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Üç kavramı öğreneceksin: **Caching** (önbellek — bir kez hesaplanan/getirilen sonucu saklayıp tekrar tekrar kullanma), **Redis** (verileri çok hızlı saklayan bir hafıza deposu) ve **rate limiting** (hız sınırlama — bir kullanıcının belirli sürede kaç istek atabileceğini sınırlamak).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Buzdolabı vs. her seferinde markete gitmek (caching):** Süt lazım olduğunda her defasında markete yürümek yorucudur (yavaş veritabanı sorgusu). Akıllısı, sütü bir kez alıp **buzdolabına** koymaktır (önbellek). Bir dahaki sefere uzanıp alırsın — saniyeler içinde. Buzdolabı küçüktür ve süt bozulur (önbellek süresi dolar), o yüzden ara sıra markete yine gidersin.
+
+**Lunaparkta tek kişiye 3 jeton (rate limiting):** Herkes sınırsız binmek isterse sıra hiç bitmez ve makineler bozulur. Bu yüzden her ziyaretçiye dakikada belli sayıda hak verilir. **Rate limiting** de aynısıdır: bir kullanıcı saniyede 1000 istek atıp sunucuyu çökertmesin diye "dakikada en fazla 60 istek" gibi bir kural koyarsın.
+</Callout>
+
+## 📖 Kavram
+
+**Caching** (önbellekleme), pahalı bir işlemin (yavaş bir veritabanı sorgusu, ağır bir hesap, uzak bir API çağrısı) sonucunu hızlı erişilen bir yerde saklayıp, aynı şey tekrar istendiğinde yeniden hesaplamadan oradan vermektir.
+
+- **Cache hit (isabet):** İstenen veri önbellekte var → çok hızlı dönülür.
+- **Cache miss (ıska):** Önbellekte yok → asıl kaynaktan hesaplanır, sonra önbelleğe yazılır.
+- **TTL (Time To Live):** Bir önbellek kaydının ne kadar süre geçerli kalacağı. Süre dolunca veri "bayatlar" ve silinir; böylece eski veri sonsuza dek takılı kalmaz.
+
+**Redis** (Remote Dictionary Server), verileri diskte değil **bellekte (RAM)** tutan, bu yüzden çok hızlı olan bir veri deposudur. En sık önbellek olarak kullanılır. Mantığı dev bir Python sözlüğü gibidir: `anahtar → değer`. Her anahtara bir TTL verebilirsin.
+
+**Rate limiting** (hız sınırlama), bir istemcinin belirli bir zaman penceresinde yapabileceği istek sayısını sınırlamaktır. Amaç: sunucuyu kötüye kullanımdan ve aşırı yükten korumak. Sık kullanılan yöntem **token bucket** (jeton kovası): her kullanıcının bir kovası olur, her istek bir jeton harcar, kova zamanla yeniden dolar.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Redis kullanımı gerçek bir Redis sunucusu ister; **tarayıcıda çalışmaz**. İskeleti:
+
+```python
+# cache.py
+import redis
+
+r = redis.Redis(host="localhost", port=6379)
+
+def kullanici_getir(kullanici_id):
+    anahtar = f"kullanici:{kullanici_id}"
+
+    onbellek = r.get(anahtar)        # once onbellege bak
+    if onbellek is not None:
+        return onbellek              # CACHE HIT -> cok hizli
+
+    veri = yavas_veritabani_sorgusu(kullanici_id)  # CACHE MISS
+    r.set(anahtar, veri, ex=60)      # 60 saniye TTL ile onbellege yaz
+    return veri
+```
+
+Rate limiting iskeleti (Redis sayaçlı, statik):
+
+```python
+def izin_var_mi(kullanici_id, limit=60, pencere_sn=60):
+    anahtar = f"hiz:{kullanici_id}"
+    sayi = r.incr(anahtar)           # bu kullanicinin sayacini 1 artir
+    if sayi == 1:
+        r.expire(anahtar, pencere_sn)  # ilk istekte pencereyi baslat
+    return sayi <= limit             # limit asilmadiysa izin ver
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Önce Python istemcisini kur:
+
+```bash
+uv pip install redis
+```
+
+Redis sunucusunun kendisi ayrıca gerekir. En kolayı Docker ile: `docker run -p 6379:6379 redis`. Sonra yukarıdaki kodu `localhost:6379`'a bağlanarak çalıştırabilirsin. Hızlı bir test için terminalde `redis-cli` ile `SET ad Ayse`, `GET ad`, `TTL ad` komutlarını dene.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Önce önbelleğe bak:** Her isteğin başında "bu sonuç zaten elimde mi?" diye Redis'e sorulur.
+2. **İsabet varsa dön:** Varsa asıl kaynağa hiç gidilmez — en hızlı yol budur.
+3. **Iska varsa hesapla + yaz:** Yoksa pahalı iş yapılır, sonuç bir **TTL** ile önbelleğe yazılır.
+4. **TTL ile tazele:** Süre dolunca kayıt silinir; bir sonraki istek tekrar taze veri çeker.
+5. **Sayaç tut (rate limit):** Her istek kullanıcının sayacını artırır; pencere içinde limit aşılırsa istek reddedilir (genelde HTTP 429 koduyla).
+
+Bu mantıkların ikisi de saf Python'la (gerçek Redis olmadan) canlandırılabilir:
+
+<PyCell code={`# Basit bir onbellek (Redis yerine sozluk) + cache hit/miss mantigi
+onbellek = {}
+hesap_sayaci = 0
+
+def kareyi_getir(n):
+    global hesap_sayaci
+    if n in onbellek:
+        return onbellek[n]          # CACHE HIT
+    hesap_sayaci += 1               # pahali islem yapildi
+    sonuc = n * n
+    onbellek[n] = sonuc            # onbellege yaz
+    return sonuc
+
+print(kareyi_getir(4))   # miss -> hesaplar
+print(kareyi_getir(4))   # hit  -> hesaplamaz
+print(kareyi_getir(5))   # miss -> hesaplar
+print("Toplam pahali hesap:", hesap_sayaci)  # 2 (4 ve 5 icin)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**TTL koymayı unutmak:** TTL'siz yazılan önbellek sonsuza dek kalır. Asıl veri değişince önbellekteki **eski (bayat) veri** kullanıcılara dönmeye devam eder. Her önbellek kaydına makul bir TTL ver; değişebilen veride önbelleği veri güncellenince ayrıca temizle (invalidation).
+</Callout>
+
+<Callout type="uyari">
+**Rate limit'i sadece istemciye güvenerek yapmak:** "Kullanıcı zaten çok istek atmaz" varsayımı yanlıştır. Sınır **sunucu tarafında** zorunlu tutulmalı. Ayrıca limiti kullanıcı başına (IP/anahtar) say; tek bir küresel sayaç tutarsan bir kötü kullanıcı herkesi engelleyebilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/caching-redis/ex1"
+  prompt="Bir rate limiter mantigi yaz: 'istek_sayisi' ve 'limit' verili. İstek sayısı limiti AŞMIYORSA (küçük veya eşitse) 'izin' değişkenine True, aşıyorsa False ata."
+  starterCode={`istek_sayisi = 61\nlimit = 60\n# izin = ...`}
+  tests={`assert izin == False`}
+  hintOnFail={`izin = istek_sayisi <= limit`}
+  solution={`istek_sayisi = 61\nlimit = 60\nizin = istek_sayisi <= limit`}
+/>
+
+## 📝 Özet
+- **Caching:** pahalı sonucu saklayıp tekrar kullanma; cache hit hızlı, cache miss kaynağa gider
+- **TTL:** önbellek kaydının ömrü — bayat veriyi engeller
+- **Redis:** bellekte (RAM) çalışan çok hızlı `anahtar → değer` deposu, en sık önbellek için
+- **Rate limiting:** kullanıcı başına istek sayısını sunucuda sınırlamak (sık yöntem: token bucket / sayaç)
+- Redis kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install redis` + `docker run -p 6379:6379 redis`

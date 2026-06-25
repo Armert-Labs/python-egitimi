@@ -1,0 +1,150 @@
+---
+title: ETL / ELT ve Veri Pipeline
+description: ETL ile ELT farkı, veri pipeline kavramları (idempotency, partitioning) ve Airflow / dbt tanıtımı
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Veri pipeline** (veri boru hattı) kavramını öğreneceksin: veriyi bir yerden alıp, temizleyip, hedefe (ambara) taşıyan otomatik akış. Yanında **ETL ile ELT** farkı, iki kritik ilke — **idempotency** ve **partitioning** — ve iki popüler araç: **Airflow** ile **dbt**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su arıtma tesisi:** Pis su (ham veri) bir yerden gelir. Borulardan geçerken **filtrelerden** süzülür, kimyasalla **temizlenir**, sonunda temiz su deposuna (ambara) dolar. Bu boru hattının her aşaması bellidir ve sıralıdır.
+
+**ETL ile ELT farkı** = suyu nerede temizlediğin: **ETL**'de su depoya girmeden borularda (ayrı bir makinede) temizlenir. **ELT**'de önce ham su depoya doldurulur, temizlik **deponun içinde** (ambarın gücüyle) yapılır.
+</Callout>
+
+## 📖 Kavram
+
+Bir **pipeline** üç adımdan oluşur:
+
+- **E — Extract** (çıkar): Veriyi kaynaktan al (veritabanı, API, CSV dosyası).
+- **T — Transform** (dönüştür): Temizle, biçimlendir, hesapla (boş alanları doldur, tarihleri düzelt, tutarları topla).
+- **L — Load** (yükle): Sonucu hedefe (veri ambarına) yaz.
+
+**ETL ile ELT — sıra farkı:**
+
+| | **ETL** | **ELT** |
+|---|---|---|
+| Sıra | Extract → **Transform** → Load | Extract → Load → **Transform** |
+| Temizlik nerede? | Ambara girmeden, ayrı bir adımda | Ambarın **içinde**, SQL ile |
+| Ne zaman? | Eski/klasik, sınırlı ambar gücü | Modern, güçlü bulut ambarları (BigQuery vb.) |
+
+Modern veri ekipleri çoğunlukla **ELT** kullanır: ham veriyi olduğu gibi ambara dök, sonra ambarın gücüyle dönüştür. **dbt** tam da bu "T" (Transform) adımı için yapılmıştır.
+
+### İki kritik ilke
+
+- **Idempotency** (eş-güçlülük): Aynı işi **iki kez** çalıştırırsan sonuç **bir kez** çalıştırmışsın gibi olmalı. Pipeline yarıda çöker ve baştan başlatırsan veriyi **iki kere eklememeli**. Çözüm genelde: önce o günün verisini sil, sonra yaz ("önce sil, sonra ekle") — böylece tekrar çalıştırmak güvenlidir.
+- **Partitioning** (bölümleme): Büyük veriyi parçalara (genelde **tarihe** göre: gün/ay) bölmek. Böylece sadece **bugünün** verisini işlersin, milyonlarca eski satıra dokunmazsın. Hem hızlı hem ucuz.
+
+### İki popüler araç
+
+- **Airflow**: Pipeline'ı **ne zaman ve hangi sırada** çalıştıracağını yöneten zamanlayıcı (orchestrator). Adımları bir **DAG** (Directed Acyclic Graph — döngüsüz yönlü çizge; "önce A, sonra B, B bitince C" gibi bağımlılık grafiği) olarak tanımlarsın.
+- **dbt** (data build tool): Ambarın içindeki **Transform** adımını SQL ile, yazılım disipliniyle (sürüm kontrolü, test, bağımlılık) yapmanı sağlar.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+**Airflow — bir DAG iskeleti** (gerçek bir Airflow ortamı ister, tarayıcıda değil):
+
+```python
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from datetime import datetime
+
+def extract(): ...      # kaynaktan veriyi al
+def transform(): ...    # temizle / hesapla
+def load(): ...         # ambara yaz
+
+with DAG("gunluk_satis", start_date=datetime(2026, 1, 1),
+         schedule="@daily") as dag:
+    t1 = PythonOperator(task_id="extract", python_callable=extract)
+    t2 = PythonOperator(task_id="transform", python_callable=transform)
+    t3 = PythonOperator(task_id="load", python_callable=load)
+
+    t1 >> t2 >> t3   # sıra: önce extract, sonra transform, sonra load
+```
+
+**dbt — bir Transform modeli** (ambarda çalışan SQL):
+
+```sql
+-- models/gunluk_satis.sql
+-- Idempotent: bu model her çalıştığında tabloyu yeniden üretir
+SELECT
+    DATE(siparis_zamani) AS gun,
+    magaza_id,
+    SUM(tutar) AS gunluk_toplam
+FROM {{ ref('ham_siparisler') }}
+GROUP BY 1, 2
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu araçları kendi makinende denemek istersen:
+
+```bash
+uv pip install apache-airflow dbt-core dbt-duckdb
+```
+
+Airflow'u `airflow standalone` ile yerelde ayağa kaldırabilirsin; dbt için bir `dbt_project.yml` oluşturup `dbt run` çalıştırırsın. Başlangıç için dbt + DuckDB ikilisi (sunucusuz, tek dosya) en kolayıdır.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Extract:** Kaynaktan ham veriyi çek (genelde sadece **yeni / bugünün** kısmını — partitioning).
+2. **Transform:** Temizle ve hesapla. (ETL'de burada, ELT'de Load'dan sonra ambarda.)
+3. **Load:** Hedefe yaz. **Idempotent** ol: önce o bölümü sil, sonra yaz — tekrar çalışınca çift kayıt olmasın.
+4. **Orchestrate:** Airflow bu adımları doğru **sırada** ve doğru **zamanda** (her gece) çalıştırır; biri çökerse haber verir.
+
+Gerçek Airflow/dbt tarayıcıda yok, ama **idempotent yükleme** mantığını saf Python'la canlandırabiliriz: aynı günün verisini iki kez yüklesek bile ambar bozulmamalı (önce o günü temizle, sonra ekle):
+
+<PyCell code={`# Ambari bir sozlukle taklit edelim: gun -> satis listesi
+ambar = {}
+
+def load_idempotent(gun, satislar):
+    # ONCE o gunun eski verisini sil (idempotency anahtari)
+    ambar[gun] = []
+    # SONRA yeni veriyi ekle
+    ambar[gun].extend(satislar)
+
+# Pipeline ilk kez calisti
+load_idempotent("2026-06-01", [100, 200])
+print("1. calistirma:", ambar["2026-06-01"])
+
+# Pipeline yarida coktu, AYNI gun icin TEKRAR calisti
+load_idempotent("2026-06-01", [100, 200])
+print("2. calistirma:", ambar["2026-06-01"])   # cift kayit YOK
+
+# Idempotent ise iki sonuc ayni olmali
+print("Idempotent mi?", ambar["2026-06-01"] == [100, 200])`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Idempotency'yi unutup "sadece ekle" yapmak:** Pipeline yarıda çöker ve baştan çalıştırırsın; eğer her seferinde körü körüne `INSERT` ediyorsan veriyi **iki kere** eklemiş olursun. Raporlar şişer. Doğru desen: "**önce o bölümü sil, sonra yaz**" — böylece kaç kez çalışırsa çalışsın sonuç aynı kalır.
+</Callout>
+
+<Callout type="uyari">
+**Her gece tüm tabloyu baştan işlemek:** Milyonlarca satırın hepsini her gün yeniden çekip dönüştürmek yavaş ve pahalıdır. **Partitioning** (tarihe göre bölümleme) ile sadece **yeni günün** verisini işle. Geçmiş bölümlere dokunmana gerek yok.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/etl-pipeline/ex1"
+  prompt="ambar sözlüğüne (gun -> liste) idempotent yazan yukle(ambar, gun, satislar) yaz: o günün varsa eski verisini SİL, sonra yeni veriyi koy. Aynı gün iki kez çağrılınca çift kayıt olmasın."
+  starterCode={`def yukle(ambar, gun, satislar):\n    # idempotent: once o gunu temizle, sonra ekle\n    ...`}
+  tests={`a = {}\nyukle(a, "2026-06-01", [10, 20])\nassert a == {"2026-06-01": [10, 20]}\nyukle(a, "2026-06-01", [10, 20])\nassert a == {"2026-06-01": [10, 20]}\nyukle(a, "2026-06-02", [5])\nassert a["2026-06-02"] == [5]`}
+  hintOnFail={`ambar[gun] = []\nambar[gun].extend(satislar)`}
+  solution={`def yukle(ambar, gun, satislar):\n    ambar[gun] = []\n    ambar[gun].extend(satislar)`}
+/>
+
+## 📝 Özet
+- **Pipeline** = veriyi kaynaktan alıp temizleyip hedefe taşıyan otomatik akış
+- **ETL** = Extract → **Transform** → Load (temizlik yolda); **ELT** = Extract → Load → **Transform** (temizlik ambarda)
+- **Idempotency** = aynı işi iki kez çalıştırınca sonuç bir kez gibi olmalı (önce sil, sonra yaz)
+- **Partitioning** = veriyi (genelde tarihe göre) parçalara böl, sadece yeni kısmı işle
+- **Airflow** = adımları sıraya/zamana göre çalıştıran orchestrator (DAG); **dbt** = ambardaki Transform adımı
+- Pro Mod: `uv pip install apache-airflow dbt-core dbt-duckdb`

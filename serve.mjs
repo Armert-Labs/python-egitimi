@@ -22,6 +22,7 @@ createServer(async (req, res) => {
     let file = join(ROOT, path);
     try { if ((await stat(file)).isDirectory()) file = join(file, 'index.html'); }
     catch { file = join(ROOT, path + '.html'); } // Starlight çıktı düzeni
+    if (!file.startsWith(ROOT)) { res.statusCode = 403; res.end('Forbidden'); return; }
     const body = await readFile(file);
     res.setHeader('Content-Type', MIME[extname(file)] ?? 'application/octet-stream');
     res.end(body);

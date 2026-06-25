@@ -1,8 +1,10 @@
 // scripts/fetch-pyodide.mjs — pyodide dağıtımını public/assets/pyodide'e kopyalar
-import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile } from 'node:fs/promises';
 import { createWriteStream, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { get as httpsGet } from 'node:https';
+import { get as httpGet } from 'node:http';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const src = join(root, '..', 'node_modules', 'pyodide');
@@ -10,25 +12,17 @@ const dst = join(root, '..', 'public', 'assets', 'pyodide');
 
 // Worker'ın ihtiyaç duyduğu çekirdek dosyalar + wheel'ler
 const core = [
-  'pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm',
+  'pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm',
   'python_stdlib.zip', 'pyodide-lock.json',
 ];
-
-// pyodide.asm.mjs → pyodide.asm.js olarak da deniyoruz (314.x'te asm.js yoksa asm.mjs kullan)
-const coreAliases = { 'pyodide.asm.js': 'pyodide.asm.mjs' };
 
 await mkdir(dst, { recursive: true });
 
 let copiedCore = 0;
 for (const f of core) {
   const srcFile = join(src, f);
-  const fallback = coreAliases[f] ? join(src, coreAliases[f]) : null;
   if (existsSync(srcFile)) {
     await cp(srcFile, join(dst, f));
-    copiedCore++;
-  } else if (fallback && existsSync(fallback)) {
-    // Copy with original name so runtime finds it
-    await cp(fallback, join(dst, f));
     copiedCore++;
   } else {
     console.warn(`  Uyarı: ${f} bulunamadı, atlanıyor.`);
@@ -37,10 +31,6 @@ for (const f of core) {
 
 // Faz 0 paketleri: numpy + matplotlib + bağımlılıkları (.whl)
 // Wheel'ler 314.0.0 npm paketine dahil değil; lockfile'dan URL'leri çekip indiriyoruz
-import { readFile } from 'node:fs/promises';
-import { get as httpsGet } from 'node:https';
-import { get as httpGet } from 'node:http';
-
 const lockData = JSON.parse(await readFile(join(dst, 'pyodide-lock.json'), 'utf8'));
 const packages = lockData.packages ?? {};
 

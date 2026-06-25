@@ -66,6 +66,12 @@ export default defineConfig({
         root: { label: 'Türkçe', lang: 'tr' },
       },
       pagefind: true,
+      sidebar: [
+        {
+          label: 'Başlangıç',
+          items: [{ autogenerate: { directory: '01-baslangic' } }],
+        },
+      ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },
         { tag: 'script', content: `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'})})}` },

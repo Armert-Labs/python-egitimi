@@ -83,6 +83,11 @@ export default defineConfig({
         { label: 'İleri Tipleme', items: [{ autogenerate: { directory: '13-ileri-tipleme' } }] },
         { label: 'Stdlib Ustalığı', items: [{ autogenerate: { directory: '14-stdlib' } }] },
         { label: 'CS Temelleri', items: [{ autogenerate: { directory: '15-cs-temelleri' } }] },
+        { label: 'SQL & Veritabanı', items: [{ autogenerate: { directory: '16-sql' } }] },
+        { label: 'NumPy', items: [{ autogenerate: { directory: '17-numpy' } }] },
+        { label: 'pandas', items: [{ autogenerate: { directory: '18-pandas' } }] },
+        { label: 'İstatistik & Olasılık', items: [{ autogenerate: { directory: '19-istatistik' } }] },
+        { label: 'Görselleştirme & EDA', items: [{ autogenerate: { directory: '20-gorsellestirme' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

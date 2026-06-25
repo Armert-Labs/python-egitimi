@@ -1,0 +1,113 @@
+---
+title: Python ile sqlite3
+description: Parametreli sorgular (soru işareti), fetchall/fetchone ve güvenlik
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python'dan veritabanını **güvenli** ve düzgün biçimde kullanmayı öğreneceksin: değerleri sorguya `?` ile yerleştirmek (parametreli sorgu), `fetchall` ve `fetchone` farkı, ve gerçek projelerde işine yarayacak bir-iki alışkanlık.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Boşluk doldurmalı form:** Bir değeri sorgunun içine elle yapıştırmak yerine, sorguda bir **boşluk** (`?`) bırakırsın ve değeri ayrı bir zarfta verirsin. sqlite3 değeri o boşluğa **güvenli** biçimde yerleştirir. Böylece içeride tırnak, boşluk ya da kötü niyetli bir metin olsa bile sorgunun yapısı bozulmaz — tıpkı bir formun "isim" kutusuna ne yazarsan yaz, formun düzeninin değişmemesi gibi.
+</Callout>
+
+## 📖 Kavram
+Bir değeri sorguya **string birleştirerek** koymak hem hatalı hem tehlikelidir:
+
+```python
+# YANLIŞ ve TEHLİKELİ — asla böyle yapma
+imlec.execute("SELECT * FROM ogrenciler WHERE ad = '" + kullanici_girisi + "'")
+```
+
+Doğrusu **parametreli sorgudur**: değeri `?` ile işaretle, gerçek değeri ayrı bir `tuple` olarak ver:
+
+```python
+imlec.execute("SELECT * FROM ogrenciler WHERE ad = ?", (aranan_ad,))
+```
+
+Bu yöntem **SQL injection** (sorguya kötü niyetli komut sızdırma) saldırılarını engeller ve tırnak/özel karakter dertlerini ortadan kaldırır.
+
+**Sonuç okuma:**
+- `fetchall()` → kalan **tüm** satırları liste olarak verir.
+- `fetchone()` → **tek bir** satır verir (yoksa `None`). "Bu id'li tek kayıt" gibi durumlarda idealdir.
+
+<Callout type="uyari">
+Tek değer versen bile virgülü unutma: `(aranan_ad,)` bir tuple'dır, `(aranan_ad)` ise sadece parantez içinde bir değerdir (tuple değil) ve hata verir. Tek elemanlı tuple'ın püf noktası o virgüldür.
+</Callout>
+
+## ▶️ Canlı Örnek — Parametreli Sorgu
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")
+
+# Parametreli INSERT: değerleri ? ile, tuple olarak veriyoruz
+kayitlar = [
+    (1, 'Ayşe', 12, 'Ankara'),
+    (2, 'Mehmet', 13, 'İzmir'),
+    (3, 'Zeynep', 11, 'Ankara'),
+]
+imlec.executemany("INSERT INTO ogrenciler VALUES (?, ?, ?, ?)", kayitlar)
+
+# fetchall: bir şehirdeki herkesi getir
+aranan_sehir = 'Ankara'
+imlec.execute("SELECT ad, yas FROM ogrenciler WHERE sehir = ?", (aranan_sehir,))
+print("Ankaralılar:", imlec.fetchall())
+
+# fetchone: tek bir kaydı getir
+aranan_id = 2
+imlec.execute("SELECT ad, yas FROM ogrenciler WHERE id = ?", (aranan_id,))
+satir = imlec.fetchone()
+print("id=2 ->", satir)`} />
+
+## 🔬 Adım adım
+1. `executemany("... VALUES (?, ?, ?, ?)", kayitlar)` → her `?` bir sütunun yerini tutar; `kayitlar` listesindeki her tuple bir satır olarak güvenle eklenir.
+2. `execute("... WHERE sehir = ?", (aranan_sehir,))` → `?` yerine `aranan_sehir` değeri konur. Değeri **kod içinde** tanımladık (tarayıcı ortamında `input()` yoktur).
+3. `fetchall()` → eşleşen tüm satırları liste olarak döndürür: `[('Ayşe', 12), ('Zeynep', 11)]`.
+4. `fetchone()` → tek satır döndürür: `('Mehmet', 13)`. Eşleşme yoksa `None` döner.
+
+<Callout type="ipucu">
+Kalıcı bir veritabanı dosyasında (örn. `sqlite3.connect("okul.db")`) ekleme/güncelleme/silme işlerinden sonra `baglanti.commit()` çağırmalısın — yoksa değişiklikler diske yazılmaz. `:memory:` ile çalışırken bu derste commit şart değil, ama gerçek projede alışkanlık edin. İşin bitince `baglanti.close()` ile bağlantıyı kapat.
+</Callout>
+
+## 📖 Kavramsal Not — DB Browser for SQLite
+Kod yazmadan bir `.db` dosyasının içine bakmak istediğinde **DB Browser for SQLite** adlı ücretsiz, görsel bir araç vardır. Tabloları, satırları fare ile gezer; sorguları bir kutuya yazıp çalıştırırsın — Excel'e benzer bir pencere. Öğrenirken veritabanının içini "gözle görmek" çok yardımcı olur. (Bu tarayıcı ortamında dosya olmadığı için sadece kavramsal olarak biliyor olman yeterli.)
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**String birleştirme ile sorgu kurmak:** `"... ad = '" + ad + "'"` → SQL injection açığı ve tırnak hataları. Her zaman `?` + tuple kullan.
+
+**Tek elemanlı tuple'da virgülü unutmak:** `(aranan_id)` yanlış, `(aranan_id,)` doğru.
+
+**`?` sayısı ile değer sayısının uyuşmaması:** Sorguda 4 `?` varsa tuple'da da tam 4 değer olmalı. Eksik/fazla olursa sqlite3 hata verir.
+
+**`fetchone` sonucunu kontrol etmemek:** Eşleşme yoksa `fetchone()` `None` döner; doğrudan `satir[0]` yazarsan hata alırsın. Önce `if satir:` ile kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/python-sqlite/ex1"
+  prompt="aranan_sehir = 'Ankara' verildi. PARAMETRELİ sorgu (?) kullanarak bu şehirdeki öğrencilerin adlarını alfabetik sırayla, her birini ayrı satıra yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT, yas INTEGER, sehir TEXT)")\nimlec.executemany("INSERT INTO ogrenciler VALUES (?,?,?,?)", [(1,'Ayşe',12,'Ankara'),(2,'Mehmet',13,'İzmir'),(3,'Zeynep',11,'Ankara'),(4,'Elif',12,'Ankara')])\naranan_sehir = 'Ankara'`}
+  starterCode={`# imlec.execute("SELECT ad FROM ogrenciler WHERE sehir = ? ORDER BY ad", (aranan_sehir,))\n# for satir in imlec.fetchall():\n#     print(satir[0])\n`}
+  expectStdout={`Ayşe\nElif\nZeynep`}
+  hintOnFail={`Parametreyi tuple ver: imlec.execute("SELECT ad FROM ogrenciler WHERE sehir = ? ORDER BY ad", (aranan_sehir,)) sonra fetchall döngüsünde print(satir[0]).`}
+  solution={`imlec.execute("SELECT ad FROM ogrenciler WHERE sehir = ? ORDER BY ad", (aranan_sehir,))\nfor satir in imlec.fetchall():\n    print(satir[0])`}
+/>
+
+## 📝 Özet
+- Değerleri sorguya **`?` parametresiyle** ver, gerçek değeri ayrı bir `tuple` olarak geç → güvenli (SQL injection'a karşı) ve hatasız.
+- `executemany` ile tek çağrıda çok satır ekle.
+- `fetchall()` tüm satırları liste, `fetchone()` tek satır (yoksa `None`) döndürür.
+- Tek elemanlı tuple'da virgül şart: `(deger,)`.
+- Kalıcı dosyada `commit()` ile yaz, `close()` ile kapat. Görsel inceleme için **DB Browser for SQLite**.

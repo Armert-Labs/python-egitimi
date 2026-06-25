@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 
 const ROOT = join(process.cwd(), 'dist');
-const PORT = 4321;
+const PORT = Number(process.env.PORT) || 4321;
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -13,7 +13,7 @@ const MIME = {
   '.data': 'application/octet-stream', '.map': 'application/json',
 };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   try {
@@ -30,4 +30,15 @@ createServer(async (req, res) => {
     res.statusCode = 404;
     try { res.end(await readFile(join(ROOT, '404.html'))); } catch { res.end('404'); }
   }
-}).listen(PORT, () => console.log(`http://localhost:${PORT} (COOP/COEP açık)`));
+});
+
+server.listen(PORT, () => console.log(`http://localhost:${PORT} (COOP/COEP açık)`));
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n⚠️  Port ${PORT} zaten kullanımda — başka bir 'npm run serve' veya Playwright sunucusu çalışıyor olabilir.`);
+    console.error(`   Çözüm: o süreci kapat  →  lsof -ti tcp:${PORT} | xargs kill`);
+    console.error(`   ya da farklı port kullan  →  PORT=4322 npm run serve\n`);
+    process.exit(1);
+  }
+  throw err;
+});

@@ -40,9 +40,10 @@ function pwaIntegration() {
         // Generate SW via workbox-build
         const { count, size } = await generateSW({
           globDirectory: distDir,
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,zip,data,json,mjs}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,zip,data,json,mjs,webmanifest}'],
           maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
           swDest: path.join(distDir, 'sw.js'),
+          sourcemap: false,
           navigateFallback: '/',
           cleanupOutdatedCaches: true,
           clientsClaim: true,
@@ -65,6 +66,10 @@ export default defineConfig({
         root: { label: 'Türkçe', lang: 'tr' },
       },
       pagefind: true,
+      head: [
+        { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },
+        { tag: 'script', content: `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'})})}` },
+      ],
     }),
     pwaIntegration(),
   ],

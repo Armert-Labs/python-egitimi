@@ -1,0 +1,129 @@
+---
+title: Property ve Descriptor
+description: property ile getter/setter, neden _private attribute kullanılır ve descriptor kavramına kısa bir giriş
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **property** öğreneceksin: bir attribute (özellik) gibi görünüp arka planda bir fonksiyon çalıştıran yapı. Böylece nesnenin değerlerini okurken/yazarken araya **kontrol** koyabilirsin. Ayrıca `_private` adlandırma geleneğini ve **descriptor** (betimleyici) kavramının ne olduğunu kısaca göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Akıllı musluk:** Normal bir attribute, duvardaki açık bir borudur; içine ne dökersen onu tutar, hiç sormaz. `property` ise araya konmuş **akıllı bir musluktur**. Dışarıdan bakınca yine sıradan bir musluk gibi `s.sicaklik` dersin; ama musluk içeride bir bekçi çalıştırır: "Eksi 300 derece mi? Olmaz, fiziksel sınırın altında!" Kullanan kişi metot çağırdığını fark etmez; sıradan değer atar gibi `s.sicaklik = 25` yazar, ama perde arkasında kontrol çalışır.
+</Callout>
+
+## 📖 Kavram
+Diyelim `Sicaklik` sınıfın var ve sıcaklığın mutlak sıfırın (-273.15 °C) altına inmesini engellemek istiyorsun. İki kötü yol var: ya kullanıcıya "lütfen dikkat et" demek (işlemez), ya da `set_sicaklik()` / `get_sicaklik()` metotları yazmak (çirkin, `s.sicaklik` yerine `s.get_sicaklik()` yazılır).
+
+**`property`** üçüncü ve şık yoldur: attribute gibi yazıp metot gibi çalıştırır.
+
+```
+class Sicaklik:
+    def __init__(self, derece):
+        self.derece = derece          # asagidaki setter'i tetikler
+
+    @property
+    def derece(self):                  # GETTER: okurken calisir
+        return self._derece
+
+    @derece.setter
+    def derece(self, deger):           # SETTER: atarken calisir
+        if deger < -273.15:
+            raise ValueError("Mutlak sifir altina inilemez")
+        self._derece = deger
+```
+
+Burada üç kavram var:
+- **`@property`** süslemesi (decorator: fonksiyonun davranışını saran işaret): altındaki `derece` metodunu "okuma" davranışına bağlar.
+- **`@derece.setter`**: `s.derece = x` yapıldığında çalışacak "yazma" davranışı.
+- **`_derece`** (tek alt çizgi): gerçek değerin saklandığı yer. Tek alt çizgi, "bu içsel/private; dışarıdan elleme" demenin Python'daki **nazik geleneğidir**. Python seni zorla durdurmaz ama topluluk bunu "özel" kabul eder.
+
+**Neden `_derece`?** Çünkü dıştaki isim (`derece`) artık bir property; gerçek değeri ayrı bir kutuda (`_derece`) tutmazsak property kendi kendini sonsuz döngüye sokar (`derece` okurken yine `derece`'yi çağırırdı).
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`class Sicaklik:
+    def __init__(self, derece):
+        self.derece = derece           # setter calisir, kontrol burada da gecerli
+
+    @property
+    def derece(self):
+        return self._derece
+
+    @derece.setter
+    def derece(self, deger):
+        if deger < -273.15:
+            raise ValueError("Mutlak sifir altina inilemez!")
+        self._derece = deger
+
+    @property
+    def fahrenheit(self):              # sadece-okunur tureilmis deger
+        return self._derece * 9 / 5 + 32
+
+s = Sicaklik(25)
+print(s.derece)          # getter -> 25 (metot gibi gorunmez!)
+print(s.fahrenheit)      # hesaplanmis property -> 77.0
+
+s.derece = 100           # setter -> kontrolden gecer, sorun yok
+print(s.fahrenheit)      # 212.0
+
+try:
+    s.derece = -300      # setter kontrolu devrede
+except ValueError as hata:
+    print("Hata yakalandi:", hata)`} />
+
+## 🔬 Adım Adım
+1. `Sicaklik(25)` → `__init__` içinde `self.derece = 25` yazılır. Bu **doğrudan** kutuya yazmaz; property setter'ını tetikler. Kontrol burada bile çalışır.
+2. Setter `25 < -273.15` mi diye bakar, hayır; değeri gerçek kutu olan `self._derece`'ye koyar.
+3. `s.derece` → getter çalışır, `self._derece`'yi döndürür. Dışarıdan sıradan attribute okuması gibi görünür.
+4. `s.fahrenheit` → yalnızca getter'ı olan bir property. Değer saklamaz, her seferinde `_derece`'den **hesaplar**. Buna sadece-okunur (read-only) türetilmiş özellik denir.
+5. `s.derece = -300` → setter `-300 < -273.15` doğru olduğu için `ValueError` fırlatır. Kötü veri nesnenin içine **hiç giremez**.
+
+<Callout type="ipucu">
+`fahrenheit`'in setter'ı yok; bu yüzden `s.fahrenheit = 100` yazarsan Python `AttributeError: can't set attribute` der. Bilerek sadece-okunur yaptık. İstersen ona da setter ekleyip Fahrenheit'tan Celsius'a geri çevirebilirsin.
+</Callout>
+
+## 📖 Descriptor Nedir? (kısa kavram)
+`property` aslında daha genel bir mekanizmanın hazır halidir: **descriptor**. Descriptor, `__get__`, `__set__` (ve `__delete__`) dunder metotlarından en az birini içeren bir sınıftır. Bir sınıfa attribute olarak konduğunda, o attribute'a her erişimde bu metotlar devreye girer.
+
+Yani: **`property`, Python'un sana hazır verdiği bir descriptor'dır.** Aynı kontrol mantığını birden çok attribute'da tekrar tekrar kullanmak istersen kendi descriptor'ını yazarsın; o zaman kontrol kodu tek yerde toplanır. Çoğu zaman `property` yeter; descriptor'ı sadece "property'nin altında yatan motor budur" diye bilmen şimdilik kâfidir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Getter içinde aynı ismi okuma — sonsuz döngü.** `@property def derece(self): return self.derece` yazarsan, `self.derece` yine getter'ı çağırır, o yine kendini çağırır... program `RecursionError` ile çöker. Gerçek değeri farklı bir kutuda (`self._derece`) tut.
+</Callout>
+
+<Callout type="uyari">
+**`@property` ve setter aynı ismi paylaşmalı.** Getter `def derece` ise setter da `@derece.setter` altında `def derece` olmalı. İsimler farklı olursa Python bunları aynı property'ye bağlayamaz.
+</Callout>
+
+<Callout type="uyari">
+**Tek alt çizgi seni zorla korumaz.** `_derece` bir "rica"dır, kilit değil. Birisi `s._derece = -500` yazarsa kontrolü atlar. Yine de bu gelenek koddaki niyeti açıkça belli eder ve takım çalışmasında değerlidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/property-descriptor/ex1"
+  prompt="Hesap adında bir sinif yaz. __init__ baslangic bakiyesini alip self.bakiye'ye koysun. bakiye bir property olsun: getter _bakiye'yi dondursun, setter NEGATIF deger gelirse ValueError firlatsin, degilse _bakiye'ye yazsin. Sonra h = Hesap(100) uret."
+  starterCode={`class Hesap:\n    def __init__(self, baslangic):\n        self.bakiye = baslangic\n    # bakiye property'sini (getter + setter) yaz\n\n# h = ...`}
+  tests={`assert h.bakiye == 100\nh.bakiye = 250\nassert h.bakiye == 250\nhata_alindi = False\ntry:\n    h.bakiye = -5\nexcept ValueError:\n    hata_alindi = True\nassert hata_alindi`}
+  hintOnFail={`@property def bakiye(self): return self._bakiye. @bakiye.setter def bakiye(self, deger): if deger < 0: raise ValueError("negatif olamaz"); self._bakiye = deger.`}
+  solution={`class Hesap:\n    def __init__(self, baslangic):\n        self.bakiye = baslangic\n    @property\n    def bakiye(self):\n        return self._bakiye\n    @bakiye.setter\n    def bakiye(self, deger):\n        if deger < 0:\n            raise ValueError("negatif olamaz")\n        self._bakiye = deger\n\nh = Hesap(100)`}
+/>
+
+## 📝 Özet
+- **property**: attribute gibi görünür, arka planda getter/setter fonksiyonu çalıştırır.
+- `@property` okuma davranışını, `@isim.setter` yazma davranışını tanımlar.
+- Gerçek değer `_isim` (tek alt çizgi) gibi içsel bir kutuda tutulur; aksi halde sonsuz döngü olur.
+- Tek alt çizgi "private" geleneğidir; zorlayıcı kilit değil, niyet bildirimidir.
+- Setter'ı olmayan property **sadece-okunur** (hesaplanan) değer üretir.
+- **descriptor**: `__get__`/`__set__` içeren genel mekanizma; `property` onun hazır halidir.

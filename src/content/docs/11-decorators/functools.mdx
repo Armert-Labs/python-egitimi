@@ -1,0 +1,139 @@
+---
+title: functools (wraps, lru_cache, partial)
+description: functools.wraps neden şart, lru_cache ile önbellek, partial ile argüman sabitleme
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste standart kütüphanedeki **`functools`** modülünün üç pratik aracını öğreneceksin: kendi decorator'ında fonksiyonun kimliğini koruyan **`wraps`**, sonuçları hatırlayıp tekrar hesaplamayan **`lru_cache`** (önbellek), ve bir fonksiyonun bazı argümanlarını önceden sabitleyen **`partial`**. Önceki üç dersin (closure, decorator, parametreli decorator) hepsi burada işine yarayacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üç farklı alet:**
+- **`wraps`** bir **isimlik etiketidir**: Bir fonksiyonu sarmaladığında, paketin üstüne asıl hediyenin adını yapıştırır; böylece dışarıdan bakan "bu hangi fonksiyon?" diye sorduğunda doğru adı görür.
+- **`lru_cache`** bir **not defteridir**: Bir hesabı bir kez yapınca sonucu deftere yazar; aynı soru tekrar gelirse hesaplamaz, defterden okur.
+- **`partial`** bir **ön ayardır**: "Her seferinde aynı değeri yazmaktan sıkıldım" dediğin bir argümanı önceden doldurur, sana kısa bir kestirme fonksiyon verir.
+</Callout>
+
+## 📖 Kavram
+
+### 1) `functools.wraps` — neden şart?
+Bir decorator yazdığında, sarmalanan fonksiyonun adı (`__name__`) ve açıklaması (docstring) **kaybolur**; çünkü dışarıdan bakınca artık `sarmal` görünür. Bu, hata ayıklamayı zorlaştırır. `@wraps(fonk)` sarmal fonksiyonun başına konunca, asıl fonksiyonun kimliğini sarmala kopyalar:
+
+```
+from functools import wraps
+
+def loglayici(fonk):
+    @wraps(fonk)              # asıl fonksiyonun adını/docstring'ini koru
+    def sarmal(*args, **kwargs):
+        return fonk(*args, **kwargs)
+    return sarmal
+```
+
+### 2) `functools.lru_cache` — önbellek (cache)
+`lru_cache`, bir fonksiyonun **aynı argümanlarla** çağrılan sonuçlarını saklar. İkinci kez aynı argümanla çağırırsan hesaplamaz, hafızadan verir. Özellikle tekrar tekrar aynı hesabı yapan özyinelemeli (recursive) fonksiyonlarda muazzam hızlanma sağlar:
+
+```
+from functools import lru_cache
+
+@lru_cache
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+```
+
+### 3) `functools.partial` — argüman sabitleme
+`partial`, bir fonksiyonun bazı argümanlarını **önceden doldurup** yeni bir fonksiyon üretir:
+
+```
+from functools import partial
+
+def us_al(taban, us):
+    return taban ** us
+
+kare = partial(us_al, us=2)   # 'us' hep 2 olsun
+kare(5)   # -> 25
+```
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import wraps, lru_cache, partial
+
+# 1) wraps: fonksiyonun kimliğini koru
+def loglayici(fonk):
+    @wraps(fonk)
+    def sarmal(*args, **kwargs):
+        return fonk(*args, **kwargs)
+    return sarmal
+
+@loglayici
+def selamla(isim):
+    "Bir kişiyi selamlar."
+    return "Merhaba " + isim
+
+print("Ad:", selamla.__name__)        # wraps sayesinde 'selamla'
+print("Açıklama:", selamla.__doc__)
+
+# 2) lru_cache: aynı hesabı tekrarlama
+@lru_cache
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print("fib(30):", fib(30))            # önbellek olmadan çok yavaş olurdu
+print("Önbellek bilgisi:", fib.cache_info())
+
+# 3) partial: argüman sabitle
+def us_al(taban, us):
+    return taban ** us
+
+kare = partial(us_al, us=2)
+kup = partial(us_al, us=3)
+print("kare(5):", kare(5))
+print("kup(2):", kup(2))`} />
+
+## 🔬 Adım Adım
+1. **wraps:** `@loglayici` `selamla`'yı `sarmal` ile değiştirir. `@wraps(fonk)` olmasaydı `selamla.__name__` "sarmal" görünürdü. `wraps` sayesinde asıl ad ("selamla") ve docstring korunur.
+2. **lru_cache:** `fib(30)` çağrılınca, her `fib(n)` ilk kez hesaplandığında not deftere yazılır. `fib(n-1) + fib(n-2)` çağrılarında daha önce hesaplanan değerler doğrudan defterden okunur, yeniden hesaplanmaz.
+3. `fib.cache_info()` → kaç kez defterden okundu (hits) / kaç kez yeni hesaplandı (misses) bilgisini verir. Bu, önbelleğin gerçekten çalıştığının kanıtıdır.
+4. **partial:** `partial(us_al, us=2)`, `us_al`'ın `us` parametresini 2'ye sabitler. Geriye sadece `taban` ister. `kare(5)` aslında `us_al(5, us=2)` demektir.
+
+<Callout type="ipucu">
+`lru_cache`'in çalışması için fonksiyonun argümanları **hashlenebilir** (değişmez: sayı, metin, tuple gibi) olmalıdır. `list` ya da `dict` gibi değiştirilebilir argümanlarla doğrudan kullanılamaz; bu durumda argümanı `tuple`'a çevirebilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kendi decorator'ında `wraps` koymayı atlama.** `@wraps(fonk)` koymazsan, sarmalanmış fonksiyonun adı, docstring'i ve yardım bilgisi kaybolur. Bu, başka araçların (test, dokümantasyon, hata izleri) fonksiyonu yanlış tanımasına yol açar. Profesyonel decorator'larda `wraps` neredeyse zorunludur.
+</Callout>
+
+<Callout type="uyari">
+**`lru_cache`'i yan etkili fonksiyonlarda kullanma.** Önbellek, ekrana yazdırma veya dosyaya yazma gibi **yan etkileri** tekrarlamaz; sadece dönüş değerini saklar. İkinci çağrıda fonksiyon hiç çalışmaz, sadece eski sonuç verilir. Bu yüzden `lru_cache`'i yalnızca "aynı girdi -> aynı çıktı" garantili (saf) fonksiyonlarda kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/functools/ex1"
+  prompt="functools.lru_cache kullanarak faktoriyel hesaplayan özyinelemeli 'faktoriyel' fonksiyonunu yaz. faktoriyel(0) = 1, faktoriyel(n) = n * faktoriyel(n-1). Decorator'ı @lru_cache olarak ekle."
+  starterCode={`from functools import lru_cache\n\n@lru_cache\ndef faktoriyel(n):\n    # taban durum ve özyineleme\n    pass`}
+  tests={`assert faktoriyel(0) == 1\nassert faktoriyel(1) == 1\nassert faktoriyel(5) == 120\nassert faktoriyel(6) == 720`}
+  hintOnFail={`Taban durum: if n == 0: return 1. Diğer durumda: return n * faktoriyel(n - 1). @lru_cache satırını fonksiyonun hemen üstünde bırak.`}
+  solution={`from functools import lru_cache\n\n@lru_cache\ndef faktoriyel(n):\n    if n == 0:\n        return 1\n    return n * faktoriyel(n - 1)`}
+/>
+
+## 📝 Özet
+- **`functools.wraps`**: Kendi decorator'ında sarmal fonksiyonun başına `@wraps(fonk)` koyarsın; asıl fonksiyonun adını ve docstring'ini korur. Pratikte şarttır.
+- **`functools.lru_cache`**: Aynı argümanlı sonuçları önbelleğe alır; tekrar hesaplamaz. Özyinelemeli fonksiyonları çok hızlandırır. Argümanlar hashlenebilir olmalı.
+- **`functools.partial`**: Bir fonksiyonun bazı argümanlarını önceden sabitleyip yeni bir kestirme fonksiyon üretir.
+- `lru_cache`'i yalnızca saf (yan etkisiz) fonksiyonlarda kullan.

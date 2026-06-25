@@ -1,0 +1,125 @@
+---
+title: Iterator Protokolü
+description: iter ve next ile iterator protokolü, iterable nedir, for döngüsünün arkasında ne olduğu
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste `for` döngüsünün **perde arkasını** öğreneceksin. `for x in liste` yazdığında Python aslında ne yapıyor? Bunu anlamak için **iterable** (gezilebilir koleksiyon) ve **iterator** (gezme işini yürüten nesne) kavramlarını ayıracak, `iter()` ve `next()` ikilisini tanıyacaksın. Kendi sınıfına bu protokolü ekleyip onu `for` ile gezdireceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kitap ve okuyan parmağın:** Bir kitap (liste) gezilebilir bir şeydir — sayfaları vardır. Ama kitabın kendisi "şu an neredeyim"i bilmez. Bunu bilen, sayfaları çeviren **parmağındır**. İşte:
+- **iterable** = kitap (gezilebilir, ama yer imi tutmaz).
+- **iterator** = parmağın (sırayı takip eder, "bir sonraki sayfa" der).
+
+`iter()` sana taze bir parmak verir; `next()` o parmakla bir sonraki sayfaya geçer. Sayfa kalmayınca "bitti" der.
+</Callout>
+
+## 📖 Kavram
+İki yakın ama farklı kavram var:
+
+- **Iterable** (gezilebilir): `for` ile dönülebilen her şey. Listeler, demetler, string'ler, sözlükler, set'ler hep iterable'dır. Özelliği: `iter()` fonksiyonuna verilince bir **iterator** üretir.
+- **Iterator** (gezici): değerleri **tek tek veren** nesne. Özelliği: `next()` fonksiyonuna verilince bir sonraki değeri döndürür, bittiğinde `StopIteration` sinyali verir.
+
+```
+liste = [10, 20, 30]
+it = iter(liste)    # iterable'dan iterator üret
+next(it)            # 10
+next(it)            # 20
+next(it)            # 30
+next(it)            # StopIteration! (eleman bitti)
+```
+
+Bir nesnenin iterator protokolünü desteklemesi için iki **dunder** (çift alt çizgili özel metot) metodu olmalı:
+- `__iter__(self)` → iterator'ın kendisini (genelde `self`) döndürür.
+- `__next__(self)` → bir sonraki değeri döndürür; bittiğinde `raise StopIteration` der.
+
+<Callout type="ipucu">
+Önemli ayrım: iterable **gezilebilir**, iterator **gezer**. Liste bir iterable'dır ama iterator değildir — `next(liste)` çalışmaz. Önce `iter(liste)` ile bir iterator almalısın.
+</Callout>
+
+## ▶️ Canlı Örnek: for döngüsünün arkası
+
+<PyCell code={`liste = ["a", "b", "c"]
+
+# for'un perde arkasını elle yapalım:
+it = iter(liste)          # 1) iterator üret
+while True:
+    try:
+        x = next(it)      # 2) bir sonraki değeri al
+    except StopIteration: # 3) bitince çık
+        break
+    print("eleman:", x)
+
+print("--- Bu, tam olarak şunun yaptığı şeydir: ---")
+for x in liste:
+    print("eleman:", x)`} />
+
+## 🔬 Adım Adım
+1. `for x in liste` yazdığında Python **arka planda** önce `iter(liste)` çağırır ve bir iterator alır.
+2. Her dönüşte `next(iterator)` çağırarak bir sonraki elemanı `x`'e koyar.
+3. `next()` `StopIteration` fırlattığı an Python bunu yakalar ve döngüyü **sessizce** bitirir — sana hata göstermez.
+4. Yani `for` döngüsü aslında "iter al, next çağır, StopIteration gelince dur" makrosudur. Üstteki `while` bloğu birebir bunu elle yazar.
+
+## ▶️ Kendi Iterator'ını Yazmak
+
+<PyCell code={`class GeriSayim:
+    def __init__(self, baslangic):
+        self.sayi = baslangic
+
+    def __iter__(self):
+        return self          # kendisi iterator
+
+    def __next__(self):
+        if self.sayi <= 0:
+            raise StopIteration   # bitti sinyali
+        self.sayi -= 1
+        return self.sayi + 1
+
+# Artık for ile gezilebilir!
+for n in GeriSayim(3):
+    print(n)   # 3, 2, 1`} />
+
+<Callout type="ipucu">
+Bu sınıf `__iter__` ve `__next__`'a sahip olduğu için artık tam bir iterator'dır ve `for` döngüsü onu doğal bir koleksiyonmuş gibi gezebilir. Generator'lar (önceki ders) aslında bu protokolü senin yerine otomatik yazan bir kısayoldur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`next()`'i doğrudan iterable üzerinde çağırma.** `next([1,2,3])` hata verir çünkü liste bir iterable'dır, iterator değildir. Önce `it = iter([1,2,3])` yapıp `next(it)` çağırmalısın.
+</Callout>
+
+<Callout type="uyari">
+**`__next__` bitiş koşulunu unutursa sonsuz döngü olur.** İçinde `raise StopIteration` olmayan bir `__next__` asla durmaz; `for` döngün hiç bitmez. Bitiş koşulunu mutlaka koy.
+</Callout>
+
+<Callout type="uyari">
+**Iterator tek kullanımlıktır.** Bir kez sonuna kadar gezilen iterator tükenir; `StopIteration` vermeye devam eder. Yeniden gezmek için `iter()` ile **yeni bir iterator** almalısın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/iterator/ex1"
+  prompt="kelime = 'PYTHON' verilmiş. iter() ve next() kullanarak ilk İKİ harfi elle çek ve sırasıyla 'birinci' ve 'ikinci' değişkenlerine ata. (String de bir iterable'dır!) Beklenen: birinci='P', ikinci='Y'"
+  starterCode={`kelime = 'PYTHON'\nit = iter(kelime)\n# birinci = ...\n# ikinci = ...`}
+  tests={`assert birinci == 'P'\nassert ikinci == 'Y'`}
+  hintOnFail={`it = iter(kelime) ile iterator al. Sonra birinci = next(it), ikinci = next(it). next() her çağrıda bir sonraki harfe geçer.`}
+  solution={`kelime = 'PYTHON'\nit = iter(kelime)\nbirinci = next(it)\nikinci = next(it)`}
+/>
+
+## 📝 Özet
+- **Iterable** = `for` ile gezilebilen şey; `iter()`'e verilince iterator üretir.
+- **Iterator** = değerleri tek tek veren gezici; `next()` ile ilerletilir.
+- `for` döngüsü perde arkasında `iter()` + tekrarlı `next()` + `StopIteration` yakalama yapar.
+- Kendi sınıfını gezilebilir yapmak için `__iter__` ve `__next__` dunder metotlarını ekle.
+- `StopIteration` "eleman bitti" sinyalidir; iterator'lar tek kullanımlıktır.

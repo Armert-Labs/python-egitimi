@@ -1,0 +1,135 @@
+---
+title: Kimlik, Değişebilirlik ve Kopyalama
+description: is vs ==, nesne kimliği, mutable/immutable, copy vs deepcopy ve savunmacı kopya ile production tuzakları
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'un en sinsi tuzaklarından birini açıyoruz: **`is` ve `==` farkı**, **nesne kimliği** (identity), **mutable/immutable** (değiştirilebilir/değiştirilemez) ayrımı, **`copy` ile `deepcopy`** ve **savunmacı kopya** (defensive copy). Bunlar gerçek projelerde (production) saatlerce hata aratan konulardır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İkiz kardeşler vs aynı kişi:** `==` "İçeriğiniz aynı mı?" diye sorar — iki ikiz kardeş aynı görünür, cevap evet. `is` ise "Siz **aynı kişi** misiniz?" diye sorar — ikizler ayrı kişilerdir, cevap hayır. Bir de listeyi bir **paylaşılan beyaz tahtaya** benzet: iki kişiye aynı tahtanın adresini verirsen, biri bir şey silince diğeri de o silinmiş tahtayı görür. Tahtanın **fotoğrafını** (kopya) verirsen, biri kendi fotoğrafını çizebilir, diğerininki bozulmaz. Mutable nesneleri paylaşmak, herkese aynı tahtayı vermektir.
+</Callout>
+
+## 📖 Kavram
+**`==`** içerik eşitliğini sorar (`__eq__` çağrılır). **`is`** kimlik eşitliğini sorar: "bunlar bellekte **tek ve aynı** nesne mi?" Her nesnenin bir kimliği vardır, `id(x)` ile görülür.
+
+```
+a = [1, 2, 3]
+b = [1, 2, 3]
+a == b   # True  -> icerikleri ayni
+a is b   # False -> ayri iki liste (farkli id)
+```
+
+**Mutable (değiştirilebilir):** içeriği yerinde değişebilen nesneler — `list`, `dict`, `set`. **Immutable (değiştirilemez):** bir kez yaratılınca içeriği değişmeyen nesneler — `int`, `str`, `tuple`, `bool`. Immutable bir nesneyi "değiştirir gibi" göründüğünde aslında **yeni** bir nesne üretirsin.
+
+Bu ayrım kritiktir çünkü iki değişken aynı **mutable** nesneye bağlıysa (`b = a`), birinden yapılan değişiklik diğerinde de görünür — kopya almadın, sadece aynı nesneye ikinci bir etiket astın.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`a = [1, 2, 3]
+b = [1, 2, 3]
+c = a                       # KOPYA DEGIL! ayni listeye ikinci etiket
+
+print("a == b:", a == b)    # True  -> icerik ayni
+print("a is b:", a is b)    # False -> ayri nesneler
+print("a is c:", a is c)    # True  -> tek ve ayni nesne
+
+c.append(99)                # c uzerinden degistiriyoruz
+print("a:", a)              # [1, 2, 3, 99] -> a da degisti! (paylasilan tahta)
+
+# Immutable taraf: int 'degisince' yeni nesne olur
+sayi = 5
+ayni = sayi
+sayi = sayi + 1             # yeni int uretir, 'ayni'ye dokunmaz
+print("sayi:", sayi, "| ayni:", ayni)   # 6 | 5`} />
+
+## 🔬 Adım Adım
+1. `a` ve `b` aynı içerikli **iki ayrı** listedir: `a == b` True, ama `a is b` False (farklı `id`).
+2. `c = a` bir kopya **almaz**; `c` ile `a` aynı listeyi gösterir. `a is c` True.
+3. `c.append(99)` listeyi **yerinde** değiştirir. `a` da aynı listeyi gösterdiği için `a` da `[1,2,3,99]` olur. İşte sessiz tuzak: değiştirmek istemediğin `a` bozuldu.
+4. `sayi = 5; ayni = sayi` → ikisi aynı `5`'i gösterir. Ama `int` immutable'dır: `sayi + 1` mevcut `5`'i değiştirmez, **yeni** bir `6` üretir ve `sayi`'yı ona bağlar. `ayni` hâlâ `5`. Mutable'da yaşanan tuzak burada **yaşanmaz**.
+
+## 📖 Kopyalama: copy vs deepcopy
+Gerçek bir kopya istiyorsan kopyalama yapmalısın:
+- **Sığ kopya (shallow copy):** `list(a)`, `a[:]` veya `copy.copy(a)`. Dış kabuğu kopyalar ama **içteki** mutable nesneleri hâlâ paylaşır.
+- **Derin kopya (deep copy):** `copy.deepcopy(a)`. İç içe her şeyi tepeden tırnağa kopyalar; hiçbir şey paylaşılmaz.
+
+<PyCell code={`import copy
+
+orijinal = [[1, 2], [3, 4]]          # liste icinde liste
+
+sig = copy.copy(orijinal)            # sig kopya
+derin = copy.deepcopy(orijinal)      # derin kopya
+
+orijinal[0].append(99)               # ICTEKI listeyi degistiriyoruz
+
+print("orijinal:", orijinal)         # [[1, 2, 99], [3, 4]]
+print("sig:     ", sig)              # [[1, 2, 99], [3, 4]] -> ic liste PAYLASILDI!
+print("derin:   ", derin)            # [[1, 2], [3, 4]]     -> tamamen bagimsiz`} />
+
+Sığ kopyada dış liste ayrıdır ama içteki `[1, 2]` hâlâ paylaşılır; bu yüzden değişiklik `sig`'e sızar. Derin kopyada her seviye ayrıdır.
+
+## 📖 Savunmacı Kopya (production tuzağı)
+Bir sınıfa dışarıdan bir `list` alıp doğrudan saklarsan, dışarıdaki kod o listeyi senin haberin olmadan değiştirebilir — çünkü ikiniz **aynı** listeyi gösterirsiniz. **Savunmacı kopya**: kuruluşta gelen mutable veriyi kopyalayarak içeriye almak.
+
+<PyCell code={`class Sepet:
+    def __init__(self, urunler):
+        self._urunler = list(urunler)     # SAVUNMACI KOPYA: kendi kopyamizi al
+        # self._urunler = urunler        # TEHLIKELI: disaridakiyle paylasirdik
+
+    def listele(self):
+        return list(self._urunler)        # disari KOPYA ver, ic listeyi sizdirma
+
+disaridaki = ["elma", "armut"]
+sepet = Sepet(disaridaki)
+
+disaridaki.append("CALINTI")              # dis listeyi kirletmeye calis
+print("sepet ici:", sepet.listele())      # ['elma', 'armut'] -> etkilenmedi!`} />
+
+`list(urunler)` ile kendi kopyamızı aldığımız için dışarıdaki `disaridaki.append(...)` sepeti bozamaz. Eğer `self._urunler = urunler` yazsaydık, sepet `['elma', 'armut', 'CALINTI']` olurdu. Bu, gerçek projelerde çok yaygın ve teşhisi zor bir hatadır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`is` ile değer karşılaştırma yapma.** Sayı/metin eşitliğinde `x == 5` kullan, `x is 5` değil. `is` kimlik karşılaştırır ve küçük sayılarda Python'un iç önbelleği yüzünden **bazen** doğru görünüp büyük sayılarda aniden yanlış sonuç verir. `is`'i yalnızca `x is None` gibi tekil nesnelerle kullan.
+</Callout>
+
+<Callout type="uyari">
+**`b = a` kopya değildir.** Mutable bir nesnede `b = a` sadece ikinci bir etikettir; biri değişince diğeri de değişir. Kopya istiyorsan `a[:]`, `list(a)`, `dict(a)` veya `copy.deepcopy(a)` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Sığ kopya iç içe veriyi korumaz.** `list(a)` dış listeyi kopyalar ama içteki listeler/sözlükler hâlâ paylaşılır. İç içe (nested) mutable veride güvenli olmak için `copy.deepcopy` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Mutable varsayılan argüman tuzağı.** `def f(liste=[])` yazma! Bu liste fonksiyon **bir kez** tanımlanırken oluşur ve tüm çağrılar arasında paylaşılır; çağrılar birikir. Doğrusu: `def f(liste=None): if liste is None: liste = []`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/is-mutability/ex1"
+  prompt="guvenli_kopya(kaynak) adinda bir fonksiyon yaz: ic ice liste iceren 'kaynak' listesinin TAMAMEN bagimsiz (derin) bir kopyasini dondursun. Oyle ki donen kopyanin ic listelerini degistirmek orijinali ETKILEMESIN. copy modulunu kullan."
+  starterCode={`import copy\n\ndef guvenli_kopya(kaynak):\n    # derin kopya dondur\n    pass\n\norijinal = [[1, 2], [3, 4]]\nkopya = guvenli_kopya(orijinal)`}
+  tests={`import copy\norijinal = [[1, 2], [3, 4]]\nkopya = guvenli_kopya(orijinal)\nassert kopya == orijinal\nassert kopya is not orijinal\nkopya[0].append(99)\nassert orijinal == [[1, 2], [3, 4]], "orijinal degismemeli (derin kopya sart)"`}
+  hintOnFail={`return copy.deepcopy(kaynak) yaz. copy.copy (sig) yetmez cunku ic listeler paylasilir.`}
+  solution={`import copy\n\ndef guvenli_kopya(kaynak):\n    return copy.deepcopy(kaynak)\n\norijinal = [[1, 2], [3, 4]]\nkopya = guvenli_kopya(orijinal)`}
+/>
+
+## 📝 Özet
+- `==` içeriği (`__eq__`), `is` kimliği (`id`) karşılaştırır. `is`'i yalnız `None` gibi tekil nesnelerde kullan.
+- **Mutable** (`list`, `dict`, `set`) yerinde değişir; **immutable** (`int`, `str`, `tuple`) "değişince" yeni nesne üretir.
+- `b = a` kopya değil, ikinci etikettir; mutable'da biri değişince diğeri de değişir.
+- **Sığ kopya** (`list(a)`) dış kabuğu, **derin kopya** (`copy.deepcopy`) her seviyeyi kopyalar.
+- **Savunmacı kopya**: dışarıdan gelen mutable veriyi kopyalayarak içeri al; dışarının seni bozmasını engeller.
+- Mutable varsayılan argüman (`def f(x=[])`) tuzağına düşme; `None` kullan.

@@ -77,6 +77,12 @@ export default defineConfig({
         { label: 'Modüller & Ortam', items: [{ autogenerate: { directory: '07-moduller' } }] },
         { label: 'Dosyalar & Veri', items: [{ autogenerate: { directory: '08-dosyalar' } }] },
         { label: 'OOP Temelleri', items: [{ autogenerate: { directory: '09-oop' } }] },
+        { label: 'Pythonic & Fonksiyonel', items: [{ autogenerate: { directory: '10-pythonic' } }] },
+        { label: 'Decorators & Closures', items: [{ autogenerate: { directory: '11-decorators' } }] },
+        { label: 'Python Veri Modeli', items: [{ autogenerate: { directory: '12-veri-modeli' } }] },
+        { label: 'İleri Tipleme', items: [{ autogenerate: { directory: '13-ileri-tipleme' } }] },
+        { label: 'Stdlib Ustalığı', items: [{ autogenerate: { directory: '14-stdlib' } }] },
+        { label: 'CS Temelleri', items: [{ autogenerate: { directory: '15-cs-temelleri' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

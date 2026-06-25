@@ -1,0 +1,113 @@
+---
+title: MRO ve super()
+description: Çoklu kalıtım, metot çözümleme sırası (MRO) ve super() gerçekte ne yapar (cooperative inheritance)
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **çoklu kalıtım** (multiple inheritance: bir sınıfın birden fazla sınıftan miras alması), **MRO** (Method Resolution Order: Python'un bir metodu hangi sırayla arayacağı) ve **`super()`**'in gerçekte ne yaptığını öğreneceksin. OOP track'inde tek kalıtımı gördün; burada işin bilimsel tarafını açıyoruz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Soru sorma zinciri:** Bir öğrenci bir soru sorar. Önce kendi sınıf öğretmenine sorar; o bilmiyorsa zümre başkanına, o da bilmiyorsa müdüre gider. Herkesin yeri **belli bir sırada** dizilidir ve soru bu sırada **yukarı** aktarılır — ilk cevabı bilen yanıtlar. İşte MRO bu dizilmiş sıradır. `super()` ise "bu sıradaki **benden bir sonrakine** sor" demektir. Dikkat: `super()` "üst sınıfa sor" değil, **"sıradaki bir sonrakine** sor"dur; çoklu kalıtımda bu ikisi farklı şeyler olur.
+</Callout>
+
+## 📖 Kavram
+Python bir nesnede `x.metot()` çağırınca, metodu önce nesnenin kendi sınıfında arar, bulamazsa atalarına bakar. Çoklu kalıtımda birden çok ata olunca "hangi sırayla bakılacak?" sorusu doğar. Python bunu **MRO** ile çözer; sırayı `Sinif.__mro__` ya da `Sinif.mro()` ile görebilirsin.
+
+`super()` çağrısı, "şu anki sınıfın MRO'daki **bir sonraki** sınıfının" metodunu çağırır. Bu yüzden `super()`'e **cooperative** (işbirlikçi) denir: her sınıf zincirdeki bir sonrakine pas verir, kimse zinciri kırmaz.
+
+```
+class A:
+    def selam(self):
+        print("A")
+
+class B(A):
+    def selam(self):
+        print("B")
+        super().selam()      # MRO'da B'den sonrakine git
+```
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`class Canli:
+    def __init__(self):
+        print("Canli.__init__")
+
+class Ucan(Canli):
+    def __init__(self):
+        print("Ucan.__init__ basladi")
+        super().__init__()              # MRO'da sonrakine pas
+        print("Ucan.__init__ bitti")
+
+class Yuzen(Canli):
+    def __init__(self):
+        print("Yuzen.__init__ basladi")
+        super().__init__()
+        print("Yuzen.__init__ bitti")
+
+class Ordek(Ucan, Yuzen):               # COKLU kalitim
+    def __init__(self):
+        print("Ordek.__init__ basladi")
+        super().__init__()
+        print("Ordek.__init__ bitti")
+
+# MRO'yu gorelim:
+print([c.__name__ for c in Ordek.__mro__])
+print("-----")
+o = Ordek()`} />
+
+## 🔬 Adım Adım
+Yukarıdaki MRO şudur: `Ordek -> Ucan -> Yuzen -> Canli -> object`. Şimdi `Ordek()` çağrısını izleyelim:
+
+1. `Ordek.__init__` çalışır, "Ordek basladi" yazar, `super().__init__()` der. MRO'da Ordek'ten sonraki: **Ucan**.
+2. `Ucan.__init__` çalışır, "Ucan basladi" yazar, `super().__init__()` der. Ucan'dan sonraki **Canli değil, Yuzen'dir!** İşte burada `super()`'in "üst sınıfa git" sanısı kırılır. MRO sırasını izler.
+3. `Yuzen.__init__` çalışır, "Yuzen basladi" yazar, `super().__init__()` der. Sıradaki: **Canli**.
+4. `Canli.__init__` çalışır, "Canli.__init__" yazar. Onun `super()`'i `object`'tir (sessizce biter).
+5. Şimdi zincir geri sarılır: önce "Yuzen bitti", sonra "Ucan bitti", en son "Ordek bitti" yazılır. Her sınıf tam **bir kez** çalıştı — `super()`'in işbirlikçi gücü budur.
+
+<Callout type="ipucu">
+`Ucan.__init__`'in `super()`'i, `Ordek` üzerinden gelindiğinde `Yuzen`'i gösterir. Ama `Ucan`'ı tek başına kullansaydın aynı `super()` doğrudan `Canli`'yi gösterirdi. Yani `super()`'in hedefi **sabit değildir**; çağrının başladığı nesnenin MRO'suna göre belirlenir. Bu yüzden `Ucan.__init__()` diye sınıf adını sabit yazmak yerine `super()` kullanmak çoklu kalıtımda kritiktir.
+</Callout>
+
+## 📖 super() neden Canli.__init__()'ten iyi?
+İsmi sabit yazsaydın (`Canli.__init__(self)`), çoklu kalıtımda `Yuzen` **atlanırdı** ya da `Canli` **iki kez** çalışırdı (elmas problemi). `super()` MRO'yu takip ederek her atayı tam bir kez, doğru sırayla çalıştırır. Buna **cooperative inheritance** (işbirlikçi kalıtım) denir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`super()` "üst sınıf" değildir.** En sık yanılgı budur. `super()`, çağrının yapıldığı nesnenin MRO'sundaki **bir sonraki** sınıfı gösterir — bu, içinde bulunduğun sınıfın doğrudan atası olmayabilir. Tek kalıtımda ikisi aynı görünür, çoklu kalıtımda ayrışır.
+</Callout>
+
+<Callout type="uyari">
+**`super().__init__()` çağırmayı atlama.** Bir alt sınıfın `__init__`'inde `super().__init__()` yazmazsan, ata sınıfların kurulum kodu hiç çalışmaz; nesnenin bazı attribute'ları eksik kalır ve sonradan `AttributeError` alırsın. Zinciri kırma.
+</Callout>
+
+<Callout type="uyari">
+**Tutarsız imzalar zinciri bozar.** Cooperative `super()`'in düzgün çalışması için zincirdeki tüm `__init__`'lerin uyumlu parametre düzeni olmalı (genelde `*args, **kwargs` ile esneklik sağlanır). İmzalar uyumsuzsa MRO ortasında `TypeError` çıkabilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/mro-super/ex1"
+  prompt="Temel sinifinda __init__ self.log = ['Temel'] yapsin. Orta(Temel) sinifinin __init__'i super().__init__() cagirsin sonra self.log.append('Orta') yapsin. Ust(Orta) sinifinin __init__'i super().__init__() cagirsin sonra self.log.append('Ust') yapsin. u = Ust() uret. u.log == ['Temel', 'Orta', 'Ust'] olmali."
+  starterCode={`class Temel:\n    def __init__(self):\n        self.log = ['Temel']\n\nclass Orta(Temel):\n    def __init__(self):\n        # super cagir, sonra 'Orta' ekle\n        pass\n\nclass Ust(Orta):\n    def __init__(self):\n        # super cagir, sonra 'Ust' ekle\n        pass\n\n# u = ...`}
+  tests={`assert u.log == ['Temel', 'Orta', 'Ust']\nassert [c.__name__ for c in Ust.__mro__][:3] == ['Ust', 'Orta', 'Temel']`}
+  hintOnFail={`Orta.__init__ icinde once super().__init__() (Temel listeyi kurar), sonra self.log.append('Orta'). Ust'te de once super().__init__(), sonra self.log.append('Ust').`}
+  solution={`class Temel:\n    def __init__(self):\n        self.log = ['Temel']\n\nclass Orta(Temel):\n    def __init__(self):\n        super().__init__()\n        self.log.append('Orta')\n\nclass Ust(Orta):\n    def __init__(self):\n        super().__init__()\n        self.log.append('Ust')\n\nu = Ust()`}
+/>
+
+## 📝 Özet
+- **Çoklu kalıtım**: bir sınıf birden çok sınıftan miras alabilir.
+- **MRO** (Method Resolution Order): Python'un metodu hangi sırayla arayacağı; `Sinif.__mro__` ile görülür.
+- `super()`, **üst sınıf değil**, MRO'daki **bir sonraki** sınıftır.
+- `super()` cooperative'tir: her sınıf zincirdeki sonrakine pas verir, her ata tam bir kez çalışır.
+- Sınıf adını sabit yazmak yerine `super()` kullan; elmas problemini ve atlanan/çift çağrılan ata sorununu önler.

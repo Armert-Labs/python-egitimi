@@ -1,0 +1,148 @@
+---
+title: Generics ve TypeVar
+description: TypeVar ve Generic ile yeniden kullanılabilir tipler; PEP 695 ile gelen modern def f[T] sözdizimi
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **generics** (jenerik: aynı kodu farklı türlerle, türü kaybetmeden çalıştırma) kavramını öğreneceksin. **TypeVar** (tür değişkeni: "şimdilik bilinmeyen ama tutarlı bir tür" için yer tutucu), **Generic** sınıflar ve Python 3.12+ ile gelen modern `def f[T](...)` sözdizimini göreceksin. Amaç: tek bir fonksiyon ya da sınıf yazıp onu `int`, `str`, ne olursa olsun türü koruyarak kullanmak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şeffaf saklama kabı:** Elinde şeffaf bir saklama kabı var. İçine ne koyarsan koy — çikolata, makarna, vida — kap aynı kaptır ama **içinde ne olduğunu görebilirsin**. Çikolata koyduysan, çıkardığında yine çikolata alırsın; makarnaya dönüşmez. **TypeVar** o şeffaflıktır: `int` koyduysan `int` çıkar, tür yol boyunca kaybolmaz. Kap (kod) tek, içerik (tür) değişken.
+</Callout>
+
+## 📖 Kavram
+Bir sorunla başlayalım. "Listenin ilk elemanını döndür" fonksiyonu yazmak isteriz:
+
+```
+def ilk(liste):
+    return liste[0]
+```
+
+Çalışır ama tip açısından kör: `ilk([1, 2, 3])` ne döner? Editör bilemez. `int` koyduk ama sonucun `int` olduğunu unuttuk. İşte **TypeVar** bu bağı kurar.
+
+### TypeVar — tutarlı yer tutucu tür
+`TypeVar`, "henüz hangi tür olduğunu bilmiyorum ama **aynı tür** baştan sona korunsun" demenin yoludur. `typing` modülünden gelir:
+
+```
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def ilk(liste: list[T]) -> T:
+    return liste[0]
+```
+
+- `T = TypeVar("T")` → "T adında bir tür değişkeni" tanımlar.
+- `list[T] -> T` → "T'lerin listesini al, **bir** T döndür". Yani `list[int]` verirsen `int` dönersin.
+
+`ilk([1, 2, 3])` artık `int`, `ilk(["a", "b"])` ise `str` olarak bilinir. Tek fonksiyon, tür korunarak çalışır.
+
+### Generic sınıflar — kendi kabını yap
+Sadece fonksiyonlar değil, **sınıflar** da jenerik olabilir. `Generic[T]` ile bir sınıfı "içinde T tutan" yaparız:
+
+```
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Kutu(Generic[T]):
+    def __init__(self, icerik: T) -> None:
+        self.icerik = icerik
+
+    def ac(self) -> T:
+        return self.icerik
+```
+
+`Kutu[int](5)` bir tam sayı kutusudur; `.ac()` çağırınca `int` döner.
+
+### PEP 695 — modern yeni sözdizimi (Python 3.12+)
+Yeni Python sürümlerinde `TypeVar`'ı ayrı satırda tanımlamaya gerek kalmadı. **Köşeli parantezle** doğrudan fonksiyon/sınıf adının yanına yazarsın:
+
+```
+def ilk[T](liste: list[T]) -> T:
+    return liste[0]
+
+class Kutu[T]:
+    def __init__(self, icerik: T) -> None:
+        self.icerik = icerik
+```
+
+`def ilk[T]` → "bu fonksiyon T adında bir tür değişkeni kullanıyor". `import` yok, ayrı `T = TypeVar(...)` satırı yok — daha kısa ve temiz. Bu, modern Python'da tercih edilen yazımdır.
+
+<Callout type="ipucu">
+İki yazım da **aynı işi** yapar. Eski kodda `TypeVar` import'lu hâli, yeni kodda `def f[T]` köşeli parantezli hâli görürsün. Çalışma davranışı birebir aynıdır.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# Modern PEP 695 sözdizimi (Python 3.12+)
+def ilk[T](liste: list[T]) -> T:
+    return liste[0]
+
+def son[T](liste: list[T]) -> T:
+    return liste[-1]
+
+class Kutu[T]:
+    def __init__(self, icerik: T) -> None:
+        self.icerik = icerik
+    def ac(self) -> T:
+        return self.icerik
+
+# Aynı fonksiyon farklı türlerle, tür korunarak
+print(ilk([10, 20, 30]))        # int -> 10
+print(ilk(["elma", "armut"]))   # str -> elma
+print(son([1.5, 2.5, 3.5]))     # float -> 3.5
+
+# Generic sınıf
+sayilar = Kutu(42)
+kelimeler = Kutu("merhaba")
+print(sayilar.ac())             # 42
+print(kelimeler.ac())           # merhaba`} />
+
+## 🔬 Adım Adım
+1. `def ilk[T](liste: list[T]) -> T:` → `T` bu fonksiyona özel bir tür değişkenidir. Parametre `list[T]`, dönüş `T`.
+2. `ilk([10, 20, 30])` → liste `list[int]` olduğu için `T` bu çağrıda `int`'tir; dönüş de `int` olarak bilinir.
+3. `ilk(["elma", "armut"])` → aynı fonksiyon, bu sefer `T` = `str`. Tek tanım, çok tür.
+4. `class Kutu[T]:` → kutunun içeriğinin türü `T`. `Kutu(42)` ile `T` = `int`, `Kutu("merhaba")` ile `T` = `str`.
+5. `sayilar.ac()` → `T` döndürür; bu kutuda `int` olduğu için `42`. İçerik türü baştan sona korunur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**TypeVar bir tür DEĞİL, yer tutucudur.** `T`'yi `int` gibi gerçek bir tür gibi kullanamazsın; o yalnızca "aynı tür tutarlı kalsın" diyen bir işarettir. Gerçek tür, fonksiyon çağrıldığında verilen değerden anlaşılır.
+</Callout>
+
+<Callout type="uyari">
+**Eski sözdiziminde TypeVar'ı import etmeyi unutma.** `T = TypeVar("T")` kullanıyorsan üstte `from typing import TypeVar` olmalı. Yeni `def f[T]` sözdiziminde buna gerek yoktur — ama bu yazım Python 3.12 ve üzeri gerektirir.
+</Callout>
+
+<Callout type="uyari">
+**Jenerikler çalışma anında hızlandırmaz/korumaz.** Tip ipuçları gibi, generics de editör/`mypy` için. `Kutu(5)` ile `Kutu("a")` çalışma anında aynı sıradan sınıftır; fark tip denetiminde ortaya çıkar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/generics/ex1"
+  prompt="PEP 695 sözdizimiyle ikiye_katla adında jenerik bir fonksiyon yaz: tek bir T değeri alsın ve onu iki kez içeren bir tuple[T, T] döndürsün. Örn: ikiye_katla(5) -> (5, 5). Sonra ciftli = ikiye_katla(7) ata."
+  starterCode={`# def ikiye_katla[T](deger: T) -> tuple[T, T]:\n#     ...\n\n# ciftli = ikiye_katla(7)`}
+  tests={`assert ikiye_katla(5) == (5, 5)\nassert ikiye_katla("a") == ("a", "a")\nassert ciftli == (7, 7)`}
+  hintOnFail={`def ikiye_katla[T](deger: T) -> tuple[T, T]:\n    return (deger, deger)\nSonra ciftli = ikiye_katla(7)`}
+  solution={`def ikiye_katla[T](deger: T) -> tuple[T, T]:\n    return (deger, deger)\n\nciftli = ikiye_katla(7)`}
+/>
+
+## 📝 Özet
+- **Generics**, aynı kodu farklı türlerle, türü kaybetmeden çalıştırmanı sağlar.
+- **TypeVar** (`T = TypeVar("T")`) tutarlı bir yer tutucu türdür; girilen türle çıkan tür bağlanır.
+- **Generic[T]** ile sınıflar da jenerik olur (`class Kutu(Generic[T])`).
+- **PEP 695** (Python 3.12+) modern yazımı: `def f[T](...)` ve `class C[T]` — ayrı TypeVar tanımına ve import'a gerek yok.
+- Generics çalışma anında değil, tip denetiminde (editör/`mypy`) işe yarar.

@@ -30,6 +30,9 @@ function mount(el: HTMLElement) {
       result.textContent = r.passed ? `✅ ${r.message}` : `❌ ${r.message}${r.hint ? ' — ' + r.hint : ''}`;
       const [lessonId] = def.id.split(/\/(?=[^/]*$)/);
       await ProgressStore.get().markExercise(lessonId, def.id, r.passed);
+    } catch {
+      result.classList.add('no');
+      result.textContent = '⚠️ Kontrol sırasında bir hata oluştu, tekrar dene.';
     } finally {
       checkBtn.disabled = false;
     }

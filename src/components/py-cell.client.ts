@@ -17,13 +17,16 @@ function mountCell(cell: HTMLElement) {
   runBtn.addEventListener('click', async () => {
     runBtn.disabled = true; stopBtn.hidden = false; figs.innerHTML = '';
     out.hidden = false; out.classList.remove('err'); out.textContent = 'Çalışıyor…';
-    const r = await PyRuntime.get().run(view.state.doc.toString(), { packages });
-    let text = r.stdout;
-    if (r.result) text += (text ? '\n' : '') + r.result;
-    if (r.error) { out.classList.add('err'); text += (text ? '\n' : '') + `${r.error.type}: ${r.error.message}`; }
-    out.textContent = text || '(çıktı yok)';
-    for (const b64 of r.figures) { const img = new Image(); img.src = 'data:image/png;base64,' + b64; figs.appendChild(img); }
-    runBtn.disabled = false; stopBtn.hidden = true;
+    try {
+      const r = await PyRuntime.get().run(view.state.doc.toString(), { packages });
+      let text = r.stdout;
+      if (r.result) text += (text ? '\n' : '') + r.result;
+      if (r.error) { out.classList.add('err'); text += (text ? '\n' : '') + `${r.error.type}: ${r.error.message}`; }
+      out.textContent = text || '(çıktı yok)';
+      for (const b64 of r.figures) { const img = new Image(); img.src = 'data:image/png;base64,' + b64; figs.appendChild(img); }
+    } finally {
+      runBtn.disabled = false; stopBtn.hidden = true;
+    }
   });
 }
 

@@ -1,49 +1,47 @@
-# Starlight Starter Kit: Basics
+# Python Öğretici
 
-[![Built with Starlight](https://astro.badg.es/v2/built-with-starlight/tiny.svg)](https://starlight.astro.build)
+Tamamen lokal/offline çalışan, tarayıcı tabanlı Türkçe Python öğrenme uygulaması. Pyodide ile Python kodu tarayıcıda çalışır — sunucu, bulut veya internet bağlantısı gerekmez.
 
-```
-npm create astro@latest -- --template starlight
-```
+## Hızlı Başlangıç
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
-
-## 🚀 Project Structure
-
-Inside of your Astro + Starlight project, you'll see the following folders and files:
-
-```
-.
-├── public/
-├── src/
-│   ├── assets/
-│   ├── content/
-│   │   └── docs/
-│   └── content.config.ts
-├── astro.config.mjs
-├── package.json
-└── tsconfig.json
+```bash
+npm install        # Pyodide'ı self-host için indirir (postinstall)
+npm run start      # Proje build eder, COOP/COEP başlıklı sunucu başlatır
 ```
 
-Starlight looks for `.md` or `.mdx` files in the `src/content/docs/` directory. Each file is exposed as a route based on its file name.
+Uygulama http://localhost:4321 adresinde açılır.
 
-Images can be added to `src/assets/` and embedded in Markdown with a relative link.
+> **Not:** `uv` kurulu olmalı — JupyterLite build adımı için gereklidir.
 
-Static assets, like favicons, can be placed in the `public/` directory.
+## Gereksinimler
 
-## 🧞 Commands
+| Araç | Versiyon | Neden |
+|------|----------|-------|
+| Node.js | 18+ | Build ve sunucu |
+| `uv` | güncel | JupyterLite build (`scripts/build-jupyterlite.mjs`) |
 
-All commands are run from the root of the project, from a terminal:
+## Build Adımları
 
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
+1. **`scripts/fetch-pyodide.mjs`** — `postinstall` sırasında çalışır; Pyodide dosyalarını `public/pyodide/` altına kopyalar (self-host).
+2. **`scripts/build-jupyterlite.mjs`** — `prebuild` sırasında çalışır; `uv` ile JupyterLite'ı `public/jupyterlite/` altına derler. Daha önce derlenmişse atlar (skip-if-exists).
 
-## 👀 Want to learn more?
+## COOP / COEP Zorunluluğu
 
-Check out [Starlight’s docs](https://starlight.astro.build/), read [the Astro documentation](https://docs.astro.build), or jump into the [Astro Discord server](https://astro.build/chat).
+`SharedArrayBuffer` (Pyodide worker iletişimi için zorunlu) tarayıcıda yalnızca **Cross-Origin Isolated** sayfada çalışır. `serve.mjs` her yanıtta şu başlıkları ekler:
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+`npm run dev` bu başlıkları **eklemez** — interaktif Python hücreleri yalnızca `npm run start` ile düzgün çalışır.
+
+## Komutlar
+
+| Komut | Açıklama |
+|-------|----------|
+| `npm install` | Bağımlılıkları yükler + Pyodide indirir |
+| `npm run start` | Build eder ve COOP/COEP sunucusu başlatır |
+| `npm run build` | Yalnızca build (dist/) |
+| `npm test` | Vitest birim testleri |
+| `npm run test:e2e` | Playwright uçtan-uca testler |

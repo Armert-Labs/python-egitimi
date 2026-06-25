@@ -8,7 +8,7 @@ if (existsSync(OUTPUT_MARKER)) {
   process.exit(0);
 }
 
-const UV = '/Users/armert/.local/bin/uv';
+const UV = process.env.UV ?? 'uv';
 
 const result = spawnSync(
   UV,

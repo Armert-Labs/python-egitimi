@@ -40,15 +40,35 @@ function pwaIntegration() {
         // Generate SW via workbox-build
         const { count, size } = await generateSW({
           globDirectory: distDir,
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,zip,data,json,mjs,webmanifest}'],
-          maximumFileSizeToCacheInBytes: 50 * 1024 * 1024,
+          // Çekirdek precache (HTML/CSS/JS + Pyodide çekirdeği). Ağır wheel'ler ve
+          // JupyterLite precache DIŞINDA — ilk yükü hafif tutmak için runtime-cache'lenir.
+          globPatterns: [
+            '**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,json,mjs,webmanifest}',
+            'assets/pyodide/python_stdlib.zip',
+          ],
+          // numpy+matplotlib+küçük deps precache'te (worker init'te yüklenir → offline temel garantisi);
+          // ağır ML wheel'leri (pandas/scipy/sklearn/statsmodels ~28MB) ve JupyterLite runtime-cache.
+          globIgnores: ['**/jupyterlite/**', '**/{pandas,scipy,scikit_learn,statsmodels}-*.whl'],
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           swDest: path.join(distDir, 'sw.js'),
           sourcemap: false,
           navigateFallback: '/',
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          runtimeCaching: [],
+          // Ağır/seyrek varlıklar ilk kullanımda (yerelden) cache'lenir → offline korunur.
+          runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/assets/pyodide/') && url.pathname.endsWith('.whl'),
+              handler: 'CacheFirst',
+              options: { cacheName: 'pyodide-wheels', expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } },
+            },
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/jupyterlite/'),
+              handler: 'CacheFirst',
+              options: { cacheName: 'jupyterlite', expiration: { maxEntries: 800, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } },
+            },
+          ],
         });
         console.log(`[pwa] SW generated: ${count} files precached (${(size / 1024 / 1024).toFixed(1)} MB)`);
       },
@@ -58,6 +78,7 @@ function pwaIntegration() {
 
 export default defineConfig({
   output: 'static',
+  site: 'http://localhost:4321',
   integrations: [
     starlight({
       title: 'Python Öğretici',

@@ -1,0 +1,119 @@
+---
+title: Performans Profilleme
+description: timeit ile süre ölçme ve cProfile ile darboğaz (bottleneck) bulma
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **profiling** (profilleme: programın hangi kısmının ne kadar zaman harcadığını ölçme) öğreneceksin. `timeit` ile bir kod parçasının **ne kadar sürdüğünü** ölçeceksin, `cProfile` ile de programın **hangi fonksiyonun** zamanı yediğini (darboğazı) bulacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Trafikteki yavaş kavşak:** Şehir genelinde trafik yavaş ve "neden?" diye düşünüyorsun. Tüm yolları aynı anda genişletmek hem pahalı hem boşunadır. Akıllısı her kavşağa bir **kronometre** koymaktır. Çoğu kavşak 5 saniye, ama bir tanesi 4 dakika tutuyor — işte **darboğaz** (bottleneck) odur. Sadece onu düzeltirsen tüm trafik açılır.
+
+`timeit` o kronometredir, `cProfile` ise tüm kavşakları aynı anda ölçüp "en yavaşı şu" diye sıralayan rapordur. Tahminle değil, **ölçerek** hızlandırırsın.
+</Callout>
+
+## 📖 Kavram
+**`timeit`** küçük bir kod parçasını *çok kez* çalıştırıp ortalama süresini verir. Neden çok kez? Tek seferlik ölçüm yanıltıcıdır (bilgisayar o an başka işle meşgul olabilir); birçok tekrarın ortalaması güvenilirdir.
+
+**`cProfile`** tüm programı çalıştırırken her fonksiyonun kaç kez çağrıldığını ve toplam ne kadar zaman harcadığını sayar. Çıktıyı okurken iki sütun önemli:
+- **`ncalls`**: fonksiyon kaç kez çağrılmış.
+- **`cumtime`** (cumulative time: kümülatif süre): o fonksiyon ve onun çağırdıkları toplam ne kadar sürmüş. En büyük `cumtime` genelde darboğazdır.
+
+**Altın kural:** Önce **ölç**, sonra **optimize et**. Hangi satırın yavaş olduğunu *tahmin etme*; insan tahmini neredeyse her zaman yanılır. Profilleme sana gerçeği gösterir, sen de sadece o %3'lük kritik kodu hızlandırırsın.
+
+## ▶️ Canlı Örnek
+Aynı işi yapan iki yöntemi `timeit` ile kıyaslayalım: sayıları döngüyle toplamak mı, `sum` ile mi daha hızlı?
+
+<PyCell code={`import timeit
+
+dongu = """
+toplam = 0
+for i in range(1000):
+    toplam += i
+"""
+
+yerlesik = "toplam = sum(range(1000))"
+
+t1 = timeit.timeit(dongu, number=1000)
+t2 = timeit.timeit(yerlesik, number=1000)
+
+print("Dongu  :", round(t1, 4), "saniye")
+print("sum()  :", round(t2, 4), "saniye")
+print("sum() yaklasik", round(t1 / t2, 1), "kat daha hizli")`} />
+
+Sonuç neredeyse her zaman `sum`'ın açık ara önde olduğunu gösterir — çünkü yerleşik (built-in) fonksiyonlar C ile yazılmıştır. Ama önemli olan: bunu *tahmin etmedik*, **ölçtük**.
+
+Şimdi `cProfile` ile bir programın darboğazını bulalım. İki fonksiyon var; biri kasıtlı olarak yavaş:
+
+<PyCell code={`import cProfile
+
+def yavas():
+    toplam = 0
+    for i in range(300000):   # cok donguluyor -> darbogaz
+        toplam += i
+    return toplam
+
+def hizli():
+    return sum(range(1000))
+
+def program():
+    hizli()
+    yavas()
+    hizli()
+
+cProfile.run("program()", sort="cumtime")`} />
+
+Çıktıdaki tabloda `yavas` fonksiyonunun `cumtime` değeri diğerlerinden çok büyüktür. Rapor sana parmakla gösterir: "zaman burada gidiyor." Optimizasyona buradan başlarsın.
+
+## 🔬 Adım Adım
+1. **Şüphe değil ölçüm:** "Program yavaş" hissini bir sayıya çevir. `cProfile.run("program()", sort="cumtime")` ile çalıştır.
+2. **Raporu oku:** `cumtime`'a göre sıralı listede en üstteki (en büyük) fonksiyon darboğazdır.
+3. **O fonksiyona odaklan:** Sadece o tek fonksiyonu incele; gerisi zaten hızlı.
+4. **Alternatifleri kıyasla:** İki çözüm yolunu `timeit.timeit(kod, number=...)` ile ölç, hangisi daha az saniye sürüyor seç.
+5. **Tekrar ölç:** Düzelttikten sonra `cProfile`'ı yeniden çalıştır; gerçekten hızlandı mı doğrula.
+
+<Callout type="ipucu">
+**`number` ne işe yarar?** `timeit.timeit(kod, number=1000)` kodu 1000 kez çalıştırıp *toplam* süreyi verir. Kod çok hızlıysa `number`'ı artır (örn. 100000), yoksa süre 0'a yakın çıkar ve kıyas anlamsızlaşır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçmeden optimize etme (erken optimizasyon).** "Bu satır kesin yavaştır" diye saatlerce uğraşıp sonunda toplam sürenin %1'ini kurtarmak boşa emektir. Önce `cProfile` ile gerçek darboğazı bul; çoğu zaman beklediğin yer değildir.
+</Callout>
+
+<Callout type="uyari">
+**Tek ölçüme güvenme.** Tek seferlik süre bilgisayarın o anki yüküne göre değişir. `timeit` zaten çok tekrar yapar; sen de kritik kıyasları birkaç kez çalıştırıp tutarlı mı diye bak.
+</Callout>
+
+<Callout type="uyari">
+**`cumtime` ile `tottime` karıştırma.** `cumtime` o fonksiyon *artı çağırdığı her şey*; `tottime` ise sadece fonksiyonun *kendi* içinde geçen süre (alt çağrılar hariç). Darboğazın gerçekten o fonksiyonun kendisinde mi yoksa çağırdığı bir başkasında mı olduğunu ayırmak için ikisine de bak.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/profiling/ex1"
+  prompt="timeit ile ölçüm yap. number=2000 ile 'toplam = sum(range(500))' kodunu çalıştır ve geçen toplam süreyi 'sure' değişkenine ata. sure bir sayı (float) olmalı ve negatif olmamalı."
+  setup={`import timeit`}
+  starterCode={`# sure = timeit.timeit(...) ile olc\nsure = None`}
+  tests={`assert isinstance(sure, float)\nassert sure >= 0`}
+  hintOnFail={`sure = timeit.timeit("toplam = sum(range(500))", number=2000) yaz. Donen deger toplam suredir (float).`}
+  solution={`sure = timeit.timeit("toplam = sum(range(500))", number=2000)`}
+/>
+
+## 📝 Özet
+- **Profiling** = programın zamanını nerede harcadığını *ölçerek* bulma.
+- `timeit.timeit(kod, number=N)` bir parçayı N kez çalıştırıp toplam süreyi verir; küçük kıyaslar için idealdir.
+- `cProfile.run("...", sort="cumtime")` her fonksiyonun süresini sıralar; en büyük `cumtime` çoğunlukla **darboğazdır**.
+- Altın kural: **önce ölç, sonra optimize et.** Tahmine güvenme.
+- `cumtime` (kendi + çağırdıkları) ile `tottime` (yalnız kendi) farkını ayırt et.

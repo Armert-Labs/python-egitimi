@@ -93,6 +93,11 @@ export default defineConfig({
         { label: 'Derin Öğrenme & NLP', items: [{ autogenerate: { directory: '23-derin-ogrenme' } }] },
         { label: 'LLM & RAG', items: [{ autogenerate: { directory: '24-llm-rag' } }] },
         { label: 'MLOps & Üretim', items: [{ autogenerate: { directory: '25-mlops' } }] },
+        { label: 'Test Disiplini', items: [{ autogenerate: { directory: '26-test' } }] },
+        { label: 'Git & Sürüm Kontrolü', items: [{ autogenerate: { directory: '27-git' } }] },
+        { label: 'Modern Tooling', items: [{ autogenerate: { directory: '28-tooling' } }] },
+        { label: 'Temiz Kod & Tasarım', items: [{ autogenerate: { directory: '29-temiz-kod' } }] },
+        { label: 'Hata Ayıklama & Gözlem', items: [{ autogenerate: { directory: '30-debugging' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

@@ -1,0 +1,142 @@
+---
+title: mypy ile Statik Tip Kontrolü
+description: mypy ve pyright ile tip hatalarını kodu çalıştırmadan, daha yazarken yakalamak
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **statik tip kontrolünü** öğreneceksin: bir aracın (mypy ya da pyright) kodunu **çalıştırmadan** okuyup "burada bir string yerine sayı bekleniyor" gibi tip hatalarını önceden yakalamasını. Böylece hatayı kullanıcı görmeden, daha kod yazarken fark edersin. Tip ipuçlarının kendisi Python kodudur; ama mypy'nin denetimi terminalde çalışan bir araçtır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yapboz parçaları:** Yapbozda her parçanın çıkıntısı ve girintisi vardır; sadece birbirine uyan parçalar geçer. **Tip ipuçları** her fonksiyonun "ben şu şekildeki parçayı kabul ederim, şu şekildeki parçayı veririm" demesidir. **mypy** ise parçaları daha kutuya koymadan, eline alıp "bu buraya uymaz" diyen dikkatli arkadaşındır. Yanlış parçayı zorla yerleştirmeye çalışıp yapbozu (programı) bozmadan önce seni uyarır.
+</Callout>
+
+## 📖 Kavram
+Python **dinamik tipli** bir dildir: bir değişkene önce sayı, sonra metin koyabilirsin, kimse engellemez. Bu esneklik bazen hataları çalışma anına (runtime) erteler. Örneğin bir fonksiyona yanlış türde değer verirsen, hata ancak o satır **çalıştığında** patlar.
+
+**Statik tip kontrolü** (static type checking), kodu çalıştırmadan, sadece okuyarak tip uyumsuzluklarını bulma işidir. "Statik" demek "çalışmadan, durağan halde inceleme" demektir; tersi "dinamik" yani çalışırken incelemedir.
+
+Bunu mümkün kılan iki parça var:
+
+- **Tip ipuçları (type hints):** Fonksiyon ve değişkenlere "bu bir `int`", "bu bir `str`" gibi etiketler eklersin. Bunlar Python'un kendi söz diziminin parçasıdır ve programın davranışını **değiştirmez**; sadece niyeti belgeler.
+- **Tip denetleyici (type checker):** **mypy** veya **pyright** gibi araçlar bu ipuçlarını okuyup tutarsızlıkları rapor eder. Bunlar ayrı programlardır ve terminalde çalışır.
+
+Önemli nokta: **Python tip ipuçlarını çalışırken zorlamaz.** `def kare(n: int) -> int:` yazsan bile, çalışırken `kare("a")` çağırabilirsin; Python itiraz etmez. İtiraz eden mypy'dir, üstelik kod çalışmadan önce.
+
+## 🧾 Komut ve Örnek
+Önce tip ipuçlu bir Python kodu (`hesap.py` diyelim):
+
+```python
+def selamla(isim: str) -> str:
+    return "Merhaba " + isim
+
+def topla(a: int, b: int) -> int:
+    return a + b
+
+# mypy bu satırı HATA olarak işaretler: topla'ya str verilmiş
+sonuc = topla("3", 4)
+```
+
+Sonra terminalde mypy ile denetlersin (tarayıcıda değil):
+
+```bash
+# mypy'yi geliştirme bağımlılığı olarak ekle
+uv add --dev mypy
+
+# Tek bir dosyayı denetle
+uv run mypy hesap.py
+
+# Tüm src/ klasörünü denetle
+uv run mypy src/
+```
+
+mypy çıktısı şuna benzer:
+
+```text
+hesap.py:8: error: Argument 1 to "topla" has incompatible type "str"; expected "int"  [arg-type]
+Found 1 error in 1 file (checked 1 source file)
+```
+
+mypy'yi `pyproject.toml` içinden ayarlayabilirsin:
+
+```toml
+[tool.mypy]
+python_version = "3.10"
+strict = true              # en sıkı denetim (önerilir)
+warn_unused_ignores = true # gereksiz "# type: ignore" yorumlarını uyar
+```
+
+<Callout type="ipucu">
+**Yerel kurulum (Pro Mod):** mypy'ye alternatif olarak Microsoft'un **pyright** aracı da çok yaygındır ve özellikle editör içinde anlık geri bildirim verir. Projene mypy eklemek için:
+
+```bash
+uv add --dev mypy
+uv run mypy src/
+```
+
+Çoğu editör eklentisi pyright'ı arka planda çalıştırıp hataları sen yazarken altını çizerek gösterir.
+</Callout>
+
+## ▶️ Canlı Örnek
+mypy denetimi tarayıcıda çalışmaz; ama **tip ipuçlarının kendisi** sıradan Python kodudur ve çalışır. Aşağıdaki örnek tip ipuçlu fonksiyonların normalde nasıl çalıştığını gösterir. (mypy olmadan, Python bu ipuçlarına bakmadan çalıştırır.)
+
+<PyCell code={`def topla(a: int, b: int) -> int:
+    return a + b
+
+def selamla(isim: str) -> str:
+    return "Merhaba " + isim
+
+# Tip ipuçları doğru kullanıldığında her şey beklendiği gibi
+print(topla(3, 4))
+print(selamla("Ayse"))
+
+# Python ipuçlarını ÇALIŞIRKEN zorlamaz: bu da çalışır ama mypy uyarırdı
+print(topla(10, 20))`} />
+
+## 🔬 Adım Adım
+1. **Tip ipuçları ekle.** Fonksiyon parametrelerine ve dönüş değerlerine `: int`, `-> str` gibi etiketler yaz.
+2. **mypy'yi kur.** `uv add --dev mypy` ile geliştirme bağımlılığı olarak ekle.
+3. **Denetle.** `uv run mypy src/` ile aracı çalıştır; uyumsuzlukları satır satır listeler.
+4. **Hataları oku.** Her satır "hangi dosya, hangi satır, ne bekleniyordu" bilgisini verir.
+5. **Düzelt veya açıkla.** Ya tipi düzelt ya da gerçekten bilerek yaptıysan ilgili satıra `# type: ignore` yorumu ekle (dikkatli kullan).
+6. **Sıkılaştır.** Yeni projede `strict = true` ile başla; baştan disiplinli olmak sonradan toparlamaktan kolaydır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tip ipuçlarının çalışma anında koruma sağladığını sanmak.** `n: int` yazmak Python'u zorlamaz; yanlış türde değer yine de fonksiyona girebilir ve içeride patlayabilir. Korumayı sağlayan, kodu çalıştırmadan **mypy çalıştırmandır**.
+</Callout>
+
+<Callout type="uyari">
+**mypy'yi hiç çalıştırmamak.** Tip ipuçlarını yazıp denetleyiciyi çalıştırmazsan, ipuçları sadece süs olur. Faydayı görmek için mypy'yi düzenli olarak (ideali: her commit'te) çalıştırmalısın.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi `Any` ile geçiştirmek.** Bir değere `Any` (her tür kabul edilir) tipi verirsen mypy o noktada denetimi bırakır. `Any`'yi gerçekten gerektiğinde kullan; alışkanlık haline getirirsen tip kontrolünün faydası kaybolur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/mypy-tip/ex1"
+  prompt="Tip ipuçlu bir fonksiyon yaz: kare(n) bir tam sayı alıp karesini (n*n) tam sayı olarak döndürsün. Parametre ve dönüş değerine int tip ipucu ekle. Sonra kare(5) sonucunu sonuc değişkenine ata."
+  starterCode={`def kare(n: int) -> int:\n    # n'in karesini döndür\n    return None\n\nsonuc = kare(5)`}
+  tests={`assert kare(5) == 25\nassert kare(0) == 0\nassert kare(-3) == 9\nassert sonuc == 25`}
+  hintOnFail={`Fonksiyonun gövdesinde return n * n yaz; tip ipuçları (n: int) -> int zaten yerinde.`}
+  solution={`def kare(n: int) -> int:\n    return n * n\n\nsonuc = kare(5)`}
+/>
+
+## 📝 Özet
+- Python **dinamik tipli**dir; tip hataları varsayılan olarak ancak çalışma anında ortaya çıkar.
+- **Tip ipuçları** (`: int`, `-> str`) niyeti belgeler ama programın davranışını değiştirmez.
+- **Statik tip kontrolü**, kodu çalıştırmadan tip uyumsuzluklarını bulur; bunu **mypy** veya **pyright** yapar.
+- mypy ayrı bir araçtır ve terminalde `uv run mypy src/` ile çalıştırılır.
+- Tip ipucu yazmak yetmez; faydayı görmek için denetleyiciyi düzenli çalıştırmak gerekir. `strict = true` ile başlamak iyi bir alışkanlıktır.

@@ -1,0 +1,146 @@
+---
+title: Paketleme ve Yayınlama
+description: Paketi build edip PyPI'a yayınlamak ve pre-commit kancalarıyla kaliteyi otomatikleştirmek
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste kodunu başkalarının `pip install` ile kurabileceği bir **pakete** dönüştürmeyi ve onu **PyPI'a** (Python Package Index: Python paketlerinin resmî deposu) yayınlamayı öğreneceksin. Ayrıca **pre-commit** kancalarıyla, her commit öncesi kodun otomatik denetlenmesini sağlamayı göreceksin. Bu komutlar terminalde çalışır; biz adımları ve mantığını öğreneceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hediye paketleme ve kargolama:** Bir el yapımı oyuncak yaptın. Onu arkadaşına göndermek için önce düzgünce bir **kutuya koyup paketlersin** (build), sonra **kargoya verirsin** (PyPI'a yükleme). Arkadaşın paketi açıp doğrudan kullanır. **pre-commit** ise paketi göndermeden önce "kutuda eksik var mı, kırık parça var mı" diye bakan **son kontrol görevlisidir**: her gönderimden önce otomatik bakar, sorun varsa göndermeyi durdurur.
+</Callout>
+
+## 📖 Kavram
+Kodunu paylaşmanın en temiz yolu onu **paketlemektir**. Paketleme iki adımdan oluşur:
+
+- **Build (inşa):** `pyproject.toml`'daki bilgileri kullanarak kodundan kurulabilir dosyalar üretmek. İki dosya türü çıkar:
+  - **wheel** (`.whl`): Hazır, doğrudan kurulabilen biçim (tercih edilen).
+  - **sdist** (`.tar.gz`): Kaynak dağıtımı; kaynak kodun sıkıştırılmış hali.
+- **Publish (yayınlama):** Üretilen bu dosyaları **PyPI**'a yüklemek. Yüklendikten sonra herkes `pip install paket-adin` diyebilir.
+
+Yüklemeyi yapan klasik araca **twine** denir; uv ise bunu kendi içinde `uv publish` ile yapabilir.
+
+**pre-commit**, ayrı bir konudur ama paketleme disipliniyle birlikte anılır. Bu araç, **git kancaları** (git hooks: belirli git olaylarında otomatik çalışan scriptler) kurar. En çok kullanılanı, sen `git commit` yazdığında **commit tamamlanmadan önce** ruff, mypy gibi denetimleri otomatik çalıştıran kancadır. Bir denetim başarısız olursa commit durur; böylece bozuk kod hiç depoya girmez.
+
+## 🧾 Komut Örneği
+Paketi build edip PyPI'a yayınlamak (terminalde, tarayıcıda değil):
+
+```bash
+# Paketi inşa et: dist/ klasörüne .whl ve .tar.gz üretir
+uv build
+
+# Önce TEST ortamına yükle (gerçek PyPI'ı kirletmeden dene)
+uv publish --publish-url https://test.pypi.org/legacy/
+
+# Her şey yolundaysa gerçek PyPI'a yükle
+uv publish
+```
+
+`pyproject.toml`'da yayınlama için gerekli en az bilgi:
+
+```toml
+[project]
+name = "benim-paket"          # PyPI'da BENZERSIZ olmalı
+version = "0.1.0"
+description = "Kısa açıklama"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Adın", email = "ad@ornek.com" }]
+license = "MIT"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+```
+
+pre-commit kurmak için önce proje köküne `.pre-commit-config.yaml` dosyası eklersin:
+
+```yaml
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.0
+    hooks:
+      - id: ruff          # lint denetimi
+        args: [--fix]
+      - id: ruff-format   # biçimlendirme
+```
+
+Sonra kancaları kurarsın:
+
+```bash
+# pre-commit'i geliştirme bağımlılığı olarak ekle
+uv add --dev pre-commit
+
+# Git kancalarını yükle (bir kez yapılır)
+uv run pre-commit install
+
+# İstersen tüm dosyalarda elle çalıştır
+uv run pre-commit run --all-files
+```
+
+Bundan sonra her `git commit` denemesinde ruff otomatik çalışır; sorun bulursa commit durur.
+
+<Callout type="ipucu">
+**Pro Mod — güvenli yayınlama akışı:** Gerçek PyPI'a yüklemeden önce **mutlaka** TestPyPI'da dene. Ayrıca yükleme için API token kullan (parola değil) ve token'ı koda gömme; ortam değişkeninde tut:
+
+```bash
+export UV_PUBLISH_TOKEN="pypi-XXXX..."
+uv publish
+```
+
+Bir sürümü PyPI'a yükledikten sonra **aynı sürüm numarasını tekrar yükleyemezsin**; düzeltme için sürümü artırman gerekir (örn. `0.1.0` → `0.1.1`).
+</Callout>
+
+## 🔬 Adım Adım
+1. **`pyproject.toml`'u tamamla.** Benzersiz bir `name`, doğru `version`, açıklama ve `[build-system]` bölümünü ekle.
+2. **README yaz.** PyPI sayfanda görünecek; projenin ne yaptığını ve nasıl kurulacağını anlat.
+3. **Build al.** `uv build` ile `dist/` klasöründe wheel ve sdist üret.
+4. **TestPyPI'a yükle.** Önce test deposunda dene; kurulup çalıştığını doğrula.
+5. **Gerçek PyPI'a yükle.** `uv publish` ile yayınla. Artık herkes `pip install benim-paket` diyebilir.
+6. **pre-commit kur.** `.pre-commit-config.yaml` ekle, `pre-commit install` ile kancaları yükle; bundan sonra kalite denetimi her commit'te otomatik çalışır.
+7. **Sürümü artırarak güncelle.** Yeni bir yayın için `version`'ı yükselt, tekrar build + publish yap.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aynı sürümü iki kez yüklemeye çalışmak.** PyPI bir sürüm numarasını yalnızca bir kez kabul eder. Küçük bir düzeltme bile yapsan `version`'ı artırmadan tekrar yükleyemezsin.
+</Callout>
+
+<Callout type="uyari">
+**Doğrudan gerçek PyPI'da denemek.** İlk yüklemeyi gerçek PyPI'da yapıp hata fark edersen sürümü "harcamış" olursun. Her zaman önce **TestPyPI** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Token'ı koda veya git'e gömmek.** PyPI API token'ın bir şifredir; koda yazarsan ya da yanlışlıkla commit'lersen herkes paketini değiştirebilir. Token'ı ortam değişkeninde tut ve `.gitignore` ile gizli dosyaları depodan uzak tut.
+</Callout>
+
+<Callout type="uyari">
+**pre-commit'i kurup `install` etmeyi unutmak.** Sadece `.pre-commit-config.yaml` eklemek yetmez; `pre-commit install` demezsen kancalar git'e bağlanmaz ve commit'lerde hiçbir şey çalışmaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/paketleme-yayinlama/ex1"
+  prompt="Bir paketi yeniden yayınlarken sürümü artırmak gerekir. Bir 'bump_patch' fonksiyonu yaz: 'MAJOR.MINOR.PATCH' biçiminde bir sürüm dizesi alsın ve sadece PATCH (son) parçayı 1 artırarak yeni sürüm dizesini döndürsün. Örn. '0.1.0' -> '0.1.1'."
+  starterCode={`def bump_patch(surum):\n    # surum'u noktadan ayır, son parcayi 1 artir, geri birlestir\n    return surum\n\nyeni = bump_patch("0.1.0")`}
+  tests={`assert bump_patch("0.1.0") == "0.1.1"\nassert bump_patch("1.2.9") == "1.2.10"\nassert bump_patch("2.0.0") == "2.0.1"\nassert yeni == "0.1.1"`}
+  hintOnFail={`parcalar = surum.split('.') ile ayır. parcalar[2] = str(int(parcalar[2]) + 1) ile son parçayı artır. Sonra '.'.join(parcalar) ile birleştir.`}
+  solution={`def bump_patch(surum):\n    parcalar = surum.split(".")\n    parcalar[2] = str(int(parcalar[2]) + 1)\n    return ".".join(parcalar)\n\nyeni = bump_patch("0.1.0")`}
+/>
+
+## 📝 Özet
+- **Paketleme** iki adımdır: **build** (`uv build` ile wheel + sdist üretmek) ve **publish** (`uv publish` ile PyPI'a yüklemek).
+- `pyproject.toml`'da benzersiz `name`, doğru `version` ve `[build-system]` bölümü gereklidir.
+- Yayınlamadan önce her zaman **TestPyPI**'da dene; gerçek PyPI bir sürümü yalnızca bir kez kabul eder.
+- API token bir şifredir; ortam değişkeninde tut, asla koda gömme.
+- **pre-commit**, git kancalarıyla her commit öncesi ruff/mypy gibi denetimleri otomatik çalıştırır; `pre-commit install` ile bir kez kurulur ve bozuk kodun depoya girmesini engeller.

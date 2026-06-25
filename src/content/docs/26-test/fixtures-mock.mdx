@@ -1,0 +1,141 @@
+---
+title: Fixture ve Mock
+description: Fixture ile test verisi hazırlama ve mock ile sahte nesne kullanma kavramları
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste iki güçlü test kavramını öğreneceksin: **fixture** (her test için aynı hazır veriyi/ortamı kuran yardımcı) ve **mock** (gerçek bir nesnenin yerine geçen, kontrollü sahte nesne). Fixture ile testlerin tekrarını azaltmayı, mock ile de kontrol edemediğin dış dünyayı (internet, veritabanı, saat) taklit etmeyi göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfak hazırlığı ve oyuncak telefon:** İki ayrı fikir var.
+
+**Fixture** bir aşçının her yemekten önce yaptığı *mise en place*'tır: soğan doğranmış, tencere ısınmış, malzemeler tezgâhta hazır. Her yemeği (test) sıfırdan hazırlamazsın; ortam önceden kurulur.
+
+**Mock** ise çocuğun **oyuncak telefonu**dur. Gerçek telefon gerçekten birini arar (parayı harcar, çalmazsa beklersin). Oyuncak telefon ise "alo" deyince hep aynı şeyi söyler. Testte gerçek interneti aramak yerine, hep aynı cevabı veren oyuncak telefonu kullanırız.
+</Callout>
+
+## 📖 Kavram
+
+### Fixture (test verisi hazırlama)
+Birçok test aynı başlangıç verisine ihtiyaç duyar; mesela "elinde dolu bir sepet olsun." Bu hazırlığı her teste kopyalamak yerine bir kere yazarsın. pytest'te bu, `@pytest.fixture` ile işaretlenmiş bir fonksiyondur. Test fonksiyonu o fixture'ı **parametre olarak ister**, pytest de hazır veriyi içeri taşır.
+
+### Mock (sahte nesne)
+Bazı şeyleri testte gerçekten çalıştıramayız ya da çalıştırmak istemeyiz:
+- İnternetten veri çeken bir fonksiyon (yavaş, internet gerektirir, sonucu değişir),
+- Şu anki saati okuyan kod (her çalışmada farklı sonuç),
+- Para çeken, e-posta gönderen işlemler (gerçekten yapılmamalı).
+
+**Mock**, bu gerçek nesnenin yerine geçen, "ben çağrılınca hep şunu döndür" diyebildiğin sahte bir nesnedir. Böylece testin hızlı, tekrarlanabilir ve güvenli olur.
+
+## 💻 Örnek
+
+pytest fixture'ı şöyle yazılır (çalıştırma yerel pytest gerektirir):
+
+```python
+# test_sepet.py
+import pytest
+
+@pytest.fixture
+def dolu_sepet():
+    # Her test icin taze, hazir bir veri uretir
+    return ["elma", "armut", "muz"]
+
+def test_sepette_elma_var(dolu_sepet):
+    assert "elma" in dolu_sepet
+
+def test_sepet_uzunlugu(dolu_sepet):
+    assert len(dolu_sepet) == 3
+```
+
+Mock ise standart kütüphanedeki `unittest.mock` ile yapılır:
+
+```python
+# test_hava.py
+from unittest.mock import patch
+import hava   # icinde internetten veri ceken hava.sicaklik() var
+
+def test_sicaklik_mocklu():
+    # Gercek interneti aramak yerine sahte cevap veriyoruz
+    with patch("hava.sicaklik", return_value=25):
+        assert hava.sicaklik() == 25
+```
+
+<Callout type="ipucu">
+Bu dosyaları kendi makinende çalıştırmak için pytest gerekir:
+
+```bash
+uv pip install pytest
+```
+
+`unittest.mock` Python ile birlikte gelir, ayrıca kurulmaz.
+</Callout>
+
+## ▶️ Canlı Örnek
+Tarayıcı pytest'i çalıştıramaz, ama mock'un *çekirdek fikrini* saf Python ile görebilirsin: gerçek bir fonksiyonu, hep aynı cevabı veren sahte bir fonksiyonla değiştirmek.
+
+<PyCell code={`# Gercek fonksiyon: yavas, internete baglanir, sonucu degisir (sozde)
+def gercek_sicaklik():
+    return "internete baglaniyor... (yavas)"
+
+# Sahte (mock) fonksiyon: hep ayni, hizli, guvenli cevap
+def sahte_sicaklik():
+    return 25
+
+# Bir raporu test edelim; gercek yerine mock'u veriyoruz
+def rapor_yaz(olcum_fonksiyonu):
+    return "Sicaklik: " + str(olcum_fonksiyonu()) + " derece"
+
+# Testte gercek degil, mock kullaniyoruz:
+sonuc = rapor_yaz(sahte_sicaklik)
+print(sonuc)
+assert sonuc == "Sicaklik: 25 derece"
+print("Test gecti (mock sayesinde internete hic baglanmadik)")`} />
+
+## 🔬 Adım Adım
+1. **Fixture** bir hazırlık fonksiyonudur; pytest'te `@pytest.fixture` ile işaretlenir.
+2. Bir test o fixture'ı **parametre adı** olarak yazınca pytest hazır veriyi otomatik içeri verir.
+3. Her test çağrısında fixture yeniden çalışır; yani testler birbirinin verisini kirletmez, herkes taze veri alır.
+4. **Mock**'ta önce neyin sahte olacağını seçersin (örn. internete giden fonksiyon).
+5. `patch(...)` ile o ismi geçici olarak sahte sürümle değiştirirsin; test bitince eski hâline döner.
+6. Artık testin gerçek dünyaya hiç dokunmadan, hep aynı kontrollü cevapla çalışır.
+
+<Callout type="ipucu">
+**Mock "kullanıldığı yere" uygulanır, tanımlandığı yere değil.** Yani `hava.sicaklik` fonksiyonu başka bir dosyada `from hava import sicaklik` ile alınıp `rapor.sicaklik` olarak kullanılıyorsa, mock'u `patch("rapor.sicaklik")` ile uygularsın — `patch("hava.sicaklik")` ile değil. Çünkü kod o ismi nereden okuyorsa, sahtesini de oraya koymalısın. Bu, mock'ta en sık takılınan noktadır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Mock'u yanlış yere yamamak.** Yukarıdaki ipucu en kritik kuraldır: mock fonksiyonun **import edilip kullanıldığı modülde** patch'lenir, kaynağının yaşadığı modülde değil. Yanlış yere yamarsan mock hiç devreye girmez ve gerçek kod çalışır.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi mock'lamak.** Mock dış dünya (internet, veritabanı, saat) içindir. Kendi mantığını mock'larsan testin aslında hiçbir şeyi test etmemiş olur; sadece sahte cevabın sahte olduğunu doğrularsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/fixtures-mock/ex1"
+  prompt="selamla(isim_fonksiyonu) adında bir fonksiyon yaz; verilen fonksiyonu çağırıp 'Merhaba <isim>' döndürsün. Sonra hep 'Ada' döndüren sahte (mock) bir fonksiyon yaz ve selamla'yı onunla test et; sonucun 'Merhaba Ada' olduğunu assert et."
+  starterCode={`def selamla(isim_fonksiyonu):\n    # 'Merhaba ' + isim_fonksiyonu() dondur\n    pass\n\ndef sahte_isim():\n    # hep 'Ada' dondur\n    pass\n\n# selamla'yi sahte_isim ile cagir ve assert et`}
+  tests={`assert selamla(sahte_isim) == "Merhaba Ada"`}
+  hintOnFail={`selamla icinde return "Merhaba " + isim_fonksiyonu() yaz. sahte_isim icinde return "Ada" de. Sonra assert selamla(sahte_isim) == "Merhaba Ada".`}
+  solution={`def selamla(isim_fonksiyonu):\n    return "Merhaba " + isim_fonksiyonu()\n\ndef sahte_isim():\n    return "Ada"\n\nassert selamla(sahte_isim) == "Merhaba Ada"`}
+/>
+
+## 📝 Özet
+- **Fixture**, testlerin paylaştığı hazır veriyi/ortamı bir kere kurar; pytest'te `@pytest.fixture` ile yazılır ve test fonksiyonuna parametre olarak gelir.
+- Her test taze fixture verisi alır; testler birbirini kirletmez.
+- **Mock**, kontrol edemediğimiz dış dünyanın (internet, saat, veritabanı) yerine geçen sahte nesnedir; testi hızlı, tekrarlanabilir ve güvenli yapar.
+- **Mock, kullanıldığı yere yamanır**, tanımlandığı yere değil — en sık yapılan hata budur.
+- `unittest.mock` Python ile gelir; pytest kurulumu `uv pip install pytest`.

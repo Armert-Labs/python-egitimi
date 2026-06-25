@@ -3,6 +3,7 @@ import { keymap } from '@codemirror/view';
 import { python } from '@codemirror/lang-python';
 import { selectAll, insertNewline } from '@codemirror/commands';
 import { grade } from '../runtime/grader';
+import { ProgressStore } from '../stores/progress';
 import type { ExerciseDef } from '../runtime/types';
 
 // Override Ctrl-a to select-all (emacsStyleKeymap binds Ctrl-a to line-start on Mac).
@@ -27,6 +28,8 @@ function mount(el: HTMLElement) {
       const r = await grade(def, view.state.doc.toString());
       result.classList.add(r.passed ? 'ok' : 'no');
       result.textContent = r.passed ? `✅ ${r.message}` : `❌ ${r.message}${r.hint ? ' — ' + r.hint : ''}`;
+      const [lessonId] = def.id.split(/\/(?=[^/]*$)/);
+      await ProgressStore.get().markExercise(lessonId, def.id, r.passed);
     } finally {
       checkBtn.disabled = false;
     }

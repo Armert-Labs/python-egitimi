@@ -211,6 +211,9 @@ export default defineConfig({
     }),
   ],
   vite: {
+    // KRİTİK (T8'de bulundu): Pyodide ESM worker; Vite varsayılan IIFE worker formatı
+    // Pyodide'yi kırar. Module worker zorunlu.
+    worker: { format: 'es' },
     server: {
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',

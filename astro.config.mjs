@@ -16,6 +16,7 @@ export default defineConfig({
     }),
   ],
   vite: {
+    worker: { format: 'es' },
     server: {
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',

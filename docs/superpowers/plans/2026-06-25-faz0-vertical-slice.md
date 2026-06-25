@@ -270,8 +270,8 @@ git add -A && git commit -m "feat(t1): Astro Starlight scaffold + TR i18n"
 
 - [ ] **Step 1: Pyodide'i bağımlılık olarak ekle (pinli)**
 
-Run: `npm install pyodide@0.28.3`
-> **Not:** npm `pyodide` paketi sürümlemesi Python tarafından ayrıdır. CalVer `314.0.0` dağıtımına karşılık gelen npm sürümünü `npm view pyodide versions` ile doğrula; `loadPackage` çevrimdışı çalışsın diye **kullandığın npm sürümünün `pyodide-lock.json`'u ile wheel'ler eşleşmeli**. Sürümü `package.json`'da exact pinle.
+Run: `npm install pyodide@314.0.0` (npm'deki güncel kararlı; Python 3.14)
+> **Not (uygulamada doğrulandı):** npm `pyodide` paketi sürümlemesi CalVer'dir (`314.0.0`) ve numpy/matplotlib gibi wheel'leri **paketin içinde getirmez** — bunlar `cp314` wheel'leri olup full dağıtımdan/CDN'den alınır. Bu yüzden `fetch-pyodide.mjs` çekirdek dosyaları `node_modules`'tan kopyalar, **gerekli wheel'leri ise build anında full dist URL'sinden (`cdn.jsdelivr.net/pyodide/v314.0.0/full`) indirip `public/assets/pyodide/`'e bundle'lar.** "CDN YOK" kısıtı **runtime** içindir (uygulama her şeyi `/assets/pyodide/`'den yerelden yükler); build anında wheel indirme normaldir ve internet ister. Sürümü `package.json`'da exact pinle.
 
 - [ ] **Step 2: `scripts/fetch-pyodide.mjs` — dist'i public'e kopyala**
 
@@ -286,8 +286,9 @@ const src = join(root, '..', 'node_modules', 'pyodide');
 const dst = join(root, '..', 'public', 'assets', 'pyodide');
 
 // Worker'ın ihtiyaç duyduğu çekirdek dosyalar + wheel'ler
+// NOT: pyodide.mjs, pyodide.asm.MJS'i referans eder (.js DEĞİL) — adını koru.
 const core = [
-  'pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm',
+  'pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm',
   'python_stdlib.zip', 'pyodide-lock.json',
 ];
 
@@ -800,7 +801,8 @@ Run: `npx vitest run tests/runtime/grader.test.ts` → Expected: FAIL (grade yok
 - [ ] **Step 3: `src/runtime/grader.ts` yaz**
 
 ```ts
-import type { ExerciseDef, GradeResult, PyRuntime } from './types';
+import type { ExerciseDef, GradeResult } from './types';
+import type { PyRuntime } from './py-runtime';
 import { humanizeError } from './errors-tr';
 
 export async function grade(ex: ExerciseDef, studentCode: string, runtime?: PyRuntime): Promise<GradeResult> {

@@ -1,0 +1,113 @@
+---
+title: "Arayüz Tasarımı: Duck Typing, ABC ve Protocol"
+description: "Davranışsal duck typing, nominal abc.ABC, structural typing.Protocol ve collections.abc hiyerarşisi"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste "bir nesnenin doğru türde olduğunu" söylemenin üç farklı yolunu öğreneceksin: **duck typing** (davranışa bakmak), **abc.ABC** (resmî olarak miras almaya zorlamak — nominal) ve **typing.Protocol** (sadece doğru metotlara sahip olmaya bakmak — structural). Hangisini ne zaman seçeceğin, olgun arayüz tasarımının kalbidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ördek testi:** "Bir kuş ördek gibi yürüyor, ördek gibi ötüyorsa, onu ördek say." Python'un felsefesi budur: bir nesnenin `.read()` metodu varsa ve doğru çalışıyorsa, onun "gerçekten dosya sınıfından mı türediği" çoğu zaman önemli değildir. Önemli olan **ne yaptığıdır**, soyağacı değil. Üç yaklaşım bu testin üç katılık seviyesidir: hiç sormadan dener (duck), "ailene bak" der (ABC), ya da "evrakların tam mı" der (Protocol).
+</Callout>
+
+## 📖 Kavram
+
+### 1) Duck typing (davranışsal)
+Tip kontrolü yapma; metodu çağır, çalışıyorsa çalışır. En Pythonic yol. Risk: yanlış nesne gelirse hata geç fark edilir.
+
+### 2) abc.ABC (nominal — soyağacına bakar)
+`abc.ABC`'den türeyip `@abstractmethod` ile işaretlersen, o metodu **uygulamayan** alt sınıf nesne **üretemez** (anında `TypeError`). "Bu arayüzü uygulamak için benden **miras almalısın**" der. Sıkı, açık sözleşme.
+
+### 3) typing.Protocol (structural — evraka bakar)
+`Protocol`'den türeyen bir tip tanımlarsın; **hiçbir nesnenin ondan miras alması gerekmez**. Sadece doğru imzalı metotlara sahip olması yeter ("yapısal uyum"). Tip denetleyiciler (mypy) bunu statik kontrol eder; `@runtime_checkable` ile `isinstance` da çalışır.
+
+### collections.abc hiyerarşisi
+Kendi koleksiyonunu yazarken sıfırdan başlama; `collections.abc` içindeki hazır soyut sınıflardan türet (`Sequence`, `Mapping`, `Iterable`...). Birkaç temel metodu yazarsın, gerisini (`__contains__`, `index`, `count`...) Python türetir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
+
+# --- Nominal: ABC (miras zorunlu) ---
+class Odeme(ABC):
+    @abstractmethod
+    def ode(self, tutar): ...
+
+class Kart(Odeme):
+    def ode(self, tutar):
+        return f"Kart ile {tutar} TL ödendi"
+
+# --- Structural: Protocol (miras GEREKMEZ) ---
+@runtime_checkable
+class Cizilebilir(Protocol):
+    def ciz(self) -> str: ...
+
+class Daire:                      # Cizilebilir'den TÜREMİYOR ama uyuyor
+    def ciz(self) -> str:
+        return "O"
+
+def goster(nesne: Cizilebilir):  # tip ipucu structural
+    print(nesne.ciz())
+
+print(Kart().ode(50))
+goster(Daire())                  # miras yok ama çalışır
+print(isinstance(Daire(), Cizilebilir))   # True -> runtime_checkable
+
+# ABC sözleşmeyi zorlar:
+try:
+    Odeme()                      # soyut sınıf doğrudan üretilemez
+except TypeError as e:
+    print("ABC korudu:", type(e).__name__)`} />
+
+## 🔬 Adım Adım
+1. `Odeme(ABC)` + `@abstractmethod ode` → `ode` yazmayan alt sınıf nesne **üretemez**; arayüz garanti altında.
+2. `Kart` gerçekten `Odeme`'den türer (nominal): "ailene bakıyorum" yaklaşımı.
+3. `Cizilebilir(Protocol)` bir **yapısal** sözleşme: `Daire` ondan türemediği hâlde, `ciz()` metoduna sahip olduğu için uyar.
+4. `goster(Daire())` çalışır çünkü tek istenen `ciz()` metodu — soyağacı değil.
+5. `@runtime_checkable` sayesinde `isinstance(Daire(), Cizilebilir)` çalışır (metot varlığına bakar).
+
+<Callout type="ipucu">
+**Hangisini seçmeli?** İç koddaysan ve esneklik istiyorsan **duck typing** yeter. Üçüncü tarafların uygulayacağı katı bir sözleşme (plugin arayüzü gibi) istiyorsan **ABC** açıktır. Senin kontrol etmediğin (miras alamayacağın) tipleri de kabul etmek istiyorsan — örn. başkasının sınıfı — **Protocol** doğru araçtır; çünkü "uyum" yeter, "akrabalık" gerekmez.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her yerde `isinstance` ile katı tip kontrolü.** Aşırı tip kontrolü duck typing'i öldürür ve kodu kırılgan yapar. Önce "metot çağrılabiliyor mu" diye düşün; tip kontrolünü gerçekten gerektiğinde kullan.
+</Callout>
+
+<Callout type="uyari">
+**`@abstractmethod`'u `@abstractmethod` olmadan kullanmaya çalışmak.** Soyut metot işaretlemek için sınıf `ABC`'den türemeli (veya `metaclass=ABCMeta`). Aksi halde dekoratör hiçbir şey zorlamaz, alt sınıf metodu atlasa bile nesne üretilir.
+</Callout>
+
+<Callout type="uyari">
+**Protocol'den `isinstance` beklerken `@runtime_checkable` koymamak.** Süslemezsen `isinstance(x, ProtocolTipi)` `TypeError` verir. Çalışma zamanı kontrolü istiyorsan `@runtime_checkable` ekle (yine de yalnızca metot **varlığına** bakar, imzaya değil).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/abc-protocol-duck/ex1"
+  prompt="abc kullanarak Sekil adında soyut bir sınıf yaz: @abstractmethod alan(self) olsun. Sonra Kare(Sekil) sınıfı yaz: __init__(self, kenar) ve alan(self) -> kenar*kenar. Bir Kare(5) üret ve alanını print et. Ayrıca soyut Sekil()'i doğrudan üretmeye çalışırsanız TypeError almalısın (kontrol testte)."
+  starterCode={`from abc import ABC, abstractmethod\n\nclass Sekil(ABC):\n    # @abstractmethod alan\n    pass\n\nclass Kare(Sekil):\n    # __init__, alan\n    pass\n\nk = Kare(5)\nprint(k.alan())`}
+  tests={`k = Kare(5)\nassert k.alan() == 25\ntry:\n    Sekil()\n    raise AssertionError("Soyut sınıf üretilmemeliydi")\nexcept TypeError:\n    pass`}
+  hintOnFail={`Sekil içinde: @abstractmethod def alan(self): ... Kare içinde: def __init__(self, kenar): self.kenar = kenar; def alan(self): return self.kenar * self.kenar.`}
+  solution={`from abc import ABC, abstractmethod\n\nclass Sekil(ABC):\n    @abstractmethod\n    def alan(self):\n        ...\n\nclass Kare(Sekil):\n    def __init__(self, kenar):\n        self.kenar = kenar\n    def alan(self):\n        return self.kenar * self.kenar\n\nk = Kare(5)\nprint(k.alan())`}
+/>
+
+## 📝 Özet
+- **Duck typing**: tipe değil davranışa bak — en Pythonic, en esnek yol.
+- **abc.ABC + @abstractmethod**: nominal sözleşme; metodu uygulamayan alt sınıf **nesne üretemez** (miras zorunlu).
+- **typing.Protocol**: structural sözleşme; miras gerekmez, doğru metotlara sahip olmak yeter. `@runtime_checkable` ile `isinstance` çalışır.
+- Kendi koleksiyonun için `collections.abc` (Sequence/Mapping...) sınıflarından türet, çarkı yeniden icat etme.
+- Seçim: iç kod → duck, katı plugin arayüzü → ABC, kontrol etmediğin tipler → Protocol.

@@ -1,0 +1,127 @@
+---
+title: Exception Hiyerarşisi ve Custom Exception Tasarımı
+description: "BaseException vs Exception, geniş except yutma anti-pattern'i ve kütüphaneler için base-exception tasarımı"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python'daki hataların bir **aile ağacı** (hiyerarşi — atadan yavruya doğru sınıf zinciri) olduğunu göreceksin. `BaseException` ile `Exception` farkını öğrenecek, neden "her şeyi yakalayan geniş `except`"in tehlikeli olduğunu anlayacaksın. En sonunda kendi kütüphanen için **tek bir kök hata sınıfı** (base exception) tasarlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane triyajı:** Acile gelen herkesi aynı kapıdan içeri alıp aynı doktora göndermezsin. Önce **ayırırsın**: kalp krizi mi, kırık mı, soğuk algınlığı mı? Her hata türü farklı bir "hasta"dır. `except Exception` demek, "kim gelirse gelsin hepsini aynı odaya tık" demektir — kalp krizini soğuk algınlığı sanırsın. Hiyerarşi, hangi hastanın hangi koğuşa (hangi `except` bloğuna) gideceğini söyleyen triyaj listesidir.
+</Callout>
+
+## 📖 Kavram
+Python'da tüm hatalar bir **sınıftır** ve hepsi ortak bir atadan türer. En tepede `BaseException` vardır. Onun hemen altında `Exception` durur:
+
+```
+BaseException
+├── SystemExit          (program çıkışı: sys.exit())
+├── KeyboardInterrupt   (kullanıcı Ctrl+C bastı)
+└── Exception           ← senin yakalaman gereken her şey burada
+    ├── ValueError
+    ├── KeyError
+    ├── ZeroDivisionError
+    └── ... (yüzlercesi)
+```
+
+**Neden bu ayrım önemli?** `SystemExit` ve `KeyboardInterrupt` özellikle `Exception`'ın **dışında** bırakılmıştır. Çünkü bunlar "hata" değil, "programı durdurma komutu"dur. Sen `except Exception` yazarsan bunları **yakalamazsın** — ve bu iyidir; programın Ctrl+C ile durabilmesi gerekir.
+
+**Anti-pattern (kaçınılması gereken kalıp):** `except:` (çıplak/bare except) veya `except BaseException` yazmak. Bunlar Ctrl+C'yi bile yutar; programın asla durmaz. Buna **"hata yutma"** denir.
+
+**Base exception tasarımı:** Bir kütüphane yazıyorsan, ona ait tüm hataları **tek bir kök sınıftan** türetirsin. Böylece kullanıcı `except SeninKutuphanenError` diyerek senin tüm hatalarını tek hamlede yakalayabilir. Senin exception'ların kütüphanenin **public API sözleşmesidir** (dışarıya verdiğin söz) — sonradan değiştirmek kullanıcının kodunu kırar.
+
+## ▶️ Canlı Örnek
+Bir hatanın aile ağacındaki yerini Python'a soralım:
+
+<PyCell code={`hata = KeyError("isim yok")
+
+# Bu hata hangi sınıfların torunu?
+print(type(hata).__mro__)
+
+# KeyError aslında bir Exception mi? Bir LookupError mi?
+print("Exception mi?  ->", isinstance(hata, Exception))
+print("LookupError mi? ->", isinstance(hata, LookupError))
+print("ValueError mi?  ->", isinstance(hata, ValueError))`} />
+
+Çıktı (kısaltılmış):
+```
+(<class 'KeyError'>, <class 'LookupError'>, <class 'Exception'>, <class 'BaseException'>, <class 'object'>)
+Exception mi?  -> True
+LookupError mi? -> True
+ValueError mi?  -> False
+```
+
+`__mro__` (Method Resolution Order — bir sınıfın atalarının sırası), `KeyError`'ın yukarı doğru hangi sınıflardan geçtiğini gösterir. `isinstance(nesne, Sınıf)` ise "bu nesne şu sınıfın bir örneği mi?" sorusunu yanıtlar. `KeyError` bir `LookupError` olduğu için `except LookupError` bile onu yakalar.
+
+## 🔬 Adım Adım — Base Exception Tasarımı
+Diyelim küçük bir "banka" kütüphanesi yazıyoruz. Tüm hatalarımızı tek bir kökten türetelim:
+
+<PyCell code={`# 1) Kütüphanemizin TEK kök hatası
+class BankaError(Exception):
+    """Bu kütüphanenin tüm hatalarının atası."""
+    pass
+
+# 2) Özel durumlar bu kökten türer
+class YetersizBakiyeError(BankaError):
+    pass
+
+class HesapBulunamadiError(BankaError):
+    pass
+
+def para_cek(bakiye, miktar):
+    if miktar > bakiye:
+        raise YetersizBakiyeError(f"Bakiye {bakiye}, istenen {miktar}")
+    return bakiye - miktar
+
+# 3) Kullanıcı TEK satırla tüm banka hatalarını yakalayabilir
+try:
+    para_cek(bakiye=100, miktar=250)
+except BankaError as e:                 # köke yakaladık -> hepsini kapsar
+    print("Banka hatası:", type(e).__name__, "->", e)`} />
+
+1. `BankaError` bizim **kök** sınıfımız; `Exception`'dan türer (asla `BaseException`'dan değil).
+2. `YetersizBakiyeError` ve `HesapBulunamadiError`, `BankaError`'dan türer. Yani her ikisi de "bir BankaError"dır.
+3. Kullanıcı sadece `except BankaError` yazarak alt türlerin **hepsini** yakalar — ama yine de hangi alt türse `type(e).__name__` ile öğrenebilir.
+4. İleride yeni bir hata eklersen (`KartBloketliError(BankaError)`) kullanıcının `except BankaError` kodu **değişmeden** çalışmaya devam eder. İşte API sözleşmesi budur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çıplak `except:` veya `except Exception: pass` YAZMA.** Bu, hatayı sessizce yutar — program "çalışıyor gibi" görünür ama içeride bozuktur. En kötü senaryo budur: hata var ama kimse haberdar değil. En azından `logging` ile kaydet ya da yeniden `raise` et.
+</Callout>
+
+<Callout type="uyari">
+Kendi kök hatanı **`Exception`'dan** türet, `BaseException`'dan **asla**. `BaseException`'dan türetirsen kullanıcının `except Exception` kodu seni yakalayamaz ve Ctrl+C davranışını bozarsın.
+</Callout>
+
+<Callout type="ipucu">
+Birden çok hatayı yakalarken **özelden genele** sırala: önce `except YetersizBakiyeError`, sonra `except BankaError`. Python yukarıdan aşağıya bakar; geniş olanı üste koyarsan özel blok hiç çalışmaz.
+</Callout>
+
+## ✏️ Alıştırma
+Bir kök hata `UygulamaError(Exception)` tanımla. Ondan türeyen `GirdiError(UygulamaError)` yaz. `dogrula(x)` fonksiyonu `x` negatifse `GirdiError("negatif")` fırlatsın. `dogrula(-1)`'i çağır, ama `except UygulamaError as e` ile (köke) yakala ve `e`'yi yazdır. Çıktı: `negatif`
+
+<Exercise
+  id="06-hata-yonetimi/exception-hiyerarsi/ex1"
+  prompt="UygulamaError(Exception) kökü ve GirdiError(UygulamaError) tanımla. dogrula(-1) GirdiError('negatif') fırlatsın, except UygulamaError ile yakala. Çıktı: negatif"
+  starterCode={`# Kök hatayı ve alt hatayı tanımla\n\ndef dogrula(x):\n    # x negatifse GirdiError fırlat\n    return x\n\ntry:\n    dogrula(-1)\nexcept UygulamaError as e:\n    print(e)`}
+  expectStdout={`negatif`}
+  hintOnFail={`class UygulamaError(Exception): pass  /  class GirdiError(UygulamaError): pass  /  if x < 0: raise GirdiError("negatif")`}
+  solution={`class UygulamaError(Exception):\n    pass\n\nclass GirdiError(UygulamaError):\n    pass\n\ndef dogrula(x):\n    if x < 0:\n        raise GirdiError("negatif")\n    return x\n\ntry:\n    dogrula(-1)\nexcept UygulamaError as e:\n    print(e)`}
+/>
+
+## 📝 Özet
+- Tüm hatalar bir **hiyerarşiden** gelir: en tepede `BaseException`, hemen altında senin alanın olan `Exception`.
+- `SystemExit` ve `KeyboardInterrupt` bilerek `Exception`'ın dışındadır; bu yüzden `except Exception` Ctrl+C'yi yutmaz — iyi bir şeydir.
+- **Çıplak `except:` ve `except Exception: pass` anti-pattern'dir**: hatayı sessizce yutar.
+- Kütüphanene **tek bir kök hata** (`Exception`'dan türeyen) tasarla; alt hataları ondan türet. Kullanıcı hepsini tek `except` ile yakalar.
+- Exception'ların kütüphanenin **public API sözleşmesidir** — geriye dönük uyumu koru.

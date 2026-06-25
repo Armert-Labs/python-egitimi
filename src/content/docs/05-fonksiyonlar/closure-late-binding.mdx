@@ -1,0 +1,139 @@
+---
+title: Closure ve Late-Binding Tuzağı
+description: "Serbest değişken, __closure__/cell, döngüde lambda ile geç-bağlama tuzağı ve default-arg çözümü"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir fonksiyonun, kendisini saran fonksiyonun değişkenlerini **hatırlamasını** öğreneceksin: buna **closure** (kapanış) denir. Sonra her senior'in açıklayabilmesi gereken klasik bir tuzağı — döngü içinde lambda yazınca ortaya çıkan **late-binding** (geç bağlama) sorununu — ve onun temiz çözümünü göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sırt çantası:** Bir fonksiyon doğduğu evden (saran fonksiyondan) ayrılırken bir **sırt çantası** alır. Çantaya değerlerin **kopyasını** değil, evdeki dolabın **anahtarını** koyar. Sonra fonksiyonu çalıştırınca, anahtarla dolabı açıp **o anki** içeriği okur. Eğer evden ayrıldıktan sonra dolaba biri yeni bir şey koyduysa, fonksiyon eski değeri değil, **son** değeri görür. Late-binding tuzağı tam olarak budur: "anahtar" sakladık ama "o anki değeri" değil.
+</Callout>
+
+## 📖 Kavram
+**Serbest değişken** (free variable): Bir iç fonksiyonda kullanılan ama o fonksiyonda **tanımlanmamış**, dıştaki fonksiyondan gelen değişkendir.
+
+**Closure**: İç fonksiyon + onun hatırladığı serbest değişkenlerin bağlantısı. İç fonksiyon dışarı döndürülse bile bu bağlantı yaşar.
+
+```
+def carpan_uret(n):
+    def carp(x):
+        return x * n      # n burada serbest değişken
+    return carp           # carp, n'i "hatırlar"
+
+iki_kat = carpan_uret(2)
+print(iki_kat(10))        # 20
+```
+
+Python bu hatırlanan değişkenleri **`__closure__`** içinde, her biri bir **`cell`** (hücre) nesnesi olarak saklar. Cell, değişkenin değerine işaret eden bir kutudur.
+
+### Late-binding tuzağı
+Closure değeri **kopyalamaz**, değişkene **referans** tutar. Değer **çağrı anında** okunur. Döngüde lambda üretirsen hepsi aynı değişkene bakar:
+
+```
+fonksiyonlar = [lambda: i for i in range(3)]
+print([f() for f in fonksiyonlar])   # beklenen [0,1,2] -> [2,2,2] !
+```
+Çünkü üç lambda da aynı `i`'yi hatırlar ve döngü bittiğinde `i` son değeri olan `2`'dir.
+
+### Çözüm: default argümanla erken bağlama
+Varsayılan değer **tanım anında** hesaplandığı için, `i`'nin o anki değerini "dondurur":
+
+```
+fonksiyonlar = [lambda i=i: i for i in range(3)]
+print([f() for f in fonksiyonlar])   # [0, 1, 2]  ✓
+```
+
+<Callout type="ipucu">
+`lambda i=i: i` ifadesindeki sağdaki `i` döngü değişkeni, soldaki `i` lambda'nın kendi parametresidir. Varsayılan değer döngünün **o turundaki** `i`'yi anında alır ve lambda'nın içine kilitler.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Klasik closure: dıştaki n'i hatırlar
+def carpan_uret(n):
+    def carp(x):
+        return x * n
+    return carp
+
+iki = carpan_uret(2)
+uc = carpan_uret(3)
+print("iki(10):", iki(10))   # 20
+print("uc(10):", uc(10))     # 30
+
+# Hatırlanan serbest değişkenleri görelim
+print("serbest değişkenler:", iki.__code__.co_freevars)
+print("cell değeri:", iki.__closure__[0].cell_contents)
+
+print("---")
+
+# 2) Late-binding TUZAĞI
+tuzak = [lambda: i for i in range(3)]
+print("tuzak:", [f() for f in tuzak])     # [2, 2, 2] !!!
+
+# 3) ÇÖZÜM: default argümanla erken bağlama
+dogru = [lambda i=i: i for i in range(3)]
+print("doğru:", [f() for f in dogru])     # [0, 1, 2]`} />
+
+## 🔬 Adım Adım
+1. `carpan_uret(2)` çağrılınca içeride `carp` tanımlanır; `carp`, `n`'i **serbest değişken** olarak kullanır.
+2. `carp` döndürülür ama `n=2` bağlantısı **yaşamaya devam eder** — bu closure'dır.
+3. `iki.__code__.co_freevars` → hatırlanan isimleri (`('n',)`), `iki.__closure__[0].cell_contents` → o anki değeri (`2`) gösterir.
+4. Tuzakta üç lambda da **aynı** `i` hücresine bakar. `f()` çağrıldığında döngü bitmiştir, `i == 2`'dir → hepsi `2`.
+5. Çözümde `lambda i=i` → varsayılan değer **döngü turunda** hesaplanıp lambda'ya kopyalanır; her lambda kendi değerini taşır.
+
+<Callout type="ipucu">
+Late-binding sadece lambda'ya özgü değildir; `def` ile döngüde fonksiyon üretirsen de olur. Aynı çözüm (default argüman) ya da değeri ayrı bir fonksiyona parametre olarak geçirmek (factory) işe yarar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Closure'ın değeri kopyaladığını sanmak.** Closure **referans** tutar, değeri **çağrı anında** okur. Döngü değişkenini sonradan değiştirirsen, closure son değeri görür — kaydettiğin anki değeri değil.
+</Callout>
+
+<Callout type="uyari">
+**Döngüde `[lambda: i for i in range(n)]` yazmak.** Hepsi son `i`'yi döndürür. Her turun değerini dondurmak için `[lambda i=i: i for i in range(n)]` yaz.
+</Callout>
+
+<Callout type="uyari">
+**İç fonksiyonda serbest değişkene atama yapmaya çalışmak.** `def dis(): n=0; def ic(): n=n+1` → `UnboundLocalError`. İçeride atamak için `nonlocal n` yazman gerekir; aksi halde Python `n`'i yerel sanar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/closure-late-binding/ex1"
+  prompt="ekleyici_uret adında bir fonksiyon yaz: n parametresi alsın ve bir iç fonksiyon döndürsün. Dönen fonksiyon kendisine verilen x'e n'i ekleyip döndürsün (closure). Örn ekleyici_uret(5) çağrılınca dönen fonksiyon 10 alınca 15 vermeli."
+  starterCode={`def ekleyici_uret(n):\n    ...`}
+  tests={`art5 = ekleyici_uret(5)\nart10 = ekleyici_uret(10)\nassert art5(10) == 15\nassert art10(10) == 20\nassert art5(0) == 5\nassert art5.__closure__[0].cell_contents == 5`}
+  hintOnFail={`def ekleyici_uret(n): def ekle(x): return x + n; return ekle`}
+  solution={`def ekleyici_uret(n):\n    def ekle(x):\n        return x + n\n    return ekle`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/closure-late-binding/ex2"
+  prompt="kareler_uret adında bir fonksiyon yaz: 0,1,2,3 için karelerini döndüren lambda'lardan oluşan bir LİSTE üretsin. Late-binding tuzağına düşmeden, listedeki i. fonksiyon i*i döndürmeli (default-arg çözümü kullan)."
+  starterCode={`def kareler_uret():\n    ...`}
+  tests={`fns = kareler_uret()\nassert isinstance(fns, list) and len(fns) == 4\nassert [f() for f in fns] == [0, 1, 4, 9]`}
+  hintOnFail={`return [lambda i=i: i * i for i in range(4)]`}
+  solution={`def kareler_uret():\n    return [lambda i=i: i * i for i in range(4)]`}
+/>
+
+## 📝 Özet
+- **Serbest değişken:** iç fonksiyonda kullanılan, dıştan gelen değişken
+- **Closure:** iç fonksiyon + hatırladığı serbest değişkenler; fonksiyon dışarı dönse bile yaşar
+- Python bunları `__closure__` içinde **cell** nesneleri olarak saklar
+- Closure değeri **kopyalamaz**, **referans** tutar; değeri **çağrı anında** okur
+- **Late-binding tuzağı:** döngüde `[lambda: i ...]` → hepsi son `i`'yi verir
+- **Çözüm:** `lambda i=i: ...` ile default argüman — değeri o turda dondurur
+- Serbest değişkene atama için `nonlocal` gerekir

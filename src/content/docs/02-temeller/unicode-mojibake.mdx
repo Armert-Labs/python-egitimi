@@ -1,0 +1,119 @@
+---
+title: Unicode, Mojibake ve Türkçe Tuzaklar
+description: "UTF-8/Latin-1, mojibake onarımı, NFC/NFD normalizasyon ve Türkçe i/I casefold tuzağı"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bozuk görünen metinleri (**mojibake** — "Ä±stanbul" gibi karmaşa) tanıyıp onaracaksın. Aynı görünen iki karakterin neden eşit çıkmadığını (**normalizasyon** — NFC/NFD) ve özellikle Türkçe `i`/`I` ile `lower()`/`upper()` tuzağını, doğru çözüm `casefold()`'u öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yanlış tercümandan geçen mektup:** Türkçe bir mektubu önce Çinceye, oradan İngilizceye çeviren beceriksiz bir tercüman düşün — eline geçen metin tanınmaz hale gelir. **Mojibake** tam budur: metin doğru kodlamayla yazılmış ama yanlış kodlamayla okunmuştur. İyi haber: çoğu zaman aynı yanlış yolu tersine yürüyerek mektubu kurtarabilirsin.
+</Callout>
+
+## 📖 Kavram
+**Unicode**, dünyadaki tüm karakterlere birer numara (code point) veren evrensel tablodur. **UTF-8** ise bu numaraları byte'a çeviren en yaygın kodlamadır.
+
+**Mojibake**: UTF-8 ile yazılmış metnin `latin-1`/`windows-1254` gibi yanlış kodlamayla okunması sonucu çıkan bozuk metin (`İstanbul` → `Ä°stanbul`).
+
+**Normalizasyon (NFC/NFD)**: Bazı karakterler iki farklı şekilde yazılabilir — tek bir karakter olarak (`é`) ya da harf + birleşen aksan olarak (`e` + `´`). Gözle aynı, byte olarak farklı. `unicodedata.normalize` ikisini tek standarda getirir.
+
+## ▶️ Canlı Örnek — Mojibake Onarımı
+
+<PyCell code={`dogru = "İstanbul Şişli"
+
+# Bozulma: UTF-8 metni latin-1 sanıp okumak
+bozuk = dogru.encode("utf-8").decode("latin-1")
+print("Bozuk:", bozuk)         # Ä°stanbul Åişli
+
+# Onarım: aynı yolu tersine yürü
+onarim = bozuk.encode("latin-1").decode("utf-8")
+print("Onarım:", onarim)       # İstanbul Şişli
+print(onarim == dogru)         # True`} />
+
+<Callout type="ipucu">
+Mojibake onarım reçetesi: `bozuk.encode("latin-1").decode("utf-8")`. Mantık: yanlış decode'u geri al (encode latin-1), sonra doğru decode'u uygula (decode utf-8).
+</Callout>
+
+## ▶️ Normalizasyon — Aynı Görünen Farklı Metin
+
+<PyCell code={`import unicodedata
+
+# İki "ş": biri tek karakter, biri s + birleşen nokta
+a = "şehir"                          # tek karakter ş
+b = "s\\u0327ehir"                   # s + birleşen cedilla (gözle aynı)
+
+print(a == b)                        # False (!) — byte'ları farklı
+print(len(a), len(b))                # 5  6  — uzunluk bile farklı
+
+# NFC ile ikisini de aynı standarda getir:
+na = unicodedata.normalize("NFC", a)
+nb = unicodedata.normalize("NFC", b)
+print(na == nb)                      # True — artık eşit`} />
+
+<Callout type="uyari">
+Kullanıcı girdisini karşılaştırmadan/aramadan/parola kontrolünden önce `unicodedata.normalize("NFC", s)` ile normalize et. Aksi halde "aynı" iki metin eşit çıkmayabilir.
+</Callout>
+
+## 📖 Türkçe i/I Tuzağı
+Çoğu dilde `"I".lower() == "i"`'dir. Ama **Türkçede** dört harf vardır: `i` ↔ `İ` (noktalı) ve `ı` ↔ `I` (noktasız). Python'un varsayılan `lower()`/`upper()`'ı İngilizce kuralına göre çalışır:
+
+## ▶️ Canlı Örnek — i/I ve casefold
+
+<PyCell code={`# Python varsayılanı İngilizce kuralı uygular:
+print("I".lower())        # i   — ama Türkçede 'ı' olmalıydı
+print("İ".lower())        # i̇  — noktalı i (beklenmedik)
+
+# Büyük/küçük duyarsız karşılaştırma için casefold:
+print("İSTANBUL".casefold() == "istanbul".casefold())  # True/False?
+# casefold da Türkçe'ye özel değildir; bunu bil ve dikkatli ol.
+
+# Güvenli eşitlik için NFC + casefold birlikte:
+import unicodedata
+def esit_mi(x, y):
+    f = lambda s: unicodedata.normalize("NFC", s).casefold()
+    return f(x) == f(y)
+
+print(esit_mi("Ağrı", "AĞRI"))   # True`} />
+
+<Callout type="uyari">
+Türkçe metinde `lower()`/`upper()` ile büyük/küçük dönüşümü **dilbilimsel olarak yanlış** sonuç verebilir (`I` → `i`, oysa Türkçe `ı`). Büyük/küçük **duyarsız karşılaştırma** istiyorsan `lower()` yerine `casefold()` kullan; ama `casefold()`'un da tam Türkçe kuralı bilmediğini unutma — kritik yerlerde locale farkındalığıyla test et.
+</Callout>
+
+## 🔬 Adım adım
+1. Metin bozuk mu görünüyor (`Ã`, `Ä`, `Å` gibi tuhaf çiftler)? → mojibake. `encode("latin-1").decode("utf-8")` dene.
+2. "Aynı" iki metin eşit çıkmıyor mu? → normalize et: `normalize("NFC", s)`.
+3. Büyük/küçük duyarsız karşılaştırma? → `lower()` değil `casefold()`.
+4. Türkçe i/I işin içindeyse → ekstra dikkat; gerekiyorsa `replace("I","ı")` gibi elle düzelt ya da locale kullan.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- Mojibake'yi "veri kayboldu" sanmak → çoğu zaman geri kazanılabilir (`encode/decode` tersine).
+- Görünüş eşitliğine güvenmek → normalize etmeden `==` yanıltır.
+- Türkçe metinde büyük/küçük duyarsız arama için `lower()` kullanmak → `casefold()` daha doğru.
+- `"I".lower()` → `"i"` (Türkçe `"ı"` değil). Türkçe locale gerekiyorsa elle düzelt.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/unicode-mojibake/ex1"
+  prompt="bozuk = 'Ã§Ä±rak' (aslı 'çırak') mojibake metnini onar ve 'onarim' değişkenine ata."
+  starterCode={`bozuk = 'çırak'.encode('utf-8').decode('latin-1')\n# bozuk şu an 'Ã§Ä±rak' gibi görünür\n# onarim = ...`}
+  tests={`assert onarim == 'çırak'`}
+  hintOnFail={`Reçete: bozuk.encode('latin-1').decode('utf-8')`}
+  solution={`bozuk = 'çırak'.encode('utf-8').decode('latin-1')\nonarim = bozuk.encode('latin-1').decode('utf-8')`}
+/>
+
+## 📝 Özet
+- **Mojibake**: UTF-8 metni yanlış kodlamayla okumak. Onarım: `encode("latin-1").decode("utf-8")`.
+- **Normalizasyon**: gözle aynı, byte farklı metinleri `normalize("NFC", s)` ile eşitle.
+- Büyük/küçük duyarsız karşılaştırma → `lower()` değil `casefold()`.
+- Türkçe `i/I` özeldir; varsayılan dönüşümler İngilizce kuralıdır, kritik yerlerde dikkat et.

@@ -1,0 +1,144 @@
+---
+title: "Konfigürasyon: tomllib, env ve Format Kararı"
+description: "tomllib ile TOML okuma, os.environ ile ortam değişkenleri, TOML/YAML/JSON/INI karşılaştırması"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir programın **ayarlarını** (config = yapılandırma: hangi renk, hangi sunucu, kaç tekrar...) koddan **ayrı** bir dosyada tutmayı öğreneceksin. Python 3.11+ ile gelen **tomllib** ile TOML okumayı, gizli bilgileri (şifre gibi) **ortam değişkenlerinde** saklamayı ve hangi formatı ne zaman seçeceğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Cihazın ayarlar menüsü:** Bir televizyonun parlaklık, dil, ses ayarları **menüde** durur — televizyonun devre kartını (kodu) söküp lehimlemen gerekmez. Konfigürasyon dosyası da budur: programın "ayarlar menüsü". Renk değişecekse kodu değil, **ayar dosyasını** düzenlersin. Buna **"config'i koddan ayır"** prensibi denir (12-factor kuralı).
+</Callout>
+
+## 📖 Kavram
+Ayarları koda **gömmek** (örneğin `renk = "mavi"` diye kodun içine yazmak) kötüdür: her değişiklikte kodu düzenleyip yeniden dağıtman gerekir. Bunun yerine ayarları **ayrı bir dosyada** veya **ortam değişkeninde** tutarız.
+
+Dört yaygın format:
+
+| Format | İyi yanı | Ne zaman |
+|--------|----------|----------|
+| **TOML** | Net, yorum destekler, Python standardı | `pyproject.toml`, modern projeler |
+| **JSON** | Her dilde var, makineler için ideal | API verisi, makine-makine |
+| **YAML** | İnsan-dostu, girintili | Karmaşık config (harici paket gerekir) |
+| **INI** | Basit, eski ama hâlâ kullanılır | Küçük/eski ayarlar |
+
+**TOML** (Tom's Obvious Minimal Language), Python'un kendi `pyproject.toml` dosyasının da formatıdır. Python 3.11+ ile birlikte **tomllib** modülü hazır gelir (okuma içindir, yazma yok).
+
+**Ortam değişkeni** (environment variable), işletim sisteminin programa dışarıdan verdiği ayardır. Şifre/API anahtarı gibi **gizli** şeyleri buraya koyarız — koda yazmayız.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import tomllib   # Python 3.11+ ile hazir gelir
+
+toml_metni = """
+baslik = "Uygulamam"
+surum = "1.2.0"
+
+[sunucu]
+adres = "localhost"
+port = 8080
+aktif = true
+
+[ozellikler]
+diller = ["tr", "en", "de"]
+"""
+
+# tomllib bytes ister: encode ile metni byte'a cevir
+ayar = tomllib.loads(toml_metni)
+
+print("Baslik:", ayar["baslik"])
+print("Port:", ayar["sunucu"]["port"])
+print("Diller:", ayar["ozellikler"]["diller"])`} />
+
+## 🔬 Adım Adım
+1. `import tomllib` → TOML okuma modülü (3.11+ hazır, kurulum yok).
+2. `tomllib.loads(metin)` → TOML metnini Python **sözlüğüne** çevirir.
+3. `[sunucu]` → TOML'da bir **bölüm** (section); Python'da iç içe sözlük olur: `ayar["sunucu"]["port"]`.
+4. TOML'daki `true` → Python'da `True` olur; `[...]` listeler korunur.
+
+<Callout type="ipucu">
+Gerçek dosyadan okurken `tomllib.load(f)` kullanılır ve dosya **ikili modda** (`"rb"`) açılır:
+```
+import tomllib
+with open("ayar.toml", "rb") as f:
+    ayar = tomllib.load(f)
+```
+Tarayıcıda gerçek dosya olmadığı için yukarıda `loads` ile metinden okuduk.
+</Callout>
+
+### Ortam değişkenleri (os.environ)
+Gizli bilgiler koda **yazılmaz**, ortam değişkeninden okunur. `os.environ.get(...)` yoksa varsayılan döndürür:
+
+<PyCell code={`import os
+
+# Normalde bu degerler disaridan (terminal/sunucu) gelir.
+# Burada gosterim icin elle ayarliyoruz:
+os.environ["UYGULAMA_PORT"] = "9090"
+
+# Okurken get kullan: yoksa ikinci deger varsayilan olur
+port = os.environ.get("UYGULAMA_PORT", "8080")
+sifre = os.environ.get("DB_SIFRE", "(ayarlanmamis)")
+
+print("Port:", port)
+print("Sifre koddan DEGIL ortamdan gelir:", sifre)
+
+# Sayi lazimsa int'e cevir (ortam degiskenleri hep metindir)
+print("Port + 1:", int(port) + 1)`} />
+
+### Hangi formatı seç?
+Karar refleksi:
+
+<PyCell code={`def format_oner(senaryo):
+    oneriler = {
+        "python_projesi_ayari": "TOML (pyproject.toml standardi)",
+        "makineler_arasi_veri": "JSON (her dilde, API icin ideal)",
+        "gizli_bilgi": "Ortam degiskeni (.env / os.environ)",
+        "karmasik_ic_ice_config": "YAML (insan-dostu, ama harici paket)",
+        "kucuk_eski_ayar": "INI (configparser, basit)",
+    }
+    return oneriler.get(senaryo, "Emin degilsen: TOML veya JSON")
+
+for s in ["python_projesi_ayari", "gizli_bilgi", "makineler_arasi_veri"]:
+    print(s, "->", format_oner(s))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Şifreyi/API anahtarını koda yazmak.** `sifre = "1234gizli"` diye kodun içine yazarsan, kodu paylaştığında (örn. GitHub) şifren herkese açık olur. Gizli bilgiler **her zaman** ortam değişkeninde durur, asla koda gömülmez.
+</Callout>
+
+<Callout type="uyari">
+**`tomllib` ile yazmaya çalışmak.** `tomllib` sadece **okur**. TOML yazman gerekiyorsa harici `tomli-w` paketi gerekir. Standart kütüphanede TOML yazıcı yoktur.
+</Callout>
+
+<Callout type="ipucu">
+**YAML standart kütüphanede yok.** YAML okumak için `pyyaml` paketini ayrıca kurman gerekir (`uv add pyyaml`). TOML ve JSON ise hazır gelir — bu yüzden basit işlerde onları tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/config-formatlari/ex1"
+  prompt="Su TOML metnini tomllib ile oku ve 'ayar' degiskenine ata: tema='koyu' ve [pencere] altinda genislik=1024. Sonra 'genislik' degiskenine pencere genisligini ata."
+  starterCode={`import tomllib\ntoml_metni = """\ntema = "koyu"\n\n[pencere]\ngenislik = 1024\nyukseklik = 768\n"""\n# ayar = ...\n# genislik = ...`}
+  tests={`assert ayar["tema"] == "koyu"\nassert genislik == 1024`}
+  hintOnFail={`ayar = tomllib.loads(toml_metni) ; genislik = ayar["pencere"]["genislik"]`}
+  solution={`import tomllib\ntoml_metni = """\ntema = "koyu"\n\n[pencere]\ngenislik = 1024\nyukseklik = 768\n"""\nayar = tomllib.loads(toml_metni)\ngenislik = ayar["pencere"]["genislik"]`}
+/>
+
+## 📝 Özet
+- Ayarları **koddan ayır** (12-factor); koda gömme, dosya/ortamdan oku
+- **tomllib** (3.11+) TOML okur: `tomllib.loads(metin)` veya `load(f)` (`"rb"` modu)
+- TOML bölümleri (`[sunucu]`) Python'da **iç içe sözlük** olur
+- Gizli bilgiler (şifre, anahtar) **ortam değişkeninde**: `os.environ.get(...)`
+- Format kararı: Python ayarı→TOML, makine verisi→JSON, gizli→env, karmaşık→YAML
+- `tomllib` sadece okur; YAML standart kütüphanede yok (harici paket)

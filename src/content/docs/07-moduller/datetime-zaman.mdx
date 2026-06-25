@@ -1,0 +1,103 @@
+---
+title: "datetime ve zoneinfo: Zamanı Doğru Yapmak"
+description: "naive vs aware, UTC-her-yerde prensibi, zoneinfo, DST tuzakları ve monotonic süre ölçümü"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tarih ve saatle çalışırken yapılan en sık hataları öğreneceksin: saat diliminin (timezone) "bilinmediği" zamanlar, **UTC her yerde** prensibi, `zoneinfo` ile gerçek saat dilimi, yaz saati (DST) tuzakları ve süre ölçmek için `time.monotonic`.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Saat üstündeki etiket:** Bir zarf üstüne "14:00" yazsan, alan kişi sorar: "Hangi şehrin 14:00'ı?" İstanbul'da öğleyse, New York'ta sabahtır. Saat tek başına anlamsızdır; **hangi saat diliminde** olduğunu bilmen gerekir.
+
+Python'da saat diliminin **bilinmediği** zamana **naive** (saf, etiketsiz) denir. Diliminin **bilindiği** zamana **aware** (bilinçli, etiketli) denir. Etiketsiz zaman, üstünde şehir yazmayan zarf gibidir: nereye gönderdiğin belli olmaz.
+</Callout>
+
+## 📖 Kavram
+İki tür `datetime` (tarih-saat değeri) vardır:
+
+| Tür | Anlamı | `tzinfo` |
+|-----|--------|----------|
+| **naive** (saf) | Saat dilimi yok, hangi şehir belli değil | `None` |
+| **aware** (bilinçli) | Saat dilimi etiketi var | doludur (ör. UTC) |
+
+**Altın kural:** Programın içinde her zaman **UTC** (dünya standart zamanı, saat dilimi referansı) kullan. Sadece ekranda kullanıcıya gösterirken yerel saate çevir. Buna **"UTC her yerde"** denir.
+
+Gerçek saat dilimleri için **`zoneinfo`** modülü vardır (Python 3.9+ ile gelir). Eskiden `pytz` adlı dış paket kullanılırdı; artık gerek yok, `zoneinfo` standart kütüphanededir.
+
+**DST** (Daylight Saving Time / yaz saati): Bazı ülkeler ilkbaharda saati 1 saat ileri, sonbaharda geri alır. O gün 23 veya 25 saat sürer. Saatleri elle toplayıp çıkarırsan bu kayar; `zoneinfo` bunu doğru hesaplar.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+
+# naive: saat dilimi yok (tehlikeli)
+naif = datetime(2026, 6, 25, 14, 0)
+print("naive tzinfo:", naif.tzinfo)        # None
+
+# aware: UTC etiketli (doğru yol)
+simdi_utc = datetime(2026, 6, 25, 14, 0, tzinfo=timezone.utc)
+print("aware tzinfo:", simdi_utc.tzinfo)
+
+# UTC'yi İstanbul saatine çevir (sadece gösterim için)
+istanbul = simdi_utc.astimezone(ZoneInfo("Europe/Istanbul"))
+print("UTC saat:", simdi_utc.strftime("%H:%M"))
+print("İstanbul saat:", istanbul.strftime("%H:%M %Z"))
+
+# zaman aritmetiği: 3 gün sonra
+sonra = simdi_utc + timedelta(days=3)
+print("3 gün sonra (UTC):", sonra.date())`} />
+
+<Callout type="ipucu">
+`%Z` formatı saat dilimi adını, `%z` ise +03:00 gibi farkı yazar. Kullanıcıya gösterirken bu etiketi eklemek karışıklığı önler.
+</Callout>
+
+## 🔬 Adım Adım
+1. `datetime(2026, 6, 25, 14, 0)` → **naive**; `tzinfo` `None`. Bu değer hangi şehrin saati belli değil.
+2. `tzinfo=timezone.utc` eklemek → **aware** yapar. Artık zaman dünya standardına (UTC) bağlıdır.
+3. `astimezone(ZoneInfo("Europe/Istanbul"))` → aynı anı İstanbul saatine **çevirir** (UTC değişmez, sadece gösterim değişir).
+4. `timedelta(days=3)` → bir **süre** (zaman farkı). `datetime` üstüne eklenerek 3 gün sonrasını verir.
+5. İstersen `datetime.now(timezone.utc)` ile şu anki UTC zamanını alırsın (her çalıştırmada farklı çıkar, normaldir).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`datetime.now()` ile naive zaman üretmek.** `datetime.now()` saat dilimi etiketi olmayan (naive) bir değer verir. Doğrusu `datetime.now(timezone.utc)` ile UTC'li (aware) almaktır. Aksi halde sunucu başka, kullanıcı başka saatte olunca hesaplar bozulur.
+
+**naive ve aware'i karşılaştırmak.** İkisini `<` veya `-` ile karıştırırsan Python `TypeError` verir: biri etiketli, biri etiketsiz olduğundan kıyaslanamaz.
+
+**Saatleri elle DST için kaydırmak.** "Yaz saati var, 1 saat ekleyeyim" diye elle yapma; `zoneinfo` + `astimezone` zaten doğru hesaplar.
+
+**Süre ölçerken `datetime.now()` kullanmak.** Geçen süreyi ölçmek için saat kullanma; kullanıcı sistem saatini değiştirirse süre eksi çıkabilir. Bunun için **`time.monotonic()`** vardır: sadece artar, geri gitmez.
+</Callout>
+
+<Callout type="ipucu">
+**Süre ölçmenin doğru yolu:** İki `time.monotonic()` değerini çıkar. Bu sayaç sistem saatinden bağımsız, hep ileri gider; "ne kadar sürdü?" sorusunun tek güvenli cevabıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="07-moduller/datetime-zaman/ex1"
+  prompt="datetime ve timezone kullanarak 2026-06-25 saat 09:00 değerini UTC etiketli (aware) oluştur ve 'an' değişkenine ata. Sonra an.tzinfo'nun None OLMADIĞINI kontrol edeceğiz."
+  starterCode={`from datetime import datetime, timezone\n# an = ...`}
+  tests={`assert an.tzinfo is not None\nassert an.hour == 9`}
+  hintOnFail="datetime(2026, 6, 25, 9, 0, tzinfo=timezone.utc) yaz. tzinfo verince değer 'aware' olur ve None olmaz."
+  solution={`from datetime import datetime, timezone\nan = datetime(2026, 6, 25, 9, 0, tzinfo=timezone.utc)`}
+/>
+
+## 📝 Özet
+- **naive** = saat dilimi yok (`tzinfo` None); **aware** = etiketli. Production'da hep **aware/UTC** kullan
+- **UTC her yerde:** içeride UTC tut, sadece gösterirken yerel saate çevir
+- **`zoneinfo`** standart kütüphanededir; `pytz`'ye artık gerek yok
+- `astimezone(ZoneInfo("Europe/Istanbul"))` → DST dahil doğru çevirir
+- Süre ölçmek için saat değil **`time.monotonic()`** kullan (geri gitmez)

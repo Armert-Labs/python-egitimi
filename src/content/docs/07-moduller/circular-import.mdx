@@ -1,0 +1,94 @@
+---
+title: "Circular Import ve Import-Time Yan Etkileri"
+description: "Dairesel import nasıl çözülür, import-time yan etkilerinden kaçınma ve lazy import deseni"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki dosyanın birbirini import etmesinden doğan **circular import** (dairesel import) hatasını tanıyacak, neden olduğunu anlayacak ve üç yolla çözeceksin: yeniden düzenleme, **lazy import** (geç import) ve import-time yan etkilerinden kaçınma.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Birbirini bekleyen iki nazik kişi:** Ali, "önce Veli geçsin" der; Veli, "önce Ali geçsin" der. İkisi de diğerinin önce hazır olmasını bekler. Kimse geçemez — kilitlenirler.
+
+Circular import budur: `a.py`, `b.py`'yi import eder; `b.py` de daha tam hazır olmamış `a.py`'yi import etmeye çalışır. `a` henüz çalışmasını bitirmediği için `b`, `a`'dan istediği şeyi **henüz bulamaz** ve hata patlar.
+</Callout>
+
+## 📖 Kavram
+Bir modül **import edildiği anda** yukarıdan aşağı **bir kez çalışır** (önceki derste gördüğümüz gibi). Eğer:
+
+- `a.py` en üstte `from b import x` der,
+- `b.py` de en üstte `from a import y` der,
+
+o zaman `a` daha `y`'yi tanımlamadan `b` çalışmaya başlar, `b` `a`'dan `y` ister, `y` henüz yok → **`ImportError`** (genelde "cannot import name").
+
+**Üç çözüm yolu:**
+
+1. **Yeniden düzenle:** Ortak kodu üçüncü bir modüle (`ortak.py`) taşı; iki taraf da ondan alsın. Döngü kırılır.
+2. **Lazy import (geç import):** `import`'u dosyanın en üstüne değil, **fonksiyonun içine** koy. Böylece import, modül yüklenirken değil, fonksiyon **çağrılınca** olur — o an her şey hazırdır.
+3. **Import-time yan etkilerini azalt:** Modülün en üst seviyesinde "başka modülün hazır olmasını gerektiren" iş yapma. Tanımları yap, çalıştırmayı fonksiyona ertele.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# DÖNGÜ OLMADAN, lazy import desenini tek dosyada simüle edelim.
+# "Fonksiyon içinde import" davranışı: import çağrı anında olur.
+
+def gec_import_ornegi():
+    import math               # geç import: fonksiyon çağrılınca yüklenir
+    return math.factorial(5)
+
+print("Çağrı öncesi: math henüz bu fonksiyon için kullanılmadı")
+print("Çağrı sonucu:", gec_import_ornegi())   # burada import çalışır
+
+# Üst seviyede ağır/bağımlı iş yapmak yerine fonksiyona ertelemek,
+# circular import riskini de azaltır.
+def hesapla(x):
+    import math
+    return math.sqrt(x)
+
+print("hesapla(144):", hesapla(144))`} />
+
+<Callout type="ipucu">
+Tarayıcı eğitim ortamında iki ayrı dosya oluşturup gerçek bir döngü kuramayız; ama yukarıdaki **fonksiyon içine import** deseni, döngüyü kıran asıl tekniktir. Gerçek projede `b`'yi `a`'nın fonksiyonu içinde import edersin.
+</Callout>
+
+## 🔬 Adım Adım
+1. Modül üst seviyesindeki `import`, modül **yüklenirken** çalışır. İki modül birbirini üstte import ederse biri yarım kalır → hata.
+2. `import`'u **fonksiyonun içine** taşırsan, o satır sadece fonksiyon **çağrıldığında** çalışır. O ana kadar her iki modül de tam yüklenmiş olur, döngü çözülür.
+3. Yukarıdaki örnekte `gec_import_ornegi()` çağrılana kadar `math`, o fonksiyon bağlamında import edilmez; çağrı anında yüklenir ve `factorial(5)` → `120`.
+4. En temiz çözüm çoğu zaman **yeniden düzenleme**dir: ortak parçayı bağımsız bir modüle ayırıp döngüyü baştan engellemek.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"cannot import name X" hatasını yanlış okumak.** Bu hata genelde adın yanlış yazıldığını değil, **döngü yüzünden o adın henüz tanımlanmadığını** anlatır. İki modülün birbirini import edip etmediğine bak.
+
+**`from a import seyler` kullanıp döngüyü tetiklemek.** `from a import x` belirli adı **hemen** ister; `import a` ise sadece modülü bağlar, adı kullanırken arar. Döngüde `import a` (sonra `a.x`) çoğu zaman daha toleranslıdır.
+
+**Üst seviyede yan etki.** Modülün en üstüne `print`, dosya/ağ işlemi, veritabanı bağlantısı koymak; import edilir edilmez çalışır ve döngüyü/yavaşlığı büyütür. Bunları fonksiyona taşı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="07-moduller/circular-import/ex1"
+  prompt="Lazy (geç) import desenini uygula: 'topla' fonksiyonunun İÇİNDE math'i import et ve math.fsum([1.5, 2.5, 3.0]) sonucunu döndür. Sonra topla()'yı çağırıp 'sonuc' değişkenine ata. Beklenen: 7.0"
+  starterCode={`# def topla():\n#     import math\n#     return ...\n\n# sonuc = topla()`}
+  tests={`assert sonuc == 7.0`}
+  hintOnFail="def topla(): satırının İÇİNE 'import math' yaz, sonra return math.fsum([1.5, 2.5, 3.0]). En sonda sonuc = topla()."
+  solution={`def topla():\n    import math\n    return math.fsum([1.5, 2.5, 3.0])\n\nsonuc = topla()`}
+/>
+
+## 📝 Özet
+- **Circular import** = iki modülün üstte birbirini import edip yarım kalması → `ImportError`
+- Çözüm 1: ortak kodu **üçüncü modüle** taşı (yeniden düzenle)
+- Çözüm 2: **lazy import** — `import`'u fonksiyon içine al, çağrı anında yüklensin
+- Çözüm 3: modül üstünde **yan etki yapma**; çalıştırmayı fonksiyona ertele
+- `import a` çoğu zaman `from a import x`'ten döngüye daha dayanıklıdır

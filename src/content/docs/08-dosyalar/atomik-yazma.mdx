@@ -1,0 +1,139 @@
+---
+title: "Güvenli/Atomik Dosya Yazma ve TOCTOU"
+description: "temp + os.replace ile atomik yazma, yarış koşulu (TOCTOU), tempfile güvenliği"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir dosyayı yazarken program **yarıda kesilse bile** (elektrik gitse, hata oluşsa) verinin bozulmamasını sağlamayı öğreneceksin. Sırrı: **atomik yazma** — ya işin tamamı olur, ya hiç olmaz, arada "yarım dosya" hali olmaz. Ayrıca **yarış koşulu** (race condition) denen gizli hatayı tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Müsvedde sonra temize çekmek:** Önemli bir mektubu doğrudan resmi kâğıda yazmaya başlarsan ve ortada hata yaparsan, resmi kâğıt mahvolur. Akıllı yöntem: önce **müsvedde kâğıda** (geçici dosya) tamamını yaz, kontrol et, sonra tek hamlede resmi yerine **koy**. Atomik yazma budur: geçici dosyaya yaz, bitince **tek hamlede** asıl ismine taşı. Taşıma anlık olduğu için "yarım dosya" asla görünmez.
+</Callout>
+
+## 📖 Kavram
+Doğrudan asıl dosyaya yazmak risklidir. `open("veri.json", "w")` dosyayı **anında boşaltır**; sen yazarken program çökerse elinde **boş veya yarım** dosya kalır — eski iyi verin de gitmiştir.
+
+**Atomik** (atomic = bölünemez) işlem, ya tamamen olur ya hiç olmaz; aradaki yarı-haller dışarıdan **görünmez**. Çözüm üç adımdır:
+
+1. **Geçici** bir dosyaya yaz (örn. `veri.json.tmp`)
+2. Veriyi diske gerçekten oturt (`flush` + `os.fsync`)
+3. `os.replace(gecici, asil)` ile **tek hamlede** yerine koy
+
+`os.replace` aynı disk üzerinde **atomiktir**: ya eski dosya tamamen yeni dosyayla değişir, ya hiç değişmez. Yarım hâl yoktur.
+
+**TOCTOU** (Time Of Check To Time Of Use = kontrol anı ile kullanım anı arası), şu hatadır: "dosya var mı?" diye **kontrol edersin**, sonra **kullanırsın** — ama ikisi arasında geçen sürede dosya değişmiş olabilir. Bu boşluk bir **yarış koşuludur**.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import os, json
+
+def atomik_yaz(yol, veri):
+    gecici = yol + ".tmp"
+    # 1) Once GECICI dosyaya yaz
+    with open(gecici, "w", encoding="utf-8") as f:
+        json.dump(veri, f, ensure_ascii=False)
+        f.flush()              # tamponu bosalt
+        os.fsync(f.fileno())   # diske gercekten yaz
+    # 2) Tek hamlede yerine koy (atomik)
+    os.replace(gecici, yol)
+
+# Kullanim
+atomik_yaz("durum.json", {"sayac": 1, "aktif": True})
+
+with open("durum.json", "r", encoding="utf-8") as f:
+    print("Diskteki veri:", json.load(f))
+
+# Tekrar yaz: ya tamami olur ya hic, yarim kalmaz
+atomik_yaz("durum.json", {"sayac": 2, "aktif": False})
+with open("durum.json", "r", encoding="utf-8") as f:
+    print("Guncellenmis:", json.load(f))`} />
+
+## 🔬 Adım Adım
+1. `gecici = yol + ".tmp"` → asıl dosyaya **dokunmadan** önce müsvedde isim.
+2. Geçici dosyaya tüm veriyi yaz.
+3. `f.flush()` → Python'un belleğindeki tamponu boşaltır.
+4. `os.fsync(f.fileno())` → işletim sistemine "bunu **gerçekten** diske yaz" der (elektrik gitse bile veri orada olur).
+5. `os.replace(gecici, yol)` → geçici dosyayı asıl ismine **atomik** taşır. Bu an çökerse ya eski dosya ya yeni dosya tam olarak durur; yarım yoktur.
+
+### TOCTOU yarış koşulu
+"Önce kontrol et, sonra kullan" deseni risklidir:
+
+<PyCell code={`import os, json
+
+# RISKLI desen (TOCTOU): kontrol ile kullanim arasinda dosya degisebilir
+yol = "kayit.json"
+
+# os.path.exists(yol) -> sonra open(yol) : ARADA dosya silinebilir/degisebilir!
+# Daha iyisi: dogrudan dene, hatayi yakala (EAFP yaklasimi)
+try:
+    with open(yol, "r", encoding="utf-8") as f:
+        veri = json.load(f)
+except FileNotFoundError:
+    veri = {"yeni": True}      # yoksa varsayilan kur
+
+print("Veri:", veri)
+print("Mantik: 'once dene, hatayi yakala' yaris kosulu birakmaz.")`} />
+
+### tempfile ile güvenli geçici dosya
+İsmini elle uydurmak yerine `tempfile` modülü **çakışmayan ve güvenli** geçici dosya verir:
+
+<PyCell code={`import os, json, tempfile
+
+def guvenli_yaz(yol, veri):
+    klasor = os.path.dirname(os.path.abspath(yol))
+    # Ayni klasorde gecici dosya ac (replace ayni diskte atomik olsun diye)
+    fd, gecici = tempfile.mkstemp(dir=klasor, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(veri, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(gecici, yol)
+    except Exception:
+        os.unlink(gecici)      # hata olursa gecici dosyayi temizle
+        raise
+
+guvenli_yaz("ayar.json", {"tema": "koyu"})
+with open("ayar.json", "r", encoding="utf-8") as f:
+    print("Yazildi:", json.load(f))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Doğrudan asıl dosyaya yazmak.** `open("veri.json", "w")` dosyayı **anında siler/boşaltır**. Yazarken program çökerse hem yeni veri yarım kalır hem eski veri gider. Önce geçici dosyaya yaz, sonra `os.replace` ile taşı.
+</Callout>
+
+<Callout type="uyari">
+**os.replace'i farklı diskler arasında sanmak.** `os.replace` sadece **aynı disk/klasör** içinde atomiktir. Geçici dosyayı asıl dosyayla **aynı klasörde** oluştur, başka diskte değil.
+</Callout>
+
+<Callout type="uyari">
+**"Önce kontrol et sonra kullan" (TOCTOU).** `if os.path.exists(yol): open(yol)` arasında dosya silinebilir → çökme. Bunun yerine **doğrudan dene, hatayı yakala** (`try/except FileNotFoundError`). Buna EAFP denir: "izin istemekten af dilemek kolaydır".
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/atomik-yazma/ex1"
+  prompt="atomik_yaz(yol, metin) adli bir fonksiyon yaz: once yol+'.tmp' gecici dosyaya metni yazsin, sonra os.replace ile asil dosyaya tasiisin. Fonksiyonu cagirip 'rapor.txt' dosyasina 'tamam' yaz, sonra geri okuyup 'icerik' degiskenine ata."
+  starterCode={`import os\ndef atomik_yaz(yol, metin):\n    pass\n# atomik_yaz("rapor.txt", "tamam") cagir\n# sonra oku -> icerik`}
+  tests={`assert icerik == "tamam"\nimport os as _os\nassert not _os.path.exists("rapor.txt.tmp")`}
+  hintOnFail={`gecici = yol + ".tmp" ; with open(gecici,"w") as f: f.write(metin) ; os.replace(gecici, yol)`}
+  solution={`import os\ndef atomik_yaz(yol, metin):\n    gecici = yol + ".tmp"\n    with open(gecici, "w", encoding="utf-8") as f:\n        f.write(metin)\n        f.flush()\n        os.fsync(f.fileno())\n    os.replace(gecici, yol)\n\natomik_yaz("rapor.txt", "tamam")\nwith open("rapor.txt", "r", encoding="utf-8") as f:\n    icerik = f.read()`}
+/>
+
+## 📝 Özet
+- Doğrudan asıl dosyaya yazma → çökünce yarım/boş dosya riski
+- **Atomik yazma**: geçici dosyaya yaz → `flush`+`os.fsync` → `os.replace`
+- `os.replace` **aynı diskte** atomiktir; geçici dosyayı aynı klasörde aç
+- **TOCTOU** = kontrol ile kullanım arasındaki yarış koşulu; "önce dene, hatayı yakala" (EAFP)
+- `tempfile.mkstemp` çakışmayan güvenli geçici dosya verir; hata olursa `os.unlink` ile temizle

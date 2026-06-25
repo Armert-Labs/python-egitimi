@@ -1,0 +1,116 @@
+---
+title: "classmethod, staticmethod ve Alternatif Constructor'lar"
+description: "cls ile alternatif kurucular (from_json vb.), @classmethod ve @staticmethod farkı, factory deseni"
+sidebar:
+  order: 5.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste bir sınıfın üç farklı metot türünü ayırt etmeyi öğreneceksin: normal metot (`self`), **classmethod** (`cls` alır, sınıfın kendisiyle çalışır) ve **staticmethod** (ne `self` ne `cls` alır). En güçlü kullanım: **alternatif constructor** — `__init__` dışında, farklı veriden nesne üreten kurucular (`from_json`, `from_string` gibi). Bu, olgun sınıf API'lerinin günlük aracıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pastane ve sipariş kanalları:** Bir pasta (nesne) üretmenin tek yolu yoktur. Müşteri tezgâha gelir (`__init__`), ya da telefonla sipariş verir (`from_telefon`), ya da web'den (`from_web`). Hepsi sonunda **aynı pastayı** üretir ama farklı girdiden başlar. `@classmethod`, "bu da bir pasta üretme kanalıdır" demenin yoludur: elinde tarifin tamamı (`cls`) vardır, malzemeyi düzenleyip tezgâha (`cls(...)`) gönderirsin.
+</Callout>
+
+## 📖 Kavram
+
+| Tür | İlk parametre | Erişebildiği | Ne zaman |
+|---|---|---|---|
+| normal metot | `self` | o nesne | nesneye özgü iş |
+| `@classmethod` | `cls` | sınıfın kendisi | alternatif kurucu, fabrika |
+| `@staticmethod` | yok | hiçbiri (sadece argümanları) | sınıfla ilgili ama state'siz yardımcı |
+
+### Alternatif constructor (cls ile)
+`__init__` tek kurucudur ama tek **kanal** değildir. `@classmethod` ile `cls(...)` çağırarak farklı girdiden nesne üretirsin. `cls` kullanmak önemlidir: alt sınıf bu metodu çağırınca **doğru alt sınıfı** üretir (sabit sınıf adı yazsaydın bunu kaybederdin).
+
+### Factory deseni
+Bir classmethod, gelen veriye bakıp **farklı türde** nesne döndürebilir (örn. dosya uzantısına göre uygun okuyucu). Buna fabrika (factory) denir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import json
+from io import StringIO
+
+class Kullanici:
+    def __init__(self, ad, yas):
+        self.ad = ad
+        self.yas = yas
+
+    def __repr__(self):
+        return f"Kullanici({self.ad!r}, {self.yas})"
+
+    @classmethod
+    def from_json(cls, metin):
+        """Alternatif kurucu: JSON metninden nesne üret."""
+        veri = json.loads(metin)
+        return cls(veri["ad"], veri["yas"])     # cls -> doğru sınıfı üretir
+
+    @classmethod
+    def from_satir(cls, satir):
+        """Alternatif kurucu: 'Ali,12' biçiminden üret."""
+        ad, yas = satir.split(",")
+        return cls(ad.strip(), int(yas))
+
+    @staticmethod
+    def gecerli_yas(yas):
+        """State'siz yardımcı: ne self ne cls gerekir."""
+        return 0 < yas < 130
+
+# Üç farklı kanal, aynı tip nesne:
+u1 = Kullanici("Ali", 12)                       # normal
+u2 = Kullanici.from_json('{"ad": "Veli", "yas": 30}')
+u3 = Kullanici.from_satir("Ayşe, 25")
+
+print(u1, u2, u3)
+print(Kullanici.gecerli_yas(25))                # True
+print(Kullanici.gecerli_yas(200))               # False`} />
+
+## 🔬 Adım Adım
+1. `from_json` bir `@classmethod`; ilk parametresi `cls` = `Kullanici` sınıfının kendisi.
+2. JSON metnini sözlüğe çevirdik, sonra `cls(veri["ad"], veri["yas"])` ile **normal kurucuyu** çağırdık.
+3. `cls(...)` yazdık, `Kullanici(...)` değil → bir alt sınıf `AltKullanici.from_json(...)` çağırırsa `AltKullanici` üretilir.
+4. `from_satir` ikinci bir kanal; aynı nesneyi farklı girdiden üretir.
+5. `gecerli_yas` bir `@staticmethod`; nesneye/sınıfa erişmez, sadece verilen sayıyı kontrol eder — ama mantıken `Kullanici`'ye ait olduğu için sınıfın içinde durur.
+
+<Callout type="ipucu">
+**cls vs sınıf adı:** Alternatif kurucuda her zaman `cls(...)` yaz, `Kullanici(...)` yazma. İkisi de aynı görünür ama `cls` kalıtımla doğru çalışır: alt sınıftan çağrıldığında alt sınıf nesnesi üretir. Bu küçük alışkanlık, sınıf API'ni miras almaya hazır hâle getirir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`@classmethod` içinde `self` kullanmak.** Classmethod'da nesne yoktur; ilk parametre `cls`'tir (sınıf). Henüz oluşmamış bir nesnenin `self`'ine erişmeye çalışmak hata verir.
+</Callout>
+
+<Callout type="uyari">
+**Alternatif kurucuda sabit sınıf adı yazmak.** `return Kullanici(...)` yerine `return cls(...)` kullan; aksi halde alt sınıf bu metodu çağırınca yanlış (üst) tip üretilir.
+</Callout>
+
+<Callout type="uyari">
+**Her yere `@staticmethod` koymak.** Eğer metot sınıfla hiç ilgili değilse, onu sınıfın içine koymak yerine modül düzeyinde sade bir fonksiyon yap. `@staticmethod`'u yalnızca "mantıken bu sınıfa ait ama state gerektirmeyen" yardımcılar için sakla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/classmethod-staticmethod/ex1"
+  prompt="Sicaklik class'ı yaz: __init__(self, celsius). from_fahrenheit(deger) adında bir @classmethod ekle; Fahrenheit'ı Celsius'a çevirip ((deger - 32) * 5 / 9) cls ile nesne üretsin. __repr__ ise 'Sicaklik(celsius)' biçiminde olsun. Sonra s = Sicaklik.from_fahrenheit(212) üret ve print(s) yap (212F = 100C)."
+  starterCode={`class Sicaklik:\n    # __init__, from_fahrenheit (classmethod), __repr__\n    pass\n\ns = Sicaklik.from_fahrenheit(212)\nprint(s)`}
+  tests={`s = Sicaklik.from_fahrenheit(212)\nassert abs(s.celsius - 100.0) < 0.001\ns2 = Sicaklik.from_fahrenheit(32)\nassert abs(s2.celsius - 0.0) < 0.001`}
+  hintOnFail={`@classmethod def from_fahrenheit(cls, deger): return cls((deger - 32) * 5 / 9). __init__(self, celsius): self.celsius = celsius. __repr__: return f"Sicaklik({self.celsius})".`}
+  solution={`class Sicaklik:\n    def __init__(self, celsius):\n        self.celsius = celsius\n\n    @classmethod\n    def from_fahrenheit(cls, deger):\n        return cls((deger - 32) * 5 / 9)\n\n    def __repr__(self):\n        return f"Sicaklik({self.celsius})"\n\ns = Sicaklik.from_fahrenheit(212)\nprint(s)`}
+/>
+
+## 📝 Özet
+- Normal metot `self` (nesne), `@classmethod` `cls` (sınıf), `@staticmethod` ise hiçbiri alır.
+- **Alternatif constructor** = `__init__` dışında, farklı girdiden nesne üreten `@classmethod` (`from_json`, `from_satir`...).
+- Alternatif kurucuda her zaman `cls(...)` kullan; kalıtımda doğru alt sınıfı üretir.
+- `@staticmethod`, sınıfa mantıken ait ama state gerektirmeyen yardımcılar içindir.
+- **Factory** deseni: gelen veriye göre farklı tipte nesne döndüren classmethod.

@@ -1,0 +1,178 @@
+---
+title: "Proje: Mini Kayıt / ORM-Benzeri Katman"
+description: "dataclass + dunder + classmethod constructor + JSON persist ile veri modeli ve serileştirme bitirme projesi"
+sidebar:
+  order: 7.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu bitirme projesinde track boyunca öğrendiğin her şeyi tek yerde birleştireceğiz: `@dataclass` ile veri modeli, **dunder** (`__eq__`, `__repr__`), **alternatif constructor** (`from_dict`/`from_json`) ve **serileştirme** (nesne ↔ JSON metni). Çıkacak ürün küçük bir **ORM-benzeri** (Object-Relational Mapping: nesneleri kalıcı veriyle eşleyen) katmandır: nesneleri JSON'a yazıp geri okuyabilen bir mini kayıt sistemi.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tercüman + arşiv memuru:** Senin programın nesnelerle (`Urun(...)`) konuşur; disk ise sadece düz metni (JSON) anlar. ORM katmanı arada duran iki dilli bir memurdur: nesneyi alıp arşive uygun forma (sözlük → JSON metni) **çevirir** (serialize), arşivden geleni de geri nesneye **tercüme eder** (deserialize). Sen iki tarafı da öğrenmek zorunda kalmazsın; memur ikisini de bilir.
+</Callout>
+
+## 🗺️ Plan
+1. **Model**: `@dataclass Urun` — alanlar + `to_dict`/`from_dict` (nesne ↔ sözlük çevirisi).
+2. **Repo**: `Depo` — nesneleri tutar, JSON metnine **kaydet** ve metinden **yükle** (classmethod constructor).
+3. **Persist**: gerçek dosya yerine `io.StringIO` kullanırız (tarayıcıda disk yok → bellek-içi "dosya").
+
+## 🧩 Parça 1 — Model (dataclass + serileştirme)
+
+<PyCell code={`from dataclasses import dataclass, asdict
+
+@dataclass
+class Urun:
+    id: int
+    ad: str
+    fiyat: float
+
+    def to_dict(self) -> dict:
+        return asdict(self)              # dataclass -> sözlük (otomatik)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Urun":
+        return cls(d["id"], d["ad"], d["fiyat"])   # sözlük -> nesne (alt. kurucu)
+
+u = Urun(1, "Kalem", 12.5)
+print(u)                                 # __repr__ otomatik
+d = u.to_dict()
+print(d)                                 # {'id': 1, 'ad': 'Kalem', 'fiyat': 12.5}
+print(Urun.from_dict(d) == u)            # __eq__ otomatik -> True (tam tur attı)`} />
+
+## 🧩 Parça 2 — Depo (kaydet / yükle, classmethod constructor)
+
+<PyCell code={`from dataclasses import dataclass, asdict
+import json, io
+
+@dataclass
+class Urun:
+    id: int
+    ad: str
+    fiyat: float
+    def to_dict(self):
+        return asdict(self)
+    @classmethod
+    def from_dict(cls, d):
+        return cls(d["id"], d["ad"], d["fiyat"])
+
+class Depo:
+    def __init__(self, urunler=None):
+        self.urunler = urunler if urunler is not None else []
+
+    def ekle(self, urun: Urun):
+        self.urunler.append(urun)
+
+    def bul(self, id: int):
+        for u in self.urunler:
+            if u.id == id:
+                return u
+        return None
+
+    def __len__(self):                   # len(depo) çalışsın
+        return len(self.urunler)
+
+    # --- serileştirme: nesneler -> JSON metni ---
+    def kaydet(self, akis):
+        json.dump([u.to_dict() for u in self.urunler], akis)
+
+    # --- alternatif constructor: JSON metni -> Depo nesnesi ---
+    @classmethod
+    def yukle(cls, akis):
+        veri = json.load(akis)
+        return cls([Urun.from_dict(d) for d in veri])
+
+# --- Kullanım: io.StringIO bellekte sahte dosya görevi görür ---
+depo = Depo()
+depo.ekle(Urun(1, "Kalem", 12.5))
+depo.ekle(Urun(2, "Defter", 30.0))
+
+buf = io.StringIO()                      # gerçek dosya yerine bellek "dosyası"
+depo.kaydet(buf)                         # JSON'a yaz
+print("Diske yazılan metin:", buf.getvalue())
+
+buf.seek(0)                              # başa sar (okumak için)
+yeni_depo = Depo.yukle(buf)              # geri oku -> yepyeni Depo nesnesi
+print("Yüklenen ürün sayısı:", len(yeni_depo))
+print("id=2 olan:", yeni_depo.bul(2))`} />
+
+<Callout type="ipucu">
+**Neden io.StringIO?** Tarayıcıdaki Python (Pyodide) gerçek diske yazamaz. `io.StringIO`, "bellekte yaşayan bir metin dosyası" sunar: `json.dump`/`json.load` onu gerçek bir dosya zanneder. Yerel kurulumda (Pro Mod) aynı kodu `with open("depo.json", "w") as f: depo.kaydet(f)` ile gerçek dosyaya yazarsın — tek değişen `akis` argümanı.
+</Callout>
+
+## 🧩 Parça 3 — Tam tur (round-trip) doğrulaması
+
+<PyCell code={`from dataclasses import dataclass, asdict
+import json, io
+
+@dataclass
+class Urun:
+    id: int
+    ad: str
+    fiyat: float
+    def to_dict(self): return asdict(self)
+    @classmethod
+    def from_dict(cls, d): return cls(d["id"], d["ad"], d["fiyat"])
+
+class Depo:
+    def __init__(self, urunler=None):
+        self.urunler = urunler if urunler is not None else []
+    def ekle(self, u): self.urunler.append(u)
+    def __len__(self): return len(self.urunler)
+    def kaydet(self, akis): json.dump([u.to_dict() for u in self.urunler], akis)
+    @classmethod
+    def yukle(cls, akis): return cls([Urun.from_dict(d) for d in json.load(akis)])
+
+# Round-trip: kaydet -> yükle -> orijinalle AYNI olmalı
+depo = Depo()
+depo.ekle(Urun(1, "Kalem", 12.5))
+depo.ekle(Urun(2, "Defter", 30.0))
+
+buf = io.StringIO()
+depo.kaydet(buf)
+buf.seek(0)
+geri = Depo.yukle(buf)
+
+# __eq__ sayesinde nesneler içerikçe karşılaştırılır:
+print(depo.urunler == geri.urunler)      # True -> bilgi kaybı yok
+print("Tam tur başarılı ✔")`} />
+
+## 🔬 Adım Adım
+1. `@dataclass` bize `__init__`, `__repr__`, `__eq__`'i bedava verdi — model gürültüsüz.
+2. `to_dict` (`asdict`) ve `from_dict` çifti, nesne ↔ sözlük köprüsünü kurar (serileştirmenin kalbi).
+3. `Depo.yukle` bir **classmethod constructor**: JSON metninden yeni bir `Depo` üretir (`cls(...)`).
+4. `io.StringIO` gerçek dosyayı taklit eder; `kaydet` yazar, `seek(0)` başa sarar, `yukle` okur.
+5. **Round-trip testi**: kaydedip geri yükleyince `__eq__` ile orijinale eşit çıkması, hiç bilgi kaybı olmadığını kanıtlar.
+
+## ✅ Kontrol Listesi
+- [ ] `Urun` bir `@dataclass` ve `to_dict`/`from_dict` çifti var.
+- [ ] `from_dict` bir `@classmethod` ve `cls(...)` kullanıyor (alternatif constructor).
+- [ ] `Depo.yukle` JSON metninden yeni `Depo` üretiyor.
+- [ ] `kaydet`/`yukle` bir akış (`StringIO`/dosya) ile çalışıyor — koda gömülü dosya yolu yok.
+- [ ] Round-trip sonrası `==` ile orijinale eşit (bilgi kaybı yok).
+- [ ] `len(depo)` çalışıyor (`__len__`).
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/proje-mini-orm/ex1"
+  prompt="Bu projenin küçük bir parçasını yaz. @dataclass Kisi: ad: str, yas: int alanları olsun. to_dict(self) bir sözlük döndürsün ve from_dict(cls, d) bir @classmethod olarak sözlükten Kisi üretsin. Sonra round-trip yap: k = Kisi('Ali', 30); d = k.to_dict(); geri = Kisi.from_dict(d); print(geri == k) (True olmalı)."
+  starterCode={`from dataclasses import dataclass, asdict\n\n@dataclass\nclass Kisi:\n    # ad: str, yas: int, to_dict, from_dict (classmethod)\n    pass\n\nk = Kisi("Ali", 30)\nd = k.to_dict()\ngeri = Kisi.from_dict(d)\nprint(geri == k)`}
+  tests={`k = Kisi("Ali", 30)\nd = k.to_dict()\nassert d == {"ad": "Ali", "yas": 30}\ngeri = Kisi.from_dict(d)\nassert geri == k\nassert geri is not k`}
+  hintOnFail={`Alanlar: ad: str, yas: int. def to_dict(self): return asdict(self). @classmethod def from_dict(cls, d): return cls(d["ad"], d["yas"]). __eq__ dataclass'tan otomatik gelir.`}
+  solution={`from dataclasses import dataclass, asdict\n\n@dataclass\nclass Kisi:\n    ad: str\n    yas: int\n    def to_dict(self):\n        return asdict(self)\n    @classmethod\n    def from_dict(cls, d):\n        return cls(d["ad"], d["yas"])\n\nk = Kisi("Ali", 30)\nd = k.to_dict()\ngeri = Kisi.from_dict(d)\nprint(geri == k)`}
+/>
+
+## 📝 Özet
+- `@dataclass` veri modelini gürültüsüz kurar (`__init__`/`__repr__`/`__eq__` bedava).
+- **Serileştirme**: `to_dict`/`from_dict` çifti nesne ↔ sözlük köprüsüdür; `json.dump`/`load` ile metne dönüşür.
+- **Alternatif constructor** (`@classmethod from_dict`/`yukle`) farklı girdiden (sözlük/JSON) nesne üretir.
+- Tarayıcıda gerçek dosya yerine `io.StringIO` ile bellek-içi persist; yerelde `open(...)` ile gerçek dosya.
+- **Round-trip** (kaydet→yükle→`==`) testi, serileştirmenin bilgi kaybetmediğini kanıtlar.

@@ -1,0 +1,175 @@
+---
+title: "Proje: Log Dosyası Analiz Aracı"
+description: "Büyük log'u streaming ile işle, re/Counter ile özetle, CSV rapor üret"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek bir **log dosyasını** (kayıt dosyası: bir programın ne yaptığını satır satır not ettiği günlük) analiz eden bir araç yazacaksın. Aracın büyük dosyayı **satır satır akıtarak** (streaming) işleyecek, hata sayılarını sayacak ve sonucu bir **CSV raporu** olarak yazacak. Tüm dosyayı belleğe yüklemeden, ne kadar büyük olursa olsun çalışacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Gemici güncesi okuyan kaptan:** Bir geminin güncesinde (log) her saat bir not vardır: "her şey yolunda", "fırtına çıktı", "motor arızası". Kaptan bütün defteri ezberlemez — **sayfa sayfa** okur, bir kenara çetele tutar: kaç "fırtına", kaç "arıza". Defter 10.000 sayfa olsa da kaptanın elinde her an **tek sayfa** ve bir **çetele kağıdı** vardır. Log analizi tam olarak budur.
+</Callout>
+
+## 📖 Plan
+Araç dört parçadan oluşur:
+
+| Parça | İş |
+|-------|-----|
+| Örnek log üret | Test için sahte log satırları yaz |
+| Satır ayrıştır | `re` ile her satırdan seviye ve mesajı çıkar |
+| Akıtarak say | `Counter` ile seviyeleri (INFO/WARN/ERROR) çetele tut |
+| CSV rapor | Özeti `csv` ile diske yaz |
+
+Tipik bir log satırı: `2026-06-25 10:00:01 ERROR Veritabani baglantisi koptu`. Yapı: **tarih saat SEVIYE mesaj**.
+
+## 🧩 Parça 1: Örnek Log Üret
+Önce üzerinde çalışacağımız bir log dosyası yaratalım (gerçekte bu dosyayı bir program üretir):
+
+<PyCell code={`import random
+
+seviyeler = ["INFO", "INFO", "INFO", "WARN", "ERROR"]   # INFO daha sik
+mesajlar = {
+    "INFO": "Istek tamamlandi",
+    "WARN": "Yavas yanit",
+    "ERROR": "Baglanti koptu",
+}
+
+random.seed(42)
+with open("uygulama.log", "w", encoding="utf-8") as f:
+    for i in range(2000):
+        sv = random.choice(seviyeler)
+        f.write(f"2026-06-25 10:{i % 60:02d}:00 {sv} {mesajlar[sv]}\\n")
+
+print("2000 satirlik log yazildi.")
+# Ilk 3 satiri gosterelim
+with open("uygulama.log", "r", encoding="utf-8") as f:
+    for _ in range(3):
+        print(f.readline().strip())`} />
+
+## 🧩 Parça 2: Satır Ayrıştırma (re)
+Her satırdan **seviyeyi** ve **mesajı** çıkaracağız. `re` (düzenli ifade = metin kalıbı eşleştirme aracı) bu iş için biçilmiş kaftandır:
+
+<PyCell code={`import re
+
+# Kalip: tarih saat SEVIYE mesaj
+desen = re.compile(r"^\\S+ \\S+ (\\w+) (.+)$")
+
+def ayristir(satir):
+    eslesme = desen.match(satir)
+    if eslesme is None:
+        return None                    # bicimsiz satiri atla
+    seviye, mesaj = eslesme.groups()
+    return seviye, mesaj
+
+# Test
+ornek = "2026-06-25 10:05:00 ERROR Baglanti koptu"
+print(ayristir(ornek))                 # ('ERROR', 'Baglanti koptu')
+print(ayristir("bozuk satir"))         # None`} />
+
+## 🧩 Parça 3: Akıtarak Sayma (Counter)
+Şimdi dosyayı **satır satır** okuyup (streaming) seviyeleri sayalım. `Counter` (sayaç sözlüğü) çeteleyi otomatik tutar:
+
+<PyCell code={`import re
+from collections import Counter
+
+desen = re.compile(r"^\\S+ \\S+ (\\w+) (.+)$")
+
+def analiz_et(yol):
+    seviye_sayac = Counter()
+    mesaj_sayac = Counter()
+    toplam = 0
+    with open(yol, "r", encoding="utf-8") as f:
+        for satir in f:                # tembel: her an tek satir bellekte
+            eslesme = desen.match(satir)
+            if eslesme is None:
+                continue
+            seviye, mesaj = eslesme.groups()
+            seviye_sayac[seviye] += 1
+            mesaj_sayac[mesaj] += 1
+            toplam += 1
+    return seviye_sayac, mesaj_sayac, toplam
+
+# Onceki hucredeki dosyayi analiz et (yoksa once Parca 1'i calistir)
+seviyeler, mesajlar, toplam = analiz_et("uygulama.log")
+print("Toplam satir:", toplam)
+print("Seviyeler:", dict(seviyeler))
+print("En sik 2 mesaj:", mesajlar.most_common(2))`} />
+
+## 🧩 Parça 4: CSV Rapor Üret
+Özeti makine-okunur bir **CSV raporu** olarak yazalım:
+
+<PyCell code={`import csv, re
+from collections import Counter
+
+desen = re.compile(r"^\\S+ \\S+ (\\w+) (.+)$")
+
+def analiz_et(yol):
+    sayac = Counter()
+    with open(yol, "r", encoding="utf-8") as f:
+        for satir in f:
+            m = desen.match(satir)
+            if m:
+                sayac[m.group(1)] += 1
+    return sayac
+
+def rapor_yaz(sayac, cikti):
+    toplam = sum(sayac.values())
+    with open(cikti, "w", newline="", encoding="utf-8") as f:
+        yazici = csv.writer(f)
+        yazici.writerow(["seviye", "adet", "yuzde"])
+        for seviye, adet in sayac.most_common():
+            yuzde = round(100 * adet / toplam, 1)
+            yazici.writerow([seviye, adet, yuzde])
+
+sayac = analiz_et("uygulama.log")
+rapor_yaz(sayac, "ozet.csv")
+
+# Raporu geri okuyup gosterelim
+with open("ozet.csv", "r", newline="", encoding="utf-8") as f:
+    print(f.read())`} />
+
+## ✅ Kontrol Listesi
+Araç tamamsa:
+
+- [ ] Log **satır satır** okunuyor (`for satir in f`), `read()`/`readlines()` yok
+- [ ] `re` deseni seviye ve mesajı doğru çıkarıyor
+- [ ] Biçimsiz satırlar çökme yapmadan **atlanıyor**
+- [ ] `Counter` ile seviye/mesaj çeteleleri tutuluyor
+- [ ] Özet `csv` ile **yüzde** dahil yazılıyor
+- [ ] Dosya 2 bin değil 2 milyon satır olsa da **bellek sabit** kalır
+
+<Callout type="ipucu">
+**Pro Mod:** Bunu gerçek bir komut satırı aracına çevir. `sys.argv` veya `argparse` ile log yolunu dışarıdan al, çıktıyı bir dosyaya yönlendir. Kendi makinende:
+```
+uv run loganaliz.py uygulama.log --cikti ozet.csv
+```
+Gerçek sunucu logları için `pandas.read_csv(chunksize=...)` ile parça parça okuma da öğrenmeye değer.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/proje-log-analiz/ex1"
+  prompt="satirlar listesindeki her metin 'SEVIYE mesaj' bicimindedir. Counter ile her SEVIYE'nin (ilk kelime) kac kez gectigini say ve 'sayac' degiskenine ata. ERROR sayisini 'hata_adedi' degiskenine ata."
+  starterCode={`from collections import Counter\nsatirlar = [\n    "INFO basladi",\n    "ERROR koptu",\n    "INFO bitti",\n    "WARN yavas",\n    "ERROR yine koptu",\n]\n# sayac = Counter(...)\n# hata_adedi = ...`}
+  tests={`assert sayac["INFO"] == 2\nassert sayac["ERROR"] == 2\nassert hata_adedi == 2`}
+  hintOnFail={`sayac = Counter(s.split()[0] for s in satirlar) ; hata_adedi = sayac["ERROR"]`}
+  solution={`from collections import Counter\nsatirlar = [\n    "INFO basladi",\n    "ERROR koptu",\n    "INFO bitti",\n    "WARN yavas",\n    "ERROR yine koptu",\n]\nsayac = Counter(s.split()[0] for s in satirlar)\nhata_adedi = sayac["ERROR"]`}
+/>
+
+## 📝 Özet
+- Log analizi = büyük dosyayı **akıtarak** (streaming) okuyup özet çıkarma
+- `for satir in f` ile **O(1) bellek**; dosya ne kadar büyürse büyüsün sabit
+- `re` deseni ile her satırdan **seviye + mesaj** çıkar, biçimsizi atla
+- `Counter` çeteleyi otomatik tutar; `most_common()` ile en sıkları al
+- Özet raporu `csv` ile (`newline=""`, `encoding="utf-8"`) diske yaz
+- Pro Mod: `argparse` ile CLI; çok büyük veride `pandas chunksize`

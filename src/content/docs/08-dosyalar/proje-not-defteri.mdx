@@ -1,0 +1,194 @@
+---
+title: "Proje: Kalıcı Not/Görev Defteri"
+description: "JSON store + pathlib + atomik yazma ile diske güvenli persist eden mini CRUD uygulaması"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye dek öğrendiğin her şeyi birleştiren bir **görev defteri** uygulaması yazacaksın: görev ekle, listele, tamamla, sil. Veriler bir **JSON dosyasında** kalıcı olarak saklanacak — program kapanıp açılsa bile görevlerin **kaybolmayacak**. Buna **CRUD** (Create-Read-Update-Delete = Oluştur-Oku-Güncelle-Sil) denir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Buzdolabı kapısındaki yapışkan notlar:** Bir görev defteri, buzdolabının kapısına yapıştırdığın notlar gibidir. Yeni iş çıkınca **not ekler** (create), kapıya bakıp **hepsini okur** (read), bir işi bitirince **üstünü çizer** (update), gereksizi **çöpe atarsın** (delete). Buzdolabı (disk) sen mutfaktan çıksan da notları tutar — kalıcılık (persistence) budur.
+</Callout>
+
+## 📖 Plan
+Uygulamayı küçük **parçalara** böleceğiz. Her parça tek bir iş yapar:
+
+| Parça | İş |
+|-------|-----|
+| `yukle()` | JSON dosyasından görevleri oku (yoksa boş liste) |
+| `kaydet()` | Görevleri **atomik** olarak diske yaz |
+| `ekle()` | Yeni görev oluştur |
+| `tamamla()` | Bir görevi "yapıldı" işaretle |
+| `sil()` | Görevi listeden çıkar |
+| `listele()` | Tüm görevleri göster |
+
+Her görev bir **sözlük**: `{"id": 1, "metin": "...", "bitti": False}`.
+
+## 🧩 Parça 1: Yükleme ve Kaydetme
+Verinin diske güvenli yazılması projenin kalbidir. **Atomik yazma** kullanıyoruz ki yazma yarıda kesilse bile defter bozulmasın:
+
+<PyCell code={`import json, os
+from pathlib import Path
+
+DOSYA = Path("gorevler.json")
+
+def yukle():
+    if not DOSYA.exists():
+        return []                      # dosya yoksa bos defter
+    with DOSYA.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+def kaydet(gorevler):
+    gecici = DOSYA.with_suffix(".json.tmp")
+    with gecici.open("w", encoding="utf-8") as f:
+        json.dump(gorevler, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(gecici, DOSYA)           # atomik yerine koy
+
+# Test: bos defter yukle, bir sey yaz, geri oku
+kaydet([{"id": 1, "metin": "deneme", "bitti": False}])
+print("Yuklenen:", yukle())`} />
+
+## 🧩 Parça 2: CRUD İşlemleri
+Şimdi görevleri ekleyen, tamamlayan ve silen fonksiyonlar. Hepsi `yukle` → değiştir → `kaydet` desenini izler:
+
+<PyCell code={`import json, os
+from pathlib import Path
+
+DOSYA = Path("gorevler.json")
+
+def yukle():
+    if not DOSYA.exists():
+        return []
+    with DOSYA.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+def kaydet(gorevler):
+    gecici = DOSYA.with_suffix(".json.tmp")
+    with gecici.open("w", encoding="utf-8") as f:
+        json.dump(gorevler, f, ensure_ascii=False, indent=2)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(gecici, DOSYA)
+
+def yeni_id(gorevler):
+    return max((g["id"] for g in gorevler), default=0) + 1
+
+def ekle(metin):
+    gorevler = yukle()
+    gorevler.append({"id": yeni_id(gorevler), "metin": metin, "bitti": False})
+    kaydet(gorevler)
+
+def tamamla(gorev_id):
+    gorevler = yukle()
+    for g in gorevler:
+        if g["id"] == gorev_id:
+            g["bitti"] = True
+    kaydet(gorevler)
+
+def sil(gorev_id):
+    gorevler = [g for g in yukle() if g["id"] != gorev_id]
+    kaydet(gorevler)
+
+def listele():
+    for g in yukle():
+        isaret = "[x]" if g["bitti"] else "[ ]"
+        print(f"{isaret} {g['id']}: {g['metin']}")`} />
+
+## 🔬 Adım Adım: Tümünü Çalıştır
+Bütün uygulamayı tek hücrede deneyelim — defteri sıfırla, görev ekle, birini tamamla, birini sil:
+
+<PyCell code={`import json, os
+from pathlib import Path
+
+DOSYA = Path("gorevler.json")
+
+def yukle():
+    if not DOSYA.exists():
+        return []
+    with DOSYA.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+def kaydet(gorevler):
+    gecici = DOSYA.with_suffix(".json.tmp")
+    with gecici.open("w", encoding="utf-8") as f:
+        json.dump(gorevler, f, ensure_ascii=False, indent=2)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(gecici, DOSYA)
+
+def yeni_id(gs): return max((g["id"] for g in gs), default=0) + 1
+
+def ekle(metin):
+    gs = yukle(); gs.append({"id": yeni_id(gs), "metin": metin, "bitti": False}); kaydet(gs)
+
+def tamamla(i):
+    gs = yukle()
+    for g in gs:
+        if g["id"] == i: g["bitti"] = True
+    kaydet(gs)
+
+def sil(i):
+    kaydet([g for g in yukle() if g["id"] != i])
+
+def listele():
+    for g in yukle():
+        print(("[x]" if g["bitti"] else "[ ]"), g["id"], g["metin"])
+
+# Sifirla
+if DOSYA.exists(): DOSYA.unlink()
+
+ekle("Su ic")
+ekle("Python calis")
+ekle("Erken yat")
+tamamla(2)
+sil(1)
+
+print("Guncel defter:")
+listele()
+print("\\nKalan gorev sayisi:", len(yukle()))`} />
+
+## ✅ Kontrol Listesi
+Uygulaman tamamsa şunların hepsini yapabilmeli:
+
+- [ ] `ekle` yeni görevi **benzersiz id** ile ekliyor
+- [ ] `yukle` dosya yoksa **boş liste** dönüyor (çökmüyor)
+- [ ] `kaydet` **atomik** (geçici dosya + `os.replace`)
+- [ ] `tamamla` doğru görevi `bitti=True` yapıyor
+- [ ] `sil` sadece o id'li görevi çıkarıyor
+- [ ] Program kapanıp açılınca veriler **duruyor** (kalıcılık)
+
+<Callout type="ipucu">
+**Pro Mod:** Bunu gerçek bir komut satırı uygulamasına çevir. `argparse` ile `python defter.py ekle "Su ic"` gibi komutlar al. Bilgisayarında çalıştır:
+```
+uv run defter.py listele
+```
+Tarayıcıda gerçek kalıcı disk olmadığı için burada her hücre sıfırdan başlar; gerçek dosya kalıcılığını kendi makinende görürsün.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/proje-not-defteri/ex1"
+  prompt="gorevler listesi verildi. tamamlanmamis (bitti=False) gorevlerin SAYISINI 'bekleyen' degiskenine ata. Sonra id'si 2 olan gorevi listeden cikarip yeni listeyi 'kalan' degiskenine ata."
+  starterCode={`gorevler = [\n    {"id": 1, "metin": "a", "bitti": True},\n    {"id": 2, "metin": "b", "bitti": False},\n    {"id": 3, "metin": "c", "bitti": False},\n]\n# bekleyen = ...\n# kalan = ...`}
+  tests={`assert bekleyen == 2\nassert [g["id"] for g in kalan] == [1, 3]`}
+  hintOnFail={`bekleyen = sum(1 for g in gorevler if not g["bitti"]) ; kalan = [g for g in gorevler if g["id"] != 2]`}
+  solution={`gorevler = [\n    {"id": 1, "metin": "a", "bitti": True},\n    {"id": 2, "metin": "b", "bitti": False},\n    {"id": 3, "metin": "c", "bitti": False},\n]\nbekleyen = sum(1 for g in gorevler if not g["bitti"])\nkalan = [g for g in gorevler if g["id"] != 2]`}
+/>
+
+## 📝 Özet
+- **CRUD** = Oluştur/Oku/Güncelle/Sil; kalıcı defter bu dört işten oluşur
+- Her görev bir **sözlük**, tüm defter bir **liste** → JSON ile saklanır
+- `yukle` dosya yoksa **boş liste** döner (çökmez), `kaydet` **atomik** yazar
+- Her işlem deseni: **yükle → değiştir → kaydet**
+- `pathlib` ile yol, `json` ile veri, atomik yazma ile **veri güvenliği** birleşti
+- Pro Mod: `argparse` ile gerçek bir CLI uygulamasına dönüştür

@@ -1,0 +1,182 @@
+---
+title: Dekoratör Temeli ve functools.wraps
+description: "@ açılımı, sarmalama, functools.wraps zorunluluğu, parametreli dekoratör (3 katman)"
+sidebar:
+  order: 5.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir fonksiyonu **değiştirmeden**, üstüne yeni davranış ekleyen **dekoratör** (decorator) yazmayı öğreneceksin. `@dekorator` satırının aslında ne anlama geldiğini, **sarmalama** (wrapping) mantığını, `functools.wraps`'in neden zorunlu olduğunu ve **parametreli dekoratörün** üç katmanlı yapısını göreceksin. Bu, Flask, FastAPI ve pytest gibi araçların temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hediye paketi:** Dekoratör, bir hediyeyi (fonksiyonu) **paketleme kâğıdına sarmak** gibidir. Hediyenin kendisi değişmez — içinde aynı oyuncak vardır. Ama dışına bir kâğıt, bir kurdele eklersin: "önce şunu yap, sonra hediyeyi ver, sonra şunu yap". `@dekorator` yazmak, "bu fonksiyonu şu kâğıda sar" demenin kısa yoludur. İçerideki iş aynı kalır; çevresine ek davranış (log, süre ölçme, yetki kontrolü) eklenir.
+</Callout>
+
+## 📖 Kavram
+Dekoratör, **bir fonksiyon alıp, onu saran yeni bir fonksiyon döndüren** fonksiyondur.
+
+```
+def logla(fn):
+    def sarmal(*args, **kwargs):
+        print("çağrılıyor:", fn.__name__)
+        sonuc = fn(*args, **kwargs)   # asıl fonksiyonu çağır
+        print("bitti")
+        return sonuc
+    return sarmal
+```
+
+`@` sözdizimi sadece bir **kısayoldur**:
+
+```
+@logla
+def selam():
+    print("Merhaba")
+
+# tam olarak şuna eşittir:
+def selam():
+    print("Merhaba")
+selam = logla(selam)
+```
+
+- `*args, **kwargs` → sarmal her türlü argümanı asıl fonksiyona **olduğu gibi** aktarsın diye kullanılır.
+- `return sonuc` → asıl fonksiyonun dönüş değerini **kaybetmemek** için şart.
+
+### functools.wraps — kimliği koru
+Sarmaladığında yeni fonksiyon, asıl fonksiyonun **adını ve dokümanını** kaybeder (`selam.__name__` artık `"sarmal"` olur). `@wraps(fn)` bunu düzeltir:
+
+```
+from functools import wraps
+
+def logla(fn):
+    @wraps(fn)                 # fn'in __name__, __doc__ bilgisini kopyalar
+    def sarmal(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return sarmal
+```
+
+<Callout type="ipucu">
+`@wraps` kozmetik değildir: hata ayıklama, loglama, dokümantasyon araçları ve test çatıları fonksiyonun `__name__`'ine bakar. `@wraps` olmadan her dekorlu fonksiyon `"sarmal"` görünür ve bu kafa karıştırır. **Her dekoratörde `@wraps` kullan** — alışkanlık edin.
+</Callout>
+
+### Parametreli dekoratör — 3 katman
+Dekoratör **kendi argümanını** alacaksa (örn. `@tekrarla(3)`) bir katman daha eklenir:
+
+```
+def tekrarla(kez):              # 1. katman: dekoratör argümanı
+    def dekorator(fn):          # 2. katman: asıl fonksiyon
+        @wraps(fn)
+        def sarmal(*args, **kwargs):   # 3. katman: çağrı argümanları
+            for _ in range(kez):
+                sonuc = fn(*args, **kwargs)
+            return sonuc
+        return sarmal
+    return dekorator
+```
+`@tekrarla(3)` önce `tekrarla(3)`'ü çalıştırır (bu `dekorator`'u döndürür), sonra `dekorator` fonksiyona uygulanır.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import wraps
+
+# 1) Temel dekoratör + wraps
+def logla(fn):
+    @wraps(fn)
+    def sarmal(*args, **kwargs):
+        print(f">> {fn.__name__} çağrıldı, args={args}")
+        sonuc = fn(*args, **kwargs)
+        print(f"<< {fn.__name__} döndü: {sonuc}")
+        return sonuc
+    return sarmal
+
+@logla
+def topla(a, b):
+    "İki sayıyı toplar."
+    return a + b
+
+print("sonuç:", topla(3, 4))
+print("isim korundu mu?:", topla.__name__)   # 'topla' (wraps sayesinde)
+print("doc korundu mu?:", topla.__doc__)     # 'İki sayıyı toplar.'
+
+print("---")
+
+# 2) Parametreli dekoratör (3 katman)
+def tekrarla(kez):
+    def dekorator(fn):
+        @wraps(fn)
+        def sarmal(*args, **kwargs):
+            sonuc = None
+            for _ in range(kez):
+                sonuc = fn(*args, **kwargs)
+            return sonuc
+        return sarmal
+    return dekorator
+
+cagri_sayisi = {"n": 0}
+
+@tekrarla(3)
+def calistir():
+    cagri_sayisi["n"] += 1
+    return cagri_sayisi["n"]
+
+print("3 kez çalıştı, son dönüş:", calistir())   # 3
+print("toplam çağrı:", cagri_sayisi["n"])        # 3`} />
+
+## 🔬 Adım Adım
+1. `@logla` üstüne yazıldığı fonksiyonu `logla`'ya geçirir: `topla = logla(topla)`. Artık `topla` aslında `sarmal`'dır.
+2. `sarmal(*args, **kwargs)` → çağrıyı olduğu gibi karşılar, log basar, **asıl** `fn`'i çağırır, dönüşü `return` eder. Argümanları ve dönüşü kaybetmeyiz.
+3. `@wraps(fn)` olmasa `topla.__name__` `"sarmal"` olurdu; `wraps` asıl fonksiyonun kimliğini sarmal'a kopyalar.
+4. Parametreli dekoratörde **üç katman** var: `tekrarla(kez)` → `dekorator(fn)` → `sarmal(*args)`. `@tekrarla(3)` önce `tekrarla(3)`'ü çağırır (içteki `dekorator`'u döndürür), o da fonksiyonu sarar.
+5. `sarmal` döngüde `fn`'i `kez` defa çağırır; son dönüşü döndürür.
+
+<Callout type="ipucu">
+Katman sayısını şöyle hatırla: **argümansız** dekoratör 2 katman (`dekorator(fn)` → `sarmal`), **argümanlı** dekoratör 3 katman (`fabrika(arg)` → `dekorator(fn)` → `sarmal`). En dışta dekoratörün argümanı, en içte çağrının argümanları.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`return sonuc`'u unutmak.** Sarmal içinde asıl fonksiyonu çağırıp dönüşünü `return` etmezsen, dekorlu fonksiyon hep `None` döndürür. `sonuc = fn(...)` sonra `return sonuc` yaz.
+</Callout>
+
+<Callout type="uyari">
+**`@wraps(fn)`'i atlamak.** O zaman dekorlu fonksiyonun `__name__`'i `"sarmal"` olur; loglar, hata izleri ve test çatıları yanıltıcı görünür. Her sarmal fonksiyonun üstüne `@wraps(fn)` koy.
+</Callout>
+
+<Callout type="uyari">
+**Parametreli dekoratörde katman karıştırmak.** `@tekrarla(3)` için `tekrarla` **dekoratörü döndürmeli**, fonksiyonu doğrudan değil. `@tekrarla` (parantezsiz) ile `@tekrarla(3)` (parantezli) farklı yapılar ister — parametreli olan 3 katman gerektirir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/dekorator-temeli/ex1"
+  prompt="iki_katla adında bir DEKORATÖR yaz: sardığı fonksiyonun döndürdüğü değeri 2 ile çarpıp döndürsün. functools.wraps kullan. Örn @iki_katla ile sarılmış, 5 döndüren bir fonksiyon artık 10 döndürmeli."
+  starterCode={`from functools import wraps\n\ndef iki_katla(fn):\n    ...`}
+  tests={`from functools import wraps\n@iki_katla\ndef bes():\n    "beş döndürür"\n    return 5\nassert bes() == 10\n@iki_katla\ndef topla(a, b):\n    return a + b\nassert topla(3, 4) == 14\nassert bes.__name__ == "bes"`}
+  hintOnFail={`def sarmal(*args, **kwargs): return fn(*args, **kwargs) * 2 ; @wraps(fn) ile sar`}
+  solution={`from functools import wraps\n\ndef iki_katla(fn):\n    @wraps(fn)\n    def sarmal(*args, **kwargs):\n        return fn(*args, **kwargs) * 2\n    return sarmal`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/dekorator-temeli/ex2"
+  prompt="carp adında PARAMETRELİ bir dekoratör yaz (3 katman): carp(kac) sardığı fonksiyonun dönüşünü kac ile çarpsın. functools.wraps kullan. @carp(3) ile sarılı, 5 döndüren fonksiyon 15 döndürmeli."
+  starterCode={`from functools import wraps\n\ndef carp(kac):\n    ...`}
+  tests={`from functools import wraps\n@carp(3)\ndef bes():\n    return 5\nassert bes() == 15\n@carp(10)\ndef topla(a, b):\n    return a + b\nassert topla(1, 2) == 30\nassert bes.__name__ == "bes"`}
+  hintOnFail={`def carp(kac): def dekorator(fn): @wraps(fn) def sarmal(*a,**k): return fn(*a,**k)*kac; return sarmal; return dekorator`}
+  solution={`from functools import wraps\n\ndef carp(kac):\n    def dekorator(fn):\n        @wraps(fn)\n        def sarmal(*args, **kwargs):\n            return fn(*args, **kwargs) * kac\n        return sarmal\n    return dekorator`}
+/>
+
+## 📝 Özet
+- **Dekoratör:** bir fonksiyon alıp onu saran yeni fonksiyon döndüren fonksiyon
+- `@dekorator` = `fn = dekorator(fn)` kısayolu
+- Sarmal `*args, **kwargs` ile argümanları aktarır, `return sonuc` ile dönüşü korur
+- **`functools.wraps(fn)`** zorunlu alışkanlık: asıl fonksiyonun `__name__`/`__doc__` kimliğini korur
+- **Parametreli dekoratör = 3 katman:** `fabrika(arg)` → `dekorator(fn)` → `sarmal(*args)`
+- Flask/FastAPI/pytest gibi araçların `@route`, `@fixture` API'lerinin temeli budur

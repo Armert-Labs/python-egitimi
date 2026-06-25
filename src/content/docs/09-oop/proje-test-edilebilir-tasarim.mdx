@@ -1,0 +1,178 @@
+---
+title: "Proje: Test Edilebilir Tasarım (Bağımlılık Enjeksiyonu + Protocol)"
+description: "Protocol + composition + dependency inversion ile framework'ten bağımsız, in-memory fake ile test edilebilir tasarım"
+sidebar:
+  order: 7.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir "olgun tasarım" refleksi kuracaksın: bir iş mantığı (servis) yazıp, onu **veri kaynağından bağımsız** hâle getireceğiz. Sırrı: servis somut bir veritabanına değil, bir **Protocol**'e (arayüze) bağlanır. Böylece testte gerçek DB yerine **in-memory fake** (bellekte sahte depo) veririz. Sonuç: hızlı, izole, framework gerektirmeyen testler. Bu desen **dependency injection** (bağımlılık enjeksiyonu) ve **dependency inversion** (bağımlılığı tersine çevirme) olarak bilinir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Prize göre cihaz değil, cihaza göre priz:** Buzdolabını alırken evindeki belli bir prize **lehimlemezsin**; standart fişi vardır, hangi prize takılırsa çalışır. Servisini de öyle yaz: doğrudan "MySQL"e lehimleme. Onun yerine bir "fiş standardı" (Protocol) tanımla; gerçek hayatta MySQL prizine, testte bellekteki sahte prize takılsın. Servis, prizin arkasında ne olduğunu **bilmez ve umursamaz**.
+</Callout>
+
+## 🗺️ Plan
+Üç parça inşa edeceğiz:
+1. **Protocol** (`KullaniciDeposu`) — servisin ihtiyaç duyduğu metotların sözleşmesi (`ekle`, `bul`).
+2. **Servis** (`KayitServisi`) — iş mantığı; depoyu **dışarıdan alır** (enjeksiyon), kendi içinde yaratmaz.
+3. İki uygulama: gerçek için bir **liste/dict tabanlı depo**, test için bir **fake**. İkisi de Protocol'e uyar.
+
+## 🧩 Parça 1 — Protocol (sözleşme)
+
+<PyCell code={`from typing import Protocol, Optional
+from dataclasses import dataclass
+
+@dataclass
+class Kullanici:
+    id: int
+    ad: str
+
+class KullaniciDeposu(Protocol):
+    """Servisin ihtiyaç duyduğu YETENEKLER. Somut depo bundan TÜREMEK ZORUNDA DEĞİL;
+    sadece bu metotlara sahip olması yeter (structural typing)."""
+    def ekle(self, kullanici: Kullanici) -> None: ...
+    def bul(self, id: int) -> Optional[Kullanici]: ...
+
+print("Protokol tanımlandı:", KullaniciDeposu.__name__)`} />
+
+## 🧩 Parça 2 — Servis (bağımlılığı dışarıdan alır)
+
+<PyCell code={`from typing import Protocol, Optional
+from dataclasses import dataclass
+
+@dataclass
+class Kullanici:
+    id: int
+    ad: str
+
+class KullaniciDeposu(Protocol):
+    def ekle(self, kullanici: Kullanici) -> None: ...
+    def bul(self, id: int) -> Optional[Kullanici]: ...
+
+class KayitServisi:
+    def __init__(self, depo: KullaniciDeposu):
+        self.depo = depo                 # ENJEKSİYON: depoyu dışarıdan alır
+
+    def kaydet(self, id: int, ad: str) -> Kullanici:
+        if self.depo.bul(id) is not None:
+            raise ValueError(f"id {id} zaten kayıtlı")
+        k = Kullanici(id, ad.strip())
+        self.depo.ekle(k)
+        return k
+
+print("Servis bağımlılığı dışarıdan alacak şekilde hazır.")`} />
+
+<Callout type="ipucu">
+**Dependency inversion:** Dikkat et — servis somut bir depo **yaratmıyor** (`self.depo = GercekDepo()` demiyor). Onu parametre olarak **alıyor**. Bu küçük fark her şeyi değiştirir: artık aynı servisi farklı depolarla çalıştırabilirsin. "Üst seviye mantık, alt seviye detaya değil; ikisi de ortak bir soyutlamaya (Protocol) bağlanır."
+</Callout>
+
+## 🧩 Parça 3 — İki uygulama + test
+
+<PyCell code={`from typing import Protocol, Optional
+from dataclasses import dataclass
+
+@dataclass
+class Kullanici:
+    id: int
+    ad: str
+
+class KullaniciDeposu(Protocol):
+    def ekle(self, kullanici: Kullanici) -> None: ...
+    def bul(self, id: int) -> Optional[Kullanici]: ...
+
+class KayitServisi:
+    def __init__(self, depo: KullaniciDeposu):
+        self.depo = depo
+    def kaydet(self, id: int, ad: str) -> Kullanici:
+        if self.depo.bul(id) is not None:
+            raise ValueError(f"id {id} zaten kayıtlı")
+        k = Kullanici(id, ad.strip())
+        self.depo.ekle(k)
+        return k
+
+# Gerçek hayattaki depo (dict tabanlı; DB yerine geçer)
+class SozlukDepo:
+    def __init__(self):
+        self._veri = {}
+    def ekle(self, kullanici):
+        self._veri[kullanici.id] = kullanici
+    def bul(self, id):
+        return self._veri.get(id)
+
+# Test için FAKE depo (aynı arayüz, bellekte; kayıt sayısını da tutar)
+class FakeDepo:
+    def __init__(self):
+        self.kayitlar = []
+    def ekle(self, kullanici):
+        self.kayitlar.append(kullanici)
+    def bul(self, id):
+        for k in self.kayitlar:
+            if k.id == id:
+                return k
+        return None
+
+# --- pytest sezgisiyle yazılmış testler (burada elle çalıştırıyoruz) ---
+def test_yeni_kullanici_kaydedilir():
+    depo = FakeDepo()                    # gerçek DB YOK; saniyenin altında çalışır
+    servis = KayitServisi(depo)          # fake'i enjekte ettik
+    k = servis.kaydet(1, "  Ali  ")
+    assert k.ad == "Ali"                 # strip çalıştı mı?
+    assert depo.bul(1) is not None       # gerçekten eklendi mi?
+    assert len(depo.kayitlar) == 1
+
+def test_ayni_id_reddedilir():
+    servis = KayitServisi(FakeDepo())
+    servis.kaydet(1, "Ali")
+    try:
+        servis.kaydet(1, "Veli")
+        assert False, "ikinci kayıt reddedilmeliydi"
+    except ValueError:
+        pass
+
+test_yeni_kullanici_kaydedilir()
+test_ayni_id_reddedilir()
+print("Tüm testler geçti ✔  (gerçek DB olmadan)")
+
+# Aynı servis, gerçek depoyla da çalışır:
+prod = KayitServisi(SozlukDepo())
+print(prod.kaydet(7, "Zeynep"))`} />
+
+## 🔬 Adım Adım
+1. **Protocol** yalnızca *ne gerektiğini* söyler (`ekle`, `bul`), *nasıl* yapılacağını değil.
+2. **Servis** depoyu `__init__`'te parametre olarak alır → bağımlılık **enjekte** edilir; servis somut tipi bilmez.
+3. `SozlukDepo` ve `FakeDepo` ikisi de aynı iki metoda sahip; Protocol'den **miras almaları gerekmez** (structural typing).
+4. Testte `FakeDepo` enjekte ederiz: kurulum sıfır, gerçek I/O yok → testler hızlı ve izole.
+5. Aynı `KayitServisi` koduna dokunmadan gerçek depoyla da çalışır. İş mantığı altyapıdan **tamamen bağımsız**.
+
+## ✅ Kontrol Listesi
+- [ ] Servis somut depo **yaratmıyor**, dışarıdan **alıyor** (enjeksiyon var mı?).
+- [ ] Depolar Protocol'den miras almadan ona uyuyor (structural).
+- [ ] Test, gerçek DB/dosya kullanmadan fake ile geçiyor.
+- [ ] İş mantığını değiştirmeden depoyu değiştirebiliyorsun.
+- [ ] Hata yolu (aynı id) da test edilmiş.
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/proje-test-edilebilir-tasarim/ex1"
+  prompt="Bu projedeki desenle kendi mini servisini yaz. NotDeposu protokolüne uyan bir FakeNotDepo yaz (ekle(metin) ve hepsi() metotları; hepsi() eklenen metinlerin listesini döndürür). Sonra NotServisi yaz: __init__(self, depo) ile depoyu dışarıdan alsın; yaz(metin) metodu boş metni reddetsin (ValueError), değilse depo.ekle(metin) yapsın. Bir FakeNotDepo enjekte et, 'merhaba' yaz, depo.hepsi()'ni print et."
+  starterCode={`class FakeNotDepo:\n    def __init__(self):\n        self._notlar = []\n    def ekle(self, metin):\n        self._notlar.append(metin)\n    def hepsi(self):\n        return list(self._notlar)\n\nclass NotServisi:\n    # __init__(self, depo) ile depoyu dışarıdan al; yaz(metin) boşu reddetsin\n    pass\n\ndepo = FakeNotDepo()\nservis = NotServisi(depo)\nservis.yaz("merhaba")\nprint(depo.hepsi())`}
+  tests={`depo = FakeNotDepo()\nservis = NotServisi(depo)\nservis.yaz("merhaba")\nassert depo.hepsi() == ["merhaba"]\nassert servis.depo is depo\ntry:\n    servis.yaz("")\n    raise AssertionError("boş not reddedilmeliydi")\nexcept ValueError:\n    pass`}
+  hintOnFail={`NotServisi.__init__(self, depo): self.depo = depo. yaz(self, metin): if not metin.strip(): raise ValueError("boş"); self.depo.ekle(metin). Depoyu içeride yaratma, dışarıdan al.`}
+  solution={`class FakeNotDepo:\n    def __init__(self):\n        self._notlar = []\n    def ekle(self, metin):\n        self._notlar.append(metin)\n    def hepsi(self):\n        return list(self._notlar)\n\nclass NotServisi:\n    def __init__(self, depo):\n        self.depo = depo\n    def yaz(self, metin):\n        if not metin.strip():\n            raise ValueError("boş not olamaz")\n        self.depo.ekle(metin)\n\ndepo = FakeNotDepo()\nservis = NotServisi(depo)\nservis.yaz("merhaba")\nprint(depo.hepsi())`}
+/>
+
+## 📝 Özet
+- **Dependency injection**: servis bağımlılığını içeride yaratmaz, **dışarıdan alır** → değiştirilebilir, test edilebilir.
+- **Protocol** ile sözleşme tanımlanır; somut depolar ondan miras almadan uyar (structural typing).
+- **Dependency inversion**: üst seviye mantık alt seviye detaya değil, ortak bir soyutlamaya bağlanır.
+- Testte **in-memory fake** enjekte edilir → gerçek DB/dosya olmadan hızlı, izole testler (pytest sezgisi).
+- İş mantığı altyapıdan bağımsızdır; depoyu değiştirmek için servise dokunmazsın.

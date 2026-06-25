@@ -1,0 +1,149 @@
+---
+title: "Proje: Metin Analiz Aracı"
+description: "Karakter/kelime sayımı, encoding ve Unicode: gerçek metni işleyip mojibake'yi gözlemle"
+sidebar:
+  order: 5.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+String metotlarını, `bytes`/encoding bilgisini ve Unicode farkındalığını birleştiren bir **metin analiz aracı** yazacaksın. Araç bir metnin karakter/kelime/satır sayısını çıkaracak, kaç **bayt** tuttuğunu gösterecek ve mojibake'yi canlı gözlemleyeceksin.
+
+## 🧠 Sezgi
+
+<Callout type="benzetme">
+**Metnin sağlık kontrolü:** Doktor seni muayene ederken boy, kilo, tansiyon gibi ölçümler alır. Metin analiz aracı da bir metnin "sağlık kontrolünü" yapar: kaç karakter, kaç kelime, kaç bayt, en sık hangi harf. Bu ölçümler metni anlamanın ve sorun (bozulma, beklenmedik karakter) tespit etmenin ilk adımıdır.
+</Callout>
+
+## 📋 Plan
+1. **Temel sayımlar** — karakter, kelime, satır.
+2. **Bayt ölçümü** — UTF-8'de metin kaç bayt? (Türkçe etkisi)
+3. **Karakter frekansı** — en sık harfler.
+4. **Encoding gözlemi** — mojibake'yi yarat ve onar.
+5. **Birleştirme** — tek bir analiz fonksiyonu.
+
+## 🧩 Parça 1 — Temel Sayımlar
+
+<PyCell code={`metin = """Python öğrenmek çok keyifli.
+Türkçe karakterler: ş, ı, ğ, ü, ö, ç.
+Veri bilimi geleceğin mesleği."""
+
+karakter = len(metin)
+kelime   = len(metin.split())          # boşluklardan böl
+satir    = len(metin.splitlines())     # satırlardan böl
+
+print("Karakter:", karakter)
+print("Kelime:  ", kelime)
+print("Satır:   ", satir)`} />
+
+<Callout type="ipucu">
+`split()` argümansız çağrılınca **ardışık boşlukları** tek ayraç sayar ve baştaki/sondaki boşluğu yutar — kelime saymak için en sağlam yol budur. `split(" ")` ise boş parçalar üretebilir.
+</Callout>
+
+## 🧩 Parça 2 — Bayt Ölçümü (Türkçe Etkisi)
+
+<PyCell code={`metin = "şehir"
+
+karakter = len(metin)
+bayt     = len(metin.encode("utf-8"))
+
+print("Karakter sayısı:", karakter)   # 5
+print("Bayt sayısı:    ", bayt)       # 7 — ş iki bayt!
+
+# ASCII bir metinde fark olmaz:
+ingilizce = "city"
+print(len(ingilizce), len(ingilizce.encode("utf-8")))   # 4 4`} />
+
+<Callout type="uyari">
+Türkçe karakterler (ş, ı, ğ, ü, ö, ç ve büyükleri) UTF-8'de **2 bayt** tutar. Yani 280 karakterlik bir tweet, Türkçe ise 280 bayttan fazla olabilir. Karakter limiti ≠ bayt limiti.
+</Callout>
+
+## 🧩 Parça 3 — Karakter Frekansı
+
+<PyCell code={`from collections import Counter
+
+metin = "veri bilimi ile veri analizi"
+
+# Sadece harfleri say (boşlukları at), küçük harfe indir:
+harfler = [h for h in metin.lower() if h.isalpha()]
+sayac = Counter(harfler)
+
+print("En sık 5 harf:")
+for harf, adet in sayac.most_common(5):
+    print(f"  {harf!r}: {adet}")`} />
+
+<Callout type="ipucu">
+`Counter` (collections modülünden) bir dizideki her elemanın kaç kez geçtiğini otomatik sayar. `most_common(5)` en sık 5'i sıralı verir. İleride "Veri Yapıları" dersinde derinleşeceksin.
+</Callout>
+
+## 🧩 Parça 4 — Mojibake Gözlemi
+
+<PyCell code={`dogru = "Şişli'de yağmur var"
+
+# Bozulmayı yarat: UTF-8 metni latin-1 sanıp oku
+bozuk = dogru.encode("utf-8").decode("latin-1")
+print("Bozuk :", bozuk)
+
+# Onar: reçeteyi tersine uygula
+onarim = bozuk.encode("latin-1").decode("utf-8")
+print("Onarım:", onarim)
+print("Eşit mi?", onarim == dogru)`} />
+
+## 🧩 Parça 5 — Hepsini Birleştir
+
+<PyCell code={`from collections import Counter
+
+def metni_analiz_et(metin):
+    if not isinstance(metin, str) or not metin.strip():
+        return {"hata": "Boş veya geçersiz metin"}
+
+    harfler = [h for h in metin.lower() if h.isalpha()]
+    en_sik = Counter(harfler).most_common(3)
+
+    return {
+        "karakter": len(metin),
+        "kelime":   len(metin.split()),
+        "satir":    len(metin.splitlines()) or 1,
+        "bayt_utf8": len(metin.encode("utf-8")),
+        "en_sik_harf": en_sik,
+        "buyuk_harf_sayisi": sum(1 for h in metin if h.isupper()),
+    }
+
+ornek = "Veri Bilimi öğreniyorum.\nPython harika bir dil!"
+rapor = metni_analiz_et(ornek)
+for anahtar, deger in rapor.items():
+    print(f"{anahtar:>18}: {deger}")`} />
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek bir dosyayı analiz etmek istersen kendi bilgisayarında `open("metin.txt", encoding="utf-8")` ile aç ve içeriği `metni_analiz_et`'e ver. `uv run python analiz.py` ile çalıştır. Tarayıcı ortamında gerçek dosya yoktur, bu yüzden burada metni doğrudan değişkene yazdık.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Kelime sayımında `split()` (argümansız) kullandım mı?
+- [ ] Bayt sayımında `encode("utf-8")` ile **bayt**, `len()` ile **karakter** ayrımını gösterdim mi?
+- [ ] Frekansta yalnızca harfleri (`isalpha`) ve küçük harfe indirgenmiş halini saydım mı?
+- [ ] Boş/geçersiz metinde program çökmeyip hata mesajı döndü mü?
+- [ ] Mojibake'yi yaratıp onardım mı?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/proje-metin-analiz/ex1"
+  prompt="analiz(metin) yaz: bir sözlük döndür — 'kelime' (kelime sayısı, split ile), 'karakter' (len), 'bayt' (UTF-8 bayt sayısı). Boş/sadece boşluk metinde {'hata': 'boş'} döndür."
+  starterCode={`def analiz(metin):\n    pass`}
+  tests={`r = analiz("şehir merkezi")
+assert r["kelime"] == 2
+assert r["karakter"] == 13
+assert r["bayt"] == len("şehir merkezi".encode("utf-8"))
+assert analiz("   ") == {"hata": "boş"}`}
+  hintOnFail={`Önce if not metin.strip(): return {'hata':'boş'}. Sonra {'kelime': len(metin.split()), 'karakter': len(metin), 'bayt': len(metin.encode('utf-8'))}.`}
+  solution={`def analiz(metin):\n    if not metin.strip():\n        return {"hata": "boş"}\n    return {\n        "kelime": len(metin.split()),\n        "karakter": len(metin),\n        "bayt": len(metin.encode("utf-8")),\n    }`}
+/>
+
+## 📝 Özet
+- Metin analizinde `len()` karakter, `split()` kelime, `splitlines()` satır sayar.
+- UTF-8'de Türkçe karakter 2 bayt tutar → `len(metin)` ≠ `len(metin.encode("utf-8"))`.
+- `Counter` ile karakter frekansını, `isalpha()`/`isupper()` ile harf türlerini analiz et.
+- Mojibake'yi `encode("latin-1").decode("utf-8")` ile onar; boş/geçersiz girdide çökme, mesaj döndür.

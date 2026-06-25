@@ -1,0 +1,130 @@
+---
+title: "Serileştirme Güvenliği: pickle, json ve RCE"
+description: "pickle'ın kod çalıştırma riski, güvenilmeyen veriyi asla load etmeme, json alternatifi"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python nesnelerini diske kaydetmenin bir yolu olan **pickle**'ın neden **tehlikeli** olabileceğini öğreneceksin. Sonunda şu refleksi kazanacaksın: **güvenilmeyen bir pickle dosyasını asla `load` etme.** Bunun yerine ne zaman `json` kullanman gerektiğini de göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tanımadığın birinden gelen paket:** Kapına bir paket geldi, üstünde "beni aç" yazıyor. Ama paketi açtığın **anda** içinden bir mekanizma fırlayıp evinin kilitlerini değiştirebilir. **pickle dosyası açmak** işte böyle bir paket açmaktır: dosyanın içine gizlenmiş **komutlar**, sen `load` der demez **çalışır**. JSON ise sadece düz bir kağıt parçasıdır — üstünde yazı var ama hiçbir mekanizma yok, açmak güvenlidir.
+</Callout>
+
+## 📖 Kavram
+**Serileştirme** (serialization = nesneyi diske/ağa yazılabilir bir biçime çevirme), bir Python nesnesini saklayıp sonra geri yükleme işidir.
+
+İki popüler araç var ve aralarında **kritik** bir güvenlik farkı vardır:
+
+| Araç | Ne saklar | Güvenlik |
+|------|-----------|----------|
+| **json** | Sadece veri (sözlük, liste, sayı, metin) | Güvenli — sadece veri okur |
+| **pickle** | Neredeyse her Python nesnesi | **Tehlikeli** — load sırasında kod çalıştırabilir |
+
+**RCE** (Remote Code Execution = uzaktan kod çalıştırma), bir saldırganın senin makinende **kendi komutlarını çalıştırması**dır. Kötü niyetli bir pickle dosyası tam olarak bunu yapar: `pickle.load()` çağırdığın an içindeki gizli kod çalışır. Bu, programcılık dünyasının en klasik güvenlik açıklarından biridir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import pickle
+
+# Guvenli senaryo: KENDI olusturdugun veriyi saklayip geri yuklemek
+veri = {"isim": "Ayse", "puanlar": [90, 85, 100]}
+
+paket = pickle.dumps(veri)          # nesne -> bytes
+print("Pickle bytes (kisa):", paket[:30], "...")
+
+geri = pickle.loads(paket)          # bytes -> nesne
+print("Geri yuklendi:", geri)
+print("Puan toplami:", sum(geri["puanlar"]))`} />
+
+## 🔬 Adım Adım
+1. `pickle.dumps(veri)` → Python nesnesini **bytes**'a (ham byte dizisi) çevirir.
+2. `pickle.loads(paket)` → bytes'ı geri Python nesnesine çevirir.
+3. Bu örnek güvenli, çünkü veriyi **sen** ürettin. Risk, **başkasından gelen** pickle'ı `load` ettiğinde başlar.
+
+### Neden tehlikeli? (zararsız gösteri)
+Pickle, "yüklenince ne çalışacağını" da içine gömebilir. Aşağıda zararsız bir komut (`print`) gömüyoruz; bir saldırgan buraya **dosya silen** bir komut koyabilirdi:
+
+<PyCell code={`import pickle
+
+class KotuPaket:
+    def __reduce__(self):
+        # pickle.loads SIRASINDA bu calisir!
+        # Saldirgan burada zararli komut calistirabilir.
+        return (print, ("DIKKAT: bu kod load aninda calisti!",))
+
+# Saldirganin urettigi dosyayi temsil eder
+zararli = pickle.dumps(KotuPaket())
+
+# Kurban masum gibi load eder -> komut CALISIR
+print("load cagiriliyor...")
+pickle.loads(zararli)
+print("Gordugun gibi: load tek basina kod calistirdi.")`} />
+
+### Güvenli alternatif: json
+Veri saklayacaksan (sözlük/liste/sayı/metin) `json` kullan. json **kod çalıştıramaz**, sadece düz veriyi okur:
+
+<PyCell code={`import json
+
+veri = {"isim": "Ayse", "puanlar": [90, 85, 100], "aktif": True}
+
+metin = json.dumps(veri)            # guvenli: sadece veri
+geri = json.loads(metin)            # guvenli: kod calistirmaz
+
+print("Geri:", geri)
+print("Esit mi?", geri == veri)`} />
+
+### Neyi json saklayamaz?
+json sadece **basit veriyi** anlar. Fonksiyon, lambda, sınıf örneği gibi şeyleri saklayamaz — ama bu zaten bir güvenlik avantajıdır:
+
+<PyCell code={`import json
+
+try:
+    json.dumps(lambda x: x + 1)     # lambda saklanamaz
+except TypeError as e:
+    print("Beklenen hata:", e)
+
+# Cozum: veriyi sade tutmak. Fonksiyon yerine fonksiyonun ADINI sakla.
+ayar = {"islem": "topla", "girdiler": [3, 5]}
+print("Saklanabilir sade veri:", json.dumps(ayar))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Güvenilmeyen pickle'ı load etmek = makineni teslim etmek.** İnternetten indirdiğin, e-postayla gelen veya kaynağını bilmediğin bir `.pkl` dosyasını **asla** `pickle.load` etme. İçinde dosyalarını silen, şifre çalan kod olabilir. Kural net: **kaynağına %100 güvenmiyorsan açma.**
+</Callout>
+
+<Callout type="uyari">
+**pickle'ı uygulamalar arası veri paylaşımı için kullanmak.** pickle Python'a özeldir ve sürümler arası bozulabilir. Başka programlarla veri paylaşacaksan **json** (veya başka bir standart format) kullan.
+</Callout>
+
+<Callout type="ipucu">
+**Lambda/closure picklenmez.** `pickle.dumps(lambda x: x)` hata verir. Genel kural: davranış (fonksiyon) değil **veri** sakla. Hangi işlemi yapacağını bir **isimle** (`"topla"`) saklayıp kodda eşle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/pickle-guvenlik/ex1"
+  prompt="Su sozlugu GUVENLI yontemle (json) bir metne cevir: kullanici = {'ad': 'Veli', 'rol': 'editor', 'aktif': True}. Metni 'metin' degiskenine, geri cevrilmis halini 'geri' degiskenine ata. pickle KULLANMA."
+  starterCode={`import json\nkullanici = {"ad": "Veli", "rol": "editor", "aktif": True}\n# metin = ... (json metni)\n# geri = ...  (tekrar sozluk)`}
+  tests={`assert isinstance(metin, str)\nassert geri == {"ad": "Veli", "rol": "editor", "aktif": True}`}
+  hintOnFail={`metin = json.dumps(kullanici) ; geri = json.loads(metin)`}
+  solution={`import json\nkullanici = {"ad": "Veli", "rol": "editor", "aktif": True}\nmetin = json.dumps(kullanici)\ngeri = json.loads(metin)`}
+/>
+
+## 📝 Özet
+- **Serileştirme** = nesneyi saklanabilir biçime çevirme
+- **pickle** her Python nesnesini saklar ama **load sırasında kod çalıştırabilir** (RCE riski)
+- Güvenilmeyen pickle'ı **asla load etme** — makineni saldırgana açarsın
+- Veri saklamak için **json** kullan: sadece düz veri okur, kod çalıştıramaz
+- json fonksiyon/lambda saklayamaz → bu bir kısıt değil, güvenlik avantajıdır
+- Kural: davranış değil **veri** sakla; işlemi bir **isimle** belirt

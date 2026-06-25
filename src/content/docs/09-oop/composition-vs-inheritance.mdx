@@ -1,0 +1,110 @@
+---
+title: "Composition over Inheritance ve Delegasyon"
+description: "Kalıtım yerine kompozisyon ve delegasyon, built-in subclass tuzakları (dict/list) ve UserDict"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste olgun tasarımın en sık tekrarlanan öğüdünü öğreneceksin: **"Composition over inheritance"** (kalıtım yerine kompozisyon). Bir sınıfın yeteneğini, ondan **miras alarak** değil, onu bir **parça olarak içinde tutarak** (kompozisyon) ve gerekirse işi ona **devrederek** (delegasyon) kazanmayı göreceğiz. Ayrıca `dict`/`list` gibi yerleşik tiplerden miras almanın gizli tuzaklarını ve doğru aracı (`UserDict`) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**"-dır" mı, "-ı vardır" mı?** Kalıtım bir **"...-dır"** ilişkisidir: Kedi bir Hayvan-**dır**. Kompozisyon ise **"...-ı vardır"** ilişkisidir: Araba bir Motor-**a sahiptir** (araba motor değildir!). Yeni bir sınıf tasarlarken kendine sor: "Bu gerçekten o **mudur**, yoksa ona **sahip mi**?" Araba bir motora sahiptir, motor değildir — bu yüzden Motor'dan miras almaz, içinde bir motor **tutar** ve gaz verince işi ona **devreder**.
+</Callout>
+
+## 📖 Kavram
+
+### Kalıtımın gizli maliyeti
+Kalıtım üst sınıfa **sıkı** bağlar: üst sınıf değişince alt sınıf bozulabilir (kırılgan taban sınıf problemi). Ayrıca üst sınıfın **tüm** arayüzünü istemsen de devralırsın.
+
+### Kompozisyon + delegasyon
+Yeteneği içeride bir nesne olarak **tut**; o yeteneği isteyen çağrıları o nesneye **ilet** (delege et). Böylece yalnızca istediğin metotları dışa açarsın ve parçayı kolayca değiştirirsin.
+
+### Built-in subclass tuzakları
+`dict`/`list`'ten miras alıp metot ezmek **güvenilmezdir**: yerleşik tipler iç optimizasyon nedeniyle senin ezdiğin metodu her zaman çağırmaz. Örn. `dict` subclass'ında `__setitem__`'i ezsen bile `__init__` ve `update` onu atlayabilir. Çözüm: `collections.UserDict` / `UserList` / `UserString` — bunlar tam da güvenli ezme için vardır. Veri içeride saf bir `dict`'tedir (`self.data`) ve tüm yollar senin ezdiğin metottan geçer.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# --- Kompozisyon + delegasyon ---
+class Motor:
+    def calistir(self):
+        return "vrum vrum"
+
+class Araba:
+    def __init__(self):
+        self.motor = Motor()        # Araba bir motora SAHİPTİR (miras almaz)
+
+    def surus(self):
+        return self.motor.calistir()   # işi motora DELEGE eder
+
+print(Araba().surus())
+
+# --- Built-in subclass TUZAĞI ---
+class KucukHarfDict(dict):
+    def __setitem__(self, anahtar, deger):
+        super().__setitem__(anahtar.lower(), deger)
+
+d = KucukHarfDict()
+d["AD"] = "Ali"
+d.update({"SOYAD": "Veli"})          # update __setitem__'i ATLAR!
+print(dict(d))                        # {'ad': 'Ali', 'SOYAD': 'Veli'} <- tutarsız!
+
+# --- Doğru çözüm: UserDict ---
+from collections import UserDict
+class GuvenliDict(UserDict):
+    def __setitem__(self, anahtar, deger):
+        super().__setitem__(anahtar.lower(), deger)
+
+g = GuvenliDict()
+g["AD"] = "Ali"
+g.update({"SOYAD": "Veli"})           # bu kez __setitem__'den geçer
+print(dict(g))                         # {'ad': 'Ali', 'soyad': 'Veli'} <- tutarlı`} />
+
+## 🔬 Adım Adım
+1. `Araba` bir `Motor`'dan **türemez**; içinde bir `Motor` nesnesi **tutar** (kompozisyon).
+2. `Araba.surus()` çağrısı işi `self.motor.calistir()`'a **devreder** (delegasyon) — Araba motorun nasıl çalıştığını bilmez.
+3. `KucukHarfDict` (dict subclass): `d["AD"]` küçük harfe çevrildi, ama `update(...)` ezdiğimiz `__setitem__`'i **atladı** → "SOYAD" büyük kaldı, tutarsızlık.
+4. `GuvenliDict(UserDict)`: aynı ezme bu kez **her yoldan** geçti; `update` bile `__setitem__`'i kullandı.
+5. Sonuç: yerleşik tipi özelleştireceksen `UserDict`/`UserList` kullan; doğrudan `dict`/`list` subclass'ı sürprizlidir.
+
+<Callout type="ipucu">
+**Delegasyonu otomatikleştirme:** Çok sayıda çağrıyı tek tek elle iletmek yerine `__getattr__` ile "bende yoksa içteki parçaya sor" diyebilirsin. Ama dikkatli kullan: aşırı sihir, kodu okunmaz yapar. Birkaç metot varsa onları açıkça yazmak (explicit) daha okunaklıdır — Pythonic tercih budur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kod paylaşmak için kalıtım kullanmak.** "İki sınıfta aynı metot var, biri diğerinden türesin" yanlış bir refleks olabilir. Eğer "...-dır" ilişkisi yoksa kalıtım değil **kompozisyon** kullan; ortak kodu ayrı bir yardımcıya/parçaya taşı.
+</Callout>
+
+<Callout type="uyari">
+**`dict`/`list`'ten miras alıp metot ezmek.** Yerleşik tipler senin ezdiğin metodu her yoldan çağırmaz; sessiz tutarsızlık doğar. Özelleştirme gerekiyorsa `collections.UserDict`/`UserList`/`UserString` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Derin kalıtım zincirleri.** 4-5 katmanlı miras hiyerarşileri anlaşılması ve değiştirilmesi zor "kırılgan taban sınıf" yapıları üretir. Genelde 1-2 katman + kompozisyon daha esnek ve okunaklıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/composition-vs-inheritance/ex1"
+  prompt="Kompozisyon ve delegasyon kullan. Once Kalem class'ı yaz: yaz(metin) metodu 'yazıldı: ' + metin döndürsün. Sonra Ogrenci class'ı yaz: __init__ içinde self.kalem = Kalem() tutsun (kalemden MİRAS ALMA). not_al(metin) metodu işi kaleme delege etsin: self.kalem.yaz(metin) sonucunu döndürsün. o = Ogrenci(); print(o.not_al('ders'))."
+  starterCode={`class Kalem:\n    def yaz(self, metin):\n        return "yazıldı: " + metin\n\nclass Ogrenci:\n    # __init__ içinde bir Kalem TUT; not_al işi kaleme delege etsin\n    pass\n\no = Ogrenci()\nprint(o.not_al("ders"))`}
+  tests={`o = Ogrenci()\nassert o.not_al("ders") == "yazıldı: ders"\nassert isinstance(o.kalem, Kalem)\nassert not issubclass(Ogrenci, Kalem)`}
+  hintOnFail={`Ogrenci.__init__(self): self.kalem = Kalem(). not_al(self, metin): return self.kalem.yaz(metin). Ogrenci, Kalem'den MİRAS ALMAZ; onu içinde tutar.`}
+  solution={`class Kalem:\n    def yaz(self, metin):\n        return "yazıldı: " + metin\n\nclass Ogrenci:\n    def __init__(self):\n        self.kalem = Kalem()\n    def not_al(self, metin):\n        return self.kalem.yaz(metin)\n\no = Ogrenci()\nprint(o.not_al("ders"))`}
+/>
+
+## 📝 Özet
+- **Kalıtım = "...-dır"**, **kompozisyon = "...-ı vardır"**. Tasarımdan önce bu soruyu sor.
+- **Composition over inheritance**: yeteneği miras almak yerine içeride bir nesne olarak **tut** ve işi ona **delege** et — daha esnek, daha az kırılgan.
+- `dict`/`list`'ten doğrudan miras alıp metot ezmek **güvenilmezdir** (yöntemler atlanır); `collections.UserDict`/`UserList`/`UserString` kullan.
+- Derin miras zincirlerinden kaçın; 1-2 katman + kompozisyon genelde daha iyidir.

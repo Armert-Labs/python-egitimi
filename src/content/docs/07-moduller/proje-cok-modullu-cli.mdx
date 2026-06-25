@@ -1,0 +1,156 @@
+---
+title: "Proje: Çok Modüllü Mini CLI Aracı"
+description: "Kendi modülün, __name__, __all__, argparse ve standart kütüphane ile çalıştırılabilir bir CLI"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bu track'te öğrendiğin her şeyi birleştireceksin: **kendi modülün**, `__name__ == "__main__"`, `__all__` ile public yüzey, **`argparse`** (komut satırı argüman okuyucu) ve standart kütüphane. Sonunda terminalden çalışan, **çok modüllü** küçük bir CLI (Command Line Interface / komut satırı aracı) tasarlamış olacaksın.
+
+Yapacağımız araç: bir **görev listesi** (todo). Görev ekler, listeler ve sayar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çok bölmeli alet çantası:** İyi bir alet çantasının bölmeleri vardır: biri vidalar, biri tornavidalar, biri ölçü aletleri. Her bölme bir işe ayrılmıştır; karışmaz.
+
+Çok modüllü bir projede de her dosya bir işe bakar: biri **veriyle** (görevler) ilgilenir, biri **mantıkla** (ekle/say), biri de **kullanıcıyla** (komutları okuyup yazdırma). Bu ayrım, projeyi büyüdükçe düzenli tutar.
+</Callout>
+
+## 📖 Plan
+Projeyi 3 modüle bölüyoruz (gerçek projede 3 ayrı `.py` dosyası):
+
+| Dosya | Görevi | İçeriği |
+|-------|--------|---------|
+| `gorevler.py` | Veri + mantık | `gorev_ekle`, `gorev_say` + `__all__` |
+| `arayuz.py` | Çıktı biçimleme | `listele` (metne çevirir) |
+| `cli.py` | Giriş noktası | `argparse` + `if __name__ == "__main__"` |
+
+**Akış:** Kullanıcı terminalde `python cli.py ekle "Süt al"` yazar → `argparse` komutu okur → `gorevler.gorev_ekle` çağrılır → `arayuz.listele` sonucu yazdırır.
+
+## 🧩 Parçalar (kavramsal kod)
+Gerçek projede üç ayrı dosya olur. Önce her parçayı tanı, sonra hepsini tek `<PyCell>`'de birleştirip çalıştıracağız.
+
+**1) `gorevler.py` — veri ve mantık (public yüzey `__all__` ile):**
+```python
+__all__ = ["gorev_ekle", "gorev_say"]
+
+def gorev_ekle(liste, metin):
+    liste.append(metin)
+    return liste
+
+def gorev_say(liste):
+    return len(liste)
+```
+
+**2) `arayuz.py` — çıktı biçimleme:**
+```python
+def listele(liste):
+    if not liste:
+        return "(görev yok)"
+    return "\n".join(f"{i}. {g}" for i, g in enumerate(liste, start=1))
+```
+
+**3) `cli.py` — giriş noktası (`argparse` + `__name__`):**
+```python
+import argparse
+from gorevler import gorev_ekle, gorev_say
+from arayuz import listele
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Mini görev aracı")
+    parser.add_argument("komut", choices=["ekle", "say"])
+    parser.add_argument("metin", nargs="?", default="")
+    args = parser.parse_args(argv)
+    ...
+
+if __name__ == "__main__":
+    main()
+```
+
+## ▶️ Canlı Örnek (üç modül tek hücrede birleşik)
+Tarayıcıda ayrı dosya oluşturamadığımız için üç modülü tek hücrede simüle ediyoruz. `argparse`'a komutu **liste olarak** (terminaldeki kelimeler gibi) veriyoruz:
+
+<PyCell code={`import argparse
+
+# --- gorevler.py (veri + mantık, public yüzey) ---
+__all__ = ["gorev_ekle", "gorev_say"]
+
+def gorev_ekle(liste, metin):
+    liste.append(metin)
+    return liste
+
+def gorev_say(liste):
+    return len(liste)
+
+# --- arayuz.py (çıktı biçimleme) ---
+def listele(liste):
+    if not liste:
+        return "(görev yok)"
+    return "\\n".join(f"{i}. {g}" for i, g in enumerate(liste, start=1))
+
+# --- cli.py (giriş noktası, argparse) ---
+def main(argv, depo):
+    parser = argparse.ArgumentParser(description="Mini görev aracı")
+    parser.add_argument("komut", choices=["ekle", "say"])
+    parser.add_argument("metin", nargs="?", default="")
+    args = parser.parse_args(argv)
+
+    if args.komut == "ekle":
+        gorev_ekle(depo, args.metin)
+        return "Eklendi:\\n" + listele(depo)
+    else:  # say
+        return f"Toplam görev: {gorev_say(depo)}"
+
+# Terminalden gelen komutları simüle et
+depo = []
+print(main(["ekle", "Süt al"], depo))
+print("---")
+print(main(["ekle", "Ekmek al"], depo))
+print("---")
+print(main(["say"], depo))`} />
+
+## 🔬 Adım Adım
+1. **`gorevler.py`** veriyi ve mantığı tutar. `__all__` ile sadece `gorev_ekle` ve `gorev_say`'i public ilan eder.
+2. **`arayuz.py`** çıktı işini üstlenir; veriyi bilmez, sadece "listeyi metne çevir" der. Sorumluluk ayrımı budur.
+3. **`cli.py`** giriş noktasıdır: `argparse` ile terminaldeki komutu (`ekle`/`say`) ve metni okur, doğru fonksiyonu çağırır.
+4. `parser.add_argument("komut", choices=["ekle", "say"])` → sadece bu iki komuta izin verir; başka bir şey yazılırsa `argparse` otomatik hata verir.
+5. `nargs="?"` ile `metin` **isteğe bağlı** olur (`say` komutunda metin gerekmez).
+6. `if __name__ == "__main__": main()` → dosya doğrudan çalıştırılınca CLI başlar; import edilince başlamaz (alet çantası olarak kullanılır).
+
+<Callout type="ipucu">
+**Pro Mod (gerçek bilgisayarda):** Üç dosyayı ayrı kaydedip terminalde şöyle çalıştırırsın:
+`python cli.py ekle "Süt al"` ya da `python cli.py say`. `pyproject.toml`'a `[project.scripts]` eklersen komutun adıyla (`gorev ekle ...`) bile çağırabilirsin. Tarayıcı eğitim ortamında dosyalar tek hücrede birleşik durur.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Veri/mantık, çıktı ve giriş noktası **ayrı modüllerde** mi?
+- [ ] `gorevler` modülünde `__all__` ile public yüzey tanımlı mı?
+- [ ] `argparse` geçersiz komutu reddediyor mu (`choices`)?
+- [ ] `if __name__ == "__main__":` sadece doğrudan çalıştırınca mı işliyor?
+- [ ] Çıktı biçimleme (`listele`) mantıktan ayrı mı?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="07-moduller/proje-cok-modullu-cli/ex1"
+  prompt="CLI'ın mantık modülünü tamamla. 'gorev_ekle(liste, metin)' fonksiyonunu yaz: metni listeye ekleyip listeyi döndürsün. Sonra boş listeye 'Test' ekleyip 'sonuc' değişkenine ata. Beklenen: ['Test']"
+  starterCode={`# def gorev_ekle(liste, metin):\n#     ...\n\n# sonuc = gorev_ekle([], "Test")`}
+  tests={`assert sonuc == ["Test"]\nassert gorev_ekle(["a"], "b") == ["a", "b"]`}
+  hintOnFail="def gorev_ekle(liste, metin): içinde liste.append(metin) yap, sonra return liste. Sonra sonuc = gorev_ekle([], 'Test')."
+  solution={`def gorev_ekle(liste, metin):\n    liste.append(metin)\n    return liste\n\nsonuc = gorev_ekle([], "Test")`}
+/>
+
+## 📝 Özet
+- Çok modüllü proje = sorumlulukları ayrı dosyalara bölmek (veri/mantık, çıktı, giriş)
+- **`gorevler.py`** mantığı tutar + `__all__` ile public yüzeyi belirler
+- **`arayuz.py`** sadece biçimlendirir; mantıktan bağımsızdır
+- **`cli.py`** `argparse` ile komutları okur, `if __name__ == "__main__"` ile başlar
+- `argparse` geçersiz komutu otomatik reddeder; argümanları `nargs` ile esnetirsin
+- Gerçek bilgisayarda `python cli.py ekle "..."` ile çalışır (Pro Mod)

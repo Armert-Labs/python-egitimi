@@ -1,0 +1,117 @@
+---
+title: "Sayıların Gerçeği: 0.1 + 0.2"
+description: "IEEE-754, neden 0.1 + 0.2 != 0.3, math.isclose ve Decimal ile para hesabı"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bilgisayarın ondalıklı sayıları (`float`) neden **tam tutamadığını** anlayacaksın. `0.1 + 0.2` neden `0.3` çıkmıyor göreceksin ve para/ölçüm hesaplarında bunu nasıl güvenle çözeceğini (`math.isclose`, `Decimal`, `Fraction`) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**1/3'ü ondalıkla yazmaya çalış:** Kâğıda `1/3` sayısını ondalık yazmaya kalkarsan `0.333333...` diye sonsuza gider. Bir yerde durup keserek yazmak zorundasın — yani küçük bir hata bırakırsın. Bilgisayar da sayıları **ikilik (binary)** sistemde tutar ve `0.1` gibi bizim için "yuvarlak" olan sayılar ikilikte tıpkı `1/3` gibi sonsuza gider. Bilgisayar onu bir yerde keser, geriye minicik bir hata kalır.
+</Callout>
+
+## 📖 Kavram
+**float** (kayan noktalı sayı), ondalıklı sayıları tutan tiptir. Python `float`'ı **IEEE-754** (sayısal hesap için dünya standardı) denen bir formatla, ikilik sistemde **64 bit** içinde saklar.
+
+Sorun şu: 10'luk sistemde rahatça yazdığımız bazı sayılar ikilikte tam karşılığı olmayan, sonsuz açılımlı sayılardır. Bilgisayar onları **en yakın temsil edilebilir değere yuvarlar**. Bu yuvarlama her işlemde küçük bir hata bırakır ve hatalar birikebilir.
+
+| Yöntem | Ne zaman |
+|--------|----------|
+| `float` | Bilim/grafik/yaklaşık ölçüm — hız önemli |
+| `math.isclose(a, b)` | İki float'ı "eşit mi" diye karşılaştırma |
+| `decimal.Decimal` | Para, fatura, finans — **kesin** ondalık şart |
+| `fractions.Fraction` | Tam kesirli (oran) hesap — `1/3` gibi |
+
+## ▶️ Canlı Örnek — Hatayı Gör
+
+<PyCell code={`a = 0.1 + 0.2
+print(a)                 # 0.30000000000000004
+print(a == 0.3)          # False (!)
+
+# Gizli hatayı 17 basamakla görelim:
+print(format(0.1, '.17f'))   # 0.10000000000000001`} />
+
+<Callout type="uyari">
+`0.1 + 0.2 == 0.3` ifadesi Python'da **False** döner. Bu bir Python hatası değil; ikilik kayan nokta aritmetiğinin doğasıdır. Java, C, JavaScript — hepsinde aynıdır. `float` eşitliğini `==` ile **asla** sınama.
+</Callout>
+
+## ▶️ Doğru Karşılaştırma — math.isclose
+
+<PyCell code={`import math
+
+a = 0.1 + 0.2
+print(a == 0.3)                  # False — yanlış yol
+print(math.isclose(a, 0.3))      # True  — doğru yol
+
+# isclose küçük bir tolerans payı bırakır.
+print(math.isclose(1000000.0, 1000000.1))         # False (fark büyük)
+print(math.isclose(1000000.0, 1000000.0001))      # True  (fark çok küçük)`} />
+
+## ▶️ Para Hesabı — Decimal
+
+<PyCell code={`from decimal import Decimal, ROUND_HALF_UP
+
+# float ile fatura: tehlikeli
+print(0.1 + 0.1 + 0.1)                 # 0.30000000000000004
+
+# Decimal ile: metinden kur ki tam olsun!
+fiyat  = Decimal("0.1")
+toplam = fiyat + fiyat + fiyat
+print(toplam)                          # 0.3 — tam doğru
+
+# Kuruşa yuvarlama (2 ondalık):
+hesap = Decimal("19.99") * 3
+print(hesap)                                          # 59.97
+print(hesap.quantize(Decimal("0.01"), ROUND_HALF_UP)) # 59.97`} />
+
+<Callout type="uyari">
+`Decimal(0.1)` (sayıdan) yine bozuk float'ı içeri alır! Daima **metinden** kur: `Decimal("0.1")`. Tırnağı unutma.
+</Callout>
+
+## 🔬 Adım adım
+1. `0.1` yazdığında Python onu en yakın ikilik float'a yuvarlar — minik hata doğar.
+2. Toplama/çarpma yaptıkça bu hatalar birikir.
+3. **Karşılaştırma** gerekiyorsa `math.isclose` kullan, `==` değil.
+4. **Para** söz konusuysa `Decimal("...")` ile metinden kur, sonunda `.quantize` ile kuruşa yuvarla.
+5. **Tam oran** (1/3 gibi) gerekiyorsa `Fraction` kullan: hiç hata olmaz.
+
+## ▶️ Fraction — Sıfır Hata
+
+<PyCell code={`from fractions import Fraction
+
+ucte_bir = Fraction(1, 3)
+print(ucte_bir * 3)        # 1 — tam, hatasız
+print(float(1/3) * 3)      # 0.9999999999999999 — float hatası`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- `float` sonucunu `==` ile karşılaştırmak → `math.isclose` kullan.
+- `Decimal(0.1)` diye **sayıdan** kurmak → `Decimal("0.1")` metinden kur.
+- Para tutarını `float` ile toplayıp veritabanına yazmak → zamanla kuruş kaybı/fazlası oluşur, `Decimal` kullan.
+- Çok büyük ve çok küçük float'ı toplayınca küçük olanın "yutulması" (`1e16 + 1 == 1e16`).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/sayilarin-gercegi/ex1"
+  prompt="iki float'ı güvenli karşılaştır. a = 0.1 + 0.2 olsun. a'nın 0.3'e (toleransla) eşit olup olmadığını 'sonuc' adlı bir bool değişkene ata."
+  starterCode={`import math\na = 0.1 + 0.2\n# sonuc = ...`}
+  tests={`assert sonuc is True`}
+  hintOnFail={`math.isclose(a, 0.3) kullan, == değil.`}
+  solution={`import math\na = 0.1 + 0.2\nsonuc = math.isclose(a, 0.3)`}
+/>
+
+## 📝 Özet
+- `float` ikilik IEEE-754'tür; `0.1` gibi sayılar tam tutulamaz → minik hatalar doğar.
+- `0.1 + 0.2 == 0.3` **False**'tur; float'ları `math.isclose` ile karşılaştır.
+- Para/finans için `Decimal("...")` (metinden kur) + `.quantize` ile kuruşa yuvarla.
+- Tam oranlar için `Fraction` hiç hata bırakmaz.

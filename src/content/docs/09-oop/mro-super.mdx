@@ -1,0 +1,124 @@
+---
+title: "MRO, super() ve Cooperative Inheritance"
+description: "super() parent'ı değil MRO'daki sonrakini çağırır; C3 linearization, diamond problem, mixin ve __init_subclass__"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste `super()`'in gerçekte ne yaptığını öğreneceksin — ve bu çoğu kişinin yanlış bildiği konudur. `super()` "üst sınıfı çağırır" diye ezberlenir; oysa doğrusu: **MRO sırasındaki bir sonraki sınıfı çağırır**. Bunun farkını **MRO** (Method Resolution Order: metot arama sırası), **diamond problem** (elmas mirası) ve **mixin** tasarımı üzerinden göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sıraya dizilmiş yardım masaları:** Bir talebin var. Önce 1. masaya gidersin; o kendi işini yapıp "sıradakine gönder" der (`super()`). Talep 2. masaya, oradan 3.'ye akar. Önemli olan: her masa **kendinden sonraki masanın kim olduğunu bilmez**; sadece "sıradaki" der. Sırayı (kuyruğu) yöneten merkezi bir liste vardır: işte o liste **MRO**'dur. `super()` "babama git" demez, "bu kuyrukta benden sonraki kim varsa ona git" der.
+</Callout>
+
+## 📖 Kavram
+
+### MRO ve C3 linearization
+Çoklu kalıtımda Python, tüm üst sınıfları tek bir **doğrusal sıraya** dizer. Bu sıralamayı üreten algoritma **C3 linearization**'dır. Sırayı `Sinif.__mro__` veya `Sinif.mro()` ile görebilirsin. Metot çağrıldığında Python bu sırada **soldan sağa** ilk eşleşmeyi kullanır.
+
+### super() = "MRO'da sıradaki"
+`super().metot()` çağrısı, "üst sınıfı çağır" değil **"MRO'da benden sonra geleni çağır"** demektir. Tek kalıtımda bu zaten parent'tır; ama çoklu kalıtımda kardeş bir sınıf da olabilir. İşte **cooperative inheritance** (işbirlikçi kalıtım) budur: her sınıf `super()` ile zinciri kırmadan devam ettirir.
+
+### Diamond problem
+A'dan türeyen B ve C, ikisinden de türeyen D... A iki kez mi çalışır? Hayır. C3 sayesinde A sıralamada **tek kez** belirir; `super()` kullanılırsa her sınıf yalnızca bir kez çalışır.
+
+### __init_subclass__
+Bir base class, kendisinden **türeyen her alt sınıf tanımlandığında** otomatik çalışan bir kanca koyabilir: `__init_subclass__`. Alt sınıfları kaydetmek veya doğrulamak için kullanılır.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`class Base:
+    def selam(self):
+        print("Base")
+
+class A(Base):
+    def selam(self):
+        print("A başladı")
+        super().selam()        # MRO'da A'dan SONRAKİNE git (B olabilir!)
+        print("A bitti")
+
+class B(Base):
+    def selam(self):
+        print("B başladı")
+        super().selam()
+        print("B bitti")
+
+class C(A, B):                 # diamond: C -> A -> B -> Base
+    pass
+
+c = C()
+print([k.__name__ for k in C.__mro__])   # arama sırası
+print("---")
+c.selam()`} />
+
+Çıktıdaki sıraya dikkat: `A` içindeki `super().selam()` **B'yi** çağırdı, `Base`'i değil — çünkü MRO'da A'dan sonraki B'dir. "super = parent" deseydik bunu açıklayamazdık.
+
+## 🔬 Adım Adım
+1. `C.__mro__` → `[C, A, B, Base, object]`. Arama bu sırayla yapılır.
+2. `c.selam()` → MRO'da ilk `selam` olan `A.selam` çalışır.
+3. `A` içindeki `super().selam()` → "A'dan sonraki" = `B`. Yani `Base` değil, **B** çalışır.
+4. `B` içindeki `super().selam()` → "B'den sonraki" = `Base`. Zincir tek seferde, kopmadan akar.
+5. `Base` döndü mü, geri sarılır: B bitti → A bitti. Her sınıf **tam bir kez** çalıştı (diamond çözüldü).
+
+## 🛠️ Mixin ve __init_subclass__
+
+<PyCell code={`class LoglayanMixin:
+    """Tek başına kullanılmaz; başka sınıfa 'yetenek' ekler."""
+    def kaydet(self):
+        print(f"[log] {self.__class__.__name__} kaydedildi")
+
+class Kayit:
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        print(f"[sistem] yeni alt sınıf tanımlandı: {cls.__name__}")
+
+class Kullanici(LoglayanMixin, Kayit):   # tanımlanırken __init_subclass__ tetiklenir
+    def __init__(self, ad):
+        self.ad = ad
+
+u = Kullanici("Ayşe")
+u.kaydet()`} />
+
+<Callout type="ipucu">
+**Mixin tasarımı:** Mixin, tek başına anlam taşımayan ama başka sınıflara "yetenek" katan küçük bir sınıftır (loglama, serileştirme gibi). İsmini genelde `...Mixin` diye biten yaparız ve **soldan** mirasa eklenir: `class X(YeteneklerMixin, EsasSinif)`. MRO'da mixin'in solda olması, onun metotlarının önce devreye girmesini sağlar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"super() = parent" sanmak.** Çoklu kalıtımda super(), MRO'daki sonrakini çağırır; bu kardeş bir sınıf olabilir. Zinciri doğru kurmak için her sınıf metodunun başında/sonunda `super().metot()` çağırmalısın.
+</Callout>
+
+<Callout type="uyari">
+**`super()` yerine sınıf adını elle yazmak.** `A.selam(self)` gibi sabit ad kullanmak diamond'ı bozar: aynı sınıf birden çok kez çalışabilir veya bazıları hiç çalışmaz. Daima `super()` kullan.
+</Callout>
+
+<Callout type="uyari">
+**`__init__`'lerde super zincirini kesmek.** Çoklu kalıtımda bir `__init__` `super().__init__(...)` çağırmazsa, MRO'daki sonraki sınıfların `__init__`'i hiç çalışmaz. Hepsi `super().__init__` ile uyumlu olmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/mro-super/ex1"
+  prompt="mro_isimleri(sinif) adında bir fonksiyon yaz: verilen class'ın MRO sırasını sınıf İSİMLERİNDEN oluşan bir liste olarak döndürsün. İpucu: sinif.__mro__ üzerinde gez, her elemanın __name__'ini al. Sonra şu hiyerarşiyi kur: Base, A(Base), B(Base), C(A, B). Ve print(mro_isimleri(C)) yap."
+  starterCode={`def mro_isimleri(sinif):\n    # sinif.__mro__ -> her elemanın __name__'i\n    pass\n\nclass Base: pass\nclass A(Base): pass\nclass B(Base): pass\nclass C(A, B): pass\n\nprint(mro_isimleri(C))`}
+  tests={`class Base: pass\nclass A(Base): pass\nclass B(Base): pass\nclass C(A, B): pass\nassert mro_isimleri(C) == ["C", "A", "B", "Base", "object"]`}
+  hintOnFail={`return [k.__name__ for k in sinif.__mro__]. C için sonuç ["C", "A", "B", "Base", "object"] olur — C3 linearization sırası.`}
+  solution={`def mro_isimleri(sinif):\n    return [k.__name__ for k in sinif.__mro__]\n\nclass Base: pass\nclass A(Base): pass\nclass B(Base): pass\nclass C(A, B): pass\n\nprint(mro_isimleri(C))`}
+/>
+
+## 📝 Özet
+- `super()` "üst sınıfı" değil, **MRO'daki bir sonraki sınıfı** çağırır.
+- **MRO** (`Sinif.__mro__`) tüm üst sınıfların **C3 linearization** ile dizilmiş doğrusal sırasıdır.
+- **Cooperative inheritance**: her sınıf `super()` ile zinciri kesmeden devam ettirir; **diamond problem** böyle çözülür (her sınıf tek kez çalışır).
+- **Mixin** küçük yetenek sınıflarıdır, soldan mirasa eklenir.
+- `__init_subclass__` her alt sınıf tanımlandığında tetiklenen bir kancadır (kayıt/doğrulama için).

@@ -1,0 +1,204 @@
+---
+title: "Proje: Fonksiyonel Mini Araç Kutusu"
+description: "Dekoratör + closure + args/kwargs + functools ile retry-with-backoff ve timing dekoratörleri yazma"
+sidebar:
+  order: 6.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, bu track'te öğrendiğin her şeyi birleştirip kendi **fonksiyonel araç kutunu** yazacaksın: gerçek projelerde sürekli kullanılan iki klasik dekoratör.
+
+1. **`zaman_olc`** — bir fonksiyonun ne kadar sürdüğünü ölçen **timing** dekoratörü.
+2. **`tekrar_dene`** — hata verirse fonksiyonu tekrar çağıran, her denemede biraz daha bekleyen **retry-with-backoff** (artan beklemeyle yeniden deneme) dekoratörü.
+
+Bunları yazarken **dekoratör + closure + `*args/**kwargs` + functools.wraps** kavramlarını bir arada kullanacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tamir ustasının refleksleri:** İyi bir usta iki refleks geliştirir. Birincisi, **kronometre**: her işe başlarken saat tutar, bitince "bu 3 dakika sürdü" der (timing). İkincisi, **inatçılık**: vida ilk seferde girmezse pes etmez, biraz bekler, tekrar dener; her denemede biraz daha sabırlı bekler (backoff). Bu projede fonksiyonlarına bu iki refleksi **dekoratörle** kazandıracağız — kodun kendisine dokunmadan.
+</Callout>
+
+## 🗺️ Plan
+Araç kutusunu üç parçada kuracağız:
+
+1. **Parça A — `zaman_olc`:** Fonksiyonu sarıp `time.perf_counter()` ile süresini ölçen, sonucu bir kayda yazan dekoratör.
+2. **Parça B — `tekrar_dene(kez, bekleme)`:** Parametreli (3 katmanlı) dekoratör; hata yakalar, `kez` defaya kadar tekrar dener, her denemede beklemeyi artırır (backoff).
+3. **Parça C — Birleştirme:** İki dekoratörü aynı fonksiyon üstüne istifleyip (stack) birlikte çalıştırmak.
+
+Hepsinde `functools.wraps` ile fonksiyon kimliğini koruyacağız.
+
+## 🧩 Parçalar ve Kavramlar
+
+| Parça | Kullanılan kavram | İş |
+|-------|-------------------|-----|
+| `zaman_olc` | dekoratör, `*args/**kwargs`, `wraps` | süre ölç, kaydet |
+| closure ile kayıt | serbest değişken / dış liste | ölçümleri biriktir |
+| `tekrar_dene` | parametreli dekoratör (3 katman) | hata → tekrar + backoff |
+| backoff | `bekleme * (2 ** deneme)` | her turda artan bekleme |
+| istifleme | dekoratör sırası | ikisini birden uygula |
+
+<Callout type="ipucu">
+Tarayıcıda gerçek `time.sleep` ile uzun beklemek istemeyiz; örnekte beklemeyi **gerçekten uyumak yerine** bir listeye kaydedeceğiz (bekleme süresini "hesapladık" diye not düşeceğiz). Gerçek projede `time.sleep(bekleme)` satırını açman yeterli — mantık birebir aynı.
+</Callout>
+
+## ▶️ Parça A — Timing Dekoratörü
+
+<PyCell code={`import time
+from functools import wraps
+
+# Ölçümleri biriktirecek dış kayıt (closure ile erişilir)
+olcumler = []
+
+def zaman_olc(fn):
+    @wraps(fn)
+    def sarmal(*args, **kwargs):
+        bas = time.perf_counter()
+        sonuc = fn(*args, **kwargs)
+        gecen = time.perf_counter() - bas
+        olcumler.append((fn.__name__, gecen))   # closure: dıştaki listeye yaz
+        return sonuc
+    return sarmal
+
+@zaman_olc
+def topla_hepsini(n):
+    "0..n-1 toplamı"
+    return sum(range(n))
+
+print("sonuç:", topla_hepsini(100_000))
+print("ölçüm sayısı:", len(olcumler))
+print("ölçülen fonksiyon:", olcumler[0][0])
+print("isim korundu mu?:", topla_hepsini.__name__)   # 'topla_hepsini'`} />
+
+## ▶️ Parça B — Retry-with-Backoff Dekoratörü
+
+<PyCell code={`from functools import wraps
+
+def tekrar_dene(kez=3, bekleme=0.1):
+    def dekorator(fn):
+        @wraps(fn)
+        def sarmal(*args, **kwargs):
+            beklemeler = []          # backoff sürelerini kaydedelim
+            son_hata = None
+            for deneme in range(kez):
+                try:
+                    return fn(*args, **kwargs)
+                except Exception as hata:
+                    son_hata = hata
+                    if deneme < kez - 1:
+                        sure = bekleme * (2 ** deneme)   # backoff: 0.1, 0.2, 0.4...
+                        beklemeler.append(sure)
+                        # time.sleep(sure)  <- gerçek projede bu satırı aç
+            print("beklemeler:", beklemeler)
+            raise son_hata           # hepsi başarısızsa son hatayı fırlat
+        return sarmal
+    return dekorator
+
+# Test: ilk 2 çağrı patlasın, 3.'de başarılı olsun
+durum = {"sayac": 0}
+
+@tekrar_dene(kez=3, bekleme=0.1)
+def kararsiz():
+    durum["sayac"] += 1
+    if durum["sayac"] < 3:
+        raise ValueError("henüz hazır değil")
+    return "başarılı"
+
+print("sonuç:", kararsiz())          # 3. denemede başarılı
+print("toplam deneme:", durum["sayac"])`} />
+
+## ▶️ Parça C — İkisini Birlikte (İstifleme)
+
+<PyCell code={`import time
+from functools import wraps
+
+olcumler = []
+
+def zaman_olc(fn):
+    @wraps(fn)
+    def sarmal(*args, **kwargs):
+        bas = time.perf_counter()
+        sonuc = fn(*args, **kwargs)
+        olcumler.append((fn.__name__, time.perf_counter() - bas))
+        return sonuc
+    return sarmal
+
+def tekrar_dene(kez=3, bekleme=0.1):
+    def dekorator(fn):
+        @wraps(fn)
+        def sarmal(*args, **kwargs):
+            for deneme in range(kez):
+                try:
+                    return fn(*args, **kwargs)
+                except Exception:
+                    if deneme == kez - 1:
+                        raise
+        return sarmal
+    return dekorator
+
+durum = {"sayac": 0}
+
+@zaman_olc                # en dışta: süre ölçer
+@tekrar_dene(kez=5)       # içte: hatada tekrar dener
+def is_yap():
+    durum["sayac"] += 1
+    if durum["sayac"] < 3:
+        raise RuntimeError("geçici hata")
+    return durum["sayac"]
+
+print("sonuç:", is_yap())            # 3
+print("ölçüm:", olcumler[0][0])      # 'is_yap'  (wraps sayesinde doğru isim)`} />
+
+## 🔬 Adım Adım
+1. **Timing:** `sarmal`, `perf_counter` ile başlangıcı alır, asıl fonksiyonu `*args, **kwargs` ile çağırır, geçen süreyi hesaplar ve **closure** ile dıştaki `olcumler` listesine yazar.
+2. **wraps:** Her iki dekoratörde `@wraps(fn)` ile dekorlu fonksiyonun adı korunur; loglarda `"sarmal"` yerine gerçek isim görünür.
+3. **Retry:** `tekrar_dene(kez, bekleme)` parametreli olduğu için **3 katmandır**. `sarmal` bir `for` döngüsünde fonksiyonu çağırır; hata olursa `except` ile yakalar, son deneme değilse backoff süresi hesaplar.
+4. **Backoff:** `bekleme * (2 ** deneme)` → her turda bekleme **ikiye katlanır** (0.1 → 0.2 → 0.4). Bu, çok denemenin sistemi boğmasını engeller.
+5. **İstifleme:** `@zaman_olc` en üstte → en dışta sarar; `@tekrar_dene` altta → asıl fonksiyona en yakın. Önce retry mantığı çalışır, en dışta süre ölçülür.
+
+<Callout type="ipucu">
+Dekoratör istif sırası önemlidir: **en alttaki** (fonksiyona en yakın) **ilk** uygulanır. `@zaman_olc` üstte olunca tüm tekrar denemelerinin **toplam** süresini ölçer. Sıralamayı değiştirirsen anlam değişir.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] `zaman_olc` ve `tekrar_dene`'nin ikisinde de `@wraps(fn)` var mı?
+- [ ] Sarmal fonksiyonlar `*args, **kwargs` alıp asıl fonksiyona aktarıyor mu?
+- [ ] Asıl fonksiyonun dönüş değeri `return` ediliyor mu (kaybolmuyor mu)?
+- [ ] `tekrar_dene` 3 katmanlı mı (parametre → fn → sarmal)?
+- [ ] Backoff süresi her denemede artıyor mu (`2 ** deneme`)?
+- [ ] Tüm denemeler başarısızsa son hata fırlatılıyor mu?
+- [ ] Dekorlu fonksiyonun `__name__`'i doğru görünüyor mu?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/proje-mini-arac-kutusu/ex1"
+  prompt="sayan adında bir DEKORATÖR yaz: sardığı fonksiyonun KAÇ KEZ çağrıldığını sarmal.cagri sayısı olarak tutsun. functools.wraps kullan. Çağrı sayısını sarmal fonksiyonun .cagri özniteliğinde sakla (her çağrıda 1 artır), sonucu normal döndür."
+  starterCode={`from functools import wraps\n\ndef sayan(fn):\n    @wraps(fn)\n    def sarmal(*args, **kwargs):\n        ...\n    sarmal.cagri = 0\n    return sarmal`}
+  tests={`from functools import wraps\n@sayan\ndef merhaba():\n    return "selam"\nassert merhaba.cagri == 0\nmerhaba(); merhaba(); merhaba()\nassert merhaba.cagri == 3\nassert merhaba() == "selam"\nassert merhaba.__name__ == "merhaba"`}
+  hintOnFail={`sarmal.cagri += 1 sonra return fn(*args, **kwargs)`}
+  solution={`from functools import wraps\n\ndef sayan(fn):\n    @wraps(fn)\n    def sarmal(*args, **kwargs):\n        sarmal.cagri += 1\n        return fn(*args, **kwargs)\n    sarmal.cagri = 0\n    return sarmal`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/proje-mini-arac-kutusu/ex2"
+  prompt="tekrar_dene adında PARAMETRELİ bir dekoratör yaz (3 katman): kez parametresi alsın. Sardığı fonksiyon Exception fırlatırsa kez defaya kadar tekrar denesin; başarılı olursa sonucu döndürsün, hepsi başarısızsa son hatayı raise etsin. functools.wraps kullan. (Beklemeyi atla, sadece tekrar deneme mantığı.)"
+  starterCode={`from functools import wraps\n\ndef tekrar_dene(kez):\n    ...`}
+  tests={`from functools import wraps\ndurum = {"n": 0}\n@tekrar_dene(3)\ndef kararsiz():\n    durum["n"] += 1\n    if durum["n"] < 3:\n        raise ValueError("hata")\n    return "ok"\nassert kararsiz() == "ok"\nassert durum["n"] == 3\n@tekrar_dene(2)\ndef hep_hata():\n    raise RuntimeError("daima")\ntry:\n    hep_hata()\n    assert False\nexcept RuntimeError:\n    pass\nassert kararsiz.__name__ == "kararsiz"`}
+  hintOnFail={`for deneme in range(kez): try: return fn(*a,**k) except Exception as e: son=e; sonra raise son`}
+  solution={`from functools import wraps\n\ndef tekrar_dene(kez):\n    def dekorator(fn):\n        @wraps(fn)\n        def sarmal(*args, **kwargs):\n            son_hata = None\n            for _ in range(kez):\n                try:\n                    return fn(*args, **kwargs)\n                except Exception as hata:\n                    son_hata = hata\n            raise son_hata\n        return sarmal\n    return dekorator`}
+/>
+
+## 📝 Özet
+- **Timing dekoratörü:** `perf_counter` ile süre ölç, closure ile dış kayda yaz, `*args/**kwargs` ile her fonksiyona uygulanabilir yap
+- **Retry dekoratörü:** parametreli (3 katman); `try/except` ile hatayı yakala, `kez` defaya kadar tekrar dene
+- **Backoff:** `bekleme * (2 ** deneme)` → her turda artan bekleme; sistemi boğmaz
+- Tüm denemeler başarısızsa **son hatayı fırlat**
+- Her dekoratörde `functools.wraps` ile **kimliği koru**
+- **İstifleme:** en alttaki dekoratör ilk uygulanır; sıra anlamı değiştirir
+- Bu desenler (timing + retry) gerçek projelerde sürekli karşına çıkar

@@ -1,0 +1,136 @@
+---
+title: "Dayanıklılık Desenleri: retry, timeout, graceful degradation"
+description: "Geçici hatada retry/backoff, kısmi başarısızlıkta graceful degradation ve hatayı yutmama prensibi"
+sidebar:
+  order: 5.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek sistemler **bazen** hata verir (ağ kopar, servis bir an yanıt vermez). Bu derste geçici hataları yönetmenin desenlerini öğreneceksin: **retry** (tekrar deneme) ve **backoff** (her denemede biraz daha bekleme), **timeout** (sonsuza kadar bekleme), **graceful degradation** (bir parça çökünce sistemin tümüyle çökmek yerine zarifçe küçülmesi) ve "hatayı yutma" tuzağından kaçınma.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefonda meşgul çalan numara:** Aradığın hat meşgul. Hemen vazgeçmezsin (retry — tekrar dener) ama art arda saniyede 100 kez de aramazsın. Önce 1 dakika, sonra 2, sonra 5 dakika beklersin (backoff — bekleme süresini büyütme). Yine de bir sınır koyarsın: "3 kez denerim, olmazsa SMS atarım" (graceful degradation — ideal yol kapalıysa daha basit bir yola düşmek). Sonsuza dek telefonu çalar halde tutmazsın (timeout). Dayanıklı sistemler de aynen böyle davranır.
+</Callout>
+
+## 📖 Kavram
+- **Geçici (transient) hata:** Kendiliğinden düzelebilen, anlık hata. Tekrar denemek mantıklıdır.
+- **Kalıcı hata:** "Şifre yanlış", "dosya yok" gibi. Tekrar denemek **işe yaramaz**, sadece zaman kaybettirir — bunları tekrar deneme.
+
+**Retry + backoff:** Geçici hatada belirli sayıda tekrar dene; her denemede bekleme süresini büyüt (1s → 2s → 4s...). Buna **exponential backoff** (üstel geri çekilme) denir; sistemi daha fazla yormamak için.
+
+**Timeout:** Bir işleme "en fazla şu kadar bekle" sınırı koy. Sınır aşılırsa hata fırlat. Aksi halde tek bir takılan istek tüm programı dondurabilir.
+
+**Graceful degradation:** Bir bileşen çökerse tüm sistemi çökertme; **daha düşük kalitede ama çalışan** bir sonuç döndür. Örnek: "öneri servisi" çökerse, kişiye özel öneri yerine "en popüler ürünler"i göster.
+
+**Hatayı yutmama:** Tüm bu desenler, hatayı **sessizce yok saymak** değildir. Denedin, olmadı, vazgeçtin — ama bunu **logla**. "Yedek plana düştüm çünkü X çöktü" bilgisi kaybolmamalı.
+
+## ▶️ Canlı Örnek
+Geçici hatayı simüle eden bir retry + backoff (gerçek beklemeyi simüle ediyoruz, tarayıcıyı dondurmamak için `time.sleep` yerine bekleme süresini yazdırıyoruz):
+
+<PyCell code={`import logging
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(message)s")
+logger = logging.getLogger("retry")
+
+deneme_sayaci = {"n": 0}
+
+def kararsiz_servis():
+    # İlk 2 çağrıda 'geçici' çöker, 3.'te başarılı olur
+    deneme_sayaci["n"] += 1
+    if deneme_sayaci["n"] < 3:
+        raise ConnectionError("geçici ağ hatası")
+    return "VERİ"
+
+def retry_ile_cagir(fonk, max_deneme=4, ilk_bekleme=1):
+    bekleme = ilk_bekleme
+    for deneme in range(1, max_deneme + 1):
+        try:
+            return fonk()
+        except ConnectionError as e:
+            logger.warning("deneme %d başarısız: %s", deneme, e)
+            if deneme == max_deneme:
+                raise                       # son deneme de patladı -> yukarı bırak
+            logger.info("  %ds bekleyip tekrar denenecek", bekleme)
+            bekleme *= 2                     # exponential backoff
+    # buraya hiç ulaşılmaz
+
+sonuc = retry_ile_cagir(kararsiz_servis)
+print("Sonuç:", sonuc)`} />
+
+Çıktı:
+```
+WARNING:retry:deneme 1 başarısız: geçici ağ hatası
+INFO:retry:  1s bekleyip tekrar denenecek
+WARNING:retry:deneme 2 başarısız: geçici ağ hatası
+INFO:retry:  2s bekleyip tekrar denenecek
+Sonuç: VERİ
+```
+
+İlk iki deneme çöktü ama **vazgeçmedik**; bekleme süresini 1→2 büyüttük (backoff) ve 3. denemede başardık. Her başarısızlığı **logladık** — yutmadık.
+
+## 🔬 Adım Adım — Graceful Degradation
+İdeal kaynak çökerse basit bir yedeğe düşelim:
+
+<PyCell code={`import logging
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(message)s")
+logger = logging.getLogger("oneri")
+
+def kisiye_ozel_oneri(kullanici):
+    raise TimeoutError("öneri servisi yanıt vermedi")   # bu servis çökük
+
+def populer_urunler():
+    return ["telefon", "kulaklık", "şarj aleti"]          # her zaman çalışan yedek
+
+def oneri_getir(kullanici):
+    try:
+        return kisiye_ozel_oneri(kullanici)
+    except (TimeoutError, ConnectionError) as e:
+        # ÇÖKMÜYORUZ: zarifçe küçülüp yedek sonucu veriyoruz, ama logluyoruz
+        logger.warning("kişiye özel öneri yok (%s), popülere düşülüyor", e)
+        return populer_urunler()
+
+print("Gösterilecek:", oneri_getir("ali"))`} />
+
+1. `kisiye_ozel_oneri` çöküyor (`TimeoutError`).
+2. `except` bloğu bunu yakalıyor ama programı **durdurmuyor**.
+3. Bunun yerine her zaman çalışan `populer_urunler()` yedeğine düşüyor — kullanıcı boş ekran yerine **bir şey** görüyor (graceful degradation).
+4. Kritik adım: bunu `logger.warning` ile **kaydediyoruz**. "Yedeğe düştük çünkü servis çöktü" bilgisi kaybolmuyor — yutma yok.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kalıcı hatayı retry'lama.** "Şifre yanlış" veya `ValueError`'ı 5 kez tekrar denemek yanlıştır — sonuç değişmez, sadece kullanıcıyı bekletir ve sistemi yorar. Retry'ı yalnızca **geçici** hatalarda (ağ/timeout) yap.
+</Callout>
+
+<Callout type="uyari">
+**Backoff'suz retry sistemi batırır.** Çöken bir servisi beklemeden saniyede yüzlerce kez denersen onu büsbütün boğarsın (retry storm). Mutlaka artan bir bekleme (backoff) koy.
+</Callout>
+
+<Callout type="ipucu">
+Graceful degradation, hatayı **gizlemek** değildir. Yedeğe her düştüğünde mutlaka logla ve mümkünse bir metrik say. Sessizce yedeğe düşen sistem "çalışıyor gibi" görünür ama aslında bozuktur.
+</Callout>
+
+## ✏️ Alıştırma
+`max_deneme=3` ile bir döngü yaz. `dene()` fonksiyonu ilk 2 çağrıda `ValueError("geçici")` fırlatsın, 3.'te `"ok"` döndürsün (bir sayaç kullan). Döngüde `try/except ValueError` ile dene; başarılı olursan sonucu yazıp dur. Beklenen çıktı: `ok`
+
+<Exercise
+  id="06-hata-yonetimi/saglamlik-desenleri/ex1"
+  prompt="max_deneme=3 döngü. dene() ilk 2 çağrıda ValueError, 3.'te 'ok'. try/except ile dene, başarıda yazdır. Çıktı: ok"
+  starterCode={`sayac = {"n": 0}\ndef dene():\n    sayac["n"] += 1\n    if sayac["n"] < 3:\n        raise ValueError("geçici")\n    return "ok"\n\n# 3 defaya kadar dene; başarılıysa yazdır ve çık\nfor deneme in range(3):\n    pass`}
+  expectStdout={`ok`}
+  hintOnFail={`for deneme in range(3): try: print(dene()); break  except ValueError: continue`}
+  solution={`sayac = {"n": 0}\ndef dene():\n    sayac["n"] += 1\n    if sayac["n"] < 3:\n        raise ValueError("geçici")\n    return "ok"\n\nfor deneme in range(3):\n    try:\n        print(dene())\n        break\n    except ValueError:\n        continue`}
+/>
+
+## 📝 Özet
+- **Geçici** hatalarda **retry**; her denemede süreyi büyüten **backoff** ile. **Kalıcı** hatalarda retry yapma.
+- **Timeout** koy: tek bir takılan iş tüm programı dondurmasın.
+- **Graceful degradation**: bir parça çökünce tümüyle çökme; daha basit ama çalışan bir yedeğe düş.
+- Tüm bu desenlerde hatayı **yutma** — denedin/yedeğe düştün, ama mutlaka **logla**. Bilgi kaybolmamalı.
+- Bu desenler üretim dayanıklılığının (resilience) kavramsal temelidir.

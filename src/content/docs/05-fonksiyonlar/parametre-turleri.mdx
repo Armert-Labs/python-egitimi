@@ -1,0 +1,123 @@
+---
+title: "Positional-only (/), Keyword-only (*) ve API Tasarımı"
+description: "PEP 570 parametre türleri — / ve * ile çağrı sözleşmesini zorlama, sağlam API tasarımı"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Fonksiyon imzasında (signature) parametrelerin **nasıl** geçirilebileceğini kontrol etmeyi öğreneceksin: bazı parametreleri sadece **sırayla** (positional-only), bazılarını sadece **isimle** (keyword-only) geçirmeye zorlamak. Bunun için `/` ve `*` işaretlerini kullanacaksın ve neden sağlam API tasarımının imzası olduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Form alanları:** Bir kayıt formu düşün. Bazı alanlar **sıraya bağlıdır** — pasaportta önce soyad, sonra ad gelir, etiket yazmazsın, yer belli (positional-only). Bazı alanlar ise **etiketle doldurulur** — "Kan grubu: A Rh+" gibi, hangi kutu olduğunu ismi söyler (keyword-only). İyi bir form, hangi alanın nasıl doldurulacağını net belirtir ki kimse yanlış kutuya yazmasın. `/` ve `*`, fonksiyonunun bu formunu tasarlamanı sağlar.
+</Callout>
+
+## 📖 Kavram
+Python imzasında iki özel işaret çağrı kurallarını belirler:
+
+- **`/`** → solundaki tüm parametreler **positional-only**'dir (sadece sırayla geçilir, isimle geçilemez).
+- **`*`** → sağındaki tüm parametreler **keyword-only**'dir (sadece `isim=değer` ile geçilir, sırayla geçilemez).
+
+```
+def f(a, b, /, c, d, *, e, f):
+      └─pos-only─┘  └─ikisi de─┘  └─kw-only─┘
+```
+- `a, b` → **sadece sırayla**: `f(1, 2, ...)` ✓, `f(a=1, ...)` ✗
+- `c, d` → ikisi de olur: sırayla veya `c=3` ile
+- `e, f` → **sadece isimle**: `f(..., e=5, f=6)` ✓, `f(..., 5, 6)` ✗
+
+<Callout type="ipucu">
+Bunu PEP 570 (Python 3.8+) getirdi. `*` ile keyword-only ise daha eskidir (Python 3.0+). İkisi birlikte, çağıranın fonksiyonunu **nasıl** kullanacağını net bir sözleşmeye bağlar.
+</Callout>
+
+### Neden işe yarar?
+1. **Netlik:** `kopyala(src, dst)` gibi sıraya bağlı argümanlarda `src=...` isimleri gürültüdür; positional-only onları gizler.
+2. **Özgürlük:** Positional-only parametrenin **adını** sonradan değiştirebilirsin; kimse `eski_isim=...` ile çağırmadığı için kodları kırmazsın.
+3. **Okunabilirlik:** `pencere(genislik, yukseklik, *, gorunur=True)` → `gorunur=True` çağrıda **isimle** görünmek zorunda; `pencere(800, 600, True)` yazıp "bu True ne?" sorusunu önler.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# Positional-only: bölme. Argüman isimleri gizli, sadece sıra önemli.
+def bol(pay, payda, /):
+    return pay / payda
+
+print(bol(10, 2))          # 5.0  ✓
+# print(bol(pay=10, payda=2))  -> TypeError: isimle geçilemez
+
+print("---")
+
+# Keyword-only: 'gorunur' ve 'baslik' isimle verilmeli (okunabilirlik).
+def pencere_ac(genislik, yukseklik, *, baslik="Pencere", gorunur=True):
+    return f"{baslik}: {genislik}x{yukseklik}, görünür={gorunur}"
+
+print(pencere_ac(800, 600))
+print(pencere_ac(1024, 768, baslik="Ayarlar", gorunur=False))
+# print(pencere_ac(800, 600, "Ayarlar"))  -> TypeError: baslik isimle verilmeli
+
+print("---")
+
+# İkisi birlikte: a,b sıraya bağlı; c esnek; d sadece isimle.
+def karma(a, b, /, c, *, d):
+    return (a, b, c, d)
+
+print(karma(1, 2, 3, d=4))      # sıra + kw
+print(karma(1, 2, c=3, d=4))    # c esnek olduğu için isimle de olur`} />
+
+## 🔬 Adım Adım
+1. `def bol(pay, payda, /)` → `/` solundaki `pay, payda` **positional-only**. `bol(10, 2)` çalışır; `bol(pay=10, ...)` `TypeError` verir.
+2. Bu sayede yarın `pay` adını `dividend` yapsan bile, kimse `pay=...` yazmadığı için hiçbir çağrı kırılmaz.
+3. `def pencere_ac(..., *, baslik=..., gorunur=...)` → `*`'dan sonrası **keyword-only**. Bayrak (flag) değerleri çağrıda isimleriyle görünür, kod okunur kalır.
+4. `def karma(a, b, /, c, *, d)` → üç bölge: `a,b` pos-only · `c` esnek · `d` kw-only. İmza tek başına çağrı kurallarını anlatır.
+
+<Callout type="ipucu">
+Pratik kural: **Anlamı sıradan belli olanları** (ilk, ikinci eleman gibi) positional-only yap; **bayrak / yapılandırma** değerlerini (`verbose=True`, `mode="r"`) keyword-only yap. Aradakileri esnek bırak.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Positional-only parametreyi isimle çağırmak.** `def bol(pay, payda, /)` varken `bol(pay=10, payda=2)` `TypeError` verir. `/` solundakiler isimle geçilemez; sırayla `bol(10, 2)` yaz.
+</Callout>
+
+<Callout type="uyari">
+**Keyword-only parametreyi sırayla geçmeye çalışmak.** `def f(a, *, b)` varken `f(1, 2)` hata verir; `b` `*`'ın sağında olduğu için `f(1, b=2)` yazmalısın.
+</Callout>
+
+<Callout type="uyari">
+**`*` ve `/` sırasını ters yazmak.** Doğru sıra: önce positional-only (`/`), sonra esnekler, en sonda keyword-only (`*`). `def f(a, *, b, /, c)` gibi karışık sıralama `SyntaxError` verir. Hep `... / ... * ...` düzenini koru.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/parametre-turleri/ex1"
+  prompt="us_al adında bir fonksiyon yaz: taban ve us parametreleri POSITIONAL-ONLY olsun (/ kullan). taban'ın us'üncü kuvvetini (taban ** us) döndürsün."
+  starterCode={`def us_al(taban, us, /):\n    ...`}
+  tests={`assert us_al(2, 3) == 8\nassert us_al(5, 0) == 1\nassert us_al(10, 2) == 100\nimport inspect\nps = inspect.signature(us_al).parameters\nassert all(p.kind == inspect.Parameter.POSITIONAL_ONLY for p in ps.values())`}
+  hintOnFail={`def us_al(taban, us, /): return taban ** us`}
+  solution={`def us_al(taban, us, /):\n    return taban ** us`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/parametre-turleri/ex2"
+  prompt="selam adında bir fonksiyon yaz: ad normal parametre olsun; buyuk_harf parametresi KEYWORD-ONLY olsun (* kullan) ve varsayılanı False olsun. 'Merhaba ' + ad döndürsün; buyuk_harf True ise sonucu büyük harfe çevirsin (.upper())."
+  starterCode={`def selam(ad, *, buyuk_harf=False):\n    ...`}
+  tests={`assert selam("Ada") == "Merhaba Ada"\nassert selam("Can", buyuk_harf=True) == "MERHABA CAN"\nimport inspect\nps = inspect.signature(selam).parameters\nassert ps["buyuk_harf"].kind == inspect.Parameter.KEYWORD_ONLY`}
+  hintOnFail={`s = "Merhaba " + ad; return s.upper() if buyuk_harf else s`}
+  solution={`def selam(ad, *, buyuk_harf=False):\n    s = "Merhaba " + ad\n    return s.upper() if buyuk_harf else s`}
+/>
+
+## 📝 Özet
+- **`/`** → solundaki parametreler **positional-only** (sadece sırayla)
+- **`*`** → sağındaki parametreler **keyword-only** (sadece `isim=değer`)
+- İmza düzeni: `def f(pos_only, /, esnek, *, kw_only)`
+- Positional-only → isim gizlenir, parametre adını sonradan kırmadan değiştirebilirsin
+- Keyword-only → bayrak/yapılandırma değerleri çağrıda **okunur** kalır
+- Sağlam API: anlamı sıradan belliyse pos-only, bayraksa kw-only, gerisi esnek

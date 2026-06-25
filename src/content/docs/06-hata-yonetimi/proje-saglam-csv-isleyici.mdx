@@ -1,0 +1,179 @@
+---
+title: "Proje: Dayanıklı CSV/Veri İşleyici"
+description: "try/except/else/finally + custom exception + context manager + logging ile bozuk satırları atlayıp raporlayan dayanıklı pipeline"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, bu track boyunca öğrendiğin her şeyi **tek bir gerçekçi araçta** birleştireceksin: bir **dayanıklı CSV/veri işleyici** (pipeline — veriyi adım adım işleyen hat). Hedefimiz şu: dosyada **bozuk satırlar** olsa bile program çökmesin; bozuk satırı **atlayıp raporlasın**, sağlam satırları işlesin ve sonunda net bir **özet** versin.
+
+Kullanacağımız parçalar:
+- **custom exception** → bozuk satırı temsil eden kendi hata türümüz
+- **try / except / else / finally** → satır başına güvenli işleme
+- **context manager (`with`)** → veri kaynağını güvenle açıp kapatma
+- **logging** → her hatayı seviyesiyle kaydetme (print değil)
+
+<Callout type="ipucu">
+Tarayıcıda gerçek dosya okuyamayız; bu yüzden `io.StringIO` ile **bellek içi** bir "sahte dosya" kullanacağız. Mantık gerçek dosyayla bire bir aynıdır — sadece `open("veri.csv")` yerine `io.StringIO(metin)` koyarsın.
+</Callout>
+
+## 🗺️ Plan
+1. **Custom exception** tanımla: `SatirHatasi(Exception)` — hangi satırın neden bozuk olduğunu taşısın.
+2. **Tek satır doğrulama** fonksiyonu yaz: alan sayısı/biçimi yanlışsa `SatirHatasi` fırlatsın.
+3. **İşleyici** yaz: `with` ile kaynağı aç, her satırı `try/except/else/finally` ile işle.
+   - `except SatirHatasi` → bozuk satırı **logla ve atla** (çökme yok).
+   - `else` → satır sağlamsa sonucu biriktir.
+   - `finally` → işlenen satır sayacını artır.
+4. Sonunda **özet** döndür: kaç satır başarılı, kaç satır atlandı, sonuçlar.
+
+## 🧩 Parça 1 — Custom Exception ve Satır Doğrulama
+Önce kendi hata türümüzü ve tek bir satırı kontrol eden fonksiyonu yazalım. CSV satırımız `ad,fiyat` biçiminde olacak; `fiyat` sayıya çevrilemezse satır bozuktur.
+
+<PyCell code={`class SatirHatasi(Exception):
+    """Bozuk bir CSV satırını temsil eder; satır no ve sebep taşır."""
+    def __init__(self, satir_no, sebep):
+        super().__init__(f"satır {satir_no}: {sebep}")
+        self.satir_no = satir_no
+        self.sebep = sebep
+
+def satir_isle(satir_no, ham):
+    parcalar = ham.strip().split(",")
+    if len(parcalar) != 2:
+        raise SatirHatasi(satir_no, f"2 alan beklendi, {len(parcalar)} bulundu")
+    ad, fiyat_metin = parcalar[0].strip(), parcalar[1].strip()
+    if not ad:
+        raise SatirHatasi(satir_no, "ad boş")
+    try:
+        fiyat = float(fiyat_metin)
+    except ValueError as e:
+        # Düşük seviye ValueError'ı KENDİ hatamıza çeviriyoruz (chaining ile)
+        raise SatirHatasi(satir_no, f"fiyat sayı değil: {fiyat_metin!r}") from e
+    return {"ad": ad, "fiyat": fiyat}
+
+# Hızlı deneme
+print(satir_isle(1, "elma, 12.5"))
+try:
+    satir_isle(2, "armut, pahalı")
+except SatirHatasi as e:
+    print("Hata yakalandı ->", e, "| kök:", type(e.__cause__).__name__)`} />
+
+Çıktı:
+```
+{'ad': 'elma', 'fiyat': 12.5}
+Hata yakalandı -> satır 2: fiyat sayı değil: 'pahalı' | kök: ValueError
+```
+
+Dikkat: `float()` patladığında düşük seviye `ValueError`'ı yutmadık; **kendi** `SatirHatasi`'mıza `from e` ile bağladık (exception chaining). Böylece hem anlamlı mesaj hem kök neden korunur.
+
+## 🧩 Parça 2 — Dayanıklı İşleyici (with + try/except/else/finally + logging)
+Şimdi tüm parçaları birleştiren ana işleyiciyi yazalım:
+
+<PyCell code={`import io
+import logging
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(message)s")
+logger = logging.getLogger("csv_isleyici")
+
+class SatirHatasi(Exception):
+    def __init__(self, satir_no, sebep):
+        super().__init__(f"satır {satir_no}: {sebep}")
+        self.satir_no = satir_no
+
+def satir_isle(satir_no, ham):
+    parcalar = ham.strip().split(",")
+    if len(parcalar) != 2:
+        raise SatirHatasi(satir_no, f"2 alan beklendi, {len(parcalar)} bulundu")
+    ad = parcalar[0].strip()
+    if not ad:
+        raise SatirHatasi(satir_no, "ad boş")
+    try:
+        fiyat = float(parcalar[1].strip())
+    except ValueError as e:
+        raise SatirHatasi(satir_no, f"fiyat sayı değil: {parcalar[1].strip()!r}") from e
+    return {"ad": ad, "fiyat": fiyat}
+
+def isle(kaynak):
+    basarili, atlanan, toplam = [], [], 0
+    # context manager: kaynağı güvenle aç/kapat (gerçek dosyada da aynı kalıp)
+    with kaynak as f:
+        for i, ham in enumerate(f, start=1):
+            if not ham.strip():
+                continue                         # boş satırı sessizce geç
+            try:
+                kayit = satir_isle(i, ham)
+            except SatirHatasi as e:
+                logger.warning("ATLANDI -> %s", e)   # bozuğu logla, ÇÖKME
+                atlanan.append(i)
+            else:
+                basarili.append(kayit)               # sadece hata YOKSA biriktir
+            finally:
+                toplam += 1                          # her durumda say
+    logger.info("özet: %d satır, %d başarılı, %d atlandı",
+                toplam, len(basarili), len(atlanan))
+    return {"basarili": basarili, "atlanan": atlanan, "toplam": toplam}
+
+veri = """elma, 12.5
+armut, pahalı
+, 9
+muz, 3.0
+kivi, 7, fazla_alan
+cilek, 20"""
+
+sonuc = isle(io.StringIO(veri))
+print("Başarılı kayıt sayısı:", len(sonuc["basarili"]))
+print("Atlanan satır no'ları:", sonuc["atlanan"])`} />
+
+Çıktı:
+```
+WARNING:csv_isleyici:ATLANDI -> satır 2: fiyat sayı değil: 'pahalı'
+WARNING:csv_isleyici:ATLANDI -> satır 3: ad boş
+WARNING:csv_isleyici:ATLANDI -> satır 5: 2 alan beklendi, 3 bulundu
+INFO:csv_isleyici:özet: 6 satır, 3 başarılı, 3 atlandı
+Başarılı kayıt sayısı: 3
+Atlanan satır no'ları: [2, 3, 5]
+```
+
+İşleyici 3 bozuk satıra rağmen **çökmedi**; her birini logladı, atladı ve sağlam 3 satırı işledi. İşte dayanıklı pipeline budur.
+
+## 🔬 Adım Adım — Akış Nasıl İşliyor?
+1. **`with kaynak as f`** — context manager kaynağı açar; döngü bitince (hata olsa bile) otomatik kapatır. Gerçek dosyada `with open(...)` ile aynı.
+2. Her satır için **`try`** içinde `satir_isle` çağrılır.
+3. Satır bozuksa **`except SatirHatasi`** yakalar → `logger.warning` ile **raporlanır**, satır no atlananlara eklenir. Program devam eder.
+4. Satır sağlamsa **`else`** bloğu çalışır → kayıt başarılılara eklenir. (`else`, "try hata vermediyse" demektir; işlemi yalnız başarıda yapmanın temiz yolu.)
+5. **`finally`** her durumda `toplam`'ı artırır — başarılı da olsa atlanmış da olsa o satır "işlendi" sayılır.
+6. Döngü sonunda özet loglanır ve sonuç sözlüğü döndürülür.
+
+## ✅ Kontrol Listesi
+- [ ] Bozuk satır programı **çökertmiyor**, atlanıp raporlanıyor mu?
+- [ ] Bozuk satırlar `logger.warning` ile (print değil) **loglanıyor** mu?
+- [ ] Sağlam satırlar **`else`** bloğunda biriktiriliyor mu?
+- [ ] `finally` ile toplam sayaç **her durumda** artıyor mu?
+- [ ] Kaynak **`with`** (context manager) ile açılıp güvenle kapanıyor mu?
+- [ ] Düşük seviye `ValueError`, **kendi** `SatirHatasi`'na `from e` ile bağlanıyor mu?
+- [ ] Sonda kaç başarılı / kaç atlandı **özeti** veriliyor mu?
+
+## ✏️ Alıştırma
+Daha küçük bir sürüm yaz. Satırlar `io.StringIO` ile gelir; her satır tek bir sayıdır. `float()` çeviremezsen o satırı **atla**, çevirebildiğin sayıların **toplamını** yazdır. Veri: `10`, `abc`, `5` → toplam `15.0`. (Bozuk `abc` atlanır.)
+
+<Exercise
+  id="06-hata-yonetimi/proje-saglam-csv-isleyici/ex1"
+  prompt="StringIO satırlarını float'a çevir; çeviremediğini atla; toplamı yazdır. Veri 10/abc/5 -> 15.0"
+  starterCode={`import io\nkaynak = io.StringIO("10\\nabc\\n5")\ntoplam = 0.0\nwith kaynak as f:\n    for ham in f:\n        # float'a çevir; olmazsa atla; olursa topla\n        pass\nprint(toplam)`}
+  expectStdout={`15.0`}
+  hintOnFail={`try: toplam += float(ham.strip())  except ValueError: continue`}
+  solution={`import io\nkaynak = io.StringIO("10\\nabc\\n5")\ntoplam = 0.0\nwith kaynak as f:\n    for ham in f:\n        try:\n            toplam += float(ham.strip())\n        except ValueError:\n            continue\nprint(toplam)`}
+/>
+
+## 📝 Özet
+- Dayanıklı bir veri işleyici, **bozuk girdide çökmez**: bozuğu atlar, raporlar; sağlamı işler.
+- **Custom exception** (`SatirHatasi`) ile bozuk satırı anlamlıca temsil ettik; düşük seviye `ValueError`'ı `from e` ile ona bağladık.
+- **`try/except/else/finally`**: `except` bozuğu yakalar/loglar, `else` yalnız başarıda biriktirir, `finally` her durumda sayar.
+- **Context manager (`with`)** kaynağı güvenle açıp kapattı (gerçek dosyada da aynı kalıp).
+- **`logging`** ile her hata seviyesiyle kaydedildi (print değil) ve sonda net bir **özet** üretildi.
+- Bu, track'in tüm parçalarını birleştiren gerçek dünya kalıbıdır: **hatayı yut değil, yönet ve raporla.**

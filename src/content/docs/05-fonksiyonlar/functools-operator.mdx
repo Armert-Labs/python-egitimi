@@ -1,0 +1,158 @@
+---
+title: "functools ve operator: partial, reduce, itemgetter"
+description: "partial ile API adaptasyonu, reduce ne zaman, sorted(key=attrgetter) idiyomu"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki yardımcı modülü öğreneceksin: **`functools`** (fonksiyon araçları) ve **`operator`** (işlemleri fonksiyon olarak veren modül). `partial` ile bir fonksiyonun bazı argümanlarını önceden doldurmayı, `reduce` ile bir listeyi tek değere katlamayı, `itemgetter`/`attrgetter` ile sıralama anahtarlarını temizce yazmayı göreceksin. Bunlar tekrar eden kod (boilerplate) azaltan senior araçlarıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Önceden ayarlanmış kahve makinesi:** `partial` bir kahve makinesinin "süt + 2 şeker" düğmesini önceden ayarlaman gibidir — her seferinde aynı ayarları girmek yerine tek tuş kalır. `reduce` ise bir yığın bardağı **üst üste tek bir kuleye** katlamaktır: ikisini birleştir, sonucu bir sonrakiyle birleştir... ta ki tek şey kalana kadar. `itemgetter`, "her kutudan **fiyat** etiketini çek" diyen bir robottur; sıralarken bu etikete bakar.
+</Callout>
+
+## 📖 Kavram
+
+### functools.partial — argümanı önceden doldur
+`partial(fn, ...)`, bir fonksiyonun bazı argümanlarını **sabitleyip** yeni bir fonksiyon döndürür:
+
+```
+from functools import partial
+
+def us(taban, kuvvet):
+    return taban ** kuvvet
+
+kare = partial(us, kuvvet=2)    # kuvvet'i sabitledik
+print(kare(5))                  # 25  (us(5, kuvvet=2))
+```
+İki kat (`x*2`) gibi sürekli aynı argümanla çağrılan bir API'yi kısa, hazır bir fonksiyona dönüştürür.
+
+### functools.reduce — listeyi tek değere katla
+`reduce(fn, liste)`, iki elemanı birleştire birleştire listeyi **tek değere** indirir:
+
+```
+from functools import reduce
+print(reduce(lambda a, b: a * b, [1, 2, 3, 4]))   # 24  (çarpım)
+```
+Adımlar: `1*2=2`, `2*3=6`, `6*4=24`.
+
+<Callout type="ipucu">
+**reduce ne zaman?** Toplam için `sum()`, en büyük için `max()` zaten var — onları kullan. `reduce`'u sadece hazır yerleşik fonksiyonun **olmadığı** birikimlerde (çarpım, özel birleştirme) kullan. Okunabilirlik için çoğu zaman düz bir `for` döngüsü daha nettir.
+</Callout>
+
+### operator.itemgetter / attrgetter — anahtar çıkarıcılar
+Sıralama/eşleme için "şu alanı çek" diyen hazır fonksiyonlardır; `lambda` yazmaktan kurtarır:
+
+```
+from operator import itemgetter, attrgetter
+
+kisiler = [("Ada", 30), ("Can", 25), ("Su", 28)]
+print(sorted(kisiler, key=itemgetter(1)))   # yaşa göre sırala
+# lambda eşdeğeri: key=lambda k: k[1]
+```
+- `itemgetter(1)` → `k[1]` (indeks/anahtar ile erişim: liste, tuple, dict)
+- `attrgetter("yas")` → `k.yas` (nesne özelliği ile erişim)
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import partial, reduce
+from operator import itemgetter, attrgetter
+
+# 1) partial: API adaptasyonu
+def bicim(deger, *, sembol):
+    return f"{deger}{sembol}"
+
+tl = partial(bicim, sembol=" TL")
+yuzde = partial(bicim, sembol="%")
+print(tl(100))       # 100 TL
+print(yuzde(25))     # 25%
+
+print("---")
+
+# 2) reduce: yerleşik olmayan birikim (çarpım)
+faktoryel_5 = reduce(lambda a, b: a * b, range(1, 6))
+print("5! =", faktoryel_5)    # 120
+
+print("---")
+
+# 3) itemgetter: tuple/dict alanına göre sırala
+kayitlar = [
+    {"ad": "Ada", "puan": 88},
+    {"ad": "Can", "puan": 72},
+    {"ad": "Su",  "puan": 95},
+]
+sirali = sorted(kayitlar, key=itemgetter("puan"), reverse=True)
+print("puana göre:", [k["ad"] for k in sirali])   # Su, Ada, Can
+
+print("---")
+
+# 4) attrgetter: nesne özelliğine göre sırala
+class Urun:
+    def __init__(self, ad, fiyat):
+        self.ad, self.fiyat = ad, fiyat
+    def __repr__(self):
+        return self.ad
+
+urunler = [Urun("Kalem", 10), Urun("Defter", 25), Urun("Silgi", 5)]
+ucuzdan = sorted(urunler, key=attrgetter("fiyat"))
+print("fiyata göre:", ucuzdan)   # Silgi, Kalem, Defter`} />
+
+## 🔬 Adım Adım
+1. `partial(bicim, sembol=" TL")` → `bicim`'in `sembol` argümanını sabitler; geriye sadece `deger` isteyen yeni bir fonksiyon kalır. Çağrı sözleşmesini **adapte** ettik.
+2. `reduce(lambda a, b: a*b, range(1,6))` → `1*2*3*4*5` adım adım katlanır = `120`. Yerleşik `sum`'ın çarpım karşılığı yoktur, bu yüzden `reduce` uygun.
+3. `sorted(..., key=itemgetter("puan"))` → her sözlükten `["puan"]` çekilir, ona göre sıralanır. `reverse=True` büyükten küçüğe yapar.
+4. `attrgetter("fiyat")` → her nesneden `.fiyat` çeker. `itemgetter` indeks/anahtar için, `attrgetter` özellik (attribute) için.
+
+<Callout type="ipucu">
+`itemgetter`/`attrgetter` birden çok anahtar da alır: `itemgetter("soyad", "ad")` → önce soyada, eşitse ada göre sıralar. Bu, çok seviyeli sıralamanın en temiz idiyomudur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**partial sonucunu hemen çağırmak.** `partial(us, kuvvet=2)` bir **fonksiyon döndürür**, sonuç değil. Onu bir değişkene al (`kare = partial(...)`) sonra `kare(5)` ile çağır. `partial(us, kuvvet=2)(5)` de olur ama önce ata, sonra kullan daha okunaklıdır.
+</Callout>
+
+<Callout type="uyari">
+**reduce'u Python 3'te import etmeden kullanmak.** Python 3'te `reduce` artık built-in değildir; `from functools import reduce` yazmadan kullanırsan `NameError` alırsın. `partial` ve `reduce` `functools`'tan, `itemgetter`/`attrgetter` `operator`'dan gelir.
+</Callout>
+
+<Callout type="uyari">
+**`key=` yerine fonksiyonu çağırıp geçmek.** `sorted(liste, key=itemgetter(1))` doğru; `key=itemgetter(1)(x)` yanlış. `key`'e fonksiyonun **kendisini** verirsin, sonucu değil — `sorted` her eleman için onu çağırır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/functools-operator/ex1"
+  prompt="functools.partial kullanarak bir 'kdv_ekle' fonksiyonu üret: önce def fiyatla(taban, oran): return taban * (1 + oran/100) yaz, sonra partial ile oran=20 sabitleyip kdv_ekle adlı fonksiyonu oluştur. kdv_ekle(100) -> 120.0 olmalı."
+  starterCode={`from functools import partial\n\ndef fiyatla(taban, oran):\n    return taban * (1 + oran / 100)\n\nkdv_ekle = ...`}
+  tests={`assert kdv_ekle(100) == 120.0\nassert kdv_ekle(50) == 60.0\nassert kdv_ekle(0) == 0.0`}
+  hintOnFail={`kdv_ekle = partial(fiyatla, oran=20)`}
+  solution={`from functools import partial\n\ndef fiyatla(taban, oran):\n    return taban * (1 + oran / 100)\n\nkdv_ekle = partial(fiyatla, oran=20)`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/functools-operator/ex2"
+  prompt="kisiler = [('Ada', 30), ('Can', 25), ('Su', 28)] verildi. operator.itemgetter ve sorted kullanarak YAŞA göre (tuple'ın 1. elemanı) küçükten büyüğe sıralanmış listeyi 'sirali' adlı değişkene ata."
+  starterCode={`from operator import itemgetter\nkisiler = [('Ada', 30), ('Can', 25), ('Su', 28)]\nsirali = ...`}
+  tests={`assert sirali == [('Can', 25), ('Su', 28), ('Ada', 30)]`}
+  hintOnFail={`sirali = sorted(kisiler, key=itemgetter(1))`}
+  solution={`from operator import itemgetter\nkisiler = [('Ada', 30), ('Can', 25), ('Su', 28)]\nsirali = sorted(kisiler, key=itemgetter(1))`}
+/>
+
+## 📝 Özet
+- **`functools.partial(fn, ...)`** → bazı argümanları sabitleyip yeni fonksiyon üretir (API adaptasyonu)
+- **`functools.reduce(fn, liste)`** → listeyi ikişer ikişer katlayıp tek değere indirir; sadece yerleşik (`sum`/`max`) **yoksa** kullan
+- Python 3'te `reduce` import gerektirir: `from functools import reduce`
+- **`operator.itemgetter(i)`** → `x[i]` çeker (liste/tuple/dict); **`attrgetter("ad")`** → `x.ad` çeker (nesne)
+- `sorted(..., key=itemgetter(...))` → `lambda` yazmadan temiz sıralama; çoklu anahtar da alır
+- `key=`'e fonksiyonun **kendisini** ver, sonucunu değil

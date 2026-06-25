@@ -1,0 +1,109 @@
+---
+title: "__all__ ve Public API Yüzeyi"
+description: "__all__ ile public yüzey kontrolü, alt çizgi konvansiyonu ve from x import * davranışı"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modül yazarken "dışarıya hangi parçalarım açık olsun, hangileri içeride kalsın?" sorusunu kontrol etmeyi öğreneceksin: `__all__` listesi, `_` ile başlayan isim konvansiyonu (gizli sayılan) ve `from modul import *`'ın gerçekte ne yaptığı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mağazanın vitrini ve deposu:** Bir mağazanın vitrininde **müşteriye sunulan** ürünler durur. Arkadaki **depoda** ise yedekler, ambalaj, temizlik malzemesi vardır — müşteri oraya girmez.
+
+Modülünde de böyle: bazı fonksiyonlar **dışarıya sunduğun** (public API), bazıları sadece **içeride kullandığın** yardımcılardır. `__all__` listesi vitrini belirler; `_` ile başlayan isimler ise "bu depoya ait, dokunma" demektir.
+</Callout>
+
+## 📖 Kavram
+**Public API** (dışa açık arayüz): Modülünün, başkalarının güvenle kullanabileceği sözünü verdiğin parçaları. Bunlar değişirse kullanıcıların kodu bozulur, dolayısıyla bir **sözleşme** gibidir.
+
+İki araç kontrolü sağlar:
+
+**1. Alt çizgi konvansiyonu (`_`):** Bir isim `_` ile başlıyorsa (`_yardimci`), bu "**dahili**, dışarıdan kullanma" demektir. Python zorlamaz ama herkes bu kuralı bilir. `from modul import *` bu isimleri **almaz**.
+
+**2. `__all__` listesi:** Modülün en üstünde tanımlanan, **public isimlerin** metin listesidir:
+```
+__all__ = ["topla", "carp"]
+```
+Bu liste varsa, `from modul import *` **sadece** bu listedekileri getirir. Yani vitrinini açıkça sen belirlersin.
+
+`from modul import *` (yıldızlı import): modülün public isimlerini topluca getirir. Üretim kodunda **önerilmez** (neyin geldiği belirsizleşir) ama `__all__`'ın ne kontrol ettiğini görmek için iyi bir örnektir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import types
+
+# Bir modülü tek dosyada simüle edelim (gerçekte ayrı .py olurdu)
+arac = types.ModuleType("arac")
+kod = '''
+__all__ = ["topla", "carp"]   # vitrin: sadece bunlar public
+
+def topla(a, b):
+    return a + b
+
+def carp(a, b):
+    return a * b
+
+def _gizli_log(mesaj):        # _ ile başlar: dahili
+    return "LOG: " + mesaj
+'''
+exec(kod, arac.__dict__)
+
+# __all__ neyi public ilan etti?
+print("Public yüzey:", arac.__all__)
+
+# 'from arac import *' davranışını simüle et:
+getirilenler = {}
+ad_listesi = arac.__all__
+for ad in ad_listesi:
+    getirilenler[ad] = getattr(arac, ad)
+
+print("Yıldızlı import'la gelenler:", sorted(getirilenler))
+print("_gizli_log geldi mi?", "_gizli_log" in getirilenler)
+print("topla(2,3) =", getirilenler["topla"](2, 3))`} />
+
+## 🔬 Adım Adım
+1. `__all__ = ["topla", "carp"]` → modül "benim vitrinim bu ikisi" der.
+2. `_gizli_log` adı `_` ile başlar → dahili sayılır; `__all__`'da da yoktur.
+3. `from arac import *` yapıldığında Python `__all__`'a bakar ve **sadece** oradaki isimleri getirir. `_gizli_log` gelmez.
+4. Örnekte bunu elle simüle ettik: `__all__` listesinde gezip her ismi topladık. `_gizli_log` listede olmadığı için `getirilenler` içinde yok.
+5. `__all__` **olmasaydı**, yıldızlı import `_` ile başlamayan **tüm** üst seviye isimleri getirirdi — yani kontrol elinden çıkardı.
+
+<Callout type="ipucu">
+İyi bir kütüphane `__all__`'ı bilinçli yazar. Böylece "şu fonksiyon public mi?" sorusunun cevabı tek bir yerde, açıkça durur. Kullanıcılar da neye güvenebileceğini bilir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`_` sadece bir uyarıdır, kilit değildir.** Python `_gizli` ismine erişmeyi **engellemez**; sadece "kullanma" der. Yine de saygı göstermek gerekir — yarın değişebilir.
+
+**`__all__`'a string yerine fonksiyon koymak.** `__all__` bir **metin (string) listesidir**: `["topla"]`, `[topla]` değil. İsimleri tırnak içinde yaz.
+
+**`from modul import *`'ı üretim kodunda kullanmak.** Hangi isimlerin geldiği görünmez olur, çakışma riski doğar. Açık `from modul import topla` her zaman daha okunaklıdır. `import *`'ı çoğunlukla sadece interaktif denemelerde kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="07-moduller/public-api/ex1"
+  prompt="Bir modülün public yüzeyini tanımlıyorsun. İçinde sadece 'baslat' ve 'durdur' metinleri olan bir __all__ listesi oluştur. (Sıra önemli: önce baslat, sonra durdur.)"
+  starterCode={`# __all__ = ...`}
+  tests={`assert __all__ == ["baslat", "durdur"]\nassert all(isinstance(x, str) for x in __all__)`}
+  hintOnFail='__all__ = ["baslat", "durdur"] yaz. Elemanlar tırnak içinde metin olmalı, fonksiyon değil.'
+  solution={`__all__ = ["baslat", "durdur"]`}
+/>
+
+## 📝 Özet
+- **Public API** = modülünün dışarıya verdiği söz/sözleşme
+- `__all__` = public isimlerin **metin listesi**; `from modul import *`'ın ne getireceğini belirler
+- `_` ile başlayan isim = **dahili** (konvansiyon, zorlama değil); yıldızlı import almaz
+- `__all__` yoksa yıldızlı import `_`'siz tüm üst seviye isimleri getirir
+- `from modul import *`'ı üretim kodunda kullanma; açık import tercih et

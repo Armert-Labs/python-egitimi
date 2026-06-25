@@ -1,0 +1,165 @@
+---
+title: "Proje: Birim/Para Çevirici"
+description: "Decimal ile kesin para/birim çevirici: tip dönüşümü, doğrulama ve formatlama"
+sidebar:
+  order: 5.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Öğrendiğin her şeyi birleştiren küçük bir **birim ve para çevirici** yazacaksın: `Decimal` ile **kesin** hesap, girdi **doğrulama**, tip **dönüşümü** ve şık **formatlama**. Bu projede `float` yuvarlama hatasının para işinde neden tehlikeli olduğunu kendi gözünle göreceksin.
+
+## 🧠 Neden Decimal?
+
+<Callout type="benzetme">
+**Terazi vs hesap makinesi:** Pazardaki manav malı teraziyle yaklaşık tartar (float gibi — küçük sapma olur). Ama kasada para üstünü hesaplarken **kuruşu kuruşuna** doğru olmalı (Decimal gibi). Para söz konusuysa "yaklaşık" kabul edilemez. Bir bankada her işlemde 0.0000001 TL kaybolsa, milyon işlemde gerçek para kaybolur.
+</Callout>
+
+## 📋 Plan
+Çeviriciyi parça parça kuracağız:
+
+1. **Girdi doğrulama** — kullanıcının yazdığı miktarı güvenle `Decimal`'e çevir.
+2. **Birim çevirme** — sabit oranlarla (km↔mil, kg↔lb) çevir.
+3. **Para çevirme** — kur ile çarp, kuruşa yuvarla.
+4. **Formatlama** — sonucu binlik ayraç + 2 ondalıkla göster.
+5. **Birleştirme** — hepsini tek programda topla.
+
+## 🧩 Parça 1 — Güvenli Decimal Dönüşümü
+
+<PyCell code={`from decimal import Decimal, InvalidOperation
+
+def metni_decimal_yap(metin):
+    """Metni Decimal'e çevirir; geçersizse None döner. Virgülü noktaya çevirir."""
+    if not isinstance(metin, str) or not metin.strip():
+        return None
+    temiz = metin.strip().replace(",", ".")   # 3,5 -> 3.5 (Türkçe ondalık)
+    try:
+        deger = Decimal(temiz)
+    except InvalidOperation:
+        return None
+    if deger < 0:
+        return None
+    return deger
+
+print(metni_decimal_yap("19,99"))   # 19.99
+print(metni_decimal_yap("  100 "))  # 100
+print(metni_decimal_yap("abc"))     # None
+print(metni_decimal_yap("-5"))      # None`} />
+
+<Callout type="uyari">
+Türk kullanıcılar ondalığı **virgülle** yazar (`3,5`). `replace(",", ".")` ile düzeltmezsen `Decimal("3,5")` patlar. Girdiyi her zaman önce temizle.
+</Callout>
+
+## 🧩 Parça 2 — Birim Çevirme
+
+<PyCell code={`from decimal import Decimal
+
+# Çevrim oranları (sabit, kesin):
+ORANLAR = {
+    "km->mil":  Decimal("0.621371"),
+    "mil->km":  Decimal("1.609344"),
+    "kg->lb":   Decimal("2.204623"),
+    "lb->kg":   Decimal("0.453592"),
+}
+
+def birim_cevir(miktar, anahtar):
+    if anahtar not in ORANLAR:
+        return None
+    return miktar * ORANLAR[anahtar]
+
+print(birim_cevir(Decimal("10"), "km->mil"))   # 6.21371
+print(birim_cevir(Decimal("5"),  "kg->lb"))    # 11.023115
+print(birim_cevir(Decimal("1"),  "xyz"))       # None`} />
+
+## 🧩 Parça 3 — Para Çevirme + Kuruşa Yuvarlama
+
+<PyCell code={`from decimal import Decimal, ROUND_HALF_UP
+
+def para_cevir(miktar, kur):
+    """miktar * kur, 2 ondalığa (kuruş) yuvarlanmış Decimal döner."""
+    sonuc = miktar * kur
+    return sonuc.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+usd = Decimal("100")
+kur = Decimal("32.4567")
+print(para_cevir(usd, kur))    # 3245.67  — kuruşa yuvarlanmış
+
+# float ile aynısı tehlikeli olurdu:
+print(100 * 32.4567)           # 3245.6699999... (float gürültüsü)`} />
+
+## 🧩 Parça 4 — Formatlama
+
+<PyCell code={`from decimal import Decimal
+
+def para_yaz(deger, sembol="TL"):
+    # Binlik ayraç + 2 ondalık:
+    return f"{deger:,.2f} {sembol}"
+
+print(para_yaz(Decimal("3245.67")))            # 3,245.67 TL
+print(para_yaz(Decimal("1234567.5"), "USD"))   # 1,234,567.50 USD`} />
+
+## 🧩 Parça 5 — Hepsini Birleştir
+
+<PyCell code={`from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+def metni_decimal_yap(metin):
+    if not isinstance(metin, str) or not metin.strip():
+        return None
+    try:
+        d = Decimal(metin.strip().replace(",", "."))
+    except InvalidOperation:
+        return None
+    return d if d >= 0 else None
+
+def para_cevir(miktar, kur):
+    return (miktar * kur).quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+def para_yaz(deger, sembol="TL"):
+    return f"{deger:,.2f} {sembol}"
+
+def cevir_ve_yaz(ham_miktar, kur, sembol="TL"):
+    miktar = metni_decimal_yap(ham_miktar)
+    if miktar is None:
+        return "Geçersiz miktar! Sayı gir."
+    sonuc = para_cevir(miktar, Decimal(str(kur)))
+    return para_yaz(sonuc, sembol)
+
+# Deneme:
+print(cevir_ve_yaz("100",   "32.4567", "TL"))   # 3,245.67 TL
+print(cevir_ve_yaz("1.250,75", "1"))            # Geçersiz (binlik nokta sorunlu)
+print(cevir_ve_yaz("250,50", "0.029", "USD"))   # 7.26 USD
+print(cevir_ve_yaz("abc",   "32"))              # Geçersiz miktar! Sayı gir.`} />
+
+<Callout type="ipucu">
+**Pro Mod:** Kendi bilgisayarında `input()` ekleyip gerçek kullanıcıdan miktar ve kur alabilirsin. `uv run python cevirici.py` ile çalıştır. Kuru bir API'den çekmek istersen ileride `requests` kütüphanesini öğreneceksin (tarayıcıda çalışmaz).
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Decimal'i **metinden** kuruyor muyum? (`Decimal("0.1")`, `Decimal(0.1)` değil)
+- [ ] Türkçe virgül (`,`) noktaya çevriliyor mu?
+- [ ] Negatif/boş/harf girdide program çökmeyip mesaj veriyor mu?
+- [ ] Sonuç `.quantize` ile kuruşa yuvarlanıyor mu?
+- [ ] Çıktı binlik ayraç + 2 ondalıkla formatlı mı?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/proje-birim-cevirici/ex1"
+  prompt="km_to_mil(metin) yaz: metni Decimal'e çevir (Türkçe virgülü destekle), 0.621371 ile çarp, 2 ondalığa yuvarlanmış Decimal döndür. Geçersiz/negatif girdide None döndür."
+  starterCode={`from decimal import Decimal, InvalidOperation, ROUND_HALF_UP\n\ndef km_to_mil(metin):\n    pass`}
+  tests={`from decimal import Decimal
+assert km_to_mil("10") == Decimal("6.21")
+assert km_to_mil("1,5") == Decimal("0.93")
+assert km_to_mil("abc") is None
+assert km_to_mil("-3") is None`}
+  hintOnFail={`Decimal(metin.strip().replace(',','.')) ile kur, InvalidOperation yakala, negatifte None, (d*Decimal('0.621371')).quantize(Decimal('0.01'), ROUND_HALF_UP) döndür.`}
+  solution={`from decimal import Decimal, InvalidOperation, ROUND_HALF_UP\n\ndef km_to_mil(metin):\n    try:\n        d = Decimal(metin.strip().replace(',', '.'))\n    except (InvalidOperation, AttributeError):\n        return None\n    if d < 0:\n        return None\n    return (d * Decimal('0.621371')).quantize(Decimal('0.01'), ROUND_HALF_UP)`}
+/>
+
+## 📝 Özet
+- Para/birim çeviricide `Decimal` kullan; `float` yuvarlama hatası para işinde tehlikelidir.
+- `Decimal`'i **metinden** kur; Türkçe virgülü `replace(",", ".")` ile düzelt.
+- Girdiyi `try/except` + negatif/boş kontrolüyle doğrula; çökme, mesaj ver.
+- Sonucu `.quantize(Decimal("0.01"), ROUND_HALF_UP)` ile kuruşa yuvarla, `f"{d:,.2f}"` ile formatla.

@@ -1,0 +1,115 @@
+---
+title: "__slots__ ve Bellek Bilinci"
+description: "__slots__ ile __dict__ kaldırma, ne zaman kullanılır/kullanılmaz ve kalıtım etkileşimi"
+sidebar:
+  order: 7.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste bir nesnenin perde arkasında nasıl bellek tükettiğini ve bunu nasıl azaltabileceğini öğreneceksin. Sıradan bir Python nesnesi, özniteliklerini gizli bir sözlükte (`__dict__`) tutar. `__slots__` ile bu sözlüğü **kaldırırız**: nesne daha az yer kaplar ve yanlışlıkla yeni öznitelik eklenmesi engellenir. Milyonlarca nesne üretilen senaryolarda bu büyük fark yaratır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Esnek çuval mı, sabit gözlü çekmece mi?** Normal bir nesne, içine her an yeni eşya atabileceğin bir **çuval**dır (`__dict__`): esnek ama hantal, her seferinde "neyi nereye koydum" diye bir defter tutar. `__slots__` ise üzerinde **isimleri yazılı sabit gözler** olan bir çekmecedir: yalnızca o gözlere eşya koyabilirsin (yeni göz açamazsın), ama defter tutmaya gerek kalmadığı için çok daha hafif ve hızlıdır.
+</Callout>
+
+## 📖 Kavram
+
+### __dict__ neden var?
+Varsayılan olarak her nesne, özniteliklerini bir sözlükte saklar. Bu, istediğin an `nesne.yeni = 5` ekleyebilmeni sağlar — esnektir ama her nesne için ayrı bir sözlük = bellek maliyeti.
+
+### __slots__ ne yapar?
+Sınıfta `__slots__ = ("x", "y")` tanımlarsan:
+- Python `__dict__` üretmez; öznitelikleri sabit, kompakt yuvalarda tutar → **daha az bellek**.
+- Listelenmemiş bir öznitelik atayamazsın (`nesne.z = 1` → `AttributeError`) → tipo/hata yakalanır.
+
+### Ne zaman KULLAN
+- Aynı tipten **çok sayıda** (yüz binler/milyonlar) nesne üretiyorsan.
+- Öznitelik kümesi sabitse ve dinamik ekleme istemiyorsan.
+
+### Ne zaman KULLANMA
+- Birkaç nesne varsa → mikro-optimizasyon, gereksiz karmaşa.
+- Dinamik öznitelik eklemen gerekiyorsa.
+- Çoklu kalıtımda iki taraf da `__slots__` kullanıyorsa çakışma riski.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import sys
+
+class Normal:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+class Slotlu:
+    __slots__ = ("x", "y")        # __dict__ üretilmez
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+a = Normal(1, 2)
+b = Slotlu(1, 2)
+
+# Normal nesnenin gizli sözlüğü var, slotlu nesnenin yok:
+print(hasattr(a, "__dict__"))      # True
+print(hasattr(b, "__dict__"))      # False
+
+# Bellek farkı (slotlu nesne daha küçük; __dict__'i de yok):
+print("normal __dict__ boyutu:", sys.getsizeof(a.__dict__))
+
+# Slotlu nesneye listelenmemiş öznitelik EKLENEMEZ:
+a.z = 99                           # Normal: serbest
+print("normal a.z:", a.z)
+try:
+    b.z = 99                       # Slotlu: yasak
+except AttributeError as e:
+    print("slotlu engelledi:", type(e).__name__)`} />
+
+## 🔬 Adım Adım
+1. `Normal` nesnesinin `__dict__`'i vardır; `Slotlu`'nun yoktur (`hasattr(..., "__dict__")` False).
+2. `__slots__` sayesinde öznitelikler sözlük yerine sabit yuvalarda tutulur → nesne başına daha az bellek.
+3. `a.z = 99` çalışır (Normal esnek), ama `b.z = 99` `AttributeError` verir — slot listesi dışına çıkamazsın.
+4. Bu "yasaklama" çoğu zaman bir **özelliktir**: `b.ysa = 5` gibi bir yazım hatası anında yakalanır (sessizce yeni öznitelik oluşmaz).
+5. Tek bir nesnede fark önemsiz; ama milyon nesnede toplam tasarruf büyük olur.
+
+<Callout type="ipucu">
+**dataclass ile birlikte:** Modern Python'da `@dataclass(slots=True)` yazarak hem dataclass kolaylığını hem `__slots__` kazancını birlikte alırsın. Önce ölç (`tracemalloc`/`sys.getsizeof`), gerçekten çok nesne üretiyorsan slots'a geç — erken optimizasyon yapma.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`__slots__` sonrası dinamik öznitelik beklemek.** Slot listesinde olmayan bir öznitelik atayamazsın. İleride yeni öznitelik ekleyeceksen ya listeye ekle ya da slots kullanma.
+</Callout>
+
+<Callout type="uyari">
+**Kalıtımda `__slots__`'ın etkisini kaybetmek.** Bir alt sınıf `__slots__` tanımlamazsa, Python ona yine `__dict__` ekler ve bellek kazancı **kaybolur**. Zincirdeki her sınıf `__slots__` tanımlamalı (gerekirse boş: `__slots__ = ()`).
+</Callout>
+
+<Callout type="uyari">
+**Birkaç nesne için slots kullanmak.** Az sayıda nesnede `__slots__` ölçülebilir bir fayda sağlamaz, sadece kodu kısıtlar. Bu bir **çok-instance** optimizasyonudur; ihtiyaç yoksa ekleme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/slots-bellek/ex1"
+  prompt="Piksel adında bir class yaz. __slots__ ile sadece 'x', 'y', 'renk' özniteliklerine izin ver. __init__(self, x, y, renk) bu üçünü atasın. Bir Piksel(1, 2, 'kirmizi') üret ve p.x, p.renk değerlerini print et. (Testte p'ye listelenmemiş bir öznitelik eklenememesi de kontrol edilir.)"
+  starterCode={`class Piksel:\n    # __slots__ = ("x", "y", "renk")  ve  __init__\n    pass\n\np = Piksel(1, 2, "kirmizi")\nprint(p.x, p.renk)`}
+  tests={`p = Piksel(1, 2, "kirmizi")\nassert p.x == 1 and p.y == 2 and p.renk == "kirmizi"\nassert not hasattr(p, "__dict__")\ntry:\n    p.alfa = 0.5\n    raise AssertionError("Slot dışı öznitelik eklenmemeliydi")\nexcept AttributeError:\n    pass`}
+  hintOnFail={`Sınıfın ilk satırı: __slots__ = ("x", "y", "renk"). Sonra def __init__(self, x, y, renk): self.x = x; self.y = y; self.renk = renk.`}
+  solution={`class Piksel:\n    __slots__ = ("x", "y", "renk")\n    def __init__(self, x, y, renk):\n        self.x = x\n        self.y = y\n        self.renk = renk\n\np = Piksel(1, 2, "kirmizi")\nprint(p.x, p.renk)`}
+/>
+
+## 📝 Özet
+- Normal nesneler özniteliklerini gizli bir `__dict__` sözlüğünde tutar (esnek ama bellek maliyetli).
+- `__slots__ = (...)` `__dict__`'i kaldırır: **daha az bellek** + listelenmemiş öznitelik atanamaz (hata yakalama).
+- **Çok sayıda** nesne üretilen senaryolarda kullan; birkaç nesne için gereksiz.
+- **Kalıtım:** alt sınıf da `__slots__` tanımlamazsa kazanç kaybolur (gerekirse `__slots__ = ()`).
+- `@dataclass(slots=True)` ile kolaylık ve kazancı birleştir; ama önce ölç, erken optimize etme.

@@ -1,0 +1,141 @@
+---
+title: Girdi Doğrulama ve Güvenli input()
+description: "input() bir güven sınırıdır: doğrulama, coercion ve hatalı girdiye dayanıklılık"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Kullanıcıdan gelen verinin (`input()`) neden bir **güven sınırı (trust boundary)** olduğunu anlayacaksın. Gelen veriyi **doğrulama (validation)**, doğru tipe **çevirme (coercion)** ve hatalı/kötü niyetli girdiye karşı programını **çökmeyecek** şekilde yazmayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havalimanı güvenlik kapısı:** Uçağa binmeden önce herkes ve her çanta kontrol noktasından geçer — çünkü dışarıdan ne geleceği belli değildir. `input()` senin programının **güvenlik kapısıdır**: dışarıdan gelen her şey "şüphelidir". Kullanıcı yaş yerine "abc" yazabilir, boş bırakabilir, eksi sayı girebilir. İçeri almadan önce **kontrol etmezsen**, program ileride beklenmedik yerde çöker.
+</Callout>
+
+## 📖 Kavram
+`input()` daima **string** döndürür ve içeriği **güvenilmezdir**. İki iş yapman gerekir:
+
+1. **Coercion (çevirme)**: string'i istediğin tipe çevir (`int`, `float`).
+2. **Validation (doğrulama)**: çevrilen değer **mantıklı mı**? (yaş negatif olamaz, e-posta `@` içermeli...)
+
+Çevirme `try/except` ile **savunmalı** yapılır; geçersiz girdide programı çökertmek yerine nazikçe tekrar sorulur ya da varsayılan kullanılır.
+
+| Aşama | Soru | Araç |
+|-------|------|------|
+| 1. Coercion | Doğru tipe çevrilebiliyor mu? | `int()`, `float()` + `try/except` |
+| 2. Validation | Değer mantıklı mı/aralıkta mı? | `if` koşulları |
+| 3. Dayanıklılık | Hata olursa ne yapılacak? | varsayılan / tekrar sor |
+
+## ▶️ Canlı Örnek — Naif vs Savunmalı
+
+<PyCell code={`# Tarayıcıda input() simülasyonu için değeri elle veriyoruz:
+ham = "abc"     # kullanıcının yazdığını düşün (yaş bekliyorduk)
+
+# ❌ Naif: kötü girdide ÇÖKER
+# yas = int(ham)        # ValueError: invalid literal for int()
+
+# ✅ Savunmalı: hatayı yakala, kontrollü davran
+try:
+    yas = int(ham)
+    if yas < 0 or yas > 130:
+        print("Yaş 0–130 arasında olmalı.")
+    else:
+        print(f"Yaşın {yas}.")
+except ValueError:
+    print("Geçersiz giriş: lütfen bir sayı yaz.")`} />
+
+## 🔬 Adım adım — Güvenli Çevirme Fonksiyonu
+
+<PyCell code={`def guvenli_int(metin, alt=None, ust=None):
+    """Metni int'e çevirir; geçersizse/aralık dışıysa None döner."""
+    try:
+        deger = int(metin.strip())   # strip: baştaki/sondaki boşluğu at
+    except (ValueError, AttributeError):
+        return None
+    if alt is not None and deger < alt:
+        return None
+    if ust is not None and deger > ust:
+        return None
+    return deger
+
+print(guvenli_int("  42 ", 0, 130))   # 42  (boşluk temizlendi)
+print(guvenli_int("abc",  0, 130))    # None (sayı değil)
+print(guvenli_int("200",  0, 130))    # None (aralık dışı)
+print(guvenli_int("-5",   0, 130))    # None (alt sınır altı)`} />
+
+<Callout type="ipucu">
+Doğrulamayı tek bir **fonksiyona** topla. Böylece her `input()` yerine `guvenli_int(...)` çağırırsın; doğrulama kuralları tek yerde durur, kod tekrar etmez.
+</Callout>
+
+## ▶️ Tekrar Sorma Döngüsü (Statik Örnek)
+Gerçek bir programda kullanıcı geçerli girene kadar sorarsın. Tarayıcıda `input()` çalışmadığı için bu deseni **statik** gösteriyoruz:
+
+```python
+def yas_sor():
+    while True:
+        ham = input("Yaşın kaç? ")
+        yas = guvenli_int(ham, 0, 130)
+        if yas is not None:
+            return yas
+        print("Geçersiz. 0–130 arası bir sayı gir.")
+
+# yas = yas_sor()   # geçerli girene kadar döner
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Bu döngüyü kendi bilgisayarında dene. Bir terminalde `uv run python program.py` ile çalıştırırsan `input()` gerçekten kullanıcıdan okur.
+</Callout>
+
+## 📖 Doğrulama Türleri
+| Tür | Örnek kontrol |
+|-----|---------------|
+| Boşluk/eksik | `if not metin.strip(): ...` |
+| Tip | `try: int(metin) except ValueError` |
+| Aralık | `if 0 <= yas <= 130` |
+| Biçim | `if "@" in eposta` |
+| İzinli küme | `if cevap in ("evet", "hayır")` |
+
+## ▶️ Birleşik Doğrulama
+
+<PyCell code={`def eposta_gecerli(s):
+    s = s.strip().lower()
+    if not s:                 return False   # boş
+    if s.count("@") != 1:     return False   # tam bir @ olmalı
+    ad, _, alan = s.partition("@")
+    if not ad or "." not in alan:  return False
+    return True
+
+for test in ["ali@site.com", "kötü", "@x.com", "a@b", " a@b.co "]:
+    print(repr(test), "->", eposta_gecerli(test))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- `int(input())` doğrudan kullanmak → kötü girdide `ValueError` ile çöker. `try/except` ile sar.
+- Çevirdikten sonra **aralık** kontrolünü unutmak → yaş `-5` ya da `9999` geçer.
+- `strip()` atlamak → kullanıcının baştaki/sondaki boşluğu girdiyi bozar.
+- Gelen veriye "kullanıcı zaten doğru girer" diye güvenmek → her dış girdi şüphelidir.
+- Hata mesajını yutmak (`except: pass`) → kullanıcı neyi yanlış yaptığını anlamaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/girdi-dogrulama/ex1"
+  prompt="guvenli_int(metin) fonksiyonu yaz: metni int'e çevir, 1–100 arası ise sayıyı döndür, değilse (sayı değil ya da aralık dışı) None döndür."
+  starterCode={`def guvenli_int(metin):\n    # try/except ve aralık kontrolü\n    pass`}
+  tests={`assert guvenli_int("50") == 50\nassert guvenli_int("abc") is None\nassert guvenli_int("0") is None\nassert guvenli_int("101") is None\nassert guvenli_int(" 7 ") == 7`}
+  hintOnFail={`try: d = int(metin.strip()) except ValueError: return None — sonra 1<=d<=100 değilse None döndür.`}
+  solution={`def guvenli_int(metin):\n    try:\n        d = int(metin.strip())\n    except (ValueError, AttributeError):\n        return None\n    if 1 <= d <= 100:\n        return d\n    return None`}
+/>
+
+## 📝 Özet
+- `input()` daima **string** döner ve **güvenilmezdir** (trust boundary).
+- İki adım: **coercion** (doğru tipe çevir) + **validation** (mantıklı mı kontrol et).
+- Çevirmeyi `try/except` ile savun; hatalı girdide çökme, nazikçe yönet.
+- Doğrulamayı bir fonksiyona topla; aralık/biçim/boşluk kontrollerini unutma.

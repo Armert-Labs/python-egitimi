@@ -1,0 +1,166 @@
+---
+title: Generator Fonksiyonları ve yield
+description: "yield ile durdur/devam, durum saklama, lazy pipeline, yield from delegasyonu"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Değerleri **tek seferde** değil, **istendikçe birer birer** üreten özel fonksiyonları öğreneceksin: **generator** (üreteç) fonksiyonları ve sihirli kelimesi `yield`. Bunların belleği nasıl tasarruf ettiğini, bir fonksiyonu nasıl "durdurup devam ettirdiğini" ve `yield from` ile başka bir generator'a nasıl iş devrettiğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su sebili:** Normal bir fonksiyon (return) sana bir **bidon su** verir — hepsini bir kerede, baştan doldurması gerekir. Generator ise bir **su sebilidir**: bardağını her tuttuğunda **bir bardak** verir, gerisini deposunda bekletir. 1 milyon bardak su istesen bile sebil hepsini önceden hazırlamaz — sen istedikçe akıtır. `yield`, "buyur bir bardak, ben burada bekliyorum" demektir; sen tekrar isteyene kadar **donar**, sonra **kaldığı yerden** devam eder.
+</Callout>
+
+## 📖 Kavram
+Bir fonksiyonun içinde `return` yerine **`yield`** kullanırsan, o fonksiyon bir **generator fonksiyonu** olur. Çağırınca kodu **çalıştırmaz**; bir **generator nesnesi** döndürür.
+
+```
+def sayilar():
+    yield 1
+    yield 2
+    yield 3
+
+g = sayilar()          # kod henüz çalışmadı!
+print(next(g))         # 1  (ilk yield'e kadar çalışır, durur)
+print(next(g))         # 2  (kaldığı yerden devam)
+```
+
+- `yield` bir değer **verir** ve fonksiyonu o noktada **dondurur** (durum saklanır).
+- `next(g)` ile bir sonraki değere kadar **devam ettirirsin**.
+- `for x in g:` döngüsü `next`'i senin için otomatik çağırır, `StopIteration` gelince durur.
+
+### Lazy (tembel) = bellek dostu
+Generator değerleri **anında** üretir, hepsini hafızada tutmaz. 1 milyon değeri liste yapmak büyük bellek ister; generator ise tek seferde sadece bir değer tutar.
+
+```
+kareler = (x*x for x in range(1_000_000))   # generator ifadesi: parantez ()
+# liste olsa MB'larca yer kaplardı; bu neredeyse sıfır yer kaplar
+```
+
+### yield from — alt generator'a devret
+Bir generator'ın işini başka bir generator'a devretmek için `yield from` kullanılır:
+
+```
+def harfler():
+    yield from "ab"      # 'a', 'b' tek tek
+    yield from [1, 2]    # 1, 2 tek tek
+```
+
+<Callout type="ipucu">
+Generator'lar **async/await**'in atasıdır: ikisi de "bir noktada durup sonra devam etme" fikrine dayanır. Ayrıca veri **pipeline**'larının (boru hattı) temelidir — her aşama bir generator olur, veri içinden tek tek akar, hiçbir aşama tüm veriyi belleğe almaz.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Temel generator: durdur/devam
+def geri_say(n):
+    while n > 0:
+        yield n
+        n -= 1        # durum (n) yield'ler arasında SAKLANIR
+
+print("geri sayım:", list(geri_say(5)))   # [5, 4, 3, 2, 1]
+
+# next ile elle ilerletme
+g = geri_say(3)
+print("next:", next(g), next(g), next(g))  # 3 2 1
+
+print("---")
+
+# 2) Sonsuz generator (lazy sayesinde mümkün!)
+def dogal_sayilar():
+    n = 1
+    while True:        # asla bitmez ama bellek dolmaz
+        yield n
+        n += 1
+
+g = dogal_sayilar()
+ilk5 = [next(g) for _ in range(5)]
+print("ilk 5:", ilk5)   # [1, 2, 3, 4, 5]
+
+print("---")
+
+# 3) Lazy pipeline: aşamalar tek tek veri akıtır
+def uret(n):
+    for i in range(n):
+        yield i
+def ciftle(akis):
+    for x in akis:
+        yield x * 2
+def filtrele(akis):
+    for x in akis:
+        if x > 4:
+            yield x
+
+boru = filtrele(ciftle(uret(5)))   # 0,2,4,6,8 -> >4 -> 6,8
+print("pipeline:", list(boru))     # [6, 8]
+
+print("---")
+
+# 4) yield from delegasyonu
+def birlestir():
+    yield from "AB"
+    yield from [1, 2]
+print("yield from:", list(birlestir()))   # ['A', 'B', 1, 2]`} />
+
+## 🔬 Adım Adım
+1. `geri_say(5)` çağrılınca **kod çalışmaz**, generator nesnesi döner. İlk `next`/`for` çağrısında `while`'a girer, ilk `yield n`'de durur.
+2. `n -= 1` ve döngü durumu **yield'ler arasında saklanır** — generator nereye kaldığını hatırlar.
+3. `dogal_sayilar` `while True` ile **sonsuzdur**; ama her seferinde tek değer üretip durduğu için bellek dolmaz. Sadece istediğin kadarını alırsın.
+4. Pipeline'da `uret → ciftle → filtrele` zinciri kurulur. `list(boru)` çağrılınca veri **tek tek** baştan sona akar; hiçbir aşama tüm listeyi belleğe almaz.
+5. `yield from "AB"` → `"AB"`'nin elemanlarını (`'A'`, `'B'`) tek tek yield eder; manuel `for` döngüsü yazmaya gerek kalmaz.
+
+<Callout type="ipucu">
+**Generator ifadesi** (generator expression) köşeli parantez yerine **normal parantez** kullanır: `(x*x for x in ...)`. List comprehension `[...]` hepsini üretir; generator `(...)` tembeldir. `sum(x*x for x in range(100))` gibi durumlarda parantezi de yutabilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Generator'ı iki kez gezmek.** Generator **tek kullanımlıktır**. Bir kez `for`/`list` ile tükettikten sonra **boştur**; ikinci `list(g)` boş `[]` verir. Tekrar gezmen gerekiyorsa ya listeye çevir ya da generator'ı yeniden üret.
+</Callout>
+
+<Callout type="uyari">
+**`return` ile `yield`'i karıştırmak.** Fonksiyonda **bir tane bile** `yield` varsa, o fonksiyon generator olur; `return` sadece üretimi **erken bitirir** (değer döndürmek için değil). Hemen değer almak istiyorsan `yield` değil `return` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Generator'ı yazdırınca değerleri beklemek.** `print(geri_say(3))` sana `<generator object ...>` yazar, değerleri değil. Değerleri görmek için `list(geri_say(3))` ya da bir `for` döngüsü kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/generator-fonksiyon/ex1"
+  prompt="ilk_n_kare adında bir GENERATOR fonksiyonu yaz: n parametresi alsın ve 1'den n'e kadar (n dahil) her sayının karesini yield etsin. Örn list(ilk_n_kare(3)) -> [1, 4, 9]."
+  starterCode={`def ilk_n_kare(n):\n    ...`}
+  tests={`assert list(ilk_n_kare(3)) == [1, 4, 9]\nassert list(ilk_n_kare(5)) == [1, 4, 9, 16, 25]\nassert list(ilk_n_kare(0)) == []\nimport inspect\nassert inspect.isgeneratorfunction(ilk_n_kare)`}
+  hintOnFail={`for i in range(1, n+1): yield i * i`}
+  solution={`def ilk_n_kare(n):\n    for i in range(1, n + 1):\n        yield i * i`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/generator-fonksiyon/ex2"
+  prompt="tek_sayilar adında bir GENERATOR fonksiyonu yaz: liste parametresi alsın ve içindeki yalnızca TEK sayıları (x % 2 == 1) tek tek yield etsin. Örn list(tek_sayilar([1,2,3,4,5])) -> [1, 3, 5]."
+  starterCode={`def tek_sayilar(liste):\n    ...`}
+  tests={`assert list(tek_sayilar([1, 2, 3, 4, 5])) == [1, 3, 5]\nassert list(tek_sayilar([2, 4, 6])) == []\nassert list(tek_sayilar([7])) == [7]\nimport inspect\nassert inspect.isgeneratorfunction(tek_sayilar)`}
+  hintOnFail={`for x in liste: if x % 2 == 1: yield x`}
+  solution={`def tek_sayilar(liste):\n    for x in liste:\n        if x % 2 == 1:\n            yield x`}
+/>
+
+## 📝 Özet
+- İçinde **`yield`** olan fonksiyon = **generator fonksiyonu**; çağırınca kod çalışmaz, generator nesnesi döner
+- `yield` değer **verir** ve fonksiyonu **dondurur** (durum saklanır); `next()`/`for` ile **devam** eder
+- **Lazy:** değerler istendikçe üretilir → **bellek dostu**, hatta **sonsuz** dizilere izin verir
+- **Generator ifadesi:** `(x for x in ...)` (parantez); list comprehension `[...]`'ın tembel hâli
+- **Pipeline:** generator'lar zincirlenir, veri tek tek akar, tüm veri belleğe alınmaz
+- **`yield from`** → işi başka bir generator'a/iterable'a devreder
+- Generator **tek kullanımlıktır**; tükenince tekrar gezilemez
+- async/await'in atasıdır

@@ -1,0 +1,161 @@
+---
+title: Birinci Sınıf Fonksiyonlar ve Callable Çeşitleri
+description: "Fonksiyonu atama/argüman/dönüş değeri yapma, callable çeşitleri, __call__ ile çağrılabilir nesne"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python'da fonksiyonların **birinci sınıf nesne** (first-class object) olduğunu öğreneceksin: yani bir fonksiyonu bir değişkene atayabilir, başka bir fonksiyona **argüman** olarak verebilir, hatta bir fonksiyondan **döndürebilirsin**. Sonra "çağrılabilen" (callable) şeylerin çeşitlerini ve `__call__` ile kendi çağrılabilir nesneni yapmayı göreceksin. Bu, strategy ve callback tasarımının temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Alet kutusundaki aletler:** Bir fonksiyon, alet kutundaki bir alet gibidir — tornavida, çekiç. Birinci sınıf olması demek, bu aleti **başka birine uzatabilmen** (argüman), bir **kutuya koyabilmen** (değişkene atama), hatta bir **alet dağıtım makinesinden çıkarabilmen** (fonksiyondan döndürme) demektir. Aleti kullanmak için illa onu kendin tutmak zorunda değilsin; "şu işi yap" diye başkasına verirsin. Callback ve strategy tam olarak budur.
+</Callout>
+
+## 📖 Kavram
+**Birinci sınıf nesne**, bir dilde değerlerle yapabildiğin her şeyi (atama, argüman, dönüş, koleksiyona koyma) yapabildiğin şeydir. Python'da fonksiyonlar tam olarak böyledir.
+
+```
+def selam(): return "Merhaba"
+
+f = selam            # 1) değişkene atama (PARANTEZ YOK!)
+print(f())           # çağırma
+
+def calistir(fn):    # 2) argüman olarak alma
+    return fn()
+print(calistir(selam))
+```
+
+**Callable** (çağrılabilir), sonuna `()` koyup çağırabildiğin her şeydir. Python'da pek çok şey çağrılabilir:
+
+1. Normal fonksiyonlar (`def`)
+2. Lambda'lar (`lambda x: ...`)
+3. Sınıflar (`int`, `list`, kendi sınıfların — çağırınca **nesne** üretir)
+4. Metotlar (nesneye bağlı fonksiyonlar)
+5. Built-in fonksiyonlar (`len`, `print`)
+6. `functools.partial` ile üretilenler
+7. Generator fonksiyonlar (çağırınca generator verir)
+8. `__call__` metodu olan nesneler
+9. Sınıf metotları / statik metotlar
+
+`callable(x)` ile bir şeyin çağrılabilir olup olmadığını sorabilirsin.
+
+### `__call__` — nesneyi fonksiyon gibi çağırmak
+Bir sınıfa `__call__` metodu eklersen, o sınıfın **nesnesini** fonksiyon gibi çağırabilirsin:
+
+```
+class Carpan:
+    def __init__(self, n):
+        self.n = n
+    def __call__(self, x):
+        return x * self.n
+
+iki_kat = Carpan(2)
+print(iki_kat(10))    # 20  — nesneyi fonksiyon gibi çağırdık
+```
+
+<Callout type="ipucu">
+`__call__`'lı nesnenin lambda/closure'a göre avantajı: **durum saklayabilir** (`self.n`), ek metotlar ve özellikler ekleyebilirsin. "Hem fonksiyon gibi çağrılan hem nesne gibi hâl tutan" şeyler için idealdir (örn. ayarlanabilir bir model, sayaç tutan bir işlemci).
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Fonksiyonu değişkene atama (parantez YOK)
+def kare(x): return x * x
+islem = kare
+print("atama:", islem(5))           # 25
+
+# 2) Fonksiyonu argüman olarak verme (callback / strategy)
+def uygula(fn, deger):
+    return fn(deger)
+print("argüman:", uygula(kare, 6))  # 36
+print("argüman:", uygula(abs, -7))  # 7
+
+# 3) Fonksiyondan fonksiyon döndürme
+def secici(mod):
+    if mod == "kare":
+        return lambda x: x * x
+    return lambda x: x + 1
+f = secici("kare")
+print("dönüş:", f(4))               # 16
+
+# 4) callable() ile çağrılabilirlik testi
+print("callable(kare):", callable(kare))   # True
+print("callable(5):", callable(5))         # False
+print("callable(int):", callable(int))     # True (sınıf!)
+
+print("---")
+
+# 5) __call__ ile çağrılabilir NESNE (durum saklar)
+class Sayac:
+    def __init__(self):
+        self.toplam = 0
+    def __call__(self, x):
+        self.toplam += x
+        return self.toplam
+
+say = Sayac()
+print(say(10))   # 10
+print(say(5))    # 15  (durumu hatırlıyor)
+print("callable(say):", callable(say))     # True`} />
+
+## 🔬 Adım Adım
+1. `islem = kare` → fonksiyonu **çağırmadan** (parantezsiz) değişkene koyarız; artık `islem(5)` ile çağırabiliriz.
+2. `uygula(fn, deger)` → fonksiyonu **parametre** alır; içeride `fn(deger)` ile çağırır. Buna **callback** denir — "ne yapacağını" dışarıdan al.
+3. `secici(mod)` → bir lambda **döndürür**; çağıran, modunu seçip uygun fonksiyonu alır. Bu **strategy** desenidir.
+4. `callable(x)` → bir şeyin sonuna `()` konabilir mi diye bakar. Sınıflar bile callable'dır (çağırınca nesne üretir).
+5. `Sayac` sınıfına `__call__` koyduk → `say(10)` aslında `say.__call__(10)`'dur. Üstelik `self.toplam` ile **durum** saklar.
+
+<Callout type="ipucu">
+`sorted`, `map`, `filter`, `min/max(key=...)` gibi yerleşik araçların hepsi fonksiyonu **argüman** olarak alır. Birinci sınıf fonksiyonları anlamak, bu araçları ve sonraki dersteki **dekoratörleri** anlamanın anahtarıdır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Atarken yanlışlıkla çağırmak.** `islem = kare()` yazarsan fonksiyonu **çağırır**, sonucunu atarsın (üstelik `kare` argüman ister, hata verir). Fonksiyonun kendisini atamak için **parantezsiz** yaz: `islem = kare`.
+</Callout>
+
+<Callout type="uyari">
+**Callback'i çağırıp sonucunu geçmek.** `uygula(kare(5), ...)` değil, `uygula(kare, 5)` yaz. Callback'te fonksiyonun **kendisini** geçirirsin; çağırma işini içerideki kod yapar.
+</Callout>
+
+<Callout type="uyari">
+**Sınıfı callable sanmamak.** `callable(int)` `True`'dur — sınıfı çağırmak nesne üretir. Bir şeyin "fonksiyon olmadığı" için çağrılamaz olduğunu varsayma; `__call__`'lı nesneler ve sınıflar da çağrılabilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="05-fonksiyonlar/first-class-callable/ex1"
+  prompt="hepsine_uygula adında bir fonksiyon yaz: fn (bir fonksiyon) ve liste parametreleri alsın. fn'i listenin her elemanına uygulayıp sonuçları yeni bir LİSTE olarak döndürsün. (fn'i çağırma değil, içeride uygula.)"
+  starterCode={`def hepsine_uygula(fn, liste):\n    ...`}
+  tests={`assert hepsine_uygula(lambda x: x*2, [1, 2, 3]) == [2, 4, 6]\nassert hepsine_uygula(abs, [-1, -5, 3]) == [1, 5, 3]\nassert hepsine_uygula(str, [1, 2]) == ["1", "2"]`}
+  hintOnFail={`return [fn(x) for x in liste]`}
+  solution={`def hepsine_uygula(fn, liste):\n    return [fn(x) for x in liste]`}
+/>
+
+<Exercise
+  id="05-fonksiyonlar/first-class-callable/ex2"
+  prompt="Carpan adında bir sınıf yaz: __init__ içinde n alıp self.n'e koysun; __call__ metodu x alıp x * self.n döndürsün. Böylece nesne fonksiyon gibi çağrılabilsin."
+  starterCode={`class Carpan:\n    ...`}
+  tests={`uc_kat = Carpan(3)\nassert uc_kat(10) == 30\nassert uc_kat(0) == 0\nbes_kat = Carpan(5)\nassert bes_kat(4) == 20\nassert callable(uc_kat)`}
+  hintOnFail={`__init__(self, n): self.n = n  ;  __call__(self, x): return x * self.n`}
+  solution={`class Carpan:\n    def __init__(self, n):\n        self.n = n\n    def __call__(self, x):\n        return x * self.n`}
+/>
+
+## 📝 Özet
+- Python'da fonksiyonlar **birinci sınıf**: atanır, argüman olur, döndürülür, koleksiyona girer
+- Atarken **parantez yok**: `f = kare` (çağırmak değil, fonksiyonun kendisini almak)
+- **Callback:** fonksiyonu argüman olarak ver; içeride çağrılsın
+- **Strategy:** mod'a göre uygun fonksiyonu döndür
+- **Callable** = sonuna `()` konabilen her şey: fonksiyon, lambda, sınıf, metot, partial, generator fn, `__call__`'lı nesne
+- `callable(x)` ile test et; sınıflar bile callable'dır
+- `__call__` → nesneyi fonksiyon gibi çağrılabilir yapar ve **durum** saklayabilir

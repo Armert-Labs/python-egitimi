@@ -1,0 +1,115 @@
+---
+title: "Mühendislik Yargısı: Ne Zaman OOP/Magic KULLANMAMALI"
+description: "Yapabilmek != yapmalı; Pythonic > clever, anemic dataclass smell ve aşırı-soyutlamadan kaçınma"
+sidebar:
+  order: 7.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar OOP'nin **nasıl** yapılacağını öğrendin. Bu ders **ne zaman yapmaman gerektiği** ile ilgili — ve bu, kıdemli (senior) bir geliştiriciyi staff seviyesinden ayıran yargı katmanıdır. Asıl beceri "class yazabilmek" değil, "burada class **gerekli mi**?" diye sorabilmektir. Mottomuz: **yapabilmek, yapmalı anlamına gelmez.**
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ekmek için pasta tarifi:** Elinde 12 katlı bir düğün pastası yapma becerisi olması, kahvaltıda yiyeceğin ekmeği de öyle yapman gerektiği anlamına gelmez. Çoğu problem, sade bir fonksiyonla çözülecek "ekmek" problemidir. Class hiyerarşileri, dekoratörler, metaclass'lar — bunlar "düğün pastası" araçlarıdır: yeri geldiğinde muhteşem, gereksiz yere kullanıldığında ise sadece herkesin yolunu uzatan bir gösteriştir. İyi mühendis, problemin boyutuna uygun aracı seçendir.
+</Callout>
+
+## 📖 Kavram
+
+### Pythonic > clever
+Python'da makbul olan **akıllıca (clever)** değil, **açık ve sade (Pythonic)** koddur. "Bak ne kadar zekice" dedirten kod, altı ay sonra (sen dahil) kimsenin anlamadığı koddur.
+
+### Anemic dataclass smell
+Sadece veri tutan ama hiç davranışı olmayan (`get`/`set`'ten ibaret) class'lar genelde gereksizdir. Eğer bir class yalnızca alanlardan ibaretse, çoğu zaman bir `dataclass`, `namedtuple` veya hatta sade bir `dict` yeterlidir. Class'a değer katan şey **davranıştır**, sadece veri değil.
+
+### Aşırı-soyutlama (over-engineering)
+Bir kez kullanılan bir şey için arayüz/factory/strategy hiyerarşisi kurmak gelecekteki esnekliğe değil, bugünkü karmaşaya hizmet eder. **YAGNI** (You Aren't Gonna Need It — ihtiyacın olmayacak): gerçek ihtiyaç doğana kadar soyutlama ekleme.
+
+### Magic'in maliyeti
+`__getattr__`, metaclass, operatör overload... güçlüdür ama "uzaktan etki" yaratır: kodu okuyan kişi neyin ne zaman çalıştığını göremez. Sihir okunabilirliği düşürür; yalnızca getirisi maliyetinden açıkça büyükse kullan.
+
+## ▶️ Örnek: Sade Kazanır
+
+<PyCell code={`# --- AŞIRI: tek iş için class hiyerarşisi ---
+class SelamlamaStratejisi:
+    def selamla(self, ad): raise NotImplementedError
+
+class TurkceSelamlama(SelamlamaStratejisi):
+    def selamla(self, ad): return f"Merhaba {ad}"
+
+class SelamlamaServisi:
+    def __init__(self, strateji): self.strateji = strateji
+    def calistir(self, ad): return self.strateji.selamla(ad)
+
+print(SelamlamaServisi(TurkceSelamlama()).calistir("Ali"))   # 3 sınıf, 1 iş
+
+# --- PYTHONIC: aynı işi tek fonksiyon yapar ---
+def selamla(ad):
+    return f"Merhaba {ad}"
+
+print(selamla("Ali"))                                         # bu kadar
+
+# --- ANEMIC class (kötü) vs dataclass (iyi) ---
+class NoktaKotu:                          # sadece get/set, hiç davranış yok
+    def __init__(self, x): self._x = x
+    def get_x(self): return self._x
+    def set_x(self, v): self._x = v
+
+from dataclasses import dataclass
+@dataclass
+class Nokta:                              # aynı iş, çok daha az gürültü
+    x: int
+
+print(Nokta(5))`} />
+
+## 🔬 Adım Adım
+1. Üç sınıflı "strateji" kurgusu, tek bir selamlama için gereksiz tören; aynı işi **tek fonksiyon** yapıyor.
+2. Soyutlama, **birden çok gerçek varyant** olduğunda değer kazanır — tek varyant varsa fonksiyon yeter.
+3. `NoktaKotu` anemic: yalnızca `get_x`/`set_x`. Java alışkanlığı; Python'da gereksiz çünkü öznitelik zaten doğrudan erişilebilir.
+4. `@dataclass Nokta` aynı veriyi davranışsız ve sade tutar; getter/setter gürültüsü yok.
+5. Karar kuralı: "Bu soyutlama **bugün** gerçek bir problem mi çözüyor, yoksa hayali bir geleceğe mi yatırım yapıyorum?"
+
+<Callout type="ipucu">
+**Karar listesi — class'a geçmeden önce sor:**
+1. Bunu sade bir fonksiyon çözer mi? → Evet ise fonksiyon yaz.
+2. Birlikte yaşayan **state + davranış** var mı? → Yoksa class gereksiz.
+3. Gerçekten **birden fazla** varyant/uygulama var mı? → Yoksa arayüz/ABC erken.
+4. Sihir (metaclass, `__getattr__`) okunabilirliği artırıyor mu, azaltıyor mu? → Azaltıyorsa vazgeç.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her veriyi class'a sarmak.** Sadece birkaç değeri bir arada taşımak için class yazma; `dataclass`, `namedtuple`, `dict` veya `tuple` çoğu zaman yeterli ve daha okunaklıdır.
+</Callout>
+
+<Callout type="uyari">
+**Getter/setter refleksi.** Python'da `self.x` zaten doğrudan erişilebilir. Gerçekten doğrulama/dönüşüm gerektiğinde `@property` kullan; aksi halde sade öznitelik bırak. Boş `get_x`/`set_x` yazma.
+</Callout>
+
+<Callout type="uyari">
+**"Gelecekte lazım olur" diye soyutlama.** Tek kullanımlı bir koda factory/strategy/plugin mimarisi kurmak YAGNI ihlalidir. İhtiyaç **gerçekten** doğduğunda refactor et; o ana kadar sade tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="09-oop/ne-zaman-kullanmamali/ex1"
+  prompt="Aşağıdaki aşırı-mühendislik edilmiş kodu sadeleştir. Tek satırlık bir işi (iki sayıyı toplama) bir class hiyerarşisine gömmek yerine, topla(a, b) adında SADE bir fonksiyon yaz; a + b döndürsün. Sonra print(topla(2, 3)) yap."
+  starterCode={`# Aşırı versiyon (yazmana gerek yok, sadece sadesini yap):\n# class ToplamaStratejisi: ...\n# class Hesaplayici: def __init__(self, s): ...\n\n# SADE çözüm:\ndef topla(a, b):\n    pass\n\nprint(topla(2, 3))`}
+  tests={`assert topla(2, 3) == 5\nassert topla(-1, 1) == 0\nimport inspect\nkaynak = inspect.getsource(topla)\nassert "class" not in kaynak`}
+  hintOnFail={`Sadece: def topla(a, b): return a + b. Class kurmaya gerek yok — tek iş için fonksiyon yeterli (Pythonic > clever).`}
+  solution={`def topla(a, b):\n    return a + b\n\nprint(topla(2, 3))`}
+/>
+
+## 📝 Özet
+- **Yapabilmek, yapmalı demek değildir.** Asıl beceri aracı seçmektir, en güçlü aracı her yere uygulamak değil.
+- **Pythonic > clever**: açık ve sade kod, zekice ama anlaşılmaz koddan üstündür.
+- **Anemic class smell**: sadece veri/getter-setter taşıyan class yerine `dataclass`/`namedtuple`/`dict` kullan. Class'a değeri **davranış** katar.
+- **YAGNI / aşırı-soyutlama**: tek varyant için arayüz/factory kurma; gerçek ihtiyaç doğunca refactor et.
+- **Magic** (metaclass, `__getattr__`) güçlüdür ama okunabilirliği düşürür; getirisi maliyetinden büyükse kullan.

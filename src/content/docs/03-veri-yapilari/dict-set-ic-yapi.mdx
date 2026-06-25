@@ -1,0 +1,106 @@
+---
+title: "dict/set İç Yapısı: Hash, Hashable ve Sıralama"
+description: "Hash tablosu, hashable olma şartı, ekleme sırası ve neden O(1) arama"
+sidebar:
+  order: 5.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`dict` ve `set`'in **kapağının altına** bakacaksın: neden aramaları O(1)? Bu sihrin adı **hash tablosu** (hash table — değeri bir "parmak izine" çevirip doğrudan yerine koyan yapı). "Anahtar neden **hashable** (hash'lenebilir) olmalı?", "neden listeyi anahtar yapamıyorum?" ve "sözlük artık sırayı koruyor mu?" sorularının cevabını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Vestiyer numarası:** Tiyatroda paltonu vestiyere verirsin, sana bir **numara** verilir. Çıkışta tüm askıları tek tek aramazlar; numaranı söylersin, görevli **doğrudan** o askıya gider. Hash, bir değeri böyle bir "numaraya" çevirir; dict/set bu numarayla doğrudan yere bakar — kalabalık ne olursa olsun tek hamle (`O(1)`). Ama numara sabit olmalı: paltonu verdikten sonra numaran değişirse görevli onu bir daha bulamaz. İşte bu yüzden anahtarlar **değişmez** olmalı.
+</Callout>
+
+## 📖 Kavram
+
+### Hash nedir?
+`hash(x)`, bir değeri sabit bir tam sayıya çevirir — değerin "parmak izi". Aynı değer **her zaman** aynı hash'i verir.
+```
+hash("ali")    # örn. 5347... (her çalıştırmada aynı oturum içinde sabit)
+hash(42)       # 42
+```
+dict/set bu sayıyı kullanıp değeri bir **kovaya** (bucket) yerleştirir. Aramada yine hash hesaplanır, doğrudan o kovaya bakılır → **O(1)**.
+
+### Hashable olma şartı
+Bir nesnenin anahtar (dict) veya eleman (set) olabilmesi için **hashable** olması gerekir. Kural basit:
+- **Değişmez (immutable) olanlar hashable'dır:** `int`, `float`, `str`, `bool`, `tuple` (içi de hashable ise) → ✅
+- **Değiştirilebilir olanlar hashable DEĞİLDİR:** `list`, `set`, `dict` → ❌ `TypeError`
+
+Neden? Çünkü değer değişirse hash'i de değişir → vestiyerdeki numaran değişir → nesne bir daha bulunamaz. Bu kaosu önlemek için Python değişebilenleri en baştan reddeder.
+
+### Collision (çakışma)
+İki farklı değerin aynı kovaya düşmesine **collision** denir. Hash tablosu bunu içeride çözer (aynı kovada küçük bir liste tutar). Nadiren olur ve ortalama performansı bozmaz — bu yüzden O(1) "ortalama" durumdur.
+
+### Sıralama (3.7+)
+Python **3.7'den itibaren** `dict` **ekleme sırasını korur**: anahtarları eklediğin sırada gezer
+sin. (Önceden garanti değildi.) Ama **`set` sırayı korumaz** — set'te eleman sırası anlamsızdır.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Aynı değer -> aynı hash
+print("hash('ali'):", hash("ali") == hash("ali"))   # True
+print("hash(42)   :", hash(42))
+
+# 2) tuple hashable (anahtar olabilir), list değil
+konum_puani = {(41, 29): "İstanbul", (39, 32): "Ankara"}
+print("tuple anahtar:", konum_puani[(39, 32)])
+
+# 3) list anahtar olamaz -> hata
+try:
+    d = {[1, 2]: "olmaz"}
+except TypeError as e:
+    print("list anahtar HATA:", e)
+
+# 4) dict ekleme sırasını korur (3.7+)
+s = {}
+for harf in "bca":
+    s[harf] = harf.upper()
+print("dict sırası:", list(s.keys()))   # ['b', 'c', 'a'] -> ekleme sırası
+
+# 5) set sırayı KORUMAZ, tekrarı atar
+print("set:", {3, 1, 2, 1, 3})`} />
+
+## 🔬 Adım Adım
+1. `hash("ali") == hash("ali")` → aynı değer aynı parmak izini verir; dict/set bu kararlılığa güvenir.
+2. `{(41, 29): "İstanbul"}` → `tuple` değişmez ve hashable, bu yüzden **anahtar olabilir**; koordinat→şehir eşlemesi için ideal.
+3. `{[1, 2]: ...}` → `list` değişebilir → hashable değil → `TypeError: unhashable type: 'list'`.
+4. dict'e `b`, `c`, `a` sırasıyla ekledik; `keys()` aynı sırada geldi → **ekleme sırası korunur** (3.7+).
+5. `{3, 1, 2, 1, 3}` → tekrarlar atıldı, sıra garanti değil → set hash tablosu olduğundan düzen umursamaz.
+
+<Callout type="ipucu">
+**"Anahtar değişmez olmalı" kuralının pratik faydası:** Koordinat, tarih, (ad, soyad) gibi **bileşik** anahtarlar için `tuple` kullan: `kayitlar[("Ali", "Veli")] = ...`. Listeyle bunu yapamazsın; tuple hashable olduğu için yapabilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`TypeError: unhashable type: 'list'`** en sık karşılaşılan hatadır. Bir listeyi set'e koymaya (`{[1,2], [3,4]}`) ya da dict anahtarı yapmaya çalışınca çıkar. Çözüm: listeyi `tuple`'a çevir → `{(1,2), (3,4)}`. Tuple hashable'dır.
+</Callout>
+
+<Callout type="uyari">
+**Set'in sırasına güvenme.** "Set'e ekledim ama farklı sırada çıktı" diye şaşırma — bu bir hata değil, set'in doğasıdır. Sıra önemliyse liste kullan ya da `sorted(kume)` ile sıralı bir liste al.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="03-veri-yapilari/dict-set-ic-yapi/ex1"
+  prompt="(enlem, boylam) çiftlerini şehir adlarına eşleyen bir sözlük kur. Anahtarlar tuple olmalı (hashable). harita[(39, 32)] -> 'Ankara' olacak şekilde 'harita' adlı sözlüğü oluştur ve harita[(39, 32)] sonucunu 'sehir' değişkenine ata. (Beklenen: 'Ankara')"
+  starterCode={`# harita = { ... }   # anahtarlar tuple olsun\n# sehir = harita[(39, 32)]`}
+  tests={`assert sehir == "Ankara"\nassert isinstance(list(harita.keys())[0], tuple)`}
+  hintOnFail={`harita = {(41, 29): "İstanbul", (39, 32): "Ankara"}  # tuple anahtar = hashable\nsehir = harita[(39, 32)]`}
+  solution={`harita = {(41, 29): "İstanbul", (39, 32): "Ankara"}\nsehir = harita[(39, 32)]`}
+/>
+
+## 📝 Özet
+- `dict`/`set` içeride **hash tablosu** kullanır: değeri bir "parmak izine" (`hash`) çevirip doğrudan yerine koyar → arama **O(1)**
+- Anahtar/eleman **hashable** olmalı; kural: **değişmezler** (`int`, `str`, `tuple`) ✅, **değişebilenler** (`list`, `dict`, `set`) ❌
+- Değişmezlik şartının nedeni: değer değişirse hash değişir, nesne bir daha bulunamaz
+- Bileşik anahtar gerekiyorsa `tuple` kullan; `list` → `TypeError: unhashable type`
+- **`dict` 3.7+ ekleme sırasını korur**; **`set` sırayı korumaz** — sıra lazımsa `sorted()`

@@ -1,0 +1,125 @@
+---
+title: "Dosya İncelikleri: encoding, newline, BOM"
+description: "open() ile encoding, newline='' tuzağı, BOM ve CRLF/LF satır sonu farkları"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir metin dosyasını açarken neden **encoding** (karakter kodlaması = harfleri bilgisayarın sayıya çevirme kuralı) belirtmen gerektiğini, CSV açarken neden `newline=""` yazdığını ve dosya başındaki görünmez **BOM** işaretinin ne olduğunu öğreneceksin. Bu küçük detaylar, dosyan başka bir bilgisayarda açıldığında verinin bozulmamasını sağlar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı mektup, farklı alfabe:** Sen bir mektubu Türk alfabesiyle yazdın, içinde "ş, ğ, ç" var. Mektubu Japonya'ya gönderdin ama oradaki arkadaşın onu **başka bir alfabe tablosuyla** okumaya çalışırsa, senin "ş" harfin onda anlamsız bir karalama olur. **encoding**, "bu mektup hangi alfabe tablosuyla yazıldı?" sorusunun cevabıdır. İki taraf da **aynı tabloyu** (UTF-8) kullanırsa harfler bozulmaz.
+</Callout>
+
+## 📖 Kavram
+Bilgisayar harfleri değil **sayıları** saklar. "A" harfi diske `65` sayısı olarak yazılır. Hangi harfin hangi sayı olduğunu söyleyen kural tablosuna **encoding** denir. En yaygın ve önerilen tablo **UTF-8**'dir; tüm dünyanın harflerini (Türkçe, emoji, Çince...) destekler.
+
+Üç önemli kavram:
+
+| Kavram | Ne demek |
+|--------|----------|
+| **encoding** | Harf ↔ sayı çevirme tablosu (UTF-8 kullan) |
+| **newline** | Satır sonunun nasıl işaretlendiği (LF mi CRLF mi) |
+| **BOM** | Dosya başına eklenen görünmez "ben UTF-8'im" etiketi |
+
+**Satır sonu (newline)** farkı: Windows satır sonunu `\r\n` (CRLF) ile, Linux/Mac ise sadece `\n` (LF) ile işaretler. Bu fark, dosya bir sistemden diğerine gidince sorun çıkarabilir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# Her zaman encoding="utf-8" belirt
+metin = "Merhaba dünya! Çörek, şeker, ğ harfi."
+
+with open("not.txt", "w", encoding="utf-8") as f:
+    f.write(metin)
+
+# Geri okurken de AYNI encoding
+with open("not.txt", "r", encoding="utf-8") as f:
+    geri = f.read()
+
+print(geri)
+print("Bozulmadan geldi mi?", geri == metin)`} />
+
+## 🔬 Adım Adım
+1. `open(..., "w", encoding="utf-8")` → dosyayı yazarken UTF-8 tablosunu kullan. Türkçe harfler güvende.
+2. `f.write(metin)` → metni diske yazar.
+3. Okurken **aynı** `encoding="utf-8"` ile aç. Yazarken ve okurken farklı tablo kullanırsan harfler bozulur.
+4. `geri == metin` → harf harf aynıysa `True` döner.
+
+### newline='' neden CSV'de şart?
+`csv` modülü satır sonlarını kendi yönetir. Eğer `newline=""` koymazsan, Windows'ta her satırın arasına **fazladan boş satır** girer:
+
+<PyCell code={`import csv
+
+# DOGRU yol: newline="" ekli
+with open("liste.csv", "w", newline="", encoding="utf-8") as f:
+    yazici = csv.writer(f)
+    yazici.writerow(["urun", "fiyat"])
+    yazici.writerow(["kalem", 5])
+    yazici.writerow(["defter", 12])
+
+# Ham dosyada satir sayisini gorelim
+with open("liste.csv", "r", encoding="utf-8") as f:
+    satirlar = f.readlines()
+
+print("Satir sayisi:", len(satirlar))   # 3 olmali, 6 degil
+for s in satirlar:
+    print(repr(s))`} />
+
+### BOM nedir?
+Bazı programlar (özellikle eski Excel) UTF-8 dosyanın **başına** görünmez 3 byte ekler: buna **BOM** (Byte Order Mark = byte sıra işareti) denir. Onu görünür kılalım:
+
+<PyCell code={`# utf-8-sig BOM ekleyerek yazar
+with open("bomlu.txt", "w", encoding="utf-8-sig") as f:
+    f.write("merhaba")
+
+# Ham byte'lara bakalim
+with open("bomlu.txt", "rb") as f:
+    ham = f.read()
+
+print("Ham bytelar:", ham)          # b'\\xef\\xbb\\xbfmerhaba'
+print("BOM ile basliyor mu?", ham.startswith(b"\\xef\\xbb\\xbf"))
+
+# BOM'u temizleyerek okumak icin utf-8-sig kullan
+with open("bomlu.txt", "r", encoding="utf-8-sig") as f:
+    temiz = f.read()
+print("Temiz metin:", repr(temiz))   # 'merhaba' (BOM yok)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`encoding` belirtmeyi unutmak.** `open("dosya.txt", "w")` yazarsan Python işletim sisteminin **varsayılan** tablosunu kullanır — bu Windows'ta UTF-8 olmayabilir. Sonuç: dosyan başka makinede bozuk açılır. **Her zaman `encoding="utf-8"` yaz.**
+</Callout>
+
+<Callout type="uyari">
+**CSV'de `newline=""` koymamak.** Koymazsan Windows'ta satırlar arasında boş satırlar oluşur. Kural: `csv` ile çalışırken dosyayı her zaman `newline=""` ile aç.
+</Callout>
+
+<Callout type="uyari">
+**Beklenmedik BOM karakteri.** Bir CSV/JSON dosyasını okurken ilk değerin başında garip bir `﻿` görürsen, dosyada BOM var demektir. `encoding="utf-8-sig"` ile açarsan otomatik temizlenir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="08-dosyalar/encoding-newline/ex1"
+  prompt="sozler.txt dosyasina encoding='utf-8' ile 'Bilgi güçtür' yaz. Sonra AYNI encoding ile geri oku ve 'geri' degiskenine ata. Bozulmadan geldigini dogrula."
+  starterCode={`metin = "Bilgi güçtür"\n# 1) utf-8 ile yaz\n# 2) utf-8 ile oku -> geri`}
+  tests={`assert geri == "Bilgi güçtür"`}
+  hintOnFail={`with open("sozler.txt", "w", encoding="utf-8") as f: f.write(metin) ; sonra ayni encoding ile okuyup geri = f.read()`}
+  solution={`metin = "Bilgi güçtür"\nwith open("sozler.txt", "w", encoding="utf-8") as f:\n    f.write(metin)\nwith open("sozler.txt", "r", encoding="utf-8") as f:\n    geri = f.read()`}
+/>
+
+## 📝 Özet
+- **encoding** = harf ↔ sayı çevirme tablosu; her zaman `encoding="utf-8"` kullan
+- Yazarken ve okurken **aynı** encoding olmalı, yoksa Türkçe harfler bozulur
+- **newline** = satır sonu işareti; Windows `\r\n`, Linux/Mac `\n`
+- CSV açarken her zaman `newline=""` ekle (fazladan boş satırları önler)
+- **BOM** = dosya başına eklenen görünmez UTF-8 etiketi; `utf-8-sig` ile yaz/temizle

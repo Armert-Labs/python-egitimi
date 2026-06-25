@@ -1,0 +1,98 @@
+---
+title: "Import Sistemi İç Yapısı"
+description: "sys.modules cache, sys.path, paket vs modül, __init__.py rolü ve namespace package"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`import` yazdığında perde arkasında ne olduğunu öğreneceksin: Python modülü nerede arar (`sys.path`), bir kez bulduğunu nasıl saklar (`sys.modules` önbelleği) ve bir **modül** (tek dosya) ile **paket** (klasör) farkı nedir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphaneci ve raf düzeni:** "Bana 'math' kitabını bul" dersin. Kütüphaneci önce **el arabasına** (önceden getirdiklerine) bakar — orada varsa hemen verir. Yoksa **raf listesini** sırayla gezer, kitabı bulunca alır, bir daha hızlı versin diye el arabasına koyar.
+
+Python'da el arabası `sys.modules` (yüklenmiş modüllerin önbelleği), raf listesi ise `sys.path` (modüllerin arandığı klasör listesi). Bir modül **sadece bir kez** yüklenir; sonraki `import`'lar önbellekten gelir.
+</Callout>
+
+## 📖 Kavram
+`import math` yazınca Python sırayla şunu yapar:
+
+1. **`sys.modules`** önbelleğine bakar (zaten yüklü mü?). Varsa onu verir, durur.
+2. Yoksa **`sys.path`** listesindeki klasörleri sırayla gezerek modülü **bulur** (finder/bulucu).
+3. Bulunca dosyayı **yükler** (loader/yükleyici): kodu bir kez çalıştırır.
+4. Sonucu `sys.modules`'a **kaydeder** ki bir daha aramasın.
+
+**Modül vs Paket:**
+
+| | Nedir | Örnek |
+|---|-------|-------|
+| **Modül** (module) | Tek bir `.py` dosyası | `araclar.py` |
+| **Paket** (package) | İçinde modüller olan klasör | `proje/` klasörü |
+
+Bir klasörün paket sayılmasını sağlayan dosya **`__init__.py`** (paketin başlangıç dosyası). İçi boş bile olabilir; varlığı klasörü "paket" yapar ve `import paket` yazılınca o dosya çalışır. `__init__.py` olmayan klasörler ise **namespace package** (parçalı paket) olabilir — ileri seviye bir konu.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import sys
+
+# 1) sys.path: modüllerin arandığı yer (klasör listesi)
+print("İlk 2 arama yolu:")
+for yol in sys.path[:2]:
+    print("  -", yol if yol else "(çalışma klasörü)")
+
+# 2) sys.modules: önbellek. math zaten yüklü mü?
+print("math önbellekte mi?", "math" in sys.modules)
+
+import math   # şimdi yüklenir ve önbelleğe girer
+print("import sonrası önbellekte mi?", "math" in sys.modules)
+
+# 3) Aynı modülü tekrar import etmek YENİDEN yüklemez
+import math as m2
+print("Aynı nesne mi?", math is m2)   # True: önbellekten geldi`} />
+
+## 🔬 Adım Adım
+1. `sys.path` → Python'ın modül ararken gezdiği klasör listesi. İlk sıradaki genelde çalıştığın klasördür.
+2. `sys.modules` → bir **sözlük** (dictionary); anahtarı modül adı, değeri yüklenmiş modül. Önbellek görevi görür.
+3. `import math` → önbellekte yoksa bulur, yükler (kodunu bir kez çalıştırır), önbelleğe koyar.
+4. İkinci kez `import math` → kod **tekrar çalışmaz**; `sys.modules`'tan hazır gelir. Bu yüzden `math is m2` `True` çıkar (aynı nesne).
+5. Bu "bir kez yükle, sonra önbellekten ver" davranışı; modüllerin yan etkilerinin (ör. en üstteki `print`) sadece bir kez olmasını sağlar.
+
+<Callout type="ipucu">
+Bir modül **sadece ilk import'ta** çalıştığından, modülün en üst seviyesine pahalı işlemler (büyük dosya okuma, ağ isteği) koymak tüm projeyi yavaşlatır. Ağır işleri fonksiyon içine al; çağrılınca çalışsın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Modülü değiştirdim ama eski hali geliyor" sanmak.** Modül `sys.modules`'a girince yeniden import onu güncellemez; önbellekten gelir. Değişikliği görmek için programı baştan başlatmak gerekir (ya da ileri seviye `importlib.reload`).
+
+**`__init__.py` olmadan paket beklemek.** Klasik bir paket istiyorsan klasöre boş bir `__init__.py` koy. Yoksa beklediğin import çalışmayabilir (namespace package davranışı devreye girer, kafa karıştırır).
+
+**Kendi dosyana standart modül adı vermek.** Dosyanı `math.py` ya da `random.py` adlandırırsan, `sys.path`'te seninki önce bulunur ve gerçek modülü **gölgeler** (shadow). Çağrıların beklenmedik şekilde bozulur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="07-moduller/import-sistemi-ic-yapi/ex1"
+  prompt="sys modülünü import et. 'json' modülünün şu an önbellekte (sys.modules) olup olmadığını boolean olarak 'yuklu' değişkenine ata. (İpucu: 'in' operatörü True/False döndürür.)"
+  starterCode={`import sys\n# yuklu = ...`}
+  tests={`assert isinstance(yuklu, bool)\nassert yuklu == ("json" in sys.modules)`}
+  hintOnFail="yuklu = 'json' in sys.modules yaz. Bu, json'un yüklenmiş modüller önbelleğinde olup olmadığını True/False verir."
+  solution={`import sys\nyuklu = "json" in sys.modules`}
+/>
+
+## 📝 Özet
+- `import` önce **`sys.modules`** önbelleğine bakar; varsa oradan verir
+- Yoksa **`sys.path`** klasörlerini gezerek bulur, yükler, önbelleğe koyar
+- Bir modül **bir kez** yüklenir; sonraki import'lar aynı nesneyi döndürür (`is` True)
+- **Modül** = tek `.py` dosyası; **Paket** = içinde `__init__.py` olan klasör
+- `__init__.py` olmayan klasör → **namespace package** (ileri seviye)
+- Kendi dosyana standart modül adı verme (gölgeleme hatası)

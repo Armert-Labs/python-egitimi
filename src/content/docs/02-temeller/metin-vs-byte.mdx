@@ -1,0 +1,111 @@
+---
+title: "Metin vs Byte: str ve bytes"
+description: "str/bytes ayrımı, encode/decode ve UnicodeDecodeError teşhisi"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Python 3'ün en temel kararını anlayacaksın: **`str` (insan metni)** ile **`bytes` (ham veri)** ayrımı. `encode()`/`decode()` ile aralarında nasıl geçileceğini ve korkutucu `UnicodeDecodeError`'u nasıl teşhis edeceğini öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Düşünce vs ses dalgası:** Kafandaki "merhaba" düşüncesi (anlam) ile onu sesli söylediğinde havada yayılan ses dalgaları (ham fiziksel sinyal) farklı şeylerdir. `str` kafandaki **anlamlı metindir** — harfler, emojiler. `bytes` ise o metnin diske yazılabilen, ağdan gönderilebilen **ham 0–255 sayı dizisidir**. `encode()` düşünceyi sese çevirmek (str → bytes), `decode()` sesi tekrar anlama çevirmektir (bytes → str). Yanlış dilde çözmeye kalkarsan anlam bozulur.
+</Callout>
+
+## 📖 Kavram
+| Tip | Nedir | Örnek |
+|-----|-------|-------|
+| `str` | İnsan metni (Unicode karakterler) | `"merhaba"`, `"çırak"`, `"🐍"` |
+| `bytes` | Ham bayt dizisi (0–255 sayılar) | `b"merhaba"` |
+
+Dosya, ağ, veritabanı — bilgisayar dünyası **bytes** taşır. İnsan ise **str** ister. Aradaki köprü **encoding** (kodlama):
+
+- `str.encode("utf-8")` → metni byte'a çevirir (**dışarı yazarken**)
+- `bytes.decode("utf-8")` → byte'ı metne çevirir (**içeri okurken**)
+
+**UTF-8**, bugün internetin standart kodlamasıdır: ASCII (İngilizce harfler) 1 bayt, Türkçe/emoji gibi karakterler 2–4 bayt tutar.
+
+## ▶️ Canlı Örnek — str ve bytes
+
+<PyCell code={`metin = "çırak"            # str — 5 karakter (insan görür)
+ham   = metin.encode("utf-8")
+print(type(metin), type(ham))
+print(ham)                  # b'\\xc3\\xa7\\xc4\\xb1rak'
+print(len(metin), "karakter")    # 5  — insan harfi sayısı
+print(len(ham), "bayt")          # 7  — ç ve ı ikişer bayt!
+
+geri = ham.decode("utf-8")
+print(geri == metin)        # True — tam dönüş`} />
+
+<Callout type="ipucu">
+`len(str)` **karakter** sayar, `len(bytes)` **bayt** sayar. Türkçe/emoji içeren metinde bu ikisi farklıdır — çünkü bir karakter birden çok bayt olabilir.
+</Callout>
+
+## ▶️ UnicodeDecodeError — Teşhis
+
+<PyCell code={`metin = "İstanbul"
+utf8  = metin.encode("utf-8")     # doğru: UTF-8 ile yazdık
+print(utf8)
+
+# Yanlış kodlamayla çözmeye kalkmak hata/bozulma üretir:
+try:
+    utf8.decode("ascii")          # ASCII Türkçe harfi bilmez
+except UnicodeDecodeError as e:
+    print("HATA:", e)
+
+# Latin-1 her baytı kabul eder ama ANLAMI bozar (mojibake):
+print(utf8.decode("latin-1"))     # Ä°stanbul — sessiz bozulma`} />
+
+<Callout type="uyari">
+İki tür felaket var: (1) **UnicodeDecodeError** — yanlış kodlama gürültülü patlar, en azından fark edersin. (2) **Sessiz bozulma (mojibake)** — `latin-1` her baytı kabul ettiği için hata vermez ama metin bozulur (`İstanbul` → `Ä°stanbul`). İkincisi daha tehlikelidir çünkü fark etmeden veritabanına yazarsın.
+</Callout>
+
+## 🔬 Adım adım
+1. İçeri veri okudun (dosya/ağ) → elinde **bytes** var → `decode("utf-8")` ile str'ye çevir.
+2. Üzerinde çalış (metin işlemleri str ile yapılır).
+3. Dışarı yazacaksın (dosya/ağ) → `encode("utf-8")` ile bytes'a çevir.
+4. Hata alırsan: kaynağın gerçek kodlaması ne? Çoğu zaman cevap **utf-8**, bazen `latin-1`/`windows-1254` (eski Türkçe).
+5. Kuralı: **str içeride, bytes sınırda.** (Bu desene "Unicode sandwich" denir.)
+
+## ▶️ Pratik — Sınırda Çevir
+
+<PyCell code={`# Bir "dosyadan okuma" simülasyonu (gerçek dosya yok):
+gelen_bayt = "Fiyat: 5₺".encode("utf-8")   # dışarıdan bytes geldi
+print(type(gelen_bayt))                     # <class 'bytes'>
+
+metin = gelen_bayt.decode("utf-8")          # sınırda çöz
+print(metin.replace("₺", " TL"))            # str ile çalış
+
+cikis = metin.encode("utf-8")               # sınırda kodla
+print(type(cikis))                          # <class 'bytes'>`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- `str` ve `bytes` karıştırılmaz: `"abc" + b"abc"` → `TypeError`. Önce aynı tipe getir.
+- `decode` çağırırken kodlamayı belirtmemek/yanlış belirtmek → mojibake. Daima `encode("utf-8")` / `decode("utf-8")`.
+- `len()` farkına dikkat: byte sayısı ≠ karakter sayısı (Türkçe/emoji).
+- Eski Türkçe dosyalar `windows-1254` veya `latin-1` olabilir; UTF-8 sanıp okursan patlar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="02-temeller/metin-vs-byte/ex1"
+  prompt="metin = 'Gümüş' verildi. Bunu UTF-8 ile byte'a çevirip 'ham' değişkenine ata, sonra ham'ın kaç BAYT olduğunu 'bayt_sayisi' değişkenine yaz."
+  starterCode={`metin = 'Gümüş'\n# ham = ...\n# bayt_sayisi = ...`}
+  tests={`assert isinstance(ham, bytes)\nassert bayt_sayisi == len('Gümüş'.encode('utf-8'))\nassert bayt_sayisi == 7`}
+  hintOnFail={`ham = metin.encode('utf-8'); bayt_sayisi = len(ham). ü ve ş ikişer bayttır.`}
+  solution={`metin = 'Gümüş'\nham = metin.encode('utf-8')\nbayt_sayisi = len(ham)`}
+/>
+
+## 📝 Özet
+- `str` = insan metni (Unicode), `bytes` = ham bayt dizisi (0–255).
+- `encode("utf-8")`: str → bytes (dışarı yazarken). `decode("utf-8")`: bytes → str (içeri okurken).
+- `len(str)` karakter, `len(bytes)` bayt sayar — Türkçe/emoji'de farklı.
+- Kural: **str içeride, bytes sınırda.** Yanlış kodlama → `UnicodeDecodeError` ya da sessiz mojibake.

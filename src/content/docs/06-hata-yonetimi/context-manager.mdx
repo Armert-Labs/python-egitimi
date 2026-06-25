@@ -1,0 +1,164 @@
+---
+title: "Context Manager: with, __enter__/__exit__, contextlib"
+description: "Kaynak sızıntısını önlemenin Pythonic yolu: with bloğu, __enter__/__exit__, @contextmanager ve contextlib.suppress/ExitStack"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir kaynağı (dosya, kilit, veritabanı bağlantısı) açtıktan sonra **her durumda** kapatmayı garantilemeyi öğreneceksin. `with` bloğunun nasıl çalıştığını, `__enter__`/`__exit__` metotlarını, `@contextmanager` dekoratörünü ve `contextlib.suppress`/`ExitStack` araçlarını göreceksin. Bu, "kaynak sızıntısını" (kapatılmayı unutulan kaynaklar) önlemenin Pythonic yoludur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otel odası kartı:** Otele girerken resepsiyondan kart alırsın (`__enter__` — kaynağı aç). Odanı kullanırsın. Çıkarken kartı **mutlaka** iade etmen gerekir (`__exit__` — kaynağı kapat) — yangın çıksa bile, aceleyle de çıksan, kart sistemden düşmeli. `with` bloğu, "ne olursa olsun çıkışta kartı iade eden" otomatik resepsiyondur. Sen iade etmeyi unutsan da o unutmaz.
+</Callout>
+
+## 📖 Kavram
+Bir kaynağı açıp kapatmanın klasik yolu `try/finally`'dir:
+
+```
+f = open("a.txt")
+try:
+    ... f ile çalış ...
+finally:
+    f.close()        # hata olsa da kapanır
+```
+
+Bu doğrudur ama her seferinde yazmak yorucudur ve unutması kolaydır. **Context manager** (bağlam yöneticisi — bir kaynağın açılış/kapanışını yöneten nesne) bunu tek satıra indirir:
+
+```
+with open("a.txt") as f:
+    ... f ile çalış ...
+# blok bitince f OTOMATİK kapanır (hata olsa bile)
+```
+
+Bir nesneyi context manager yapan iki metot vardır:
+- **`__enter__(self)`**: `with` girişinde çalışır; `as` ile alacağın değeri döndürür.
+- **`__exit__(self, tip, deger, traceback)`**: Blok biterken (normal ya da hatayla) çalışır; temizliği burada yaparsın.
+
+**`@contextmanager`:** Tam bir sınıf yazmak yerine, `contextlib` modülünden gelen bu dekoratörle bir **generator fonksiyonu** (yield kullanan fonksiyon) context manager'a dönüşür. `yield`'den öncesi `__enter__`, sonrası `__exit__` gibidir.
+
+## ▶️ Canlı Örnek
+Kendi context manager'ımızı sınıfla yazalım — bir kaynağı açıp kapattığını izleyelim:
+
+<PyCell code={`class Baglanti:
+    def __init__(self, ad):
+        self.ad = ad
+    def __enter__(self):
+        print(f"[AÇ] {self.ad} bağlandı")
+        return self                      # 'as' bunu alır
+    def __exit__(self, tip, deger, tb):
+        print(f"[KAPA] {self.ad} kapandı")
+        return False                     # hatayı yutma, dışarı bırak
+    def calis(self):
+        print(f"   {self.ad} ile iş yapılıyor")
+
+with Baglanti("db") as b:
+    b.calis()
+
+print("--- şimdi blok içinde HATA olsa? ---")
+try:
+    with Baglanti("db2") as b:
+        b.calis()
+        raise ValueError("patladı!")
+except ValueError as e:
+    print("Yakalandı:", e)`} />
+
+Çıktı:
+```
+[AÇ] db bağlandı
+   db ile iş yapılıyor
+[KAPA] db kapandı
+--- şimdi blok içinde HATA olsa? ---
+[AÇ] db2 bağlandı
+   db2 ile iş yapılıyor
+[KAPA] db2 kapandı
+Yakalandı: patladı!
+```
+
+Dikkat: ikinci blokta hata fırlasa **bile** `[KAPA] db2 kapandı` çalıştı. `__exit__` her durumda çağrılır. `return False` ile "hatayı yutmuyorum, dışarı geçsin" dedik.
+
+## 🔬 Adım Adım — @contextmanager ile aynı şey
+<PyCell code={`from contextlib import contextmanager
+
+@contextmanager
+def baglanti(ad):
+    print(f"[AÇ] {ad}")
+    try:
+        yield ad                 # yield ÖNCESİ = __enter__, 'as' bu değeri alır
+    finally:
+        print(f"[KAPA] {ad}")    # yield SONRASI = __exit__, her zaman çalışır
+
+with baglanti("redis") as ad:
+    print(f"   {ad} ile iş")
+    # raise RuntimeError("test")  # açsan bile [KAPA] yine çalışır`} />
+
+1. `@contextmanager` dekoratörü, generator fonksiyonu bir context manager'a çevirir.
+2. `yield`'e **kadar** olan kısım, `with`'e girince çalışır (açılış). `yield`'in verdiği değer `as` değişkenine geçer.
+3. Blok biter (ya da hata fırlar) → fonksiyon `yield`'den **devam eder**. Temizliği `finally` içine koyarsan hata olsa da garanti çalışır.
+4. Yani sınıf yazıp `__enter__/__exit__` tanımlamak yerine, tek bir `try/finally`'li fonksiyonla aynı güvenliği elde edersin.
+
+**İki kısa yol — `suppress` ve `ExitStack`:**
+
+<PyCell code={`from contextlib import suppress, ExitStack
+
+# 1) suppress: belirli bir hatayı sessizce yok say (try/except/pass yerine)
+with suppress(KeyError):
+    d = {"a": 1}
+    print(d["yok"])          # KeyError -> yutulur, akış devam eder
+print("suppress sonrası buradayız")
+
+# 2) ExitStack: sayısı önceden bilinmeyen kaynakları topluca yönet
+@contextmanager
+def kaynak(i):
+    print("aç", i); 
+    try:
+        yield i
+    finally:
+        print("kapa", i)
+
+with ExitStack() as stack:
+    for i in range(3):
+        stack.enter_context(kaynak(i))   # hepsi blok sonunda ters sırayla kapanır
+    print("hepsi açık, iş yapılıyor")`} />
+
+`suppress(KeyError)`, "bu hatayı görmezden gel" demenin temiz yoludur. `ExitStack`, kaç tane kaynak açacağını döngü çalışana dek bilmediğin durumlarda hepsini tek `with` altında toplar ve hepsini güvenle kapatır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+Kaynağı `open(...)` / `lock.acquire()` ile açıp **`close()` / `release()`'i unutma**. `with` kullan; unutma riski sıfırlanır. Manuel açıp kapatmak, araya bir hata girdiğinde kaynağı **sızdırır** (açık kalır).
+</Callout>
+
+<Callout type="uyari">
+`@contextmanager` fonksiyonunda temizliği **`finally`** içine koy. Sadece `yield`'den sonra düz yazarsan, blok içinde hata fırladığında temizlik **çalışmaz**.
+</Callout>
+
+<Callout type="ipucu">
+`with suppress(X):` , `try: ... except X: pass`'ten daha okunaklıdır ama **aynı tehlikeyi taşır**: hatayı yutar. Sadece gerçekten önemsiz/beklenen hatalarda kullan, geniş tutma.
+</Callout>
+
+## ✏️ Alıştırma
+`@contextmanager` ile bir `zamanlayici()` yaz: girişte `"başla"`, çıkışta `"bitti"` yazsın (temizlik `finally`'de olsun). `with zamanlayici():` bloğu içinde `print("iş")` yap. Beklenen çıktı sırası: `başla`, `iş`, `bitti`.
+
+<Exercise
+  id="06-hata-yonetimi/context-manager/ex1"
+  prompt="@contextmanager ile zamanlayici() yaz: girişte 'başla', finally'de 'bitti'. with bloğunda 'iş' yazdır. Çıktı: başla / iş / bitti"
+  starterCode={`from contextlib import contextmanager\n\n@contextmanager\ndef zamanlayici():\n    # girişte başla, çıkışta (finally) bitti\n    pass\n\nwith zamanlayici():\n    print("iş")`}
+  expectStdout={`başla\niş\nbitti`}
+  hintOnFail={`print("başla"); try: yield; finally: print("bitti")`}
+  solution={`from contextlib import contextmanager\n\n@contextmanager\ndef zamanlayici():\n    print("başla")\n    try:\n        yield\n    finally:\n        print("bitti")\n\nwith zamanlayici():\n    print("iş")`}
+/>
+
+## 📝 Özet
+- **Context manager**, bir kaynağın açılış/kapanışını yöneten ve `with` ile kullanılan nesnedir; kapanışı **her durumda** garantiler.
+- Sınıfla: `__enter__` (açılış, `as` değerini döndürür) + `__exit__` (kapanış, hata olsa da çalışır).
+- **`@contextmanager`** dekoratörü ile generator fonksiyonu context manager yapılır: `yield` öncesi açılış, sonrası (tercihen `finally`'de) kapanış.
+- **`contextlib.suppress(X)`**: belirli hatayı temizce yok sayar (dikkatli kullan). **`ExitStack`**: sayısı belirsiz çok sayıda kaynağı topluca yönetir.
+- `with` kullanmak, `close()`'u unutup kaynak sızdırma riskini ortadan kaldırır — kıdemli kod güvenliğinin temel aracı.

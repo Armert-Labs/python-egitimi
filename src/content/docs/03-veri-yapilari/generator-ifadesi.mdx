@@ -1,0 +1,103 @@
+---
+title: Generator İfadeleri ve Lazy Değerleme
+description: "() ile lazy comprehension, list comp ile bellek karşılaştırması"
+sidebar:
+  order: 5.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Generator ifadesi** (üreteç ifadesi — elemanları önceden hesaplayıp belleğe doldurmak yerine **tam ihtiyaç anında, teker teker** üreten yapı) öğreneceksin. List comprehension `[ ]` her şeyi belleğe yazar; generator `( )` ise **lazy** (tembel — istenince hesaplayan) çalışır. Milyonlarca satırlık veride bu, `MemoryError` ile `O(1) bellek` arasındaki farktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su şişesi vs musluk:** 1000 bardak su lazımsa iki yol var. (1) Bin şişeyi önceden doldurup masaya dizmek — hepsi yer kaplar, çoğunu belki hiç içmezsin. (2) Musluğu açıp **her susadığında bir bardak** doldurmak — bir anda yalnızca bir bardak var, yer kaplamaz. List comprehension bin şişedir (hepsi bellekte); generator musluktur (anında bir tane).
+</Callout>
+
+## 📖 Kavram
+Tek fark **parantez**: `[ ]` yerine `( )`.
+
+```
+liste = [x * x for x in range(1_000_000)]   # ← list comp: 1 milyon sayı BELLEKTE
+uretec = (x * x for x in range(1_000_000))   # ← generator: hiçbir şey hesaplanmadı henüz
+```
+
+`uretec` bir **generator nesnesidir** — içinde değer yoktur, sadece "nasıl üreteceğinin tarifi" vardır. Değerler ancak sen istedikçe (`for` ile dönerken veya `next()` çağırınca) **birer birer** üretilir.
+
+**Ne zaman generator?**
+- Sonucu **bir kez** baştan sona gezeceksen (toplam, ortalama, dosya satırı işleme)
+- Veri **çok büyükse** veya sonsuzsa (hepsini belleğe sığdıramazsın)
+- `sum()`, `max()`, `any()`, `all()`, `"".join()` gibi fonksiyonlara besleyeceksen
+
+**Ne zaman list?**
+- Sonuca **birden çok kez** erişeceksen (generator bir kez tükenince biter!)
+- İndeksle erişim (`liste[5]`) veya `len()` gerekiyorsa
+
+Fonksiyon çağrısının **tek argümanı** generator ise iç parantez atılabilir:
+```
+toplam = sum(x * x for x in range(1000))   # parantezler tek: temiz
+```
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import sys
+
+n = 100_000
+
+# LIST comprehension: hepsi belleğe yazılır
+liste = [x * x for x in range(n)]
+print("list boyutu :", sys.getsizeof(liste), "byte")
+
+# GENERATOR: sadece "tarif" tutulur, sabit küçük boyut
+uretec = (x * x for x in range(n))
+print("gen  boyutu :", sys.getsizeof(uretec), "byte")
+
+# Generator'ı sum'a beslemek: değerler tek tek üretilir, hiç liste kurulmaz
+toplam = sum(x * x for x in range(n))
+print("kareler toplami:", toplam)
+
+# DİKKAT: generator bir kez tükenir
+g = (x for x in range(3))
+print("ilk geçiş :", list(g))   # [0, 1, 2]
+print("ikinci geçiş:", list(g)) # []  -> tükendi!`} />
+
+## 🔬 Adım Adım
+1. `[x*x for x in range(n)]` → 100.000 sayıyı **hesaplar ve belleğe yazar**; `getsizeof` büyük çıkar.
+2. `(x*x for x in range(n))` → hiçbir şey hesaplamaz; sadece bir generator nesnesi → boyutu **küçük ve sabit** (n'den bağımsız).
+3. `sum(x*x for x in range(n))` → `sum`, generator'dan değerleri **birer birer** ister, topladıkça atar → tepe bellek `O(1)`.
+4. `list(g)` ilk çağrıda generator'ı **tüketir** → `[0,1,2]`. İkinci `list(g)` → generator bitmiştir → `[]`. Bu yüzden generator'ı iki kez gezeceksen önce listeye çevir.
+
+<Callout type="ipucu">
+**Pratik kural:** Sonucu doğrudan `sum/max/min/any/all/join`'e veriyorsan veya sadece bir `for` ile bir kez gezeceksen → **generator** `( )`. Sonradan `liste[i]`, `len()`, ya da birden çok geçiş lazımsa → **list** `[ ]`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Generator tek kullanımlıktır — tükenir.** Bir generator'ı `for` ile gezdikten sonra ikinci kez gezmeye çalışırsan **boş** gelir; hata bile vermez, sessizce hiçbir şey yapmaz. İki kez lazımsa ya listeye çevir (`liste = list(gen)`) ya da generator'ı yeniden oluştur.
+</Callout>
+
+<Callout type="uyari">
+**`len(gen)` ve `gen[0]` çalışmaz.** Generator'ın uzunluğu yoktur (henüz üretilmemiş!) ve indekslenemez. `TypeError` alırsın. Bunlara ihtiyacın varsa baştan list comprehension `[ ]` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="03-veri-yapilari/generator-ifadesi/ex1"
+  prompt="1'den 1000'e kadar (1000 dahil) sayıların karelerinin toplamını, ARA LİSTE KURMADAN, sum() içine bir generator ifadesi vererek 'toplam' değişkenine hesapla. (Beklenen: 333833500)"
+  starterCode={`# toplam = sum( ... for ... in ... )`}
+  tests={`assert toplam == 333833500`}
+  hintOnFail={`toplam = sum(x * x for x in range(1, 1001))  # köşeli değil yuvarlak parantez = generator`}
+  solution={`toplam = sum(x * x for x in range(1, 1001))`}
+/>
+
+## 📝 Özet
+- **Generator ifadesi** `( )`: elemanları önceden değil, **istenince teker teker** üretir (lazy)
+- Tek fark list comprehension'dan: `[ ]` yerine `( )` — ama davranış kökten farklı
+- Bellek: list comp tüm veriyi tutar; generator **sabit/küçük** bellek → büyük veride `MemoryError`'dan korur
+- `sum/max/any/all/join` ile veya tek geçişli `for` ile kullan; parantez tek argümansa atılabilir
+- **Tükenir**: bir kez gezilir; tekrar lazımsa `list()`'e çevir. `len()`/indeks çalışmaz

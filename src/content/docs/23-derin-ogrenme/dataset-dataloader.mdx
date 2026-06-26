@@ -1,0 +1,129 @@
+---
+title: "Dataset, DataLoader ve Batch"
+description: "Veriyi modele besleme omurgası — Dataset ile veriyi sarmak, DataLoader ile batch/shuffle ve GPU'ya taşıma"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modeli eğitmek için veriyi ona **nasıl beslediğini** öğreneceksin. **Dataset** (veri kümesi nesnesi, kendi verini saran kalıp), **DataLoader** (veriyi parça parça getiren besleyici), **batch** (yığın, aynı anda işlenen küçük örnek grubu) ve **shuffle** (karıştırma) kavramlarını kavrayacaksın. Veriyi GPU'ya taşıyan `.to(device)` deyimini ve bunun neden tarayıcıda yapılamadığını göreceksin. Batch'leme mantığını saf Python ile çalıştıracağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Lokantanın mutfağı:** Modeli bir aşçı gibi düşün. Tüm siparişleri (binlerce veri örneği) aynı anda masaya yığarsan mutfak tıkanır — tezgâh (bellek) almaz. Bunun yerine garson (**DataLoader**) siparişleri **küçük tepsiler** hâlinde (**batch**) getirir. Aşçı bir tepsiyi pişirir, tabağı çıkarır, sonraki tepsiye geçer. Her servisten önce siparişlerin sırasını **karıştırmak** (**shuffle**), aşçının hep aynı sırayı ezberlemesini engeller. **Dataset** ise deponun kendisidir: "bana 5. siparişi ver" dediğinde tek bir örneği uzatır.
+</Callout>
+
+## 📖 Kavram
+Gerçek eğitimde veri çok büyüktür; hepsini birden modele veremezsin. İki nesne bu işi düzenler:
+
+- **Dataset**: Verini saran kalıp. İki şeyi bilmesi yeter: kaç örnek var (`__len__`) ve "bana i. örneği ver" (`__getitem__`). Görüntü, metin, ses — her şey bir Dataset'e sarılır.
+- **DataLoader**: Dataset'in üstüne oturur ve veriyi **batch**'ler hâlinde getirir. Üç önemli ayarı vardır:
+  - `batch_size`: Her seferde kaç örnek? (ör. 32)
+  - `shuffle=True`: Her **epoch**'ta (tüm verinin bir kez gezilmesi) sırayı karıştırır — modelin sıra ezberlemesini engeller.
+  - `num_workers`: Veriyi kaç paralel işçiyle hazırlasın.
+
+Bir de **device** (cihaz) kavramı var: veri ve model ya **CPU**'da ya da **GPU**'da (ekran kartı) durur. Eğitimi hızlandırmak için ikisini de GPU'ya taşırsın: `.to(device)`. GPU tarayıcıda erişilemez, bu yüzden gerçek eğitim yerel/bulutta yapılır.
+
+## ▶️ Canlı Örnek — Batch'lemeyi elle gör
+PyTorch tarayıcıda çalışmaz; ama DataLoader'ın yaptığı işi saf Python ile gösterebiliriz: veriyi karıştır, sonra `batch_size`'lık parçalara böl.
+
+<PyCell packages={[]} code={`import random
+
+# 10 ornek (gercekte goruntu/metin olurdu, burada sayi)
+veri = list(range(10))
+
+random.seed(0)
+random.shuffle(veri)          # shuffle: sirayi karistir
+batch_size = 3
+
+# DataLoader gibi: veriyi batch'lere bol
+batchler = [veri[i:i + batch_size] for i in range(0, len(veri), batch_size)]
+
+print("Karistirilmis veri:", veri)
+for no, batch in enumerate(batchler):
+    print("batch", no, "->", batch)
+
+print("Toplam batch sayisi:", len(batchler))`} />
+
+Son batch'in 3 yerine 1 örnek içerdiğine dikkat et — veri sayısı `batch_size`'a tam bölünmezse son batch küçük kalır. DataLoader tam olarak bunu otomatik yapar; sen sadece `batch_size` ve `shuffle` ayarını verirsin.
+
+## 🔬 Adım adım
+1. `veri` → tüm örnekler. Gerçekte bu bir **Dataset** nesnesidir.
+2. `random.shuffle(veri)` → **shuffle**: her epoch'ta sırayı karıştırırız.
+3. `range(0, len, batch_size)` ile dilimleme → veriyi **batch**'lere böleriz.
+4. Her `batch` modele tek seferde verilir; model bir batch için forward + backward yapar.
+5. Tüm batch'ler bitince **bir epoch** tamamlanır; sonraki epoch'ta veri yeniden karıştırılıp baştan gezilir.
+
+Aşağıda **gerçek PyTorch** karşılığı var. Tarayıcıda çalışmaz; iskeleti tanı:
+
+```python
+import torch
+from torch.utils.data import Dataset, DataLoader
+
+class KendiVeriSetim(Dataset):
+    def __init__(self, ozellikler, etiketler):
+        self.x = ozellikler
+        self.y = etiketler
+    def __len__(self):
+        return len(self.x)
+    def __getitem__(self, i):
+        return self.x[i], self.y[i]
+
+veri = KendiVeriSetim(x_tensor, y_tensor)
+loader = DataLoader(veri, batch_size=32, shuffle=True)
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model = model.to(device)               # modeli GPU'ya tasi
+
+for epoch in range(10):
+    for batch_x, batch_y in loader:    # DataLoader batch'leri uretir
+        batch_x = batch_x.to(device)   # veriyi de GPU'ya tasi
+        batch_y = batch_y.to(device)
+        # ... forward, loss, backward, step ...
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kendi Dataset/DataLoader'ını çalıştırmak için PyTorch'u kur. `uv` ile:
+
+```bash
+uv pip install torch
+```
+
+GPU'n yoksa `device` otomatik `"cpu"` olur ve kod yine çalışır — küçük veri setleri için yeterlidir. GPU'lu hız için bulut (Colab, Kaggle) kullanabilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Model GPU'da, veri CPU'da.** En sık görülen hata: `model.to(device)` dersin ama batch'i `.to(device)` ile taşımayı unutursun. PyTorch "expected device cuda but got cpu" hatası verir. Kural: **model ve veri aynı cihazda** olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Doğrulama (validation) verisini shuffle etme.** `shuffle=True` sadece **eğitim** verisi içindir. Test/doğrulama verisini karıştırmaya gerek yoktur (sonucu değiştirmez, sadece raporlamayı zorlaştırır). Eğitim loader'ında `shuffle=True`, test loader'ında `shuffle=False` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/dataset-dataloader/ex1"
+  prompt="Verilen 'veri' listesini batch_size=4'luk parcalara bol (karistirma yok). Sonucu liste-icinde-liste olarak 'batchler' degiskenine ata. Kac batch oldugunu 'sayi' degiskenine yaz."
+  starterCode={`veri = list(range(13))\nbatch_size = 4\n# batchler = ...\n# sayi = ...`}
+  setup={``}
+  tests={`assert batchler[0] == [0, 1, 2, 3]\nassert batchler[-1] == [12]\nassert sayi == 4`}
+  packages={[]}
+  hintOnFail={`batchler = [veri[i:i+batch_size] for i in range(0, len(veri), batch_size)]; sayi = len(batchler). 13 ornek / 4 = 4 batch (son batch 1 ornek).`}
+  solution={`veri = list(range(13))\nbatch_size = 4\nbatchler = [veri[i:i + batch_size] for i in range(0, len(veri), batch_size)]\nsayi = len(batchler)`}
+/>
+
+## 📝 Özet
+- **Dataset** = veriyi saran kalıp; `__len__` (kaç örnek) ve `__getitem__` (i. örneği ver) bilir.
+- **DataLoader** = Dataset'in üstünde, veriyi **batch**'ler hâlinde getiren besleyici.
+- **batch** = aynı anda işlenen küçük örnek grubu; tüm veriyi birden modele veremezsin.
+- **shuffle=True** = her epoch'ta sırayı karıştır (sadece eğitim verisinde).
+- **epoch** = tüm verinin bir kez gezilmesi.
+- `.to(device)` ile **model ve veri aynı cihazda** (CPU/GPU) olmalı; GPU tarayıcıda yok.
+- Dataset/DataLoader **statik** — çalıştırmak için Pro Mod: `uv pip install torch`.

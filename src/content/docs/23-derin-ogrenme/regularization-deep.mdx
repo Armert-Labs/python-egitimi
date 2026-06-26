@@ -1,0 +1,120 @@
+---
+title: "Derin Ağda Overfitting Kontrolü"
+description: "Ezberlemeyi engelleme — dropout, batch norm, weight decay ve early stopping; ne zaman hangisi"
+sidebar:
+  order: 2.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Derin modellerin neden kolayca **ezberlediğini** (overfitting, eğitim verisini ezberleyip yeni veride başarısız olma) ve buna karşı dört aracı öğreneceksin: **dropout** (nöronları rastgele kapatma), **batch normalization** (katman çıktılarını dengeleme), **weight decay** (büyük ağırlıkları cezalandırma) ve **early stopping** (doğrulama hatası artınca durma). Her birinin **ne zaman** kullanılacağını kavrayacaksın. Overfitting'i bir grafikle saf Python üzerinde göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınava çalışan öğrenci:** İki öğrenci düşün. Birincisi konuları **anlar**, yeni sorulara da cevap verir. İkincisi geçen yılki soruların cevaplarını **ezberler** — aynı soru çıkarsa 100 alır, ama soru azıcık değişirse çuvallar. Derin bir model, milyonlarca ağırlığıyla ikinci öğrenciye dönmeye çok yatkındır: eğitim verisini ezberler. **Regularization** (düzenlileştirme) teknikleri, öğrenciyi "ezberleme, genelle" diye zorlayan kurallardır: bazı notlarını sakla (dropout), aşırı kesin cevaplardan kaçın (weight decay), gereğinden fazla çalışmadan dur (early stopping).
+</Callout>
+
+## 📖 Kavram
+**Overfitting** belirtisi nettir: eğitim hatası düşmeye devam ederken **doğrulama** (validation) hatası artmaya başlar. Model artık genel kural değil, eğitim örneklerinin gürültüsünü öğreniyordur. Dört temel araç:
+
+- **Dropout**: Eğitim sırasında her turda nöronların rastgele bir kısmını (ör. %50) **geçici kapatır**. Model tek bir nörona bağımlı kalamaz, daha dağıtık ve sağlam öğrenir. Test sırasında dropout kapatılır.
+- **Batch Normalization** (batch norm): Bir katmanın çıktılarını batch içinde **ortalaması 0, dağılımı dengeli** olacak şekilde normalize eder. Eğitimi hızlandırır ve hafif düzenlileştirme etkisi yapar.
+- **Weight Decay** (L2 regularization): Loss'a "ağırlıklar büyürse ceza" terimi ekler. Model aşırı keskin, büyük ağırlıklardan kaçınır; daha yumuşak, genellenebilir çözümler bulur. Optimizer'da `weight_decay` parametresiyle açılır.
+- **Early Stopping**: Doğrulama hatasını izler; birkaç epoch boyunca **iyileşmiyorsa eğitimi durdurur** ve en iyi noktadaki ağırlıkları saklar.
+
+## ▶️ Canlı Örnek — Overfitting'i gör
+Overfitting'in imzasını saf Python ile çizelim: eğitim hatası düşerken doğrulama hatası bir noktadan sonra **yükselir**. O dönüş noktası, early stopping'in durmak istediği yerdir.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+epochs = np.arange(1, 13)
+
+# Egitim hatasi: surekli duser (model ezberledikce)
+egitim_hata = 1.0 / epochs
+
+# Dogrulama hatasi: once duser, sonra YUKSELIR (overfitting baslar)
+dogrulama_hata = 1.0 / epochs + 0.02 * (epochs - 5) ** 2 / 10
+
+en_iyi = int(np.argmin(dogrulama_hata)) + 1
+
+print("epoch | egitim | dogrulama")
+for e, tr, val in zip(epochs, egitim_hata, dogrulama_hata):
+    isaret = "  <-- en iyi" if e == en_iyi else ""
+    print(f"  {e:2d}  |  {tr:.3f} |  {val:.3f}{isaret}")
+
+print("Early stopping burada durmali: epoch", en_iyi)`} />
+
+Eğitim hatası hep düşer ama doğrulama hatası en iyi noktadan sonra artar. **Early stopping** o tepe noktasını yakalayıp orada durur — sonrası ezberlemedir.
+
+## 🔬 Adım adım
+1. `egitim_hata` sürekli düşer → model eğitim verisini gitgide daha iyi "ezberler".
+2. `dogrulama_hata` önce düşer (gerçek öğrenme), sonra **yükselir** (overfitting başlar).
+3. `argmin` ile doğrulama hatasının en düşük olduğu epoch'u buluruz → en iyi model.
+4. O noktadan sonrası işe yaramaz: model genelleme değil, gürültü öğreniyordur.
+5. **Early stopping** bu tepe noktasını otomatik yakalar ve durur.
+
+Aşağıda PyTorch'ta bu araçların **nasıl açıldığı** var. Tarayıcıda çalışmaz, okumalık:
+
+```python
+import torch.nn as nn
+
+model = nn.Sequential(
+    nn.Linear(100, 64),
+    nn.BatchNorm1d(64),    # batch norm: cikti dagilimini dengele
+    nn.ReLU(),
+    nn.Dropout(0.5),       # dropout: noronlarin %50'sini rastgele kapat
+    nn.Linear(64, 10),
+)
+
+# weight decay: optimizer'da L2 cezasi
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
+
+# early stopping (kavramsal):
+# her epoch dogrulama loss'unu izle; 'sabir' kadar epoch iyilesmezse dur.
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu katmanları gerçek bir ağda denemek için PyTorch'u kur. `uv` ile:
+
+```bash
+uv pip install torch
+```
+
+**Önemli:** Test/değerlendirme öncesi `model.eval()` çağır — bu, dropout'u kapatır ve batch norm'u eğitim istatistiklerine geçirir. Eğitimde `model.train()` ile geri aç.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`model.eval()`'i unutmak.** Test sırasında `model.eval()` çağırmazsan dropout açık kalır (her seferinde farklı nöron kapatır → kararsız tahmin) ve batch norm yanlış istatistik kullanır. Eğitim: `model.train()`, değerlendirme: `model.eval()`. Bu ikisini karıştırmak en sinsi hatadır.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi birden açmak.** Önce **basit modelle başla**. Overfitting görmüyorsan (eğitim ve doğrulama hatası birlikte düşüyorsa) dropout/weight decay eklemek modeli gereksiz zayıflatır (underfitting). Bu araçları **overfitting kanıtın varken** ekle — körlemesine değil. Senior, doğrulama eğrisine bakıp hangi aracın gerektiğine karar verir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/regularization-deep/ex1"
+  prompt="Verilen 'dogrulama_hata' listesinde, hatanin en dusuk oldugu epoch numarasini bul (early stopping noktasi). Epoch'lar 1'den baslar. Sonucu 'en_iyi_epoch' degiskenine ata."
+  starterCode={`dogrulama_hata = [0.9, 0.6, 0.4, 0.35, 0.38, 0.45, 0.6]\n# en_iyi_epoch = ...`}
+  setup={``}
+  tests={`assert en_iyi_epoch == 4`}
+  packages={[]}
+  hintOnFail={`en dusuk degerin indeksini bul, +1 ekle (epoch 1'den basliyor): en_iyi_epoch = dogrulama_hata.index(min(dogrulama_hata)) + 1`}
+  solution={`dogrulama_hata = [0.9, 0.6, 0.4, 0.35, 0.38, 0.45, 0.6]\nen_iyi_epoch = dogrulama_hata.index(min(dogrulama_hata)) + 1`}
+/>
+
+## 📝 Özet
+- **Overfitting** = eğitim hatası düşerken **doğrulama hatası artar**; model ezberliyordur.
+- **Dropout** = nöronları rastgele kapat; tek nörona bağımlılığı kırar.
+- **Batch norm** = katman çıktılarını dengeler; eğitimi hızlandırır.
+- **Weight decay** = büyük ağırlıkları cezalandırır; daha yumuşak çözüm.
+- **Early stopping** = doğrulama hatası artınca dur, en iyi noktayı sakla.
+- Test öncesi **`model.eval()`**; bu olmadan dropout/batch norm yanlış davranır.
+- Bu araçları **overfitting kanıtın varken** ekle, körlemesine değil.
+- Gerçek kod **statik** — çalıştırmak için Pro Mod: `uv pip install torch`.

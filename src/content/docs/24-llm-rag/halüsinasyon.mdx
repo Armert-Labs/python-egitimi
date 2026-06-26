@@ -1,0 +1,110 @@
+---
+title: "Halüsinasyon: Neden Olur, Nasıl Azaltılır"
+description: "Halüsinasyonun kaynağı ve grounding, citation, guardrail ile azaltma; LLM'i sihir değil kısıtlı bir bileşen görmek"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Halüsinasyon** (modelin emin bir tonla yanlış/uydurma bilgi vermesi) neden olur, nasıl azaltılır öğreneceksin. Üç temel savunmayı — **grounding** (bağlama dayandırma), **citation** (kaynak gösterme), **guardrail** (koruyucu kontrol) — kavrayacak ve basit bir grounding kontrolünü saf Python ile yazacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Asla "bilmiyorum" demeyen kendine güvenli öğrenci:** LLM, her soruya **akıcı ve emin** cevap vermeye çalışan bir öğrencidir — bilmediğinde bile susmaz, **mantıklı görünen** bir şey uydurur. Kötü niyetli değil; işi "en olası sonraki kelimeyi" üretmek, "doğruyu söylemek" değil. Çözüm öğrenciyi azarlamak değil: önüne **kaynak kitabı açmak** (grounding), "hangi sayfadan?" diye sormak (citation) ve "kitapta yoksa boş ver" kuralı koymaktır (guardrail).
+</Callout>
+
+## 📖 Kavram
+**Halüsinasyon**, modelin gerçekte var olmayan bir bilgiyi (uydurma tarih, sahte alıntı, olmayan API) **kendinden eminmiş gibi** üretmesidir. Sebebi mimaridir: LLM bir "doğruluk veritabanı" değil, **bir sonraki kelimeyi olasılıkla tahmin eden** bir makinedir. Bilgi yoksa boşluğu akıcı bir tahminle doldurur.
+
+Üç temel savunma:
+
+- **Grounding** (dayandırma): Modele kendi ezberinden değil, **verilen bağlamdan** cevaplamasını söyle. RAG'in özü budur. "Sadece aşağıdaki metni kullan, yoksa 'bilmiyorum' de."
+- **Citation** (kaynak gösterme): Modelden her iddianın **hangi kaynaktan** geldiğini belirtmesini iste. Kaynaksız iddia → şüpheli. Kullanıcı da doğrulayabilir.
+- **Guardrail** (koruyucu): Çıktıyı **kontrol eden** bir kural/katman. "Cevaptaki her cümle bağlamda destekleniyor mu? Desteklenmeyeni at / uyar." Otomatik bir bekçi.
+
+<Callout type="ipucu">
+**Senior bakışı:** LLM'i "sihirli her şeyi bilen kutu" değil, **çıktısına güvenilmesi gereken kısıtlı bir bileşen** olarak gör. Onu bir veritabanı sorgusu gibi düşün: girdiyi kısıtla, çıktıyı doğrula, kaynağı izlenebilir tut.
+</Callout>
+
+## ▶️ Canlı Örnek — Grounding Kontrolü
+
+Bir cevabın her cümlesinin bağlamda desteklenip desteklenmediğine bakan kaba bir guardrail yazalım:
+
+<PyCell code={`def cumlelere_bol(metin):
+    return [c.strip() for c in metin.split(".") if c.strip()]
+
+def desteklenmemis_cumleler(cevap, baglam):
+    b = set(baglam.lower().split())
+    supheli = []
+    for cumle in cumlelere_bol(cevap):
+        kelimeler = set(cumle.lower().split())
+        # cumlenin onemli kelimelerinin cogu baglamda yoksa -> supheli
+        ortusme = len(kelimeler & b) / len(kelimeler) if kelimeler else 0
+        if ortusme < 0.5:
+            supheli.append((cumle, round(ortusme, 2)))
+    return supheli
+
+baglam = "kediler gece gorur cunku gozleri isiga duyarli"
+cevap = "Kediler gece gorur. Ayrica kediler 9 metre ziplayabilir"
+
+for cumle, skor in desteklenmemis_cumleler(cevap, baglam):
+    print(f"[SUPHELI ortusme={skor}] {cumle}")`} />
+
+"9 metre zıplayabilir" bağlamda yok → guardrail yakalar. Gerçek sistemde böyle cümleler ya kullanıcıya gösterilmez ya "kaynak yok" etiketiyle işaretlenir.
+
+### Grounding promptu (uydurmayı azaltan talimat)
+
+<PyCell code={`def grounded_prompt(baglam, soru):
+    return (
+        "Sadece asagidaki BAGLAM'a dayanarak cevapla.\\n"
+        "Baglamda cevap yoksa 'Bu bilgi kaynakta yok' de, UYDURMA.\\n"
+        "Her iddia icin hangi cumleye dayandigini belirt.\\n\\n"
+        f"BAGLAM:\\n{baglam}\\n\\n"
+        f"SORU: {soru}"
+    )
+
+baglam = "Toplanti sali gunu saat 14:00'te yapilacak."
+print(grounded_prompt(baglam, "Toplanti hangi saatte?"))
+print("---")
+print(grounded_prompt(baglam, "Toplanti nerede yapilacak?"))  # baglamda YOK -> model 'kaynakta yok' demeli`} />
+
+İkinci soruda yer bilgisi bağlamda yok; iyi bir grounding promptu modeli uydurmak yerine **"kaynakta yok"** demeye iter.
+
+## 🔬 Adım adım
+1. **Grounding promptu** yaz: "Sadece bağlamı kullan, yoksa 'bilmiyorum' de, uydurma."
+2. RAG ile **ilgili bağlamı** getir ve prompta göm (boşluk = halüsinasyon yakıtı).
+3. Modelden **citation** iste: her iddia hangi kaynak/cümleye dayanıyor.
+4. Çıktıya bir **guardrail** uygula: desteklenmeyen cümleleri tespit et, işaretle veya at.
+5. **Faithfulness** metriğiyle (önceki ders) halüsinasyon oranını **sürekli ölç**.
+6. Belirsizlikte modelin "emin değilim" diyebilmesine **izin ver** — sahte kesinliği ödüllendirme.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Uydurma" demek tek başına yetmez.** Sadece prompta "yalan söyleme" yazmak halüsinasyonu büyük ölçüde çözmez — model yine doldurur. Asıl çözüm **bağlamı vermek** (grounding) ve **çıktıyı doğrulamaktır** (guardrail). Talimat niyet beyanıdır, kontrol mekanizması değil.
+</Callout>
+
+<Callout type="uyari">
+**Akıcılığı doğrulukla karıştırma.** Halüsinasyonlu cevaplar genelde **en akıcı ve en ikna edici** olanlardır — çünkü model dil olarak pürüzsüz üretir. "Güzel yazılmış" hiçbir zaman "doğru" anlamına gelmez. Güveni tona göre değil, **kaynağa göre** ver.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/halüsinasyon/ex1"
+  prompt="destekli_mi(cumle, baglam, esik=0.5) yaz: cumlenin kelimelerinin esik orani veya fazlasi baglamda geciyorsa True dondur (kume kesisimi / cumle kelime sayisi). Sonra sonuc = destekli_mi('kedi gorur', 'kedi gece gorur') hesapla."
+  starterCode={`def destekli_mi(cumle, baglam, esik=0.5):\n    k = set(cumle.lower().split())\n    b = set(baglam.lower().split())\n    if not k:\n        return False\n    # oran = ...\n    # return ...\n\nsonuc = destekli_mi("kedi gorur", "kedi gece gorur")`}
+  tests={`assert sonuc is True\nassert destekli_mi("ucak uctu", "kedi gece gorur") is False\nassert destekli_mi("", "kedi") is False`}
+  hintOnFail={`oran = len(k & b) / len(k); return oran >= esik`}
+  solution={`def destekli_mi(cumle, baglam, esik=0.5):\n    k = set(cumle.lower().split())\n    b = set(baglam.lower().split())\n    if not k:\n        return False\n    oran = len(k & b) / len(k)\n    return oran >= esik\n\nsonuc = destekli_mi("kedi gorur", "kedi gece gorur")`}
+/>
+
+## 📝 Özet
+- **Halüsinasyon** = modelin emin bir tonla uydurması; sebebi mimari (doğruluk değil, **olası kelime** üretir)
+- **Grounding:** sadece verilen bağlamdan cevapla, yoksa "bilmiyorum" de
+- **Citation:** her iddia hangi kaynaktan; **Guardrail:** desteklenmeyen cümleyi yakalayan otomatik bekçi
+- Talimat tek başına yetmez; **bağlam ver + çıktıyı doğrula + faithfulness'ı ölç**. LLM sihir değil, **kısıtlı bir bileşendir**

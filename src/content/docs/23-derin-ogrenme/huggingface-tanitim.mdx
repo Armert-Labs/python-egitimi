@@ -1,0 +1,111 @@
+---
+title: "Hugging Face Ekosistemi"
+description: "Hazır transformer kullanmak — tokenizer, pipeline ve model hub ile modern NLP görevlerini birkaç satırda çözmek"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modern NLP görevlerini **sıfırdan değil hazır modellerle** çözmenin standardını öğreneceksin: **Hugging Face**. Üç temel parçayı kavrayacaksın: **tokenizer** (metni model anlasın diye sayı parçalarına bölen araç), **pipeline** (görevi tek satırda çözen hazır boru hattı) ve **model hub** (binlerce hazır modelin paylaşıldığı depo). Tokenizasyonun ne olduğunu saf Python ile göreceğiz; gerçek model kullanımı statik kod olacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uygulama mağazası:** Hugging Face'i bir **uygulama mağazası** gibi düşün. Bir görevin var — "bu yorum olumlu mu olumsuz mu?", "bu metni özetle", "bu soruya cevap bul". Sıfırdan bir model yazıp aylarca eğitmek yerine, mağazaya gider, o işi yapan **hazır bir modeli indirir** ve kullanırsın. **pipeline**, bu uygulamanın "aç ve kullan" düğmesidir: iki satırda çalışır. **tokenizer** ise modelin "dili" — senin cümleni modelin anlayacağı sayı parçalarına çeviren tercümandır. **Model hub** da mağazanın rafları: binlerce hazır model, çoğu ücretsiz.
+</Callout>
+
+## 📖 Kavram
+Bir transformer'ı sıfırdan eğitmek devasa veri, GPU ve zaman ister. Gerçekte neredeyse hiç kimse bunu yapmaz — **hazır (pretrained) modelleri** kullanır. **Hugging Face** bunun merkezi ekosistemidir. Üç parça:
+
+- **Tokenizer**: Model ham metni göremez; önce **token**'lara (kelime ya da kelime parçası) bölünür, sonra her token bir **sayıya (id)** çevrilir. "öğrenmek" → ["öğren", "##mek"] → [1234, 56]. Her modelin kendi tokenizer'ı vardır.
+- **Pipeline**: En yüksek seviye arayüz. Görevi söylersin (`"sentiment-analysis"`, `"summarization"`, `"question-answering"`...), o uygun modeli + tokenizer'ı indirip **tek çağrıda** sonucu verir.
+- **Model Hub** (huggingface.co): Topluluğun paylaştığı binlerce hazır model. İsmini verip (`"bert-base-uncased"` gibi) indirir, kendi verinle ister doğrudan kullanır ister fine-tune edersin.
+
+Akış hep aynıdır: **metin → tokenizer → model → çıktı**. Pipeline bu üç adımı senin yerine birleştirir.
+
+## ▶️ Canlı Örnek — Tokenizasyon fikri
+Gerçek tokenizer tarayıcıda yok; ama mantığı basit: metni parçalara böl, her parçaya bir id ver, modele id dizisini gönder. Bunu saf Python ile gösterelim:
+
+<PyCell packages={[]} code={`# Basit bir "tokenizer" taklidi: kelimelere bol, her kelimeye id ver
+metin = "film cok guzeldi"
+
+sozluk = {"film": 101, "cok": 102, "guzeldi": 103, "berbat": 104}
+
+tokenler = metin.split()                 # 1) parcalara (token) bol
+idler = [sozluk[t] for t in tokenler]    # 2) her token -> sayi (id)
+
+print("Metin     :", metin)
+print("Tokenler  :", tokenler)
+print("Token id'leri:", idler)
+print("Model bunu gorur:", idler, "(metni degil)")`} />
+
+Gerçek tokenizer bundan daha akıllıdır (bilinmeyen kelimeleri parçalara böler, özel tokenlar ekler) ama fikir aynı: **model metni değil, sayı id'lerini görür**. Tokenizer bu çeviriyi yapar.
+
+## 🔬 Adım adım
+1. `metin` → modele vermek istediğin ham cümle.
+2. `split()` → metni **token**'lara böler (gerçekte kelime parçalarına kadar iner).
+3. Sözlükten id atama → her token bir **sayıya** çevrilir; model sadece sayı anlar.
+4. Bu id dizisi modele girer, model bir çıktı (etiket, olasılık, üretilen metin) verir.
+5. **Pipeline** tüm bu adımları (tokenize → model → çıktıyı çöz) senin yerine yapar.
+
+Gerçek Hugging Face kullanımı **statik** (kütüphane tarayıcıda yüklenemez), okumalık:
+
+```python
+from transformers import pipeline
+
+# Tek satirda hazir model indir + kullan
+duygu = pipeline("sentiment-analysis")
+print(duygu("Bu film harikaydi, bayildim!"))
+# -> [{'label': 'POSITIVE', 'score': 0.99}]
+
+# Tokenizer'i tek basina kullanmak
+from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained("bert-base-uncased")
+print(tok("hello world"))   # input_ids, attention_mask ...
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Hugging Face'i çalıştırmak için `transformers` kur. `uv` ile:
+
+```bash
+uv pip install transformers torch
+```
+
+İlk çağrıda model otomatik indirilir (internet gerekir), sonra yerelde önbelleğe alınır. `pipeline("...")` ile duygu analizi, özetleme, çeviri, soru-cevap gibi görevleri tek satırda dener; ileri seviyede kendi verinle fine-tune edersin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yanlış tokenizer eşleşmesi.** Her model **kendi tokenizer'ıyla** eğitilmiştir. BERT modelini GPT tokenizer'ıyla beslersen id'ler tamamen yanlış olur ve çıktı saçmalar. Kural: tokenizer ve model **aynı isimden** yüklenir (`from_pretrained("aynı-model")`). `pipeline` bunu otomatik eşleştirdiği için en güvenli başlangıçtır.
+</Callout>
+
+<Callout type="uyari">
+**Hazır model varken sıfırdan eğitmeye kalkmak.** Çoğu yaygın görev (duygu, özetleme, çeviri, NER) için hub'da zaten iyi bir model vardır. Senior önce **hazır modeli dener**, yetmezse fine-tune eder; en son çare sıfırdan eğitmektir. "Önce hub'a bak" alışkanlığı haftalarca zaman kazandırır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/huggingface-tanitim/ex1"
+  prompt="Verilen 'metin'i kelimelere bol ve 'sozluk' kullanarak her tokeni id'sine cevir. Token listesini 'tokenler', id listesini 'idler' degiskenine ata."
+  starterCode={`metin = "kedi cok tatli"\nsozluk = {"kedi": 5, "cok": 9, "tatli": 12, "kopek": 7}\n# tokenler = ...\n# idler = ...`}
+  setup={``}
+  tests={`assert tokenler == ["kedi", "cok", "tatli"]\nassert idler == [5, 9, 12]`}
+  packages={[]}
+  hintOnFail={`tokenler = metin.split(); idler = [sozluk[t] for t in tokenler]`}
+  solution={`metin = "kedi cok tatli"\nsozluk = {"kedi": 5, "cok": 9, "tatli": 12, "kopek": 7}\ntokenler = metin.split()\nidler = [sozluk[t] for t in tokenler]`}
+/>
+
+## 📝 Özet
+- **Hugging Face** = hazır transformer modellerinin merkezi ekosistemi (uygulama mağazası gibi).
+- **Tokenizer** = metni token'lara böler ve sayı id'lerine çevirir; model sadece id'leri görür.
+- **Pipeline** = görevi tek satırda çözen hazır boru hattı (tokenize → model → çıktı).
+- **Model Hub** = binlerce hazır, çoğu ücretsiz model deposu; isimle indirilir.
+- Akış hep: **metin → tokenizer → model → çıktı**.
+- Tokenizer ile model **aynı isimden** yüklenmeli; `pipeline` bunu otomatik yapar.
+- Senior **önce hazır modeli dener**, sıfırdan eğitmek son çaredir.
+- Gerçek kullanım **statik** — çalıştırmak için Pro Mod: `uv pip install transformers torch`.

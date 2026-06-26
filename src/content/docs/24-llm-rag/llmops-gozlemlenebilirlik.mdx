@@ -1,0 +1,144 @@
+---
+title: "LLMOps: Token, Maliyet, Latency, Kalite İzleme"
+description: "Prompt versiyonlama ve token/cost/latency/quality izleme; klasik MLOps LLM'i kapsamaz, senior sistemi gözlemlenebilir kılar"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**LLMOps** (LLM sistemlerini üretimde işletme) nedir öğreneceksin. Dört temel sinyali — **token**, **maliyet (cost)**, **gecikme (latency)**, **kalite (quality)** — ve **prompt versiyonlama**yı kavrayacak; token'dan maliyet ve özet istatistik hesaplamayı `pandas` ile yapacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Taksimetreli yolculuk:** Klasik bir programda her çağrı aynı maliyettedir. LLM ise **taksimetreyle** çalışır: her kelime (token) sayaca yazılır, uzun prompt = yüksek ücret, yoğun trafik = uzun süre (latency), ve şoför bazen yanlış yere götürür (kalite düşer). Klasik MLOps gösterge paneli bu taksimetreyi göstermez. **LLMOps**, yolculuğun her metresini — kaç token, kaç kuruş, kaç saniye, ne kadar isabetli — kayda geçiren panodur. Panosuz şoför, ay sonu faturayı görünce şaşırır.
+</Callout>
+
+## 📖 Kavram
+**LLMOps**, LLM tabanlı sistemleri üretimde **izlenebilir, ölçülebilir ve yönetilebilir** kılma pratiğidir. Klasik **MLOps** model eğitimi/dağıtımına odaklanır ama LLM'e özgü şu sinyalleri kapsamaz:
+
+- **Token:** Modelin işlediği metin birimi. Hem girdi (prompt) hem çıktı token'ı sayılır. Her şeyin temeli; maliyet ve latency'yi bu belirler.
+- **Maliyet (cost):** Token sayısı × birim fiyat. Girdi ve çıktı token'larının fiyatı genelde farklıdır. Ölçmezsen fatura sürpriz olur.
+- **Gecikme (latency):** Bir çağrının ne kadar sürdüğü. Kullanıcı deneyimini doğrudan etkiler; uzun prompt ve büyük model latency'yi artırır.
+- **Kalite (quality):** Cevap iyi mi? Faithfulness, kullanıcı geri bildirimi, hata oranı gibi sinyallerle izlenir (önceki eval dersi).
+
+**Prompt versiyonlama:** Prompt'lar kodun parçasıdır. "v1 promptu vs v2 promptu hangisi daha iyi/ucuz?" sorusunu cevaplamak için her prompt sürümünü **etiketleyip metriklerini ayrı izlersin**. Prompt'u rastgele değiştirip "sanırım iyileşti" demek LLMOps değildir.
+
+<Callout type="ipucu">
+**Senior bakışı:** LLM sistemi "çalışıyor" demek yetmez. Kaç token harcıyor, çağrı başına kaç kuruş, p95 latency kaç saniye, kalite trendi yukarı mı aşağı mı — bunları **gösteren bir pano** kuran kişi senior'dur. Gözlemlenebilirlik olmadan sistem bir kara kutudur.
+</Callout>
+
+## ▶️ Canlı Örnek — Token'dan Maliyet
+
+Girdi ve çıktı token'larından çağrı maliyetini hesaplayalım (fiyatlar 1000 token başınadır):
+
+<PyCell code={`def cagri_maliyeti(girdi_token, cikti_token, girdi_fiyat_1k, cikti_fiyat_1k):
+    g = (girdi_token / 1000) * girdi_fiyat_1k
+    c = (cikti_token / 1000) * cikti_fiyat_1k
+    return round(g + c, 6)
+
+# Ornek fiyatlar (1000 token basina dolar varsayalim)
+GIRDI_FIYAT, CIKTI_FIYAT = 0.0005, 0.0015   # cikti genelde daha pahali
+
+cagrilar = [
+    ("kisa soru",  120,  40),
+    ("uzun baglam", 3200, 250),   # RAG ile sisen prompt -> pahali
+]
+toplam = 0.0
+for ad, gt, ct in cagrilar:
+    m = cagri_maliyeti(gt, ct, GIRDI_FIYAT, CIKTI_FIYAT)
+    toplam += m
+    print(f"{ad:12s} girdi={gt:5d} cikti={ct:4d} -> {m:.6f}")
+print("TOPLAM:", round(toplam, 6))`} />
+
+"Uzun bağlam" çağrısı çok daha pahalı — RAG'de bağlamı şişirmenin **doğrudan parasal** bedeli budur. Token izlemeden bu görünmez.
+
+### Pandas ile latency ve maliyet özeti
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Uretimden toplanan cagri loglari
+loglar = pd.DataFrame({
+    "prompt_surum": ["v1", "v1", "v2", "v2"],
+    "girdi_token":  [120, 3200, 110, 900],
+    "cikti_token":  [40, 250, 45, 120],
+    "latency_ms":   [600, 2400, 580, 1100],
+})
+
+loglar["maliyet"] = (loglar.girdi_token/1000*0.0005
+                     + loglar.cikti_token/1000*0.0015)
+
+ozet = loglar.groupby("prompt_surum").agg(
+    cagri=("latency_ms", "size"),
+    ort_latency=("latency_ms", "mean"),
+    p95_latency=("latency_ms", lambda s: s.quantile(0.95)),
+    toplam_maliyet=("maliyet", "sum"),
+).round(4)
+
+print(ozet)`} />
+
+İki prompt sürümünü yan yana koyup "hangisi daha ucuz ve hızlı?" sorusunu **sayıyla** yanıtlıyoruz — prompt versiyonlamanın özü budur.
+
+## 🔬 Adım adım
+1. Her LLM çağrısında **logla:** girdi/çıktı token, latency, prompt sürümü, (varsa) kalite işareti.
+2. Token'dan **maliyeti** hesapla (girdi ve çıktı fiyatı ayrı).
+3. Latency'yi **ortalama değil p95/p99** ile izle — kullanıcı en kötü durumu yaşar.
+4. **Prompt sürümlerini** etiketle; metrikleri sürüm bazında karşılaştır.
+5. **Kaliteyi** ölç (faithsfulness, kullanıcı geri bildirimi) ve maliyetle birlikte değerlendir.
+6. Bir **pano/uyarı** kur: maliyet veya latency eşiği aşınca haber alasın.
+
+## ⚙️ Gerçek LLMOps araçları (Pro Mod)
+
+Üretimde çağrı izleme/trace için özel araçlar kullanılır. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from langfuse import observe
+
+@observe()   # her cagriyi otomatik trace eder: token, latency, maliyet
+def cevapla(soru):
+    # ... LLM cagrisi ...
+    return "cevap"
+
+cevapla("merhaba")   # panoda token/cost/latency gorunur
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** LLM gözlemlenebilirliği için yaygın araçlar:
+
+```bash
+uv pip install langfuse        # ya da benzer bir trace/observability araci
+```
+
+Bu araçlar her çağrının token/cost/latency'sini otomatik toplar, prompt sürümlerini saklar ve pano sunar. Bu dersteki `pandas` özeti, onların arkada yaptığı toplama işinin sade hâlidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Latency'yi ortalamayla izlemek.** Ortalama 600 ms iyi görünür ama çağrıların %5'i 4 saniye sürüyorsa, o kullanıcılar sistemi "bozuk" sanır. Her zaman **p95/p99** (yüzdelik dilim) izle; ortalama, kötü kuyruğu gizler.
+</Callout>
+
+<Callout type="uyari">
+**Maliyeti üretimde ölçmemek.** "Geliştirmede ucuzdu" diye maliyeti izlemeyen ekipler, trafik artınca ay sonu faturayı görünce şoke olur. RAG'de uzun bağlam, agent'larda çok adım maliyeti **katlar**. Token'ı çağrı başına izle; sürpriz fatura bir LLMOps eksikliği belirtisidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/llmops-gozlemlenebilirlik/ex1"
+  prompt="cagri_maliyeti(girdi_token, cikti_token, girdi_fiyat_1k, cikti_fiyat_1k) yaz: her token sayisini 1000'e bolup ilgili 1k-fiyatla carp, ikisini topla. Sonra m = cagri_maliyeti(1000, 1000, 0.0005, 0.0015) hesapla."
+  starterCode={`def cagri_maliyeti(girdi_token, cikti_token, girdi_fiyat_1k, cikti_fiyat_1k):\n    g = (girdi_token / 1000) * girdi_fiyat_1k\n    # c = ...\n    # return ...\n\nm = cagri_maliyeti(1000, 1000, 0.0005, 0.0015)`}
+  tests={`assert abs(m - 0.002) < 1e-9\nassert abs(cagri_maliyeti(0, 0, 0.0005, 0.0015)) < 1e-12`}
+  hintOnFail={`c = (cikti_token / 1000) * cikti_fiyat_1k; return g + c`}
+  solution={`def cagri_maliyeti(girdi_token, cikti_token, girdi_fiyat_1k, cikti_fiyat_1k):\n    g = (girdi_token / 1000) * girdi_fiyat_1k\n    c = (cikti_token / 1000) * cikti_fiyat_1k\n    return g + c\n\nm = cagri_maliyeti(1000, 1000, 0.0005, 0.0015)`}
+/>
+
+## 📝 Özet
+- **LLMOps** = LLM sistemini üretimde izlenebilir/ölçülebilir kılmak; klasik MLOps bunu **kapsamaz**
+- Dört sinyal: **token** (temel), **maliyet** (token × fiyat), **latency** (p95/p99 izle), **kalite** (eval)
+- **Prompt versiyonlama:** her sürümü etiketle, metriklerini ayrı karşılaştır — "sanırım iyileşti" değil **sayıyla**
+- Maliyeti ve p95 latency'yi izlemek senior'ı junior'dan ayırır → Pro Mod (`uv pip install langfuse`)

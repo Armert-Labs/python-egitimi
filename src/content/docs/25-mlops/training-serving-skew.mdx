@@ -1,0 +1,116 @@
+---
+title: Training-Serving Skew
+description: "Eğitimdeki feature dönüşümünü servise birebir taşımak ve aynı Pipeline'ı kullanmak"
+sidebar:
+  order: 1.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Üretimdeki en sinsi hatayı öğreneceksin: **training-serving skew** (eğitim-servis sapması). Bu, modeli eğitirken yaptığın veri dönüşümünün, modeli kullanırken (serving, yani tahmin alırken) **birebir aynı yapılmaması** durumudur. Çözümün ne olduğunu — aynı **Pipeline**'ı hem eğitime hem servise taşımak — somut göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifindeki ölçü farkı:** Diyelim ki en sevdiğin keki "1 su bardağı un" tarifiyle öğrendin ve mükemmel yaptın. Sonra arkadaşına tarifi verirken o "su bardağı" yerine "çay bardağı" kullandı. Aynı tarif, ama ölçü farklı — kek tutmadı. Modelde de aynı şey olur: eğitimde veriyi bir ölçüyle (örneğin ortalamayı çıkarıp standart sapmaya bölerek) ölçeklendirdin. Serviste **farklı bir ölçü** kullanırsan, model aynı model olmasına rağmen saçma tahminler verir. **Skew, ölçü biriminin eğitim ile servis arasında kaymasıdır.**
+</Callout>
+
+## 📖 Kavram
+Çoğu model ham veriyle değil, **dönüştürülmüş feature**'larla (öznitelik, modele giren sayısal değer) eğitilir. Tipik dönüşümler:
+
+- **Ölçekleme (scaling):** Değerleri ortak bir aralığa getirmek (örn. `StandardScaler`).
+- **Kategori kodlama (encoding):** "kırmızı/mavi" gibi metni sayıya çevirmek.
+- **Eksik değer doldurma (imputation):** Boş hücreleri ortalamayla doldurmak.
+
+**Training-serving skew**, bu dönüşümlerin eğitimde ve serviste **farklı yapılması**dır. En klasik tuzak: eğitimde `StandardScaler`'ı veriden öğrenip (ortalama/std hesaplayıp) kaydetmeyi unutmak; serviste yeni veriden **yeniden** ortalama hesaplamak. O an iki farklı ölçü oluşur ve model bozulur.
+
+**Çözüm:** Dönüşüm + model'i tek bir **Pipeline** nesnesinde birleştir. Pipeline, eğitimde öğrendiği tüm dönüşüm parametrelerini içinde taşır. Bu tek nesneyi kaydedip servise gönderirsen, dönüşüm ile model **ayrılamaz** — skew imkânsızlaşır.
+
+## ▶️ Canlı Örnek — Skew'i Üretmek ve Önlemek
+
+Önce **yanlış** yolu görelim: serviste ölçekleyiciyi yeni veriden yeniden fit edersek tahminler kayar.
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_breast_cancer
+
+X, y = load_breast_cancer(return_X_y=True)
+egitim, servis = X[:400], X[400:430]
+
+# Egitimde olcekleyiciyi OGREN ve modeli egit
+olcekleyici = StandardScaler().fit(egitim)
+model = LogisticRegression(max_iter=2000).fit(olcekleyici.transform(egitim), y[:400])
+
+# DOGRU: servis verisini EGITIMDE ogrenilen olcekleyiciyle donustur
+dogru = model.predict(olcekleyici.transform(servis))
+
+# YANLIS (skew): servis verisinden YENI bir olcekleyici fit etmek
+yanlis_olcek = StandardScaler().fit(servis)
+yanlis = model.predict(yanlis_olcek.transform(servis))
+
+print("Dogru ve yanlis kac ornekte FARKLI tahmin verdi:",
+      int((dogru != yanlis).sum()), "/ 30")`} />
+
+Birkaç örnekte tahminler **farklı** çıkar — oysa model aynı, veri aynı. Tek fark ölçü biriminin kaymasıdır. İşte skew bu.
+
+## 🔬 Adım adım — Pipeline ile Skew'i Yapısal Olarak Engelle
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_breast_cancer
+
+X, y = load_breast_cancer(return_X_y=True)
+egitim, servis = X[:400], X[400:430]
+
+# Olcekleme + model TEK nesnede
+hat = Pipeline([
+    ("olcek", StandardScaler()),
+    ("model", LogisticRegression(max_iter=2000)),
+])
+hat.fit(egitim, y[:400])
+
+# Serviste sadece .predict cagir: donusum ICERIDE, ogrenilmis haliyle uygulanir
+tahmin = hat.predict(servis)
+print("Pipeline tahminleri (ilk 10):", tahmin[:10].tolist())
+print("Ham veriyle dogrudan predict cagirilir; ayri olcekleme YOK -> skew imkansiz")`} />
+
+1. **Pipeline kur:** Önce dönüşüm (`olcek`), sonra `model` adımları sırayla.
+2. **`hat.fit(egitim, ...)`:** Pipeline, ölçekleyiciyi eğitir **ve** öğrendiği ortalama/std'yi içinde tutar; ardından modeli eğitir.
+3. **`hat.predict(servis)`:** Serviste **ham** veriyi verirsin; Pipeline dönüşümü kendi öğrendiği parametrelerle uygular. Ayrı bir ölçekleme adımı yoktur.
+4. **Tek nesneyi kaydet:** Servise gönderdiğin tek şey bu Pipeline'dır. Dönüşüm ile model **birlikte** taşınır.
+5. **Sonuç:** Eğitim ile servis arasında dönüşüm farkı oluşması **yapısal olarak imkânsız** hâle gelir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçekleyiciyi/encoder'ı kaydetmemek:** En sık skew sebebi budur. Eğitimde `StandardScaler.fit` edip modeli kaydedersin ama ölçekleyiciyi kaydetmeyi unutursun. Serviste yeniden fit edince **farklı** ortalama/std çıkar ve tahminler sessizce bozulur. Çözüm: dönüşüm + modeli **Pipeline** içinde birlikte kaydet.
+</Callout>
+
+<Callout type="uyari">
+**Servis verisinden istatistik öğrenmek:** Serviste tek bir örnek bile gelse, ondan ortalama/min/max hesaplayıp ölçekleme **yapma**. Servis dönüşümü her zaman **eğitimde öğrenilmiş** parametrelerle yapılır. Servis verisi sadece dönüştürülür, asla "öğrenme" kaynağı değildir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/training-serving-skew/ex1"
+  prompt="StandardScaler ve LogisticRegression iceren bir Pipeline kur, 'hat' degiskenine ata, egitim verisiyle fit et. Servis verisi 'servis' icin tahmini 'tahmin' degiskenine yaz (ham veriyi dogrudan ver, ayri olcekleme YAPMA)."
+  starterCode={`import numpy as np\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\negitim, servis = X[:400], X[400:430]\n\n# hat = Pipeline([...])\n# hat.fit(...)\n# tahmin = ...`}
+  setup={`import numpy as np\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_breast_cancer\nX, y = load_breast_cancer(return_X_y=True)\negitim, servis = X[:400], X[400:430]`}
+  tests={`from sklearn.pipeline import Pipeline\nassert isinstance(hat, Pipeline)\nassert len(tahmin) == 30\nassert set(tahmin.tolist()) <= {0, 1}`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`hat = Pipeline([("olcek", StandardScaler()), ("model", LogisticRegression(max_iter=2000))]); hat.fit(egitim, y[:400]); tahmin = hat.predict(servis)`}
+  solution={`import numpy as np\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\negitim, servis = X[:400], X[400:430]\n\nhat = Pipeline([\n    ("olcek", StandardScaler()),\n    ("model", LogisticRegression(max_iter=2000)),\n])\nhat.fit(egitim, y[:400])\ntahmin = hat.predict(servis)`}
+/>
+
+## 📝 Özet
+- **Training-serving skew:** eğitimdeki feature dönüşümünün serviste birebir yapılmaması
+- Sinsidir çünkü model hata fırlatmaz, sadece **sessizce yanlış** tahmin verir
+- En sık sebep: ölçekleyici/encoder parametrelerini kaydetmemek veya serviste yeniden öğrenmek
+- **Servis verisinden asla istatistik öğrenme** — sadece eğitimde öğrenilen dönüşümü uygula
+- Çözüm: dönüşüm + modeli tek bir **Pipeline** içinde birleştirip o tek nesneyi servise taşı

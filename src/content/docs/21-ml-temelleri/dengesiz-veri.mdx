@@ -1,0 +1,116 @@
+---
+title: "Dengesiz Veri: SMOTE, Class Weight, Threshold"
+description: "SMOTE'u sadece train fold'una pipeline içinde uygulama vs class_weight vs threshold tuning"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sınıfın diğerinden çok az olduğu **dengesiz veride** (imbalanced data) modeli azınlığı görmeye nasıl zorlayacağını öğreneceksin. Üç yol var ve hepsini karşılaştıracaksın: **SMOTE** (sentetik örnek üretme), **class_weight** (cezalandırma), **threshold tuning** (eşik ayarı). En kritik kural: SMOTE sadece **eğitim fold'una**, pipeline içinde uygulanır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıfta tek sessiz öğrenci:** Bir sınıfta 95 gürültücü, 5 sessiz öğrenci var. Öğretmen sadece gürültüye odaklanırsa sessizleri hiç fark etmez. Üç çözüm: (1) sessizleri **çoğaltmak** gibi onlara benzer yeni öğrenciler hayal etmek (SMOTE), (2) sessiz bir öğrenciyi görmezden gelmenin **cezasını artırmak** (class_weight), (3) "el kaldırma çıtasını" sessizler için **düşürmek** (threshold). Hepsi azınlığı görünür kılmanın farklı yollarıdır.
+</Callout>
+
+## 📖 Kavram
+**Dengesiz veri**: sınıflardan biri çok nadir (dolandırıcılık %1, hastalık %2). Model çoğunluğa odaklanıp azınlığı kaçırır; accuracy yüksek ama recall sıfıra yakın olur. Üç temel çözüm:
+
+- **SMOTE** (Synthetic Minority Over-sampling): Azınlık sınıfından **sentetik** (yapay) yeni örnekler üretir — mevcut azınlık noktaları arasında ara değerler. Sınıfları dengeler. **imbalanced-learn** kütüphanesinde. Benzeri: **ADASYN** (zor bölgelerde daha çok üretir).
+- **class_weight**: Modele "azınlık sınıfını yanlış bilmenin cezası daha ağır" demek. `class_weight="balanced"` çoğu sklearn modelinde tek satır. Veri büyütmez, sadece kayıp fonksiyonunu eğer.
+- **Threshold tuning** (eşik ayarı): Sınıflandırıcı bir olasılık verir; varsayılan eşik 0.5'tir. Azınlığı daha çok yakalamak için eşiği **düşürürsün** (ör. 0.3). precision-recall dengesini elle ayarlarsın.
+
+<Callout type="ipucu">
+SMOTE'un **1 numaralı tuzağı**: tüm veriye uygularsan, sentetik azınlık örnekleri test fold'una da kaçar → sızıntı, sahte yüksek skor. SMOTE **sadece eğitim fold'una** uygulanmalı. Bunu garantilemek için `imblearn.pipeline.Pipeline` kullan — o, SMOTE'u sadece fit sırasında (eğitimde) çalıştırır, predict sırasında atlar.
+</Callout>
+
+## ▶️ Statik Örnek — SMOTE (imbalanced-learn, Pro Mod)
+
+`imbalanced-learn` bu ortamda hazır gelmeyebilir. Doğru kalıp şudur — SMOTE `imblearn.pipeline.Pipeline` içinde, böylece **sadece eğitime** uygulanır:
+
+```python
+from imblearn.over_sampling import SMOTE
+from imblearn.pipeline import Pipeline  # DIKKAT: sklearn degil imblearn
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_val_score
+
+pipe = Pipeline([
+    ("smote", SMOTE(random_state=0)),      # sadece fit'te (egitimde) calisir
+    ("model", LogisticRegression(max_iter=1000)),
+])
+# cross_val_score her fold'da SMOTE'u yalniz egitime uygular -> sizinti yok
+skor = cross_val_score(pipe, X, y, cv=5, scoring="f1").mean()
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerelde):** `uv pip install imbalanced-learn` ile kur. SMOTE'u **asla** elle tüm veriye uygulayıp sonra bölme; her zaman `imblearn` Pipeline ile fold'a hapset.
+</Callout>
+
+## ▶️ Canlı Örnek — class_weight ve threshold (sadece sklearn)
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import recall_score, precision_score
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(400, 4))
+y = (rng.random(400) < 0.1).astype(int)  # ~%10 azinlik
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+
+# 1) Duz model
+m1 = LogisticRegression(max_iter=1000).fit(X_tr, y_tr)
+# 2) class_weight ile azinliga agirlik
+m2 = LogisticRegression(max_iter=1000, class_weight="balanced").fit(X_tr, y_tr)
+print("Duz       recall:", round(recall_score(y_te, m1.predict(X_te)), 2))
+print("Balanced  recall:", round(recall_score(y_te, m2.predict(X_te)), 2))
+
+# 3) Threshold tuning: esigi 0.5 yerine 0.3
+olasilik = m1.predict_proba(X_te)[:, 1]
+tahmin_03 = (olasilik >= 0.3).astype(int)
+print("Esik 0.3  recall:", round(recall_score(y_te, tahmin_03), 2),
+      " precision:", round(precision_score(y_te, tahmin_03, zero_division=0), 2))`} />
+
+class_weight ve düşük eşik, azınlık recall'unu yükseltir (genelde precision'dan ödün vererek).
+
+## 🔬 Adım adım
+1. **Dengesizliği ölç:** `y.value_counts()` ile sınıf oranına bak. Baseline (DummyClassifier) ve **f1/recall**'a odaklan, accuracy'ye değil.
+2. **class_weight dene (en ucuz):** `class_weight="balanced"` tek satır; çoğu zaman ilk hamlen bu olsun.
+3. **SMOTE dene:** `imblearn` Pipeline içinde, sadece eğitime. f1 ile cross-validation.
+4. **Threshold ayarla:** `predict_proba` al, precision-recall eğrisine bak, iş hedefine göre eşik seç.
+5. **Karşılaştır:** Üçünü **aynı metrikle** (f1/recall) ve aynı CV ile kıyasla; veriye en uygun olanı seç. Tek doğru yok.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**SMOTE'u bölmeden önce tüm veriye uygulamak.** Sentetik azınlık örnekleri test fold'una sızar, skor sahte yükselir. SMOTE'u **mutlaka** `imblearn.pipeline.Pipeline` içinde, sadece eğitim fold'una uygula.
+</Callout>
+
+<Callout type="uyari">
+**Dengesiz veride accuracy ile karar vermek.** %95 çoğunluk varsa "hepsine 0 de" diyen model %95 accuracy alır ama azınlığı hiç yakalamaz. Dengesiz veride **f1, recall, precision-recall** konuşur; accuracy yanıltır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/dengesiz-veri/ex1"
+  prompt="Dengesiz y icin class_weight='balanced' kullanan bir LogisticRegression(max_iter=1000) egit (degisken: model). Test recall'unu 'azinlik_recall' degiskenine ata. Dengeleme sayesinde recall 0'dan buyuk cikmali."
+  starterCode={`from sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(300, 3))\ny = (rng.random(300) < 0.12).astype(int)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)\n# model = ...\n# azinlik_recall = ...`}
+  setup={`from sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\nimport numpy as np`}
+  tests={`assert azinlik_recall > 0\nassert model.get_params()["class_weight"] == "balanced"`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`model = LogisticRegression(max_iter=1000, class_weight="balanced"); model.fit(X_tr, y_tr); azinlik_recall = recall_score(y_te, model.predict(X_te))`}
+  solution={`from sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(300, 3))\ny = (rng.random(300) < 0.12).astype(int)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)\nmodel = LogisticRegression(max_iter=1000, class_weight="balanced")\nmodel.fit(X_tr, y_tr)\nazinlik_recall = recall_score(y_te, model.predict(X_te))`}
+/>
+
+## 📝 Özet
+- **Dengesiz veri**: bir sınıf çok nadir; accuracy yanıltır, **f1/recall**'a bak
+- **SMOTE/ADASYN**: azınlıktan sentetik örnek üretir → `imblearn` Pipeline içinde, **sadece eğitime**
+- **class_weight="balanced"**: azınlığı yanlış bilmenin cezasını artırır; en ucuz ilk hamle
+- **Threshold tuning**: `predict_proba` + eşiği düşürmek → recall artar, precision düşer
+- Üç yolu **aynı metrikle** kıyasla; tek doğru yok, veriye göre seç
+- SMOTE'u bölmeden önce tüm veriye uygulamak en sık ve en sinsi hatadır

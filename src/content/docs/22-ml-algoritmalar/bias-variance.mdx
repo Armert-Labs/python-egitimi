@@ -1,0 +1,115 @@
+---
+title: Bias-Variance ve Overfitting Teşhisi
+description: "Learning/validation curve okuması ve overfit/underfit için pratik düzeltme pusulası"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modelin iki temel hata kaynağını, **bias** (yanlılık — fazla basit olmaktan gelen sistematik hata) ve **variance** (varyans — fazla karmaşık olmaktan gelen oynaklık), ezber olarak değil **pratik bir teşhis aracı** olarak kullanmayı öğreneceksin. **Learning curve** ve **validation curve** okuyup "model overfit mi underfit mi, hangi yöne çekeyim?" sorusuna net cevap vereceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hedef tahtası:** Oklarını at. **Yüksek bias** = tüm oklar bir köşede toplanmış ama **merkezden uzak** — tutarlı ama yanlış (model fazla basit, örüntüyü kaçırıyor). **Yüksek variance** = oklar her yere **saçılmış**, ortalama merkeze yakın ama her atış farklı (model fazla karmaşık, gürültüye uyuyor). İyi nişancı: oklar **hem merkezde hem bir arada** — düşük bias, düşük variance. Amaç ikisini birden dengelemek.
+</Callout>
+
+## 📖 Kavram
+Toplam hata kabaca üç parçadır: **bias² + variance + giderilemez gürültü**. Modeli karmaşıklaştırdıkça bias düşer ama variance yükselir — bu **bias-variance ödünleşmesidir** (tradeoff). Sweet spot ikisinin toplamının en düşük olduğu yerdir.
+
+İki teşhis grafiği:
+
+**Learning curve (öğrenme eğrisi):** X ekseni eğitim verisi miktarı, Y ekseni skor. İki çizgi: eğitim skoru ve doğrulama skoru.
+- İki çizgi **birbirine yakın ama ikisi de düşük** → **yüksek bias / underfit**. (Daha çok veri **yardım etmez**; daha güçlü model gerekir.)
+- Eğitim çizgisi yüksek, doğrulama **çok altta** (aralarında büyük boşluk) → **yüksek variance / overfit**. (Daha çok veri veya düzenlileştirme **yardım eder**.)
+
+**Validation curve (doğrulama eğrisi):** X ekseni **bir hiperparametre** (örn. ağaç derinliği), Y ekseni skor. Hangi karmaşıklıkta overfit başladığını gösterir: eğitim skoru artarken doğrulama düşmeye başladığı nokta = ezberin başladığı yer.
+
+**Düzeltme pusulası:**
+| Teşhis | Belirti | Ne yap |
+| --- | --- | --- |
+| Underfit (yüksek bias) | Eğitim+doğrulama ikisi düşük | Daha güçlü model, daha çok özellik, `alpha`↓ |
+| Overfit (yüksek variance) | Eğitim yüksek, doğrulama düşük (boşluk büyük) | Daha çok veri, düzenlileştirme↑, model basitleştir |
+
+## ▶️ Canlı Örnek — validation curve ile overfit noktasını bul
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import validation_curve
+
+X, y = load_breast_cancer(return_X_y=True)
+derinlikler = [1, 2, 3, 5, 8, 12, 20]
+
+egitim, dogrulama = validation_curve(
+    DecisionTreeClassifier(random_state=0), X, y,
+    param_name="max_depth", param_range=derinlikler,
+    cv=5, n_jobs=1)
+
+print(f"{'derinlik':>8} {'egitim':>8} {'dogrulama':>10} {'bosluk':>8}")
+for d, e, v in zip(derinlikler, egitim.mean(axis=1), dogrulama.mean(axis=1)):
+    print(f"{d:>8} {e:>8.3f} {v:>10.3f} {e-v:>8.3f}")`} />
+
+Derinlik arttıkça eğitim skoru 1.00'a tırmanır ama doğrulama bir yerden sonra **düşer** ve boşluk açılır — işte **overfit** orada başlar.
+
+## ▶️ Canlı Örnek — learning curve ile "daha çok veri yardım eder mi?"
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import learning_curve
+
+X, y = load_breast_cancer(return_X_y=True)
+
+boyutlar, egitim, dogrulama = learning_curve(
+    LogisticRegression(max_iter=2000), X, y,
+    train_sizes=[0.2, 0.4, 0.6, 0.8, 1.0],
+    cv=5, n_jobs=1)
+
+print(f"{'veri%':>6} {'egitim':>8} {'dogrulama':>10}")
+for n, e, v in zip(boyutlar, egitim.mean(axis=1), dogrulama.mean(axis=1)):
+    yuzde = int(100 * n / len(y))
+    print(f"{yuzde:>5}% {e:>8.3f} {v:>10.3f}")`} />
+
+Doğrulama skoru veri arttıkça yükselip eğitim skoruna yaklaşıyorsa, **daha çok veri işe yarar**. İki çizgi düşük bir yerde birbirine yapışıksa, sorun veri değil **model gücüdür**.
+
+## 🔬 Adım adım
+1. `validation_curve(..., param_name="max_depth", param_range=...)` → bir hiperparametreye karşı eğitim/doğrulama skoru.
+2. Eğitim ↑ ama doğrulama ↓ ve **boşluk açılıyorsa** → o noktada overfit başladı.
+3. `learning_curve(..., train_sizes=...)` → veri miktarına karşı skorlar.
+4. İki çizgi yakın+düşük → **underfit** (veri yardım etmez); büyük boşluk → **overfit** (veri/düzenlileştirme yardım eder).
+5. Teşhise göre pusulayı uygula: underfit'te güçlendir, overfit'te frenle.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Overfit'i her zaman "daha çok veriyle" çözmeye çalışma.** Eğer learning curve'de iki çizgi **zaten birbirine yapışık ve düşükse**, sorun underfit'tir; veri eklemek hiçbir şey değiştirmez. Önce **teşhis** koy, sonra tedavi seç — yoksa boşa veri/çaba harcarsın.
+</Callout>
+
+<Callout type="uyari">
+**Sadece eğitim skoruna bakıp karar verme.** Eğitim skoru her zaman doğrulamadan iyidir; tek başına bir şey söylemez. Asıl bilgi **iki çizgi arasındaki boşlukta** ve **doğrulama skorunun yönündedir**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/bias-variance/ex1"
+  prompt="validation_curve ile DecisionTree icin max_depth=[1,3,20] dene (cv=5, n_jobs=1). Egitim ve dogrulama ortalamalarini al; max_depth=20'deki (egitim - dogrulama) boslugunu 'bosluk20' degiskenine ata. Pozitif (overfit isareti) olmali."
+  starterCode={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import validation_curve\n\nX, y = load_breast_cancer(return_X_y=True)\nderinlikler = [1, 3, 20]\n# egitim, dogrulama = validation_curve(...)\n# bosluk20 = ...`}
+  setup={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import validation_curve\nX, y = load_breast_cancer(return_X_y=True)\nderinlikler = [1, 3, 20]`}
+  tests={`assert bosluk20 > 0, "Derin agacta egitim, dogrulamadan yuksek olmali (overfit)"`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`egitim, dogrulama = validation_curve(DecisionTreeClassifier(random_state=0), X, y, param_name="max_depth", param_range=derinlikler, cv=5, n_jobs=1); bosluk20 = egitim.mean(axis=1)[-1] - dogrulama.mean(axis=1)[-1]`}
+  solution={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import validation_curve\n\nX, y = load_breast_cancer(return_X_y=True)\nderinlikler = [1, 3, 20]\negitim, dogrulama = validation_curve(DecisionTreeClassifier(random_state=0), X, y, param_name="max_depth", param_range=derinlikler, cv=5, n_jobs=1)\nbosluk20 = egitim.mean(axis=1)[-1] - dogrulama.mean(axis=1)[-1]`}
+/>
+
+## 📝 Özet
+- **Bias** = fazla basit olmaktan gelen sistematik hata (underfit)
+- **Variance** = fazla karmaşık olmaktan gelen oynaklık (overfit)
+- **Learning curve:** veri miktarına karşı skor → veri yardım eder mi söyler
+- **Validation curve:** hiperparametreye karşı skor → overfit'in başladığı noktayı gösterir
+- **Pusula:** underfit → güçlendir/`alpha`↓; overfit → daha çok veri/düzenlileştirme/basitleştir
+- Asıl bilgi **iki çizgi arasındaki boşlukta** — tek başına eğitim skoruna bakma

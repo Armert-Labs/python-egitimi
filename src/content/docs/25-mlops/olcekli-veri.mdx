@@ -1,0 +1,99 @@
+---
+title: Ölçekli Veri ve Dağıtık ML
+description: "Polars/Dask out-of-core ve Spark/MLlib sezgisi; dağıtık ne zaman gerçekten gerekli"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veri tek makineye sığmadığında ne yapılacağını öğreneceksin. **Polars** ve **Dask** (out-of-core, yani belleğe sığmayan veriyi parça parça işleme), **Spark/MLlib** (dağıtık, yani birçok makineye yayılmış işleme) sezgilerini kavrayacaksın. En önemlisi: senior'ın "**ne zaman dağıtık gerçekten gerekli**" sorusunu nasıl yanıtladığını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfaktan restoran zincirine:** Tek bir yemek için kendi mutfağın yeter (pandas). Yüz kişilik düğün için mutfağın küçük gelir; aynı mutfakta ama **partiler hâlinde** pişirirsin (Dask/Polars — out-of-core). On bin kişilik festival için tek mutfak yetmez; **birçok mutfağı koordine** edersin (Spark — dağıtık). Hata, küçük bir akşam yemeği için on mutfak kiralamaktır: koordinasyon masrafı yemekten pahalıya gelir. Önce gerçekten gerekli mi diye bak.
+</Callout>
+
+## 📖 Kavram
+Veri büyüdükçe araç değişir:
+
+- **pandas:** Veri **belleğe sığdığı** sürece kraldır. Hızlı, basit, ekosistemi zengin. Birkaç GB'a kadar çoğu iş için yeter. Çoğu sandığından **daha geç** dar gelir.
+- **Polars:** pandas'a benzer ama çok daha hızlı (Rust ile yazılı, paralel). **Lazy** (tembel) modu vardır: tüm sorguyu önce planlar, sonra optimize edip çalıştırır. Belleğe sığmayan veriyi **streaming** ile parça parça işleyebilir.
+- **Dask:** pandas API'sini taklit eder ama veriyi **parçalara** (partition) bölüp belleğe sığmasa bile diskten parça parça işler (out-of-core). Tek makinede çok çekirdek veya küçük bir küme.
+- **Spark / MLlib:** Veri **birçok makineye** dağıtılır; iş paralel koşar. Terabaytlarca veri için. MLlib, Spark'ın dağıtık ML kütüphanesidir. Güçlüdür ama **kurulum + koordinasyon maliyeti** yüksektir.
+
+**Karar kuralı:** Bellekteki pandas yetiyorsa **kullan**. Yetmiyorsa önce Polars/Dask (tek makine, out-of-core) dene. Bunlar da yetmezse, o zaman gerçekten dağıtık (Spark). Dağıtık erken seçilirse karmaşıklık faydadan büyük olur.
+
+## ▶️ Canlı Örnek — Out-of-Core'un Mantığı: Parça Parça İşleme
+
+Dask offline yok; out-of-core fikrini saf Python'la taklit edelim. Tüm veriyi belleğe almadan, **parça parça** okuyup toplam hesaplayalım.
+
+<PyCell packages={['pandas']} code={`import pandas as pd, io
+
+# Buyuk bir CSV'yi taklit et (gercekte diskte cok buyuk olur)
+ham = "deger\\n" + "\\n".join(str(i) for i in range(1, 1001))
+print("Toplam satir:", 1000)
+
+# YANLIS sezgi: hepsini bellege al (kucuk veride sorun degil)
+hepsi = pd.read_csv(io.StringIO(ham))
+print("Belleğe alarak toplam:", int(hepsi["deger"].sum()))
+
+# OUT-OF-CORE sezgisi: parca parca oku, asla hepsini bellekte tutma
+toplam = 0
+for parca in pd.read_csv(io.StringIO(ham), chunksize=100):  # 100'luk parcalar
+    toplam += int(parca["deger"].sum())   # sadece bu parca bellekte
+print("Parca parca (out-of-core) toplam:", toplam)
+print("Iki sonuc ayni; ama ikincisi asla 100 satirdan fazlasini bellekte tutmadi")`} />
+
+İki sonuç **aynı** çıkar; ama `chunksize` ile okuyan ikinci yol her seferinde sadece 100 satırı bellekte tutar. Dask ve Polars-streaming bunu otomatik ve paralel yapar — out-of-core'un özü budur.
+
+## 🔬 Adım adım — Hangi Aracı Seçmeli
+1. **Ölç:** Veri kaç GB? Makinende kaç GB RAM var? Veri RAM'in yarısından küçükse **pandas** yeter.
+2. **pandas zorlanıyorsa:** Önce **Polars**'a geç — çoğu zaman aynı makinede sadece hız kazanırsın, kod değişimi küçüktür.
+3. **Belleğe hiç sığmıyorsa:** **Dask** veya Polars-streaming ile **out-of-core** işle (parça parça, diskten).
+4. **Tek makine yetmiyorsa:** Terabayt seviyesi ve gerçekten paralel küme gerekiyorsa **Spark/MLlib**.
+5. **Maliyeti tart:** Dağıtık = kurulum + koordinasyon + hata ayıklama zorluğu. Faydası bu maliyeti **gerçekten** aşıyor mu?
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Polars ve Dask'ı denemek için:
+
+```bash
+uv pip install polars dask
+```
+
+Polars'ta `pl.scan_csv("dev.csv").filter(...).collect(streaming=True)` ile belleğe sığmayan dosyayı tembel + streaming işlersin. Dask'ta `dd.read_csv("dev-*.csv")` pandas'a çok benzer ama veriyi parçalara bölüp out-of-core çalışır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Erken dağıtığa kaçmak:** "Veri büyük olabilir" diye işe Spark ile başlamak en sık hatadır. Spark kurulumu, küme yönetimi ve hata ayıklaması pandas'tan kat kat zordur. Verin gerçekten tek makineye sığmadığını **ölçmeden** dağıtığa geçme — çoğu iş pandas/Polars ile tek makinede biter.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi belleğe almak:** Belleğe sığmayan dosyayı `read_csv` ile tek seferde okumaya çalışıp makineyi kilitlemek yaygındır. Büyük dosyada `chunksize` (pandas), streaming (Polars) veya partition (Dask) kullan — veriyi **parça parça** işle, hepsini birden belleğe yığma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/olcekli-veri/ex1"
+  prompt="Buyuk bir CSV'yi (ham) chunksize=50 ile parca parca okuyup 'deger' sutununun toplamini 'toplam' degiskenine hesapla. Asla tum veriyi tek seferde okuma; pd.read_csv'i chunksize ile dongude kullan."
+  starterCode={`import pandas as pd, io\n\nham = "deger\\n" + "\\n".join(str(i) for i in range(1, 501))\n\n# toplam = ...  (chunksize=50 ile parca parca)`}
+  setup={`import pandas as pd, io\nham = "deger\\n" + "\\n".join(str(i) for i in range(1, 501))`}
+  tests={`assert toplam == 125250`}
+  packages={['pandas']}
+  hintOnFail={`toplam = 0\nfor parca in pd.read_csv(io.StringIO(ham), chunksize=50):\n    toplam += int(parca["deger"].sum())`}
+  solution={`import pandas as pd, io\n\nham = "deger\\n" + "\\n".join(str(i) for i in range(1, 501))\n\ntoplam = 0\nfor parca in pd.read_csv(io.StringIO(ham), chunksize=50):\n    toplam += int(parca["deger"].sum())`}
+/>
+
+## 📝 Özet
+- Araç verinin boyutuna göre değişir: **pandas** (belleğe sığar) → **Polars/Dask** (out-of-core, tek makine) → **Spark/MLlib** (dağıtık, çok makine)
+- **Out-of-core:** belleğe sığmayan veriyi **parça parça** (chunk/partition/streaming) işlemek
+- **Polars:** pandas-benzeri ama çok hızlı, tembel + streaming destekli
+- **Dağıtık (Spark):** terabayt seviyesi için güçlü ama **kurulum/koordinasyon maliyeti** yüksek
+- Karar kuralı: pandas yetiyorsa kullan; yetmezse önce Polars/Dask; en son Spark
+- **Erken dağıtığa kaçma** — gerçekten gerekli olduğunu önce ölç. Pro Mod: `uv pip install polars dask`

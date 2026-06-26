@@ -1,0 +1,147 @@
+---
+title: Vektör Veritabanları
+description: "Cosine/dot/euclidean metrikleri, ANN ve HNSW sezgisi; in-memory cosine ölçeklenmediğinde vektör DB'ye geçiş kararı"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Vektör veritabanı** (vector DB) ne işe yarar, neden in-memory cosine bir yere kadar yeter öğreneceksin. Üç benzerlik metriğini — **cosine**, **dot product**, **euclidean** — `numpy` ile karşılaştıracak, **ANN** ve **HNSW** indeksleme fikrini sezgisel anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphanede kitap aramak:** 10 kitabın varsa hepsine tek tek bakıp en uygununu bulursun — buna **brute-force** (her birine bak) denir. Ama 10 milyon kitap varsa hepsine bakmak imkânsız. O yüzden kütüphaneci kitapları **raflara, raf etiketlerine, koridorlara** göre düzenler; sen "bilim → fizik → kuantum" diye birkaç adımda doğru rafa varırsın. **Vektör DB'nin indeksi** (HNSW) tam bu raf sistemidir: hepsine bakmadan, akıllı kısayollarla "yeterince yakın" komşuyu bulur.
+</Callout>
+
+## 📖 Kavram
+**Vektör veritabanı**, milyonlarca embedding'i saklayan ve "bu soru vektörüne en yakın N belge hangisi?" sorusunu **hızlı** yanıtlayan bir sistemdir. Liste üzerinde `for` döngüsüyle cosine hesaplamak (in-memory) birkaç bin vektöre kadar gayet iyidir; ama yüz binler/milyonlara çıkınca her sorguda hepsini taramak çok yavaşlar.
+
+İki önemli kavram:
+
+**1) Benzerlik metriği** — "yakın" ne demek?
+
+- **Cosine:** iki vektör arasındaki **açı**ya bakar, uzunluğu yok sayar. Metin embedding'lerinde en yaygın.
+- **Dot product** (nokta çarpımı): hem açıyı hem uzunluğu hesaba katar. Vektörler **normalize** (boyu 1) ise cosine ile **aynı** sonucu verir.
+- **Euclidean** (öklid / L2): iki nokta arasındaki düz **mesafe**. Yakınlık burada "küçük mesafe"dir.
+
+**2) İndeksleme** — "hepsine bakmadan" nasıl bulunur?
+
+- **Brute-force:** her vektöre tek tek bak. Kesin doğru ama yavaş (O(n)).
+- **ANN** (Approximate Nearest Neighbor, "yaklaşık en yakın komşu"): kesin değil ama **çok hızlı**; "neredeyse en yakını" bulur. Milyonlarca vektörde tek pratik yol.
+- **HNSW** (Hierarchical Navigable Small World): en popüler ANN indeksi. Vektörleri katmanlı bir **kısayol grafiği**ne yerleştirir; üstten girip aşağı inerek birkaç adımda hedefe varır.
+
+## ▶️ Canlı Örnek — Üç Metrik Aynı Sorguda
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+def dot(a, b):
+    return float(np.dot(a, b))
+
+def euclidean(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return float(np.linalg.norm(a - b))   # kucuk = yakin
+
+soru = [1.0, 0.0]
+belgeler = {
+    "ayni yon kisa": [2.0, 0.0],
+    "ayni yon uzun": [9.0, 0.0],
+    "dik aci":       [0.0, 1.0],
+}
+
+for ad, v in belgeler.items():
+    print(ad)
+    print("  cosine   :", round(cosine(soru, v), 3))   # uzunlugu UMURSAMAZ
+    print("  dot      :", round(dot(soru, v), 3))       # uzunluga gore BUYUR
+    print("  euclidean:", round(euclidean(soru, v), 3)) # kucuk = yakin`} />
+
+Dikkat: "ayni yon kisa" ve "ayni yon uzun" cosine'a göre **aynı** (ikisi de 1.0), ama dot ve euclidean'da farklı. Metrik seçimi sonucu değiştirir.
+
+### Normalize edince dot = cosine olur
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def normalize(v):
+    v = np.array(v, float)
+    return v / np.linalg.norm(v)
+
+a = normalize([3.0, 4.0])      # boyu 1 yapildi
+b = normalize([4.0, 3.0])
+
+cos = float(np.dot(a, b)) / (np.linalg.norm(a) * np.linalg.norm(b))
+nokta = float(np.dot(a, b))    # normalize edildigi icin = cosine
+
+print("cosine     :", round(cos, 4))
+print("dot (normli):", round(nokta, 4))   # ayni cikar`} />
+
+İşte bu yüzden çoğu vektör DB içeride vektörleri normalize edip **dot product** kullanır — cosine ile aynı sonucu daha ucuza verir.
+
+## 🔬 Adım adım
+1. Belgeleri **chunk'la**, her parçayı **embedding'e** çevir.
+2. Bir **metrik** seç: metinde genelde cosine (ya da normalize + dot).
+3. Az veride (binlerce) **brute-force** cosine yeter — `numpy` ile in-memory tara.
+4. Veri büyüdükçe (yüz binler+) tarama yavaşlar → bir **vektör DB** ve **ANN/HNSW** indeksine geç.
+5. İndeks "kesin en yakın"ı değil, **yeterince yakın**ı çok hızlı verir; bu takas çoğu uygulamada kabul edilir.
+
+## ⚙️ Gerçek vektör DB (Pro Mod)
+
+Üretimde Chroma, pgvector (PostgreSQL eklentisi) veya benzeri kullanılır. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+import chromadb
+
+db = chromadb.Client()
+kol = db.create_collection("belgeler", metadata={"hnsw:space": "cosine"})
+kol.add(documents=["kediler gece gorur", "ucaklar ucar"], ids=["b1", "b2"])
+
+sonuc = kol.query(query_texts=["kedi karanlikta gorur mu"], n_results=1)
+print(sonuc["documents"])   # HNSW indeksi en yakini hizlica bulur
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek bir vektör DB kurmak için:
+
+```bash
+uv pip install chromadb        # tek basina, dosya tabanli
+# veya PostgreSQL kullaniyorsan: pgvector eklentisi
+```
+
+`hnsw:space` ile metriği (cosine/l2/ip) seçersin. Bu derste yazdığın brute-force cosine, küçük veride DB'ye gerek olmadan **aynı işi** görür — DB'ye geçiş bir **ölçek kararıdır**, başlangıç şartı değil.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İlk günden vektör DB kurmak erken optimizasyondur.** Birkaç bin parçan varsa `numpy` ile in-memory cosine milisaniyelerde döner. Senior, "ne zaman DB?" sorusunu **ölçerek** yanıtlar (sorgu süresi/bellek darboğaz olunca), önyargıyla değil.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış metrik sessizce kötü sonuç verir.** Embedding'lerin normalize değilse ve dot product kullanıyorsan, uzun vektörler haksız yere "daha yakın" çıkar. Metin için **cosine** (ya da normalize + dot) güvenli varsayılandır; metriği bilerek seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/vektor-db/ex1"
+  prompt="euclidean(a, b) yaz: iki vektor arasindaki oklid (L2) mesafesini numpy ile dondur (np.linalg.norm(a-b)). Sonra mesafe = euclidean([0,0],[3,4]) hesapla (sonuc 5.0 cikmali)."
+  starterCode={`import numpy as np\n\ndef euclidean(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    # return ...\n\nmesafe = euclidean([0, 0], [3, 4])`}
+  setup={`import numpy as np`}
+  tests={`assert abs(mesafe - 5.0) < 1e-9\nassert abs(euclidean([1,1],[1,1])) < 1e-9`}
+  packages={['numpy']}
+  hintOnFail={`return float(np.linalg.norm(a - b))`}
+  solution={`import numpy as np\n\ndef euclidean(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    return float(np.linalg.norm(a - b))\n\nmesafe = euclidean([0, 0], [3, 4])`}
+/>
+
+## 📝 Özet
+- **Vektör DB** = milyonlarca embedding'i saklayıp "en yakın N" sorusunu hızlı yanıtlayan sistem
+- Metrikler: **cosine** (açı), **dot** (açı+uzunluk), **euclidean** (mesafe); normalize edilirse **dot = cosine**
+- **Brute-force** kesin ama yavaş; **ANN/HNSW** yaklaşık ama milyonlarda tek pratik yol
+- In-memory cosine binlerce parçaya kadar yeter; DB'ye geçiş bir **ölçek kararıdır** → Pro Mod (`uv pip install chromadb`)

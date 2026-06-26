@@ -1,0 +1,120 @@
+---
+title: Chunking Stratejileri
+description: "Sabit, overlap ve semantic chunking; yanlış parçalama RAG'i sessizce çökertir ve gerçek darboğaz retrieval'dır"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Chunking** (metni parçalara bölme) nedir, neden RAG'in en sessiz kırılma noktasıdır öğreneceksin. Üç stratejiyi — **sabit boy**, **örtüşmeli (overlap)** ve **anlamsal (semantic)** — saf Python ile kendin yazacaksın ve neden yanlış parçalamanın getirmeyi (retrieval) bozduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kalın bir kitabı fotokopiyle parçalamak:** Bir ansiklopediyi vektör veritabanına koymak için sayfa sayfa fotokopi çekiyorsun. Ama makas her cümlenin ortasından keserse, "Atatürk 1881'de..." bir parçada, "...Selanik'te doğdu" başka parçada kalır. Birini getirsen yarım, ikisini getirsen şanslıysan. **Chunk** = bu fotokopi parçası. Nerede kestiğin, sonradan "doğru sayfayı bulabilme" şansını belirler. Yanlış kesersen sistem patlamaz — sadece **sessizce kötü cevap** verir.
+</Callout>
+
+## 📖 Kavram
+**Chunk** (parça), uzun bir belgenin embedding'e çevrilmeden önce bölündüğü küçük metin parçasıdır. Modeller ve vektör temsilleri sınırlı uzunluk sevdiği için belgeyi olduğu gibi koyamayız; parçalara böleriz, **her parçayı ayrı bir vektöre** çeviririz.
+
+Üç temel strateji:
+
+- **Sabit boy (fixed-size):** Her N karakterde/kelimede bir kes. Basit ama cümleyi/fikri ortadan bölebilir.
+- **Örtüşmeli (overlap):** Sabit boy gibi ama parçalar birbirinin kuyruğundan biraz **pay alır**. Sınırda kesilen bir fikir, iki parçada da kısmen bulunur → getirme şansı artar.
+- **Anlamsal (semantic):** Cümle/paragraf sınırlarında, **anlam bütünlüğünü** koruyarak kes. En iyi sonuç, en çok iş.
+
+Neden kritik? Çünkü **gerçek darboğaz üretme değil, getirmedir (retrieval).** LLM ne kadar iyi olursa olsun, ona yanlış/yarım parça gelirse cevap çöp olur. Senior mühendis "model halüsinasyon yapıyor" demeden önce **chunk'lara bakar**.
+
+## ▶️ Canlı Örnek — Üç Strateji
+
+Önce en basit ikisi: sabit boy ve örtüşmeli. Kelime bazında bölelim:
+
+<PyCell code={`def sabit_chunk(metin, boy):
+    kelimeler = metin.split()
+    return [" ".join(kelimeler[i:i+boy]) for i in range(0, len(kelimeler), boy)]
+
+def overlap_chunk(metin, boy, ortusme):
+    kelimeler = metin.split()
+    adim = boy - ortusme            # her parca bir onceki ile 'ortusme' kadar pay alir
+    parcalar = []
+    for i in range(0, len(kelimeler), adim):
+        parcalar.append(" ".join(kelimeler[i:i+boy]))
+        if i + boy >= len(kelimeler):
+            break
+    return parcalar
+
+metin = "Ataturk 1881 yilinda Selanik sehrinde dogdu ve modern Turkiye yi kurdu"
+
+print("SABIT (boy=4):")
+for p in sabit_chunk(metin, 4):
+    print("  |", p)
+
+print("\\nOVERLAP (boy=4, ortusme=2):")
+for p in overlap_chunk(metin, 4, 2):
+    print("  |", p)`} />
+
+Sabit bölmede "dogdu" ile "ve modern..." farklı parçalara düşebilir. Overlap'ta parçalar birbirinin kuyruğunu taşır, böylece sınırda kesilen fikir iki parçada da görünür.
+
+### Anlamsal (cümle sınırında) bölme
+
+<PyCell code={`def semantic_chunk(metin, max_kelime):
+    # Cumle sinirlarinda bol, sonra kucuk parcalari max_kelime'ye kadar birlestir
+    cumleler = [c.strip() for c in metin.split(".") if c.strip()]
+    parcalar, mevcut = [], ""
+    for c in cumleler:
+        aday = (mevcut + " " + c).strip()
+        if len(aday.split()) <= max_kelime:
+            mevcut = aday
+        else:
+            if mevcut:
+                parcalar.append(mevcut)
+            mevcut = c
+    if mevcut:
+        parcalar.append(mevcut)
+    return parcalar
+
+metin = ("Kediler gece gorur. Gozleri isiga cok duyarlidir. "
+         "Kopekler sadik hayvanlardir. Sahibini tanir")
+
+for p in semantic_chunk(metin, 6):
+    print("|", p)`} />
+
+Burada parçalar **cümle bütünlüğünü** korur; bir fikir asla ortadan kesilmez. Maliyeti: daha çok mantık ve değişken parça boyu.
+
+## 🔬 Adım adım
+1. Belgeyi al, bir **strateji** seç (sabit / overlap / semantic).
+2. **Sabit:** her N birimde bir kes — en hızlı, en kaba.
+3. **Overlap:** `adim = boy - ortusme`; parçalar kuyruktan pay alır → sınır fikirleri korunur.
+4. **Semantic:** cümle/paragraf sınırında kes, küçükleri sınıra kadar birleştir → anlam korunur.
+5. Her parçayı **embedding'e** çevir, vektör deposuna koy. Getirme bu parçalar üzerinden çalışır.
+6. Cevaplar kötüyse önce **parçalara bak** — model değil, çoğu zaman chunking suçludur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çok küçük chunk = bağlam kaybı, çok büyük chunk = gürültü.** Tek cümlelik parçalar fikrin yarısını taşır; sayfa boyu parçalar ise bir soruyla ilgisiz 5 paragrafı da getirir ve benzerlik skorunu sulandırır. Tatlı nokta genelde 100–300 kelime + biraz overlap'tır; veriye göre **ölç ve ayarla**.
+</Callout>
+
+<Callout type="uyari">
+**Overlap'ı sıfır bırakmak fikirleri sınırdan keser.** En sık görülen sessiz hata: "Toplantı saat 15:00'te" bir parçada, "...salonunda" diğerinde. Soruyu sorduğunda hiçbir parça tam cevabı taşımaz, sistem patlamaz ama **yarım/yanlış** cevap verir. Küçük bir overlap (örn. parça boyunun %10–20'si) bunu büyük oranda önler.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/chunking-stratejileri/ex1"
+  prompt="overlap_chunk(kelimeler, boy, ortusme) yaz: kelime listesini, her parca 'boy' kelime ve ardisik parcalar 'ortusme' kadar ortusecek sekilde bol. adim = boy - ortusme kullan. Sonucu liste-icinde-liste dondur."
+  starterCode={`def overlap_chunk(kelimeler, boy, ortusme):\n    adim = boy - ortusme\n    parcalar = []\n    # for i in range(...):\n    #     ...\n    return parcalar\n\nsonuc = overlap_chunk(["a", "b", "c", "d", "e"], 3, 1)`}
+  tests={`assert sonuc == [["a","b","c"], ["c","d","e"]]\nassert overlap_chunk(["x","y"], 3, 1) == [["x","y"]]`}
+  hintOnFail={`adim = boy - ortusme; for i in range(0, len(kelimeler), adim): parcalar.append(kelimeler[i:i+boy]); if i+boy >= len(kelimeler): break`}
+  solution={`def overlap_chunk(kelimeler, boy, ortusme):\n    adim = boy - ortusme\n    parcalar = []\n    for i in range(0, len(kelimeler), adim):\n        parcalar.append(kelimeler[i:i+boy])\n        if i + boy >= len(kelimeler):\n            break\n    return parcalar\n\nsonuc = overlap_chunk(["a", "b", "c", "d", "e"], 3, 1)`}
+/>
+
+## 📝 Özet
+- **Chunking** = belgeyi embedding öncesi parçalara bölme; RAG'in en **sessiz** kırılma noktası
+- **Sabit boy:** hızlı/kaba, fikri ortadan kesebilir — **overlap:** kuyruktan pay alır, sınır fikrini korur — **semantic:** cümle bütünlüğünü korur, en iyi/en pahalı
+- Çok küçük = bağlam kaybı, çok büyük = gürültü; doğru boyu **ölçerek** bul
+- Gerçek darboğaz **getirme (retrieval)**; kötü cevapta önce **chunk'lara** bak, modele değil

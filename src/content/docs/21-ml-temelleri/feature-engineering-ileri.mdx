@@ -1,0 +1,108 @@
+---
+title: "İleri Feature Engineering"
+description: "Target encoding leakage, cyclical (sin/cos) tarih feature'ları, binning, polynomial ve high-cardinality"
+sidebar:
+  order: 5.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ham veriden modele **anlam taşıyan özellikler** üretmeyi öğreneceksin: target/mean encoding (ve sızıntı riski), tarihleri **döngüsel** (sin/cos) kodlama, **binning** (gruplama), **polynomial** (etkileşim) özellikleri ve **yüksek kardinalite** (çok kategorili sütun) sorunu. "Modeli model değil, iyi özellik kazandırır."
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Saat 23 ile saat 1 aslında komşudur:** Modele saati 0-23 sayısı olarak verirsen, model "23 ile 1 arasında 22 birim fark var, çok uzaklar" sanır. Oysa gece yarısında saat 23 ile 1 sadece **2 saat** aralıktır! Saat **dairesel** bir şeydir, düz çizgi değil. Tarihleri sin/cos ile kodlamak, modele "bu bir çember, başı ve sonu birleşir" demektir. İyi feature engineering, veriyi modelin **doğru anlayacağı** dile çevirmektir.
+</Callout>
+
+## 📖 Kavram
+**Feature engineering** (özellik mühendisliği), ham veriden daha bilgilendirici sütunlar türetmektir.
+
+- **Target / mean encoding**: Bir kategoriyi, o kategorideki **hedefin ortalamasıyla** değiştirmek (ör. her şehir için ortalama satış). Güçlüdür ama **sızıntı tuzağıdır**: ortalamayı tüm veriden hesaplarsan hedef bilgisi özelliğe sızar. Çözüm: **fold içinde / out-of-fold** hesapla.
+- **Cyclical encoding** (döngüsel kodlama): Saat, ay, haftanın günü gibi **döngüsel** değerleri `sin` ve `cos` ile iki sütuna çevirmek. Böylece "23 ile 0 komşudur" bilgisi korunur.
+- **Binning** (gruplama): Sürekli sayıyı kategorilere bölmek (yaş → "genç/orta/yaşlı"). Doğrusal olmayan ilişkiyi yakalar, aykırıları yumuşatır.
+- **Polynomial / interaction**: Var olan özelliklerin çarpımı/karesi (`oda_sayisi * alan`). İki özelliğin **birlikte** etkisini yakalar.
+- **High cardinality** (yüksek kardinalite): Bir kategorik sütunda çok fazla farklı değer (ör. 10.000 ürün kodu). One-hot yapmak yüzlerce sütun yaratır → bellek/overfit sorunu. Çözüm: nadirleri "diğer"e topla, frekans encoding, ya da dikkatli target encoding.
+
+<Callout type="ipucu">
+Target encoding'i "out-of-fold" hesaplamak ne demek? Her satırın kategori ortalamasını, **o satırı dışarıda bırakarak** (diğer fold'lardan) hesaplarsın. Böylece satırın kendi hedefi, kendi özelliğine sızmaz. `category_encoders` kütüphanesi bunu otomatik yapar.
+</Callout>
+
+## ▶️ Canlı Örnek — Cyclical (sin/cos) saat kodlama
+
+<PyCell packages={['numpy', 'pandas']} code={`import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({"saat": [0, 6, 12, 18, 23]})
+
+# Saati cembere yay: 24 saatlik dongu
+df["saat_sin"] = np.sin(2 * np.pi * df["saat"] / 24)
+df["saat_cos"] = np.cos(2 * np.pi * df["saat"] / 24)
+
+print(df.round(2))
+
+# Saat 23 ile saat 0 cember uzerinde ne kadar yakin?
+nokta23 = np.array([df.loc[4, "saat_sin"], df.loc[4, "saat_cos"]])
+nokta0  = np.array([df.loc[0, "saat_sin"], df.loc[0, "saat_cos"]])
+print("23 ile 0 arasi mesafe:", round(np.linalg.norm(nokta23 - nokta0), 2))`} />
+
+23 ile 0 arası mesafe küçük çıkar — çünkü artık çember üzerinde komşular.
+
+## ▶️ Canlı Örnek — Binning ve polynomial
+
+<PyCell packages={['scikit-learn', 'pandas', 'numpy']} code={`import pandas as pd
+import numpy as np
+from sklearn.preprocessing import PolynomialFeatures
+
+df = pd.DataFrame({"yas": [15, 25, 45, 70], "gelir": [0, 30, 60, 40]})
+
+# Binning: yasi gruplara bol
+df["yas_grubu"] = pd.cut(df["yas"], bins=[0, 18, 40, 100],
+                          labels=["genc", "orta", "yasli"])
+print(df)
+
+# Polynomial: yas ve gelirin etkilesimi (yas*gelir) dahil
+poly = PolynomialFeatures(degree=2, include_bias=False, interaction_only=True)
+etkilesim = poly.fit_transform(df[["yas", "gelir"]])
+print("Ozellik adlari:", poly.get_feature_names_out(["yas", "gelir"]))`} />
+
+## 🔬 Adım adım
+1. **Veriyi anla:** Hangi sütun döngüsel (saat/ay)? Hangisi yüksek kardinalite? Hangi ikili birlikte anlam taşır?
+2. **Döngüselleri sin/cos yap:** `sin(2π·x/periyot)` ve `cos(...)` ile iki sütun üret.
+3. **Sürekli → binning:** İlişki doğrusal değilse `pd.cut`/`KBinsDiscretizer` ile grupla.
+4. **Etkileşim ekle:** Anlamlı çiftler için `PolynomialFeatures(interaction_only=True)`.
+5. **Target encoding'i fold içinde:** Tüm veriden ortalama alma; out-of-fold hesapla veya pipeline + `category_encoders` kullan.
+6. **Yüksek kardinaliteyi sadeleştir:** Nadir kategorileri "diğer"e topla, frekans/target encoding düşün.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Target encoding'i tüm veriden hesaplamak.** Kategori ortalamasını test dahil tüm veriden çıkarırsan, hedef özelliğe sızar ve skor sahte şişer. Mutlaka fold içinde / out-of-fold yap.
+</Callout>
+
+<Callout type="uyari">
+**Saat/ay gibi döngüsel değeri düz sayı bırakmak.** Model 23 ile 0'ı çok uzak sanır. Döngüsel her şeyi (saat, ay, haftanın günü, açı) sin/cos ile iki sütuna çevir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/feature-engineering-ileri/ex1"
+  prompt="df['ay'] (1-12 arasi) sutununu dongusel kodla: 'ay_sin' ve 'ay_cos' sutunlarini sin/cos ile, periyot 12 kullanarak ekle. (2*pi*ay/12)"
+  starterCode={`import numpy as np\nimport pandas as pd\n\ndf = pd.DataFrame({"ay": [1, 4, 7, 12]})\n# df["ay_sin"] = ...\n# df["ay_cos"] = ...`}
+  setup={`import numpy as np\nimport pandas as pd`}
+  tests={`import numpy as np\nassert "ay_sin" in df.columns and "ay_cos" in df.columns\nassert np.isclose(df["ay_sin"].iloc[0], np.sin(2*np.pi*1/12))\nassert np.isclose(df["ay_cos"].iloc[3], np.cos(2*np.pi*12/12))`}
+  packages={['numpy', 'pandas']}
+  hintOnFail={`df["ay_sin"] = np.sin(2*np.pi*df["ay"]/12); df["ay_cos"] = np.cos(2*np.pi*df["ay"]/12)`}
+  solution={`import numpy as np\nimport pandas as pd\n\ndf = pd.DataFrame({"ay": [1, 4, 7, 12]})\ndf["ay_sin"] = np.sin(2*np.pi*df["ay"]/12)\ndf["ay_cos"] = np.cos(2*np.pi*df["ay"]/12)`}
+/>
+
+## 📝 Özet
+- **Feature engineering**: ham veriden modele anlam taşıyan sütunlar üretmek
+- **Target/mean encoding** güçlü ama sızıntı tuzağı → **fold içinde / out-of-fold** hesapla
+- **Cyclical (sin/cos)**: saat/ay/gün gibi döngüsel değerlerde "23 ile 0 komşu" bilgisini korur
+- **Binning** doğrusal olmayan ilişkiyi, **polynomial/interaction** birlikte etkiyi yakalar
+- **High cardinality**: nadir kategorileri "diğer"e topla, frekans/target encoding düşün
+- En kritik refleks: target encoding'i asla tüm veriden hesaplama

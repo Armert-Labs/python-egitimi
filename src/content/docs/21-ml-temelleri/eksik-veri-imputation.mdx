@@ -1,0 +1,118 @@
+---
+title: "Eksik Veri ve Imputation Stratejileri"
+description: "MCAR/MAR/MNAR ayrımı ve SimpleImputer/KNNImputer/IterativeImputer'ı fold içinde uygulama"
+sidebar:
+  order: 5.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek veride hücreler hep boş olur. **Eksik verinin** neden boş olduğunu (MCAR/MAR/MNAR) ayırt etmeyi ve boşlukları **doldurmayı** (imputation) öğreneceksin: `SimpleImputer`, `KNNImputer`, `IterativeImputer`. En kritik nokta: doldurmayı **fold içinde / pipeline'da** yapmak, yoksa sessizce sızıntı olur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıf yoklamasında boş kalan notlar:** Bir öğretmen, sınava girmeyen öğrencilerin notunu doldurmak istiyor. "Sınıf ortalamasını yazayım" der (basit doldurma). Ama bazı öğrenciler sınava **bilerek girmedi** çünkü hazırlıksızdı — onlara ortalama yazmak gerçeği saklar. **Eksik verinin nedeni** önemlidir: rastgele mi boş, yoksa boşluğun kendisi bir ipucu mu? Doğru doldurma, nedeni anlamakla başlar.
+</Callout>
+
+## 📖 Kavram
+Önce **neden boş?** Üç tür:
+
+- **MCAR** (Missing Completely At Random): Tamamen rastgele boş. Sensör arızası gibi. Doldurmak en güvenli burada.
+- **MAR** (Missing At Random): Boşluk **başka bir sütuna bağlı**. Örneğin yaşlılar gelir sorusunu daha az yanıtlıyorsa, boşluk "yaş"a bağlıdır. Diğer sütunlardan tahmin ederek doldurmak mantıklı.
+- **MNAR** (Missing Not At Random): Boşluğun nedeni **eksik değerin kendisi**. Yüksek gelirliler gelirini gizliyorsa, boş olması "yüksek" demektir. Burada körü körüne doldurmak yanıltır; "eksikti" bilgisini bir bayrak sütunuyla saklamak gerekir.
+
+**Imputation** (doldurma) yöntemleri:
+
+- **SimpleImputer**: Sütunun ortalaması / medyanı / en sık değeri ile doldurur. Hızlı, sağlam.
+- **KNNImputer**: En **benzer** k komşu satırın değerlerinin ortalamasıyla doldurur.
+- **IterativeImputer**: Her eksik sütunu, diğer sütunlardan bir modelle tahmin ederek doldurur (en güçlü, en yavaş).
+
+<Callout type="ipucu">
+Altın kural: Doldurma istatistiği (ortalama, komşular) **sadece eğitim fold'undan** öğrenilmeli. `SimpleImputer().fit_transform(X)`'i tüm veriye uygularsan, test verisinin ortalaması eğitime sızar → train-test contamination. Çözüm: imputer'ı **pipeline'ın bir adımı** yap.
+</Callout>
+
+## ▶️ Canlı Örnek — SimpleImputer ve eksik bayrağı
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.impute import SimpleImputer
+import numpy as np
+
+X = np.array([
+    [25.0, 50000.0],
+    [np.nan, 60000.0],
+    [40.0, np.nan],
+    [35.0, 55000.0],
+])
+
+# Medyan ile doldur + "eksikti" bilgisini saklamak icin bayrak
+imp = SimpleImputer(strategy="median", add_indicator=True)
+sonuc = imp.fit_transform(X)
+print("Doldurulmus + eksik bayragi:")
+print(sonuc)
+# Son sutunlar: o hucre eksik miydi (1) degil miydi (0)`} />
+
+`add_indicator=True`, MNAR durumunda hayat kurtarır: "bu değer eksikti" bilgisini ayrı bir sütun olarak korur.
+
+## ▶️ Canlı Örnek — Imputer'ı pipeline içinde (sızıntısız)
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.impute import SimpleImputer, KNNImputer
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.model_selection import cross_val_score
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(60, 4))
+y = (X[:, 0] + X[:, 1] > 0).astype(int)
+# Rastgele eksikler ekle
+mask = rng.random(X.shape) < 0.1
+X[mask] = np.nan
+
+# Imputer pipeline'da -> her fold KENDI egitiminden ortalama ogrenir
+pipe = Pipeline([
+    ("imputer", SimpleImputer(strategy="mean")),
+    ("scaler", StandardScaler()),
+    ("model", LogisticRegression(max_iter=1000)),
+])
+skor = cross_val_score(pipe, X, y, cv=5).mean()
+print("Sizintisiz CV skoru:", round(skor, 3))`} />
+
+## 🔬 Adım adım
+1. **Eksiği gör:** `df.isna().sum()` ile hangi sütunda kaç boş var bak. Çok eksikli sütun (>%50) belki atılmalı.
+2. **Nedeni düşün:** Rastgele mi (MCAR), başka sütuna mı bağlı (MAR), değerin kendisine mi (MNAR)? MNAR şüphesi varsa `add_indicator=True`.
+3. **Yöntem seç:** Hızlı/sağlam → `SimpleImputer(median)`. Benzerlik önemli → `KNNImputer`. Sütunlar birbirini açıklıyor → `IterativeImputer`.
+4. **Pipeline'a koy:** Imputer'ı pipeline'ın **ilk adımı** yap; böylece her fold doldurmayı kendi eğitiminden öğrenir.
+5. **Doğrula:** `cross_val_score` ile değerlendir; tüm veriye `fit_transform` yapma.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bölmeden önce tüm veriyi doldurmak.** `SimpleImputer().fit_transform(X_tum)` yaparsan ortalama, test verisini de görür → sızıntı. Doldurmayı her zaman pipeline içinde, eğitimden öğren.
+</Callout>
+
+<Callout type="uyari">
+**Eksiği 0 ile doldurmak.** `fillna(0)` yaş gibi sütunda "0 yaşında" anlamına gelir ve dağılımı bozar. Sayısal sütunda medyan/ortalama, kategorikte en sık değer kullan; "0" anlamlı değilse asla 0 yazma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/eksik-veri-imputation/ex1"
+  prompt="median stratejili bir SimpleImputer ile X'teki NaN'leri doldur (imputer degiskeni: imp). Doldurulmus diziyi 'X_dolu' degiskenine ata. Sonucta hic NaN kalmamali."
+  starterCode={`from sklearn.impute import SimpleImputer\nimport numpy as np\n\nX = np.array([\n    [1.0, 10.0],\n    [np.nan, 20.0],\n    [3.0, np.nan],\n    [5.0, 40.0],\n])\n# imp = ...\n# X_dolu = ...`}
+  setup={`from sklearn.impute import SimpleImputer\nimport numpy as np`}
+  tests={`import numpy as np\nassert not np.isnan(X_dolu).any()\nassert X_dolu.shape == (4, 2)`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`imp = SimpleImputer(strategy="median"); X_dolu = imp.fit_transform(X)`}
+  solution={`from sklearn.impute import SimpleImputer\nimport numpy as np\n\nX = np.array([\n    [1.0, 10.0],\n    [np.nan, 20.0],\n    [3.0, np.nan],\n    [5.0, 40.0],\n])\nimp = SimpleImputer(strategy="median")\nX_dolu = imp.fit_transform(X)`}
+/>
+
+## 📝 Özet
+- Önce **neden boş** sor: **MCAR** (rastgele), **MAR** (başka sütuna bağlı), **MNAR** (değerin kendine bağlı)
+- **SimpleImputer** (ortalama/medyan/mod), **KNNImputer** (benzer komşular), **IterativeImputer** (model tahmini)
+- MNAR şüphesinde `add_indicator=True` ile "eksikti" bilgisini koru
+- Doldurmayı **pipeline içinde** yap → her fold kendi eğitiminden öğrenir, sızıntı olmaz
+- `fillna(0)` ve bölmeden önce doldurmak en sık iki hatadır

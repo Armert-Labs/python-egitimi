@@ -1,0 +1,138 @@
+---
+title: Fine-tuning vs RAG vs Prompt
+description: "Maliyet, güncellik ve kontrol ekseninde hangi yöntem ne zaman; senior her sorunu fine-tuning'le çözmez, doğru aracı seçer"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir LLM'i işine uyarlamanın üç yolunu — **prompt mühendisliği**, **RAG**, **fine-tuning** (modeli kendi verinle yeniden eğitme) — ne zaman seçeceğini öğreneceksin. Üçünü **maliyet**, **güncellik** ve **kontrol** ekseninde karşılaştıracak, basit bir karar fonksiyonu yazacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yeni bir çalışana iş öğretmek:** Üç seçeneğin var. (1) **Prompt:** çalışana net bir talimat notu verirsin — anında, bedava, ama kalıcı değil. (2) **RAG:** masasına şirketin güncel el kitabını koyarsın — her zaman en taze bilgi, kaynağı belli, kitabı değiştirince bilgi de değişir. (3) **Fine-tuning:** çalışanı haftalarca eğitime yollarsın — davranışı kalıcı değişir ama pahalı ve eğitim bittiğinde öğrendiği bilgi **donar**, yarın güncellenmez. Akıllı yönetici her şeyi eğitime yollamaz; çoğu sorun **not + el kitabı** ile çözülür.
+</Callout>
+
+## 📖 Kavram
+**Prompt mühendisliği:** Modeli hiç değiştirmeden, sadece **talimatla** yönlendirmek. En ucuz, en hızlı. Davranış değişikliği geçicidir (her çağrıda yeniden söylenir).
+
+**RAG:** Cevap anında **dış bilgi getirip** bağlama koymak. Bilgiyi güncel tutar (kaynağı değiştir → cevap değişir), kaynak izlenebilir, halüsinasyonu azaltır. Model ağırlıkları değişmez.
+
+**Fine-tuning:** Modeli **kendi verinle yeniden eğitip** ağırlıklarını değiştirmek. Davranışı/biçimi/tonu kalıcı öğretir (örn. "her cevabı bizim hukuk formatımızda ver"). Pahalı, yavaş, ve öğrettiğin **bilgi donar** — yarın değişen veriyi yansıtmaz.
+
+Üç eksende karşılaştırma:
+
+| Eksen | Prompt | RAG | Fine-tuning |
+|---|---|---|---|
+| **Maliyet** | Çok düşük | Orta | Yüksek |
+| **Güncellik** | Anlık (sen yazarsın) | Çok iyi (kaynağı değiştir) | Donuk (yeniden eğitim gerekir) |
+| **Kontrol/biçim** | Sınırlı | Orta | En yüksek (davranışı gömer) |
+| **En iyi olduğu iş** | Genel görevler, hızlı denemeler | **Değişen/özel bilgi** sorma | **Sabit biçim/ton/beceri** |
+
+<Callout type="ipucu">
+**Pratik kural:** Sorun **"model bilgiyi bilmiyor"** ise → **RAG**. Sorun **"model istediğim gibi davranmıyor/biçimde yazmıyor"** ise → önce **prompt**, yetmezse **fine-tuning**. İkisi de gerekiyorsa **RAG + fine-tuning birlikte** kullanılır (yarışmaz).
+</Callout>
+
+## ▶️ Canlı Örnek — Basit Karar Fonksiyonu
+
+İhtiyaca göre yöntem öneren kaba bir karar mantığı:
+
+<PyCell code={`def yontem_oner(bilgi_degisiyor_mu, ozel_biicim_gerek, kaynak_izlenebilir_olmali, butce_dusuk):
+    if kaynak_izlenebilir_olmali or bilgi_degisiyor_mu:
+        temel = "RAG"   # guncel/izlenebilir bilgi -> RAG
+    else:
+        temel = "Prompt"
+    if ozel_biicim_gerek and not butce_dusuk:
+        return temel + " + Fine-tuning"  # biicim kalici gerekiyor ve butce var
+    return temel
+
+senaryolar = [
+    ("Sirket SSS botu (dokuman surekli degisir)", dict(bilgi_degisiyor_mu=True,  ozel_biicim_gerek=False, kaynak_izlenebilir_olmali=True,  butce_dusuk=True)),
+    ("Her cevabi sabit hukuk formatinda ver",     dict(bilgi_degisiyor_mu=False, ozel_biicim_gerek=True,  kaynak_izlenebilir_olmali=False, butce_dusuk=False)),
+    ("Basit metin ozetleme",                       dict(bilgi_degisiyor_mu=False, ozel_biicim_gerek=False, kaynak_izlenebilir_olmali=False, butce_dusuk=True)),
+]
+
+for ad, p in senaryolar:
+    print(f"{yontem_oner(**p):24s} <- {ad}")`} />
+
+Değişen bilgi RAG'e, kalıcı biçim ihtiyacı fine-tuning'e, basit görev düz prompta yönlendiriliyor.
+
+### Güncellik testi: bilgi değişince ne olur?
+
+<PyCell code={`# RAG: kaynagi degistir -> cevap aninda guncellenir
+kaynak = {"fiyat": "100 TL"}
+def rag_cevap(soru):
+    return f"Guncel fiyat: {kaynak['fiyat']}"
+
+print(rag_cevap("fiyat ne?"))       # 100 TL
+kaynak["fiyat"] = "150 TL"          # bilgi degisti
+print(rag_cevap("fiyat ne?"))       # 150 TL  <- yeniden egitim YOK
+
+# Fine-tuning: bilgi modele 'gomulmus' olsaydi, degisince
+# modeli BASTAN egitmen gerekirdi (pahali + yavas).
+print("Fine-tuning'de fiyat degisince: modeli yeniden egit (donuk bilgi)")`} />
+
+## 🔬 Adım adım
+1. Sorunu tanımla: eksik olan **bilgi mi**, yoksa **davranış/biçim mi**?
+2. Önce en ucuzu dene: **prompt mühendisliği**. Çoğu sorun burada çözülür.
+3. Bilgi modelde yok / sürekli değişiyor / kaynak gerekiyorsa → **RAG**.
+4. Biçim/ton/beceri **kalıcı** ve prompt yetmiyorsa → **fine-tuning** (bütçe varsa).
+5. Hem özel bilgi hem özel biçim gerekiyorsa → **RAG + fine-tuning** birlikte.
+6. Kararı **maliyet, güncellik, kontrol** üçgeninde gerekçelendir — modaya göre değil.
+
+## ⚙️ Gerçek fine-tuning (Pro Mod)
+
+Fine-tuning büyük hesaplama ve veri ister; tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from openai import OpenAI
+client = OpenAI(api_key="GIZLI")
+
+# 1) Egitim verisi yukle (soru-cevap ciftleri, JSONL)
+dosya = client.files.create(file=open("egitim.jsonl", "rb"), purpose="fine-tune")
+
+# 2) Fine-tuning isi baslat (saatler surebilir, ucretli)
+client.fine_tuning.jobs.create(training_file=dosya.id, model="gpt-4o-mini-2024-07-18")
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel/bulut):** Açık model fine-tuning'i için yaygın yığın:
+
+```bash
+uv pip install peft transformers datasets
+```
+
+`peft` (LoRA gibi) tüm modeli değil **küçük bir parçasını** eğiterek maliyeti düşürür. Yine de GPU ve veri ister; RAG çoğu durumda **daha ucuz ve daha güncel** kalır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her sorunu fine-tuning'le çözmeye çalışmak.** En yaygın junior hatası: "model bunu bilmiyor → fine-tune edelim". Oysa **değişen bilgi** için fine-tuning yanlış araçtır; bilgi donar ve yarın güncellenmez. O iş **RAG**'in işidir. Fine-tuning **biçim/davranış** içindir, **güncel bilgi** için değil.
+</Callout>
+
+<Callout type="uyari">
+**Prompt'u atlayıp doğrudan pahalı yola gitmek.** Çoğu ihtiyaç iyi bir promptla karşılanır. RAG ve fine-tuning'e geçmeden önce **prompt'u gerçekten zorladın mı?** Pahalı çözüme atlamak hem para hem zaman kaybıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/fine-tuning-vs-rag/ex1"
+  prompt="yontem_sec(bilgi_degisiyor, biicim_kalici) yaz: bilgi_degisiyor True ise 'RAG', degilse biicim_kalici True ise 'Fine-tuning', ikisi de degilse 'Prompt' dondur. Sonra secim = yontem_sec(True, False) hesapla."
+  starterCode={`def yontem_sec(bilgi_degisiyor, biicim_kalici):\n    # if ...:\n    #     return "RAG"\n    # ...\n    pass\n\nsecim = yontem_sec(True, False)`}
+  tests={`assert secim == "RAG"\nassert yontem_sec(False, True) == "Fine-tuning"\nassert yontem_sec(False, False) == "Prompt"`}
+  hintOnFail={`if bilgi_degisiyor: return "RAG"; if biicim_kalici: return "Fine-tuning"; return "Prompt"`}
+  solution={`def yontem_sec(bilgi_degisiyor, biicim_kalici):\n    if bilgi_degisiyor:\n        return "RAG"\n    if biicim_kalici:\n        return "Fine-tuning"\n    return "Prompt"\n\nsecim = yontem_sec(True, False)`}
+/>
+
+## 📝 Özet
+- **Prompt:** en ucuz/hızlı, geçici davranış — **RAG:** güncel/izlenebilir bilgi — **Fine-tuning:** kalıcı biçim/ton, pahalı, bilgi donar
+- Sorun **bilgi** ise → RAG; sorun **davranış/biçim** ise → prompt, yetmezse fine-tuning
+- Üçü yarışmaz; gerekirse **RAG + fine-tuning birlikte** kullanılır
+- Senior her sorunu fine-tuning'le çözmez; **maliyet/güncellik/kontrol** ekseninde doğru aracı seçer → Pro Mod (`uv pip install peft transformers`)

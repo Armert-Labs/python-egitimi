@@ -1,0 +1,99 @@
+---
+title: Batch vs Online Inference
+description: "Gecikme, maliyet ve ölçek ekseninde batch ile real-time tahmin kararını verme"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modeli tahmin almak için kullanmanın (inference, çıkarım) iki temel mimarisini öğreneceksin: **batch** (toplu) ve **online/real-time** (anlık). Bir senior'ın bu seçimi gecikme, maliyet ve ölçek kısıtlarına göre nasıl yaptığını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Fırın ile tost makinesi:** Bir kafede her sabah 200 simidi **fırında topluca** pişirirsin — verimli, ucuz, ama bir müşteri gelince "taze pişeni" anında veremezsin, önceden pişmiş olanı verirsin. Bu **batch**'tir. Tost makinesi ise müşteri sipariş verince **o an** tek tost yapar — taze ama her seferinde tek tek ve daha pahalı. Bu **online**'dır. Akıllı kafe ikisini de kullanır: toplu işler için fırın, anlık istekler için tost makinesi.
+</Callout>
+
+## 📖 Kavram
+**Batch inference:** Tahminleri **toplu** ve **önceden** hesaplarsın. Örneğin gece çalışan bir iş, tüm kullanıcılar için "yarın önerilecek ürünler"i hesaplayıp bir tabloya yazar. Kullanıcı geldiğinde model hiç çalışmaz; sadece hazır sonuç okunur.
+
+- **Avantaj:** Verimli (GPU/CPU'yu doyururuk), ucuz, basit altyapı.
+- **Dezavantaj:** Sonuç **bayat** olabilir (gece hesaplandı, gündüz durum değişti). Anlık istekleri karşılayamaz.
+
+**Online inference:** Model bir **servis** olarak ayakta durur; her istek geldiğinde **o an** tahmin üretir (örn. bir API çağrısı).
+
+- **Avantaj:** Taze, anlık, en güncel veriyle çalışır (örn. dolandırıcılık tespiti).
+- **Dezavantaj:** Düşük **gecikme** (latency) gerektirir, sürekli ayakta sunucu = daha pahalı ve karmaşık.
+
+**Karar ekseni:** Sonuç anında mı lazım? → online. Önceden hesaplanabilir mi ve hacim büyük mü? → batch. İkisinin karışımı da yaygındır (örn. ağır feature'ı batch hesapla, hafif tahmini online yap).
+
+## ▶️ Canlı Örnek — İki Mimariyi Karşılaştırmak
+
+Aynı modelle batch (hepsini tek seferde) ve online (tek tek istek) tahmini taklit edip "ne zaman hangisi" sezgisini görelim.
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np, time
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.datasets import load_breast_cancer
+
+X, y = load_breast_cancer(return_X_y=True)
+model = RandomForestClassifier(n_estimators=50, random_state=0, n_jobs=1).fit(X, y)
+
+gelen = X[:1000]  # tahmin edilecek 1000 ornek
+
+# BATCH: hepsini TEK predict cagrisinda
+t0 = time.perf_counter()
+batch_sonuc = model.predict(gelen)
+batch_sure = time.perf_counter() - t0
+
+# ONLINE: her ornek icin AYRI predict (tek tek gelen istek gibi)
+t0 = time.perf_counter()
+online_sonuc = np.array([model.predict(satir.reshape(1, -1))[0] for satir in gelen])
+online_sure = time.perf_counter() - t0
+
+print("Sonuclar ayni mi:", bool(np.array_equal(batch_sonuc, online_sonuc)))
+print("Batch suresi :", round(batch_sure, 4), "sn (1000 ornek tek seferde)")
+print("Online suresi:", round(online_sure, 4), "sn (1000 ayri istek)")
+print("Online, ornek basina cagri yuku yuzunden daha yavas toplam surede")`} />
+
+Sonuçlar **aynı** çıkar (model aynı) ama batch toplu işlemde belirgin daha hızlıdır. Online ise her örnek için ayrı çağrı yükü taşır — bunun karşılığında **anlık** cevap verir.
+
+## 🔬 Adım adım — Hangisini Seçmeli
+1. **Tazelik sorusu:** Tahmin saatler önce hesaplanabilir mi, yoksa **o an** mı lazım? "O an lazım" → online.
+2. **Hacim sorusu:** Milyonlarca kayıt için tahmin mi üreteceksin? → batch çok daha ucuz.
+3. **Gecikme bütçesi:** Kullanıcı kaç ms bekleyebilir? Çok dar bütçe + anlık → online, ama maliyeti kabul et.
+4. **Maliyet:** Sürekli ayakta servis pahalıdır; gece çalışan batch işi ucuzdur.
+5. **Hibrit düşün:** Ağır feature'ları batch'te önceden hesapla, hafif son tahmini online yap — iki dünyanın en iyisi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her şeyi online yapmak:** "Real-time havalı" diye tüm tahminleri online servise koymak, hacim büyüdükçe maliyeti patlatır. Tahmin önceden hesaplanabiliyorsa (örn. günlük öneri listesi), **batch** neredeyse her zaman daha ucuz ve basittir.
+</Callout>
+
+<Callout type="uyari">
+**Batch'in bayatlığını görmezden gelmek:** Gece hesaplanmış tahminler gündüz durum değişince **yanlış** olabilir. Dolandırıcılık, fiyatlandırma, stok gibi hızlı değişen alanlarda batch'in tazelik gecikmesi kabul edilemez — burada online şart.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/batch-vs-online/ex1"
+  prompt="model ve gelen verisi verildi. Batch tahmini 'batch_sonuc' degiskenine (tek predict cagrisi), online tahmini 'online_sonuc' degiskenine (her satir icin ayri predict) ata. Ikisinin ozdes oldugunu gosteren 'ayni' bool degiskenini de hesapla."
+  starterCode={`import numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=30, random_state=0, n_jobs=1).fit(X, y)\ngelen = X[:50]\n\n# batch_sonuc = ...\n# online_sonuc = ...\n# ayni = ...`}
+  setup={`import numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.datasets import load_breast_cancer\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=30, random_state=0, n_jobs=1).fit(X, y)\ngelen = X[:50]`}
+  tests={`import numpy as np\nassert len(batch_sonuc) == 50\nassert len(online_sonuc) == 50\nassert ayni is True\nassert np.array_equal(batch_sonuc, online_sonuc)`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`batch_sonuc = model.predict(gelen); online_sonuc = np.array([model.predict(s.reshape(1, -1))[0] for s in gelen]); ayni = bool(np.array_equal(batch_sonuc, online_sonuc))`}
+  solution={`import numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=30, random_state=0, n_jobs=1).fit(X, y)\ngelen = X[:50]\n\nbatch_sonuc = model.predict(gelen)\nonline_sonuc = np.array([model.predict(s.reshape(1, -1))[0] for s in gelen])\nayni = bool(np.array_equal(batch_sonuc, online_sonuc))`}
+/>
+
+## 📝 Özet
+- **Batch inference:** tahminleri toplu/önceden hesapla → ucuz, verimli, ama **bayat** olabilir
+- **Online inference:** her istekte o an tahmin → taze, anlık, ama **pahalı** ve düşük gecikme ister
+- Karar ekseni: **tazelik + hacim + gecikme bütçesi + maliyet**
+- Her şeyi online yapma; önceden hesaplanabilen büyük hacim **batch**'e gider
+- Hızlı değişen alanlarda (dolandırıcılık vb.) batch'in gecikmesi kabul edilemez → online
+- Çoğu olgun sistem **hibrit**tir: ağır kısmı batch, son tahmini online

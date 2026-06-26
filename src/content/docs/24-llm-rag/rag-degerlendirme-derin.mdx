@@ -1,0 +1,145 @@
+---
+title: RAG Değerlendirme Pipeline'ı
+description: "Faithfulness, context precision/recall ve LLM-as-judge ile ölçülebilir eval; ölçemeyen senior hallüsinasyonlu sistem teslim eder"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir RAG sistemini **gözle değil sayıyla** değerlendirmeyi öğreneceksin. Dört temel metriği — **faithfulness**, **answer relevancy**, **context precision**, **context recall** — kavrayacak; **context precision** ve **recall**'u saf Python ile hesaplayacak, **LLM-as-judge** fikrini anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran sağlık denetimi:** "Bence yemek güzeldi" demek değerlendirme değildir — denetçi gelir, **kontrol listesiyle** her noktayı puanlar: malzeme taze mi (context recall — gereken her şey getirildi mi), mutfakta alakasız çöp var mı (context precision — getirilenler gerçekten ilgili mi), tabaktaki yemek menüye uyuyor mu (faithfulness — cevap kaynağa sadık mı), müşterinin istediği yemek mi geldi (relevancy). Senior, sistemi **gözüne göre değil, bu kontrol listesine göre** teslim eder.
+</Callout>
+
+## 📖 Kavram
+RAG'i değerlendirmek demek, **iki ayrı parçayı** ayrı ayrı ölçmek demektir: getirme (retrieval) ve üretim (generation).
+
+**Üretim metrikleri (cevaba bakar):**
+
+- **Faithfulness** (sadakat): Cevaptaki her iddia **getirilen bağlamda** destekleniyor mu? Düşükse model **uyduruyor** (halüsinasyon).
+- **Answer relevancy** (cevap ilgililiği): Cevap **sorulan soruyu** karşılıyor mu, yoksa doğru ama konu dışı mı?
+
+**Getirme metrikleri (bağlama bakar):**
+
+- **Context precision** (bağlam kesinliği): Getirilen parçaların **kaçı gerçekten ilgili**? Çok gürültü getirdiysen düşüktür. = ilgili getirilen / tüm getirilen.
+- **Context recall** (bağlam geri çağırma): Cevap için **gereken** bilginin ne kadarını getirebildin? Gerekli bir parçayı kaçırdıysan düşüktür. = getirilen ilgili / tüm gerekli ilgili.
+
+<Callout type="ipucu">
+**Precision vs recall — karıştırma:** Precision "getirdiklerinin ne kadarı işe yaradı" (gürültü az mı?). Recall "işe yarayacak her şeyi getirdin mi" (eksik var mı?). İkisi **takas** halindedir: çok belge getirirsen recall artar ama precision düşer.
+</Callout>
+
+**LLM-as-judge** (yargıç LLM): Faithfulness gibi *anlam* gerektiren metrikleri kelime sayarak ölçemezsin. Bir başka LLM'e "şu cevap şu bağlama sadık mı, 0-1 arası puanla" diye sordurursun. Tutarlılık için **net rubrik** ve **örnek** verilir.
+
+## ▶️ Canlı Örnek — Precision ve Recall
+
+İlgili parçaları bir "altın anahtar" (ground truth) listesiyle işaretleyip metrikleri hesaplayalım:
+
+<PyCell code={`def context_precision(getirilen, ilgili_kume):
+    # Getirilenlerin kaci gercekten ilgili?
+    if not getirilen:
+        return 0.0
+    isabet = sum(1 for g in getirilen if g in ilgili_kume)
+    return isabet / len(getirilen)
+
+def context_recall(getirilen, gereken_kume):
+    # Gereken ilgililerin kacini getirebildik?
+    if not gereken_kume:
+        return 1.0
+    bulunan = sum(1 for g in gereken_kume if g in set(getirilen))
+    return bulunan / len(gereken_kume)
+
+gereken = {"p1", "p3"}              # cevap icin gercekten gerekli parcalar
+getirilen = ["p1", "p2", "p3", "p9"]  # sistemin getirdikleri (p2,p9 gurultu)
+
+print("precision:", round(context_precision(getirilen, gereken), 2))  # 2/4
+print("recall   :", round(context_recall(getirilen, gereken), 2))     # 2/2`} />
+
+Precision 0.5 (yarısı gürültü), recall 1.0 (gerekenlerin hepsi geldi). İkisini birlikte okumak getirmenin gerçek halini verir.
+
+### Faithfulness'ın kaba sezgisi (gerçeği LLM yapar)
+
+<PyCell code={`def kaba_faithfulness(iddialar, baglam):
+    # Her iddia baglamda destekleniyor mu? (gercekte LLM-yargic karar verir)
+    b = set(baglam.lower().split())
+    if not iddialar:
+        return 0.0
+    destekli = sum(1 for it in iddialar if set(it.lower().split()) <= b)
+    return destekli / len(iddialar)
+
+baglam = "kediler gece gorur cunku gozleri isiga duyarli"
+iddialar = ["kediler gece gorur", "gozleri isiga duyarli", "kediler ucabilir"]
+
+print("faithfulness:", round(kaba_faithfulness(iddialar, baglam), 2))  # 2/3
+# 'kediler ucabilir' baglamda yok -> hallusinasyon`} />
+
+## 🔬 Adım adım
+1. Bir **eval seti** hazırla: sorular + beklenen cevap + ilgili parçalar (ground truth).
+2. Sistemi çalıştır: her soru için **getirilen parçalar** ve **üretilen cevap** topla.
+3. **Getirme:** context precision (gürültü oranı) ve recall (eksik var mı) hesapla.
+4. **Üretim:** faithfulness (uydurma var mı) ve answer relevancy (soruyu karşıladı mı) hesapla.
+5. Anlam gerektirenleri (**faithfulness**, **relevancy**) bir **LLM-yargıç** ile, net rubrikle puanlat.
+6. Her değişiklikten (yeni chunking, yeni reranker) sonra **aynı set**te tekrar ölç → ilerlemeyi sayıyla gör.
+
+## ⚙️ Gerçek eval pipeline (Pro Mod)
+
+Gerçekte RAGAS gibi araçlar bu metrikleri bir LLM yardımıyla otomatik puanlar. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from ragas import evaluate
+from ragas.metrics import faithfulness, answer_relevancy, context_precision, context_recall
+from datasets import Dataset
+
+veri = Dataset.from_dict({
+    "question": ["Kediler gece gorur mu?"],
+    "answer": ["Evet, kediler gece iyi gorur."],
+    "contexts": [["Kediler gece gorur cunku gozleri isiga duyarli."]],
+    "ground_truth": ["Kediler gece iyi gorur."],
+})
+
+sonuc = evaluate(veri, metrics=[faithfulness, answer_relevancy, context_precision, context_recall])
+print(sonuc)   # her metrik icin 0-1 puan
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Tam bir eval pipeline için:
+
+```bash
+uv pip install ragas datasets
+```
+
+`ragas` metrikleri bir LLM-yargıçla otomatik puanlar (API anahtarı ister). Bu derste yazdığın precision/recall mantığı, o aracın getirme tarafında yaptığı işin ta kendisidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçmeden iyileştirme yapmak körlemesine ateş etmektir.** "Chunk boyunu büyüttüm, sanırım daha iyi oldu" demek değerlendirme değildir. Sabit bir eval seti olmadan her değişiklik kumar olur. Ölçemeyen ekip, fark etmeden **halüsinasyonlu sistem** teslim eder.
+</Callout>
+
+<Callout type="uyari">
+**Tek metriğe bakmak yanıltır.** Yüksek recall, precision'ı düşürerek "kazanılmış" olabilir (her şeyi getirdin). Yüksek faithfulness, ilgisiz ama sadık bir cevapla gelmiş olabilir. **Dört metriği birlikte** okumadan sistemin sağlığını bilemezsin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/rag-degerlendirme-derin/ex1"
+  prompt="context_precision(getirilen, ilgili_kume) yaz: getirilen listesindeki ogelerin kacta kaci ilgili_kume icinde (isabet / toplam getirilen). Bos listede 0.0 dondur. Sonra p = context_precision(['a','b','x','y'], {'a','b'}) hesapla."
+  starterCode={`def context_precision(getirilen, ilgili_kume):\n    if not getirilen:\n        return 0.0\n    # isabet = ...\n    # return ...\n\np = context_precision(["a", "b", "x", "y"], {"a", "b"})`}
+  tests={`assert abs(p - 0.5) < 1e-9\nassert context_precision([], {"a"}) == 0.0\nassert abs(context_precision(["a"], {"a","b"}) - 1.0) < 1e-9`}
+  hintOnFail={`isabet = sum(1 for g in getirilen if g in ilgili_kume); return isabet / len(getirilen)`}
+  solution={`def context_precision(getirilen, ilgili_kume):\n    if not getirilen:\n        return 0.0\n    isabet = sum(1 for g in getirilen if g in ilgili_kume)\n    return isabet / len(getirilen)\n\np = context_precision(["a", "b", "x", "y"], {"a", "b"})`}
+/>
+
+## 📝 Özet
+- RAG değerlendirme = **getirme** ve **üretim**i ayrı ayrı, sayıyla ölçmek
+- **Faithfulness** (uydurma yok mu), **answer relevancy** (soruyu karşıladı mı), **context precision** (gürültü az mı), **context recall** (eksik yok mu)
+- Precision ve recall **takas** halindedir; tek metriğe bakma, **dördünü birlikte** oku
+- Anlam gerektiren metrikleri **LLM-as-judge** net rubrikle puanlar → Pro Mod (`uv pip install ragas datasets`)

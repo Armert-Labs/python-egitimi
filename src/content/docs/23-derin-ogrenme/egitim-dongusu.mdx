@@ -1,0 +1,122 @@
+---
+title: "Eğitim Döngüsü: Loss, Backprop, Optimizer"
+description: "Bir sinir ağı nasıl öğrenir — forward, loss, backward, optimizer adımları; SGD vs Adam ve learning rate'in önemi"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sinir ağının **nasıl öğrendiğini** kavrayacaksın. Öğrenmenin sabit iskeletini — **forward → loss → backward → optimizer.step → zero_grad** — adım adım öğreneceksin. **Loss**'un (kayıp, modelin ne kadar yanıldığının ölçüsü) ne olduğunu, **gradient descent**'in (gradyan inişi, hatayı azaltacak yönde küçük adımlar atma) sezgisini ve **learning rate**'in (öğrenme oranı, her adımın büyüklüğü) neden en kritik ayar olduğunu göreceksin. Sezgiyi `numpy` ile kendi elinle çalıştıracaksın; gerçek PyTorch döngüsünü okumalık göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sisli dağdan inmek:** Bir dağın tepesindesin ve aşağıdaki vadiye (en düşük hata) inmek istiyorsun, ama sis var, vadiyi göremiyorsun. Tek yapabildiğin: ayağının altındaki **eğimi** hissetmek. En dik iniş yönüne doğru **küçük bir adım** atarsın, sonra tekrar eğimi yoklarsın, tekrar adım atarsın. İşte öğrenme budur. Eğim = **gradient**. Adımın büyüklüğü = **learning rate**. Çok büyük adım atarsan vadiyi atlayıp karşı yamaca tırmanırsın; çok küçük adım atarsan inmen sonsuza kadar sürer.
+</Callout>
+
+## 📖 Kavram
+Bir model "öğrenir" derken kastedilen, ağırlıklarını yavaş yavaş daha iyi değerlere ayarlamasıdır. Bu, sürekli tekrarlanan bir **döngüyle** olur. Her tur şu beş adımdan geçer:
+
+- **Forward** (ileri besleme): Model girdiyi alır, bir tahmin üretir.
+- **Loss** (kayıp): Tahmin ile gerçek cevap arasındaki farkı tek bir sayıya çevirir. Büyük loss = kötü tahmin.
+- **Backward** (geri yayılım / backpropagation): Loss'u her ağırlığa göre türetir — "bu ağırlığı artırsam loss artar mı azalır mı?" sorusunu yanıtlar. Sonuç **gradient**'tir.
+- **optimizer.step** (güncelleme): Her ağırlığı, gradient'in ters yönünde küçük bir adım kaydırır (hatayı azaltacak yön).
+- **zero_grad** (gradyanları sıfırla): PyTorch gradient'leri **biriktirir**; bir sonraki tura temiz başlamak için sıfırlamak gerekir.
+
+İki yaygın **optimizer** (güncelleyici) vardır:
+
+- **SGD** (Stochastic Gradient Descent): En basit hâli — her ağırlığı gradient × learning rate kadar kaydırır.
+- **Adam**: Her ağırlık için adım boyunu otomatik ayarlayan, çoğu durumda daha hızlı ve dengeli olan modern optimizer.
+
+## ▶️ Canlı Örnek — Gradient inişini elle yap
+PyTorch tarayıcıda çalışmaz; ama öğrenmenin kalbini `numpy` ile gösterebiliriz. Tek bir `w` sayısını, `w*x` tahmini gerçek hedefe yaklaşsın diye eğiteceğiz. Loss her turda nasıl düşüyor, izle:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Veri: girdi x icin dogru cevap y (gercekte w=4 olmali)
+x = 2.0
+hedef = 8.0
+
+w = 0.0            # baslangic agirligi (yanlis)
+lr = 0.1           # learning rate (adim boyu)
+
+for tur in range(8):
+    tahmin = w * x                  # 1) forward
+    loss = (tahmin - hedef) ** 2    # 2) loss (kareli hata)
+    grad = 2 * (tahmin - hedef) * x # 3) backward (loss'un w'ye gore turevi)
+    w = w - lr * grad               # 4) optimizer.step
+    print("tur", tur, "| w =", round(w, 3), "| loss =", round(loss, 3))
+
+print("Ogrenilen w:", round(w, 3), "(hedef 4)")`} />
+
+Loss her turda küçülüyor ve `w` yavaşça 4'e yaklaşıyor — model "öğreniyor". `numpy` ile elle yazdığımız bu üç satırı (forward, loss, backward) gerçek ağlarda PyTorch otomatik yapar.
+
+## 🔬 Adım adım
+1. `tahmin = w * x` → **forward**: mevcut ağırlıkla bir tahmin üret.
+2. `loss = (tahmin - hedef)**2` → tahminin ne kadar yanlış olduğunu tek sayıya çevir (kareli hata).
+3. `grad = 2*(tahmin-hedef)*x` → **backward**: loss'un `w`'ye göre türevi (eğim). Elle hesapladık; PyTorch'ta `loss.backward()` bunu otomatik yapar.
+4. `w = w - lr*grad` → **optimizer.step**: ağırlığı eğimin ters yönünde `lr` kadar kaydır.
+5. Döngü tekrar başlar — her tura **epoch** veya **adım** denir.
+
+Aşağıda **gerçek PyTorch eğitim döngüsü** var. Tarayıcıda çalışmaz; iskeleti ezberleyene kadar oku — her derin öğrenme projesinin kalbi budur:
+
+```python
+import torch
+import torch.nn as nn
+
+model = nn.Linear(1, 1)
+loss_fn = nn.MSELoss()                              # kayip fonksiyonu
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+
+for epoch in range(100):
+    tahmin = model(x)              # 1) forward
+    loss = loss_fn(tahmin, y)      # 2) loss
+    optimizer.zero_grad()          # 5) eski gradyanlari temizle
+    loss.backward()                # 3) backward (autograd)
+    optimizer.step()               # 4) agirliklari guncelle
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek döngüyü çalıştırmak için PyTorch'u kendi bilgisayarına kur. `uv` ile bir sanal ortam açıp:
+
+```bash
+uv pip install torch
+```
+
+Kodu bir `.py` dosyasına koyup `python dosya.py` ile çalıştır. `Adam` denemek için tek satırı değiştir: `torch.optim.Adam(model.parameters(), lr=0.001)`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`zero_grad`'ı unutmak.** PyTorch gradyanları her `backward()`'da **üst üste ekler** (biriktirir). Her turun başında `optimizer.zero_grad()` çağırmazsan eski gradyanlar yenisine karışır ve eğitim bozulur. Sıralama: `zero_grad → backward → step`.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış learning rate.** Çok büyük `lr` loss'u "patlatır" (sayılar `nan`'a gider, model ıraksar); çok küçük `lr` eğitimi sürünerek yavaşlatır. En kritik hiperparametre budur. Tipik başlangıç: SGD için `0.01–0.1`, Adam için `0.001`. Loss düşmüyor ya da patlıyorsa ilk bakacağın yer learning rate'tir — modeli kara kutu çalıştırma, loss eğrisini izle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/egitim-dongusu/ex1"
+  prompt="Tek bir gradient inisi adimi yaz. tahmin = w*x hesapla, ardindan grad = 2*(tahmin-hedef)*x bul ve w'yi w = w - lr*grad ile guncelle. Sonucu yeni_w degiskenine ata."
+  starterCode={`x = 2.0\nhedef = 8.0\nw = 1.0\nlr = 0.1\n# tahmin = ...\n# grad = ...\n# yeni_w = ...`}
+  setup={``}
+  tests={`assert abs(yeni_w - 3.4) < 1e-6`}
+  packages={[]}
+  hintOnFail={`tahmin = w*x; grad = 2*(tahmin-hedef)*x; yeni_w = w - lr*grad. w=1 icin tahmin=2, grad=2*(2-8)*2=-24, yeni_w = 1 - 0.1*(-24) = 3.4`}
+  solution={`x = 2.0\nhedef = 8.0\nw = 1.0\nlr = 0.1\ntahmin = w * x\ngrad = 2 * (tahmin - hedef) * x\nyeni_w = w - lr * grad`}
+/>
+
+## 📝 Özet
+- Öğrenme bir **döngüdür**: forward → loss → backward → optimizer.step → zero_grad.
+- **Loss** = modelin ne kadar yanıldığının tek sayılık ölçüsü; amaç onu küçültmek.
+- **Backward** = loss'un her ağırlığa göre türevi (**gradient**); PyTorch'ta `loss.backward()` otomatik yapar.
+- **optimizer.step** = ağırlıkları gradient'in ters yönünde `lr` kadar kaydırır.
+- **SGD** basit, **Adam** çoğu durumda daha hızlı ve dengeli.
+- **Learning rate** en kritik hiperparametre: büyükse loss patlar, küçükse eğitim sürünür.
+- Gerçek döngü **statik** — çalıştırmak için Pro Mod: `uv pip install torch`.

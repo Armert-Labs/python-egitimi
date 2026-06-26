@@ -1,0 +1,123 @@
+---
+title: ROC-AUC vs PR-AUC ve Maliyet Matrisi
+description: "Accuracy paradoksu, dengesiz veride PR-AUC ve confusion matrix'i parayla okumak"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Dengesiz veride (bir sınıf çok az) neden **accuracy'nin** (doğruluk) yanılttığını, **ROC-AUC** ile **PR-AUC** arasındaki farkı, hangisinin ne zaman kullanılacağını ve **confusion matrix'i** (karışıklık matrisi) **parayla/maliyetle** okumayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yangın alarmı:** Bir alarm "100 günden 99'unda yangın yok" diyebilir ve %99 "doğru" çıkar — ama tek gerçek yangını **kaçırırsa** felaket olur. İşte **accuracy paradoksu** budur: nadir ama önemli olayda yüksek doğruluk **aldatıcıdır**. Asıl soru "kaçını doğru bildin?" değil, "**önemli olanı yakaladın mı, kaç yanlış alarm verdin?**" — ve her hatanın bir **bedeli** vardır: kaçan yangın ile boşa çıkan itfaiye aynı şey değildir.
+</Callout>
+
+## 📖 Kavram
+**Accuracy paradoksu:** Veride sınıflar dengesizse (örn. %99 normal, %1 dolandırıcılık), "her şeye normal de" diyen aptal bir model bile **%99 accuracy** alır. Ama hiçbir dolandırıcılığı yakalamaz. Yani dengesiz veride accuracy **işe yaramaz**.
+
+**Confusion matrix** dört kutudan oluşur:
+- **TP** (True Positive): pozitifi doğru yakaladık.
+- **FP** (False Positive): negatife yanlışlıkla "pozitif" dedik (yanlış alarm).
+- **FN** (False Negative): pozitifi kaçırdık (alarm vermedik ama olay vardı).
+- **TN** (True Negative): negatifi doğru bıraktık.
+
+İki temel eğri:
+- **ROC eğrisi** (Receiver Operating Characteristic): TPR (doğru yakalama oranı) ile FPR (yanlış alarm oranı) arasındaki dengeyi çizer. **ROC-AUC** = bu eğrinin altındaki alan; 1 mükemmel, 0.5 rastgele.
+- **PR eğrisi** (Precision-Recall): Precision (yakaladıklarımın ne kadarı gerçek?) ile Recall (gerçeklerin ne kadarını yakaladım?) dengesi. **PR-AUC** = altındaki alan.
+
+**Ne zaman hangisi?**
+- Sınıflar dengeliyse → **ROC-AUC** iyi bir genel ölçüdür.
+- Pozitif sınıf **çok az** ve **önemliyse** (dolandırıcılık, hastalık) → **PR-AUC** daha dürüsttür. Çünkü ROC-AUC, çok sayıda TN yüzünden dengesiz veride **iyimser** görünebilir.
+
+**Maliyet matrisi:** Her hata türünün **TL cinsinden** bir bedeli vardır. Bir FN (kaçan dolandırıcılık) 1000 TL kayıp, bir FP (boşa iptal edilen kart) 10 TL rahatsızlık olabilir. O zaman modeli "doğruluk" değil, **toplam maliyeti en aza indirme** açısından değerlendirirsin.
+
+## ▶️ Canlı Örnek — accuracy yanıltıyor, AUC gerçeği söylüyor
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, roc_auc_score, average_precision_score
+
+# %95 negatif, %5 pozitif -> DENGESIZ
+X, y = make_classification(n_samples=2000, weights=[0.95, 0.05],
+                           n_informative=5, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+# "Hep negatif de" diyen aptal model
+aptal_acc = accuracy_score(yte, np.zeros_like(yte))
+print(f"Aptal model (hep 0) accuracy: {aptal_acc:.3f}  <- yuksek ama ISE YARAMAZ")
+
+model = LogisticRegression(max_iter=500).fit(Xtr, ytr)
+olasilik = model.predict_proba(Xte)[:, 1]
+print(f"Gercek model accuracy : {accuracy_score(yte, model.predict(Xte)):.3f}")
+print(f"ROC-AUC               : {roc_auc_score(yte, olasilik):.3f}")
+print(f"PR-AUC (avg precision) : {average_precision_score(yte, olasilik):.3f}  <- dengesizde bu daha durust")`} />
+
+Aptal modelin accuracy'si yüksek ama tek bir pozitifi yakalamaz. AUC metrikleri farkı açıkça gösterir.
+
+## ▶️ Canlı Örnek — confusion matrix'i parayla okumak
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import confusion_matrix
+
+X, y = make_classification(n_samples=2000, weights=[0.95, 0.05],
+                           n_informative=5, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+model = LogisticRegression(max_iter=500).fit(Xtr, ytr)
+
+tn, fp, fn, tp = confusion_matrix(yte, model.predict(Xte)).ravel()
+
+MALIYET_FN = 1000   # kacan dolandiricilik: pahali
+MALIYET_FP = 10     # bosa alarm: ucuz
+toplam = fn * MALIYET_FN + fp * MALIYET_FP
+print(f"TP={tp} FP={fp} FN={fn} TN={tn}")
+print(f"Toplam maliyet: {toplam} TL  (FN x1000 + FP x10)")`} />
+
+Aynı confusion matrix, farklı maliyetlerle **farklı kararlar** doğurur. Senior, metriği TL'ye çevirir.
+
+## 🔬 Adım adım
+1. `weights=[0.95, 0.05]` → kasıtlı **dengesiz** veri (%5 pozitif).
+2. "Hep 0 de" modeli → yüksek accuracy ama **hiç pozitif yakalamaz** (paradoks).
+3. `predict_proba(...)[:, 1]` → pozitif sınıf olasılıkları (AUC bunları ister, sınıf değil).
+4. `roc_auc_score` vs `average_precision_score` (PR-AUC) → dengesizde **PR-AUC** daha dürüst.
+5. `confusion_matrix(...).ravel()` → `tn, fp, fn, tp`; her hataya **TL** ata, toplamı minimize et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dengesiz veride accuracy raporlamak yanıltıcıdır.** "%97 doğruluk!" cümlesi, pozitif sınıf %3'se hiçbir şey ifade etmez. Dengesiz problemlerde **PR-AUC**, **recall**, **F1** ve iş maliyetini raporla — accuracy'yi tek başına asla.
+</Callout>
+
+<Callout type="uyari">
+**ROC-AUC ve PR-AUC olasılık ister, etiket değil.** `model.predict(X)` (0/1) yerine `model.predict_proba(X)[:, 1]` (olasılık) ver. Etiket verirsen eğri çizilemez ve sonuç anlamsız olur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/roc-pr-egrileri/ex1"
+  prompt="Egitilmis model ve test verisi hazir. Pozitif sinif olasiliklarini predict_proba ile al, roc_auc_score'u 'auc' degiskenine ata. 0.7 ustu cikmali."
+  starterCode={`from sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import roc_auc_score\n\nX, y = make_classification(n_samples=2000, weights=[0.9, 0.1], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\n# olasilik = ...\n# auc = ...`}
+  setup={`from sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import roc_auc_score\nX, y = make_classification(n_samples=2000, weights=[0.9, 0.1], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)`}
+  tests={`assert auc > 0.7, "ROC-AUC 0.8 civari beklenir; predict_proba[:,1] kullandin mi?"`}
+  packages={['scikit-learn']}
+  hintOnFail={`olasilik = model.predict_proba(Xte)[:, 1]; auc = roc_auc_score(yte, olasilik)`}
+  solution={`from sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import roc_auc_score\n\nX, y = make_classification(n_samples=2000, weights=[0.9, 0.1], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]\nauc = roc_auc_score(yte, olasilik)`}
+/>
+
+## 📝 Özet
+- **Accuracy paradoksu:** dengesiz veride yüksek accuracy yanıltır
+- **Confusion matrix:** TP/FP/FN/TN — her kutu farklı bir hata türü
+- **ROC-AUC:** dengeli veride iyi genel ölçü; **PR-AUC:** nadir pozitifte daha dürüst
+- AUC metrikleri **olasılık** ister (`predict_proba[:, 1]`), etiket değil
+- **Maliyet matrisi:** her hatayı **TL'ye çevir**, toplam maliyeti minimize et
+- Metriği **iş maliyetine bağlamak** senior/junior ayrımının kalbidir

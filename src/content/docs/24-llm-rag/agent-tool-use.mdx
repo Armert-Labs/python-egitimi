@@ -1,0 +1,166 @@
+---
+title: Agent ve Tool-Use Sezgisi
+description: "Function calling/tool-use mimarisi ve üretim agent risklerinin sezgisi; 2026 LLM uygulamalarının çoğu agentic"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Tool-use** (modelin araç/fonksiyon çağırması) ve **agent** (kendi adımlarına karar veren LLM döngüsü) mimarisini sezgisel öğreneceksin. Modelin "hangi aracı çağırayım?" kararını ve bir agent döngüsünün iskeletini saf Python ile yazacak, üretim agent'larının risklerini kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefonu olan akıllı asistan:** Düz LLM, masada oturup sadece **kafasından** cevap veren bir asistandır. **Tool-use** ona bir telefon ve düğmeler verir: "Hava durumu sorulduysa hava_servisini ara, hesap gerekiyorsa hesap_makinesine bas." Asistan artık bilmediğinde **uydurmaz, doğru aracı çağırır**. **Agent** ise bu asistanı bir döngüye koyar: "düşün → bir araç çağır → sonucu gör → tekrar düşün" — hedefe varana kadar kendi kendine adım atar. Güçlü ama gözetimsiz bırakılırsa yanlış düğmeye basabilir.
+</Callout>
+
+## 📖 Kavram
+**Tool-use / function calling:** Modele "elinde şu araçlar var" diye bir **araç listesi** (her birinin adı, ne işe yaradığı, hangi parametreleri aldığı) verirsin. Model cevabı uydurmak yerine "şu aracı şu argümanlarla çağır" diye **yapılandırılmış bir istek** döndürür. Senin kodun aracı çalıştırır, sonucu modele geri verir.
+
+**Agent:** Tool-use'u bir **döngüye** koymak. Tek soru-cevap değil; model bir hedefe ulaşmak için ardışık kararlar verir:
+
+1. **Düşün:** Şu an ne yapmalıyım?
+2. **Eyleme geç:** Bir araç çağır.
+3. **Gözlemle:** Sonucu al.
+4. Hedefe varmadıysa **1'e dön**.
+
+Bu döngüye genelde **ReAct** (Reason + Act, "akıl yürüt + eyleme geç") denir.
+
+<Callout type="ipucu">
+**Neden temel beceri?** 2026'da LLM uygulamalarının çoğu artık tek seferlik metin üretmiyor; **araç kullanan, çok adımlı agentic** sistemler. Tool-use mantığını ve risklerini sezmek, bu yüzden çekirdek bir beklenti haline geldi.
+</Callout>
+
+## ▶️ Canlı Örnek — Basit Bir Araç Yönlendirici
+
+Model yerine kaba bir "router" ile hangi aracın çağrılacağına karar verelim:
+
+<PyCell code={`# Araclar: ad -> fonksiyon
+def hesapla(ifade):
+    return eval(ifade, {"__builtins__": {}}, {})   # sadece ornek; uretimde eval kullanma
+
+def hava(sehir):
+    sahte = {"istanbul": "18 derece", "ankara": "12 derece"}
+    return sahte.get(sehir.lower(), "bilinmiyor")
+
+ARACLAR = {"hesapla": hesapla, "hava": hava}
+
+def router(soru):
+    # Gercekte bu karari LLM verir; burada kaba kurallar
+    s = soru.lower()
+    if any(k in s for k in ["+", "-", "*", "/", "hesap"]):
+        return "hesapla", soru.replace("hesapla", "").strip()
+    if "hava" in s:
+        sehir = s.split("hava")[-1].strip(" ?")
+        return "hava", sehir
+    return None, None
+
+for soru in ["hesapla 12 * 9", "istanbul hava ?", "bana sarki soyle"]:
+    arac, arg = router(soru)
+    if arac:
+        print(f"{soru!r:24s} -> {arac}({arg!r}) = {ARACLAR[arac](arg)}")
+    else:
+        print(f"{soru!r:24s} -> arac yok, modelin kendisi cevaplar")`} />
+
+Model "bilmiyorum"u uydurmak yerine doğru aracı çağırıyor; uygun araç yoksa kendi cevaplıyor.
+
+### Agent döngüsü iskeleti (düşün → eyle → gözlemle)
+
+<PyCell code={`def hava(sehir):
+    return {"istanbul": "18 derece", "ankara": "12 derece"}.get(sehir, "?")
+
+ARACLAR = {"hava": hava}
+
+def agent_dongusu(plan, max_adim=5):
+    # plan: (arac, arg) adimlari listesi (gercekte LLM her adimda uretir)
+    gozlemler = []
+    for i, (arac, arg) in enumerate(plan, 1):
+        if i > max_adim:                 # GUVENLIK: sonsuz dongu freni
+            gozlemler.append("DURDU: max adim asildi")
+            break
+        sonuc = ARACLAR[arac](arg)
+        gozlemler.append(f"adim {i}: {arac}({arg}) -> {sonuc}")
+    return gozlemler
+
+plan = [("hava", "istanbul"), ("hava", "ankara")]
+for satir in agent_dongusu(plan):
+    print(satir)`} />
+
+`max_adim` freni, agent'ın sonsuza dek araç çağırmasını engeller — üretimdeki ilk güvenlik kuralı.
+
+## 🔬 Adım adım
+1. Araçları **tanımla:** her aracın adı, açıklaması, parametreleri (modele bunları bildirirsin).
+2. Modele soruyu + araç listesini ver; model ya **cevap** ya **araç çağrısı** döndürür.
+3. Çağrı geldiyse, kodun aracı **çalıştırır**, sonucu modele geri verir.
+4. **Agent için:** bunu bir döngüye koy — model sonuca bakıp bir sonraki adıma karar verir.
+5. **Frenler koy:** maksimum adım sayısı, zaman aşımı, tehlikeli araçlara onay.
+6. Her adımı **logla** — agent'ın neden o kararı verdiğini sonradan izleyebilmen şart.
+
+## ⚙️ Gerçek tool-use (Pro Mod)
+
+Gerçek function calling'de araç şeması modele JSON olarak bildirilir. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from openai import OpenAI
+client = OpenAI(api_key="GIZLI")
+
+araclar = [{
+    "type": "function",
+    "function": {
+        "name": "hava",
+        "description": "Bir sehrin hava durumunu dondurur",
+        "parameters": {
+            "type": "object",
+            "properties": {"sehir": {"type": "string"}},
+            "required": ["sehir"],
+        },
+    },
+}]
+
+yanit = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Istanbul'da hava nasil?"}],
+    tools=araclar,    # model 'hava' aracini cagirmayi secebilir
+)
+print(yanit.choices[0].message.tool_calls)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Agent çatıları için yaygın seçenekler:
+
+```bash
+uv pip install langchain langgraph     # ya da: openai (cikis function-calling)
+```
+
+Bu çatılar döngüyü, araç şemalarını ve durumu senin yerine yönetir. Ama bu derste yazdığın "router + döngü + fren" mantığı, hepsinin **altında dönen** çekirdektir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Agent'ı frensiz bırakmak.** Maksimum adım, zaman aşımı ve tehlikeli işlemlere (dosya silme, ödeme, e-posta gönderme) **insan onayı** olmadan agent üretime çıkmaz. Frensiz agent ya sonsuz döngüye girer ya da maliyeti/zararı kontrolsüz büyütür. **"İnsan döngüde"** (human-in-the-loop) kritik eylemlerde şarttır.
+</Callout>
+
+<Callout type="uyari">
+**Araç açıklamalarını baştan savma yazmak.** Model hangi aracı ne zaman çağıracağına **senin yazdığın açıklamaya** bakarak karar verir. Belirsiz/eksik açıklama → yanlış araç seçimi, yanlış argüman. Araç şeması ve açıklaması, agent'ın "talimat kitabıdır"; özensizse agent güvenilmez olur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/agent-tool-use/ex1"
+  prompt="guvenli_dongu(plan, max_adim) yaz: plan listesindeki ('arac', arg) adimlarini sirayla isle ama max_adim'i ASMA. Calistirilan adim sayisini dondur (min(len(plan), max_adim)). Sonra n = guvenli_dongu([('a',1),('b',2),('c',3)], 2) hesapla."
+  starterCode={`def guvenli_dongu(plan, max_adim):\n    calisan = 0\n    for i, adim in enumerate(plan, 1):\n        if i > max_adim:\n            break\n        calisan += 1\n    return calisan\n\nn = guvenli_dongu([("a", 1), ("b", 2), ("c", 3)], 2)`}
+  tests={`assert n == 2\nassert guvenli_dongu([], 5) == 0\nassert guvenli_dongu([("a",1)], 5) == 1`}
+  hintOnFail={`Dongu i > max_adim olunca break; her gecerli adimda calisan += 1`}
+  solution={`def guvenli_dongu(plan, max_adim):\n    calisan = 0\n    for i, adim in enumerate(plan, 1):\n        if i > max_adim:\n            break\n        calisan += 1\n    return calisan\n\nn = guvenli_dongu([("a", 1), ("b", 2), ("c", 3)], 2)`}
+/>
+
+## 📝 Özet
+- **Tool-use:** modele araç listesi verirsin, model uydurmak yerine "şu aracı çağır" der; kodun çalıştırıp sonucu geri verir
+- **Agent:** tool-use'u **düşün → eyle → gözlemle** döngüsüne koymak (ReAct)
+- **Frenler şart:** max adım, zaman aşımı, kritik eylemlerde **insan onayı** (human-in-the-loop)
+- Araç açıklamaları agent'ın talimat kitabıdır; özenli yaz. Gerçeği için Pro Mod (`uv pip install langchain langgraph`)

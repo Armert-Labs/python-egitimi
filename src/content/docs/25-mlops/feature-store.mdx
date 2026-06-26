@@ -1,0 +1,109 @@
+---
+title: Feature Store ve Offline/Online Tutarlılık
+description: "Training ve serving'de aynı feature, offline/online tutarlılık ve skew'i yapısal engelleme"
+sidebar:
+  order: 1.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ekip ölçeğinde ML'in omurga kavramı olan **feature store**'u (öznitelik deposu) öğreneceksin. Bir feature store, hesaplanmış feature'ları (modele giren sayısal değerler) merkezi bir yerde tutar; böylece **eğitim** (offline) ile **servis** (online) **aynı** feature'ı kullanır. Bu, bir önceki dersteki training-serving skew'i **yapısal** olarak engeller.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoranın merkez mutfağı:** Büyük bir restoran zincirinde her şube sosu kendi yaparsa, her şubede tat farklı olur. Çözüm: sosu **merkez mutfakta** bir kez yapıp tüm şubelere göndermek. Artık menü fotoğrafı çekilirken (offline) ve müşteriye servis edilirken (online) **aynı** sos kullanılır. **Feature store**, ML'in merkez mutfağıdır: feature'ı bir kez tanımlar, hem eğitim hem servis ondan alır — herkes aynı tadı yakalar.
+</Callout>
+
+## 📖 Kavram
+Bir feature store iki yüze sahiptir:
+
+- **Offline store:** Geçmiş, büyük veri yığını. **Eğitim** burada yapılır — aylarca biriken feature'lardan model öğrenir. Hız değil, **kapsam** önemlidir.
+- **Online store:** Hızlı, anlık erişimli depo. **Servis** burada okuma yapar — bir kullanıcı geldiğinde onun güncel feature'larını **milisaniyede** çeker. Kapsam değil, **gecikme** (latency) önemlidir.
+
+Kritik kural: **offline ile online aynı feature tanımını paylaşır.** "Kullanıcının son 7 gündeki ortalama harcaması" feature'ı bir kez tanımlanır; eğitimde offline'dan, serviste online'dan **aynı mantıkla** gelir. Tanım tek olduğu için skew oluşamaz.
+
+Feature store'un getirdiği iki büyük kavram:
+- **Tutarlılık (consistency):** Eğitim ve servis aynı feature'ı görür → skew yapısal olarak engellenir.
+- **Yeniden kullanım (reuse):** Bir ekip "ortalama harcama" feature'ını hesaplar; başka ekipler tekerleği yeniden icat etmeden aynısını kullanır.
+
+## ▶️ Canlı Örnek — Minik Bir Feature Store Taklidi
+
+Gerçek feature store (Feast gibi) offline ortamımızda yok. Mantığını basit bir sözlükle taklit edelim: feature **bir kez** hesaplanır, hem "eğitim" hem "servis" aynı kaynaktan okur.
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Ham olaylar (kullanici harcamalari)
+olaylar = pd.DataFrame({
+    "kullanici": ["a", "a", "b", "b", "b", "c"],
+    "harcama":   [10,  30,  5,   5,   20,  100],
+})
+
+# FEATURE TANIMI tek yerde: kullanici basina ortalama harcama
+def feature_hesapla(df):
+    return df.groupby("kullanici")["harcama"].mean().rename("ort_harcama")
+
+feature_store = feature_hesapla(olaylar)   # merkez mutfak
+print("Feature store icerigi:")
+print(feature_store)
+
+# EGITIM (offline) bu feature'lari okur
+egitim_X = feature_store.loc[["a", "b"]]
+# SERVIS (online) AYNI feature'i okur
+servis_X = feature_store.loc[["c"]]
+print("Egitimdeki a:", egitim_X["a"], "| Serviste c:", servis_X["c"])
+print("Tek tanim -> egitim ve servis ayni mantik -> skew yok")`} />
+
+Hem eğitim hem servis **aynı** `feature_store`'dan okuduğu için "kullanıcı a'nın ortalama harcaması" her iki tarafta da garantili aynıdır.
+
+## 🔬 Adım adım
+1. **Feature'ı tanımla:** Tek bir fonksiyon/sorgu (örn. "kullanıcı başına ortalama harcama"). Tanım **bir** yerde yaşar.
+2. **Offline'a yaz:** Tüm geçmiş için feature'ları hesaplayıp offline store'a koy → eğitim buradan okur.
+3. **Online'a yaz:** Aynı feature'ların güncel değerini hızlı bir depoya (online store) koy → servis buradan okur.
+4. **Eğit:** Model offline store'daki feature'larla öğrenir.
+5. **Servis et:** İstek gelince online store'dan **aynı tanımlı** feature'ı çekip modele verirsin.
+6. **Tutarlılık garantisi:** Tek tanım → eğitim ve servis aynı feature → skew yapısal olarak engellenir.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek bir feature store denemek için Feast popülerdir:
+
+```bash
+uv pip install feast
+feast init benim_store
+```
+
+Feast, feature tanımlarını bir repoda tutar; `feast apply` ile offline ve online store'u aynı tanımdan üretir. Eğitimde `get_historical_features`, serviste `get_online_features` çağırırsın — ikisi de **aynı** feature tanımına dayanır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Feature'ı iki yerde ayrı yazmak:** Eğitim kodunda "ortalama harcama"yı bir SQL ile, servis kodunda başka bir Python fonksiyonuyla hesaplarsan, iki tanım zamanla **birbirinden ayrılır** ve sessiz skew doğar. Feature tanımı **tek** olmalı; her iki taraf onu çağırmalı.
+</Callout>
+
+<Callout type="uyari">
+**Online store'da gecikmeyi unutmak:** Online store milisaniye cevabı için vardır. Buraya eğitimdeki gibi ağır hesap koyarsan servis yavaşlar. Ağır hesaplamayı önceden yap, online store'a sadece **hazır sonucu** koy (precompute).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/feature-store/ex1"
+  prompt="feature_hesapla fonksiyonunu kullanarak olaylardan feature store uret (degisken 'fs'). Sonra kullanici 'b' icin feature degerini 'b_feature' degiskenine, 'c' icin 'c_feature' degiskenine ata."
+  starterCode={`import pandas as pd\n\nolaylar = pd.DataFrame({\n    "kullanici": ["a", "a", "b", "b", "b", "c"],\n    "harcama":   [10,  30,  5,   5,   20,  100],\n})\n\ndef feature_hesapla(df):\n    return df.groupby("kullanici")["harcama"].mean().rename("ort_harcama")\n\n# fs = ...\n# b_feature = ...\n# c_feature = ...`}
+  setup={`import pandas as pd\nolaylar = pd.DataFrame({"kullanici": ["a","a","b","b","b","c"], "harcama": [10,30,5,5,20,100]})\ndef feature_hesapla(df):\n    return df.groupby("kullanici")["harcama"].mean().rename("ort_harcama")`}
+  tests={`assert b_feature == 10.0\nassert c_feature == 100.0`}
+  packages={['pandas']}
+  hintOnFail={`fs = feature_hesapla(olaylar); b_feature = fs.loc["b"]; c_feature = fs.loc["c"]`}
+  solution={`import pandas as pd\n\nolaylar = pd.DataFrame({\n    "kullanici": ["a", "a", "b", "b", "b", "c"],\n    "harcama":   [10,  30,  5,   5,   20,  100],\n})\n\ndef feature_hesapla(df):\n    return df.groupby("kullanici")["harcama"].mean().rename("ort_harcama")\n\nfs = feature_hesapla(olaylar)\nb_feature = fs.loc["b"]\nc_feature = fs.loc["c"]`}
+/>
+
+## 📝 Özet
+- **Feature store:** hesaplanmış feature'ları merkezi tutan ML omurgası
+- **Offline store:** geçmiş veri, **eğitim** buradan okur (kapsam önemli)
+- **Online store:** hızlı, anlık, **servis** buradan okur (gecikme önemli)
+- **Tek feature tanımı** → eğitim ve servis aynı feature → skew **yapısal** olarak engellenir
+- Yan fayda: ekipler feature'ları **yeniden kullanır**, tekerlek iki kez icat edilmez
+- Pro Mod: `uv pip install feast`

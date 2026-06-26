@@ -1,0 +1,198 @@
+---
+title: "Proje: Değerlendirilebilir Üretim RAG'i"
+description: "Chunking, hibrit arama, reranking ve faithfulness eval'i tek mini sistemde birleştiren adım adım proje"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, track boyunca öğrendiğin parçaları **tek bir mini sistemde** birleştireceksin: **chunking** → **hibrit getirme** (dense + sparse) → **reranking** → **faithfulness eval**. Hepsi saf Python + `numpy` ile tarayıcıda çalışacak; gerçek LLM/vektör DB'nin yerini elle uydurulmuş embedding'ler ve kaba skorlar tutacak. Amaç: **uçtan uca akışı** ve nasıl **ölçüldüğünü** görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoran mutfağı kurmak:** Tek bir tarif değil, **çalışan bir mutfak** kuruyorsun. Malzemeyi doğruyorsun (chunking), iki ayrı tedarikçiden alıyorsun (dense + sparse), şef en iyileri seçiyor (reranking) ve sağlık denetçisi tabağı puanlıyor (faithfulness eval). Her istasyon ayrı ders konusuydu; bu proje hepsini **aynı serviste** birleştirir. Bir istasyon bozuksa tabak çöp olur — bu yüzden uçtan uca düşünmek şart.
+</Callout>
+
+## 📖 Plan
+Sistemi 4 parçaya bölüyoruz; her parçayı önce ayrı, sonra birlikte koşturacağız:
+
+1. **Chunking:** Belgeleri örtüşmeli parçalara böl.
+2. **Indeksleme:** Her parçaya bir (elle uydurulmuş) embedding + ham metin ata.
+3. **Hibrit getirme:** Soru için dense (cosine) + sparse (kelime) skorla, birleştir, top-N aday getir.
+4. **Reranking:** Adayları yeniden puanla, en iyi K'yı seç.
+5. **Eval:** Üretilen cevabın bağlama **faithfulness**'ını ölç.
+
+<Callout type="ipucu">
+**Gerçeğiyle eşleme:** Bu projede embedding'leri elle yazıyoruz ve "cevabı" basitçe getirilen parçalardan kuruyoruz. Üretimde embedding bir modelden, getirme bir vektör DB'den, cevap bir LLM'den gelir — ama **akış ve ölçüm mantığı birebir aynıdır**.
+</Callout>
+
+## ▶️ Parça 1 — Chunking + Indeksleme
+
+Belgeleri parçalara böl ve her parçaya basit bir embedding ata (burada anahtar kelimelere göre elle):
+
+<PyCell code={`def overlap_chunk(metin, boy, ortusme):
+    kelimeler = metin.split()
+    adim = boy - ortusme
+    parcalar = []
+    for i in range(0, len(kelimeler), adim):
+        parcalar.append(" ".join(kelimeler[i:i+boy]))
+        if i + boy >= len(kelimeler):
+            break
+    return parcalar
+
+belgeler = [
+    "Kediler gece gorur cunku gozleri isiga cok duyarlidir",
+    "X-42 model cihazin arizasi guc kablosunu degistirerek cozulur",
+]
+
+parcalar = []
+for b in belgeler:
+    parcalar.extend(overlap_chunk(b, 5, 2))
+
+for i, p in enumerate(parcalar):
+    print(i, "|", p)`} />
+
+### Indeks: parça → (metin, embedding)
+
+<PyCell code={`# Cok kaba "embedding": secili anahtar eksenlere gore elle skor
+EKSENLER = ["kedi", "gece", "x-42", "ariza"]
+
+def kaba_embed(metin):
+    m = metin.lower()
+    return [1.0 if eksen in m else 0.0 for eksen in EKSENLER]
+
+parcalar = [
+    "Kediler gece gorur gozleri duyarli",
+    "X-42 model ariza guc kablosu degistir",
+]
+indeks = [(p, kaba_embed(p)) for p in parcalar]
+
+for metin, vec in indeks:
+    print(vec, "|", metin)`} />
+
+## ▶️ Parça 2 — Hibrit Getirme + Reranking
+
+Dense (cosine) ve sparse (kelime) skorla, birleştir, en iyileri seç:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+EKSENLER = ["kedi", "gece", "x-42", "ariza"]
+def kaba_embed(metin):
+    m = metin.lower()
+    return [1.0 if e in m else 0.0 for e in EKSENLER]
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    pa, pb = np.linalg.norm(a), np.linalg.norm(b)
+    return float(np.dot(a, b) / (pa * pb)) if pa and pb else 0.0
+
+def sparse_skor(soru, metin):
+    s, m = set(soru.lower().split()), set(metin.lower().split())
+    return len(s & m) / len(s) if s else 0.0
+
+indeks = [
+    "Kediler gece gorur gozleri duyarli",
+    "X-42 model ariza guc kablosu degistir",
+    "Kopekler sadik hayvanlardir",
+]
+soru = "X-42 ariza nasil cozulur"
+soru_vec = kaba_embed(soru)
+
+def getir_ve_rerank(soru, soru_vec, indeks, alpha=0.5, k=1):
+    skorlu = []
+    for metin in indeks:
+        d = cosine(soru_vec, kaba_embed(metin))
+        s = sparse_skor(soru, metin)
+        skorlu.append((alpha*d + (1-alpha)*s, metin))
+    skorlu.sort(reverse=True)      # rerank: hibrit skora gore
+    return skorlu[:k]
+
+for skor, metin in getir_ve_rerank(soru, soru_vec, indeks, k=2):
+    print(round(skor, 2), "->", metin)`} />
+
+En yüksek skorlu parça doğru belge ("X-42 ariza...") olmalı; hibrit skor sayesinde hem anlam hem kelime keskinliği devrede.
+
+## ▶️ Parça 3 — Cevap + Faithfulness Eval
+
+Getirilen bağlamdan bir "cevap" kur ve ne kadar sadık olduğunu ölç:
+
+<PyCell code={`def faithfulness(cevap, baglam):
+    c = set(cevap.lower().split())
+    b = set(baglam.lower().split())
+    return len(c & b) / len(c) if c else 0.0
+
+baglam = "X-42 model ariza guc kablosu degistir"
+
+sadik_cevap   = "guc kablosu degistir"               # baglamdan
+uydurma_cevap = "cihazi yeniden baslat ve guncelle"  # baglamda yok
+
+print("sadik   :", round(faithfulness(sadik_cevap, baglam), 2))
+print("uydurma :", round(faithfulness(uydurma_cevap, baglam), 2))`} />
+
+Sadık cevap yüksek skor alır; uydurma cevap düşük → sistem **halüsinasyonu sayıyla yakalar**. Üretimde bu skoru bir LLM-yargıç verir ama mantık aynıdır.
+
+## 🔬 Adım adım (uçtan uca)
+1. **Böl:** belgeleri `overlap_chunk` ile parçala (sınır fikirleri korunur).
+2. **Indeksle:** her parçayı bir embedding + ham metinle sakla.
+3. **Getir:** soru için dense (cosine) ve sparse (kelime) skor, `alpha` ile birleştir.
+4. **Rerank:** adayları hibrit skora göre sırala, top-K seç.
+5. **Cevapla:** seçili bağlamdan cevabı kur (üretimde LLM).
+6. **Ölç:** `faithfulness` ile cevabın bağlama sadakatini puanla.
+7. **İyileştir:** skor düşükse → chunk boyu, `alpha`, K değerlerini değiştir, **tekrar ölç**.
+
+## ✅ Kontrol Listesi
+- [ ] Chunking **overlap** içeriyor (sınır fikirleri kaçmıyor)
+- [ ] Getirme **hem dense hem sparse** kullanıyor (sadece biri değil)
+- [ ] Reranking adayları **yeniden sıralıyor**, ilk getirmeye körü körüne güvenmiyor
+- [ ] Cevap **yalnızca getirilen bağlamdan** kuruluyor (grounding)
+- [ ] **Faithfulness** ölçülüyor ve bir eşiğin altındaysa uyarılıyor
+- [ ] Parametreler (`chunk boyu`, `alpha`, `k`) **değiştirilip yeniden ölçülerek** ayarlanıyor
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Parçaları birleştirmeden tek tek "çalıştı" sanmak.** Her istasyon ayrı ayrı doğru görünüp uçtan uca akışta bozulabilir: iyi chunk + kötü `alpha` = yanlış belge gelir. Sistemi **baştan sona, eval ile birlikte** test et; parça testi tek başına yetmez.
+</Callout>
+
+<Callout type="uyari">
+**Eval'i en sona/hiç bırakmak.** Faithfulness ölçümü olmadan "sistem iyi çalışıyor" diyemezsin — sadece umut edersin. Eval'i **en baştan** akışa koy ki her ayarın (chunk, alpha, k) etkisini sayıyla görebilesin. Ölçümsüz iyileştirme kumardır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/proje-uretim-rag/ex1"
+  prompt="rag_pipeline(soru, indeks) yaz: indeks bir (metin, sparse_skor) listesi. En yuksek sparse_skor'lu metni 'baglam' yap, sonra faithfulness(baglam, baglam) zaten 1.0 olacagi icin en iyi metni dondur. Yani: en yuksek skorlu metni dondur. Sonuc = rag_pipeline('x', [('a',0.2),('b',0.9)])."
+  starterCode={`def rag_pipeline(soru, indeks):\n    # en yuksek skorlu (metin, skor) ciftini sec, metni dondur\n    # en_iyi = max(...)\n    # return ...\n    pass\n\nsonuc = rag_pipeline("x", [("a", 0.2), ("b", 0.9)])`}
+  tests={`assert sonuc == "b"\nassert rag_pipeline("x", [("tek", 0.1)]) == "tek"`}
+  hintOnFail={`en_iyi = max(indeks, key=lambda p: p[1]); return en_iyi[0]`}
+  solution={`def rag_pipeline(soru, indeks):\n    en_iyi = max(indeks, key=lambda p: p[1])\n    return en_iyi[0]\n\nsonuc = rag_pipeline("x", [("a", 0.2), ("b", 0.9)])`}
+/>
+
+## ⚙️ Üretime taşıma (Pro Mod)
+
+Bu mini sistemin gerçek karşılığı için her parçayı bir araçla değiştirirsin:
+
+```bash
+uv pip install sentence-transformers rank-bm25 chromadb ragas
+```
+
+- **Embedding:** `sentence-transformers` (elle `kaba_embed` yerine)
+- **Sparse:** `rank-bm25` (kaba kelime skoru yerine)
+- **Reranker:** `CrossEncoder`
+- **Vektör DB:** `chromadb` (in-memory liste yerine)
+- **Eval:** `ragas` (kaba `faithfulness` yerine LLM-yargıç)
+
+<Callout type="ipucu">
+**Mimari değişmez, parçalar değişir.** Bu projede kurduğun **böl → getir → rerank → ölç** akışı, milyon belgelik üretim sistemiyle aynıdır. Tek fark: her kutunun içine gerçek model/DB koyarsın. Akışı burada anladıysan, üretim sadece "parça takma" işidir.
+</Callout>
+
+## 📝 Özet
+- Üretim RAG'i = **chunking → hibrit getirme → reranking → eval** parçalarının tek akışta birleşmesi
+- Her parça ayrı ders konusuydu; değer, hepsini **uçtan uca + ölçümle** çalıştırmakta
+- **Eval'i en baştan** koy; chunk boyu, `alpha`, `k`'yı değiştirip **tekrar ölçerek** ayarla
+- Mimari değişmez, parçalar değişir; gerçeği için Pro Mod (`uv pip install sentence-transformers rank-bm25 chromadb ragas`)

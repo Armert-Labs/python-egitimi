@@ -1,0 +1,154 @@
+---
+title: Yapılandırılmış Çıktı ve Şema Zorlama
+description: "JSON mode ve schema-constrained çıktı, Pydantic ile doğrulama; LLM çıktısını sisteme güvenle bağlamak"
+sidebar:
+  order: 4.85
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+LLM çıktısını serbest metinden **yapılandırılmış veriye** (JSON, belirli alanlar) çevirmeyi ve bir **şemaya** zorlamayı öğreneceksin. JSON ayrıştırmayı, alan/tip **doğrulamasını** saf Python ile yazacak, neden bunun üretim için zorunlu olduğunu kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Serbest dilekçe vs basılı form:** Birine "kendini tanıt" dersen kimi şiir yazar, kimi tek kelime — her cevap farklı biçimde gelir, bir programa **bağlayamazsın**. Ama önüne **basılı bir form** koyarsan (Ad: ___, Yaş: ___, Şehir: ___), herkes aynı kutuları doldurur. **Şema zorlama** tam bu formdur: LLM'e "cevabı bu kutulara yaz" dersin, çıktı her seferinde **aynı yapıda** gelir ve kodun onu güvenle okuyabilir.
+</Callout>
+
+## 📖 Kavram
+Düz LLM çıktısı **serbest metindir** — insana güzel, programa zordur. Çıktıyı bir veritabanına yazacaksan, bir API'ye göndereceksen, bir if'e sokacaksan; **sabit yapı** gerekir.
+
+İki seviye kontrol:
+
+- **JSON mode:** Modele "cevabı geçerli JSON olarak ver" dersin. Çıktı en azından **ayrıştırılabilir** olur. Ama hangi alanların geleceğini garanti etmez.
+- **Schema-constrained** (şema kısıtlı) çıktı: Modele tam **şemayı** verirsin (hangi alanlar, hangi tipler, hangileri zorunlu). Çıktı bu kalıba **uymak zorundadır**. En güvenli yol.
+
+**Pydantic** (Python doğrulama kütüphanesi): Beklenen yapıyı bir sınıf olarak tanımlarsın; gelen veriyi bu sınıfa sokunca alan/tip kontrolü **otomatik** yapılır, hatalıysa anlamlı hata verir.
+
+<Callout type="ipucu">
+**Neden zorunlu?** LLM çıktısı bir bileşene (DB, API, başka fonksiyon) bağlanacaksa, "modelin bugün nasıl yazdığına" güvenemezsin. **Şema + doğrulama**, LLM'in olasılıksal çıktısı ile sistemin katı beklentisi arasındaki **güvenlik kapısıdır**. Bu olmadan üretim sistemi kırılgan olur.
+</Callout>
+
+## ▶️ Canlı Örnek — JSON Ayrıştır ve Doğrula
+
+Modelden geldiğini varsaydığımız JSON metnini ayrıştırıp şemaya göre kontrol edelim:
+
+<PyCell code={`import json
+
+def dogrula(veri, sema):
+    # sema: {alan_adi: beklenen_tip}
+    for alan, tip in sema.items():
+        if alan not in veri:
+            return False, f"eksik alan: {alan}"
+        if not isinstance(veri[alan], tip):
+            return False, f"yanlis tip: {alan} ({type(veri[alan]).__name__}, beklenen {tip.__name__})"
+    return True, "gecerli"
+
+SEMA = {"ad": str, "yas": int, "aktif": bool}
+
+# Modelden gelen ham JSON metinleri (bazi hatali)
+ciktilar = [
+    '{"ad": "Ada", "yas": 30, "aktif": true}',     # dogru
+    '{"ad": "Ben", "yas": "otuz", "aktif": true}', # yas yanlis tip
+    '{"ad": "Cem", "aktif": false}',               # yas eksik
+]
+
+for ham in ciktilar:
+    veri = json.loads(ham)
+    ok, mesaj = dogrula(veri, SEMA)
+    print(f"{'OK ' if ok else 'HATA'} | {mesaj:35s} | {ham}")`} />
+
+İlk çıktı geçer; ikincisinde tip, üçüncüsünde alan hatası yakalanır. Sistem hatalı veriyi **içeri almadan** durdurur.
+
+### Bozuk JSON'a karşı savunma
+
+<PyCell code={`import json
+
+def guvenli_parse(ham):
+    try:
+        return True, json.loads(ham)
+    except json.JSONDecodeError as e:
+        return False, f"JSON bozuk: {e.msg}"
+
+ornekler = [
+    '{"ad": "Ada", "yas": 30}',          # gecerli
+    '{"ad": "Ben", "yas": 30',           # kapanmamis -> bozuk
+    'Tabii! Iste JSON: {"ad": "Cem"}',   # model on-soz eklemis -> bozuk
+]
+
+for ham in ornekler:
+    ok, sonuc = guvenli_parse(ham)
+    print(("OK  " if ok else "HATA") + " ->", sonuc)`} />
+
+Model bazen JSON'un başına "Tabii! İşte..." gibi laf ekler ve ayrıştırma kırılır. `try/except` ile bunu yakalamak üretimde zorunludur.
+
+## 🔬 Adım adım
+1. Beklenen **şemayı** tanımla: hangi alanlar, hangi tipler, hangileri zorunlu.
+2. Modele bu şemayı **açıkça** ver ("sadece bu alanları içeren JSON döndür, başka metin yazma").
+3. Gelen çıktıyı **güvenli ayrıştır** (`try/except` ile bozuk JSON'a hazır ol).
+4. Ayrıştırılan veriyi **şemaya göre doğrula** (alan var mı, tip doğru mu).
+5. Geçmezse: ya **yeniden iste** (modele hatayı söyleyip düzelttir) ya **reddet** — asla körlemesine kullanma.
+6. Doğrulanmış veriyi ancak bundan sonra DB/API/fonksiyona **güvenle bağla**.
+
+## ⚙️ Gerçek şema zorlama (Pro Mod)
+
+Üretimde Pydantic + modelin native structured-output özelliği kullanılır. Bu kod tarayıcıda **çalışmaz** (`pydantic`/API gerekir):
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from pydantic import BaseModel
+from openai import OpenAI
+
+class Kisi(BaseModel):
+    ad: str
+    yas: int
+    aktif: bool
+
+client = OpenAI(api_key="GIZLI")
+yanit = client.beta.chat.completions.parse(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Ada, 30, aktif bir kullanici"}],
+    response_format=Kisi,         # cikti SEMAYA zorlanir
+)
+kisi = yanit.choices[0].message.parsed   # dogrulanmis Kisi nesnesi
+print(kisi.ad, kisi.yas, kisi.aktif)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Şema doğrulama için:
+
+```bash
+uv pip install pydantic openai
+```
+
+`pydantic` ile yapıyı bir sınıf olarak yazarsın; modelin `response_format` özelliği çıktıyı o sınıfa **zorlar** ve otomatik doğrular. Bu dersteki manuel `dogrula` mantığı, Pydantic'in arkada yaptığı işin elle hâlidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**LLM JSON çıktısını doğrulamadan kullanmak.** "Model JSON döndürdü, demek ki doğru" varsayımı üretimde patlar. Model alanı atlayabilir, tipi karıştırabilir, JSON'un önüne laf ekleyebilir. **Her çıktıyı ayrıştır + doğrula**; geçmeyeni içeri alma. Doğrulama opsiyonel değildir.
+</Callout>
+
+<Callout type="uyari">
+**Şemayı modele net söylememek.** "JSON ver" demek yetmez; **hangi alanlar, hangi tipler** olduğunu açıkça yaz. Belirsiz şema → her seferinde farklı yapı → kodun kırılır. Mümkünse modelin **native structured-output** özelliğini kullan; promptla rica etmekten daha güvenilirdir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/yapilandirilmis-cikti/ex1"
+  prompt="dogrula(veri, sema) yaz: sema {alan: tip} sozlugundeki her alan veri'de var mi ve dogru tipte mi kontrol et. Hepsi gecerse True, degilse False dondur. Sonra ok = dogrula({'ad':'Ada','yas':30}, {'ad':str,'yas':int}) hesapla."
+  starterCode={`def dogrula(veri, sema):\n    for alan, tip in sema.items():\n        if alan not in veri:\n            return False\n        # tip kontrolu...\n    return True\n\nok = dogrula({"ad": "Ada", "yas": 30}, {"ad": str, "yas": int})`}
+  tests={`assert ok is True\nassert dogrula({"ad": "Ada"}, {"ad": str, "yas": int}) is False\nassert dogrula({"ad": "Ada", "yas": "x"}, {"ad": str, "yas": int}) is False`}
+  hintOnFail={`Dongu icinde: if not isinstance(veri[alan], tip): return False`}
+  solution={`def dogrula(veri, sema):\n    for alan, tip in sema.items():\n        if alan not in veri:\n            return False\n        if not isinstance(veri[alan], tip):\n            return False\n    return True\n\nok = dogrula({"ad": "Ada", "yas": 30}, {"ad": str, "yas": int})`}
+/>
+
+## 📝 Özet
+- LLM çıktısını sisteme bağlamak için **serbest metin değil, yapılandırılmış** (JSON/şema) çıktı gerekir
+- **JSON mode** ayrıştırılabilirlik verir; **schema-constrained** çıktı alan/tip garantisi verir (daha güvenli)
+- Her çıktıyı **güvenli ayrıştır** (`try/except`) **ve doğrula**; geçmeyeni içeri alma
+- **Pydantic + native structured-output** üretim standardıdır → Pro Mod (`uv pip install pydantic openai`)

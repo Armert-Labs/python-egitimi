@@ -1,0 +1,111 @@
+---
+title: Hiperparametre Optimizasyonu
+description: "GridSearchCV, RandomizedSearchCV, Optuna ve nested CV ile iyimser yanlılığı önleme"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modelin **hiperparametrelerini** (eğitimden önce sen belirlersin; örn. `max_depth`, `C`, `n_estimators`) sistematik biçimde aramayı öğreneceksin: **GridSearchCV** (her kombinasyonu dene), **RandomizedSearchCV** (rastgele dene) ve **Optuna** (akıllı dene). Ayrıca **nested CV** ile, "tek split'e güvenip kendini kandırma" tuzağından (iyimser yanlılık) nasıl kurtulacağını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kahve demleme ayarı:** En lezzetli kahve için su sıcaklığı, öğütme inceliği ve süreyi ayarlıyorsun. **GridSearch** der ki: "Tüm kombinasyonları **tek tek** dene" — kusursuz ama çok zaman alır. **RandomizedSearch** der ki: "Rastgele birkaçını dene, çoğu zaman yeterince iyisini bulursun." **Optuna** der ki: "Önceki denemelerden **öğrenip** bir sonrakini akıllıca seç" — en az denemeyle en iyiye gider. Ve dikkat: ayarı **aynı bardakta** test edip "harika oldu" dersen kendini kandırırsın; **başka bir bardakta** denemelisin (nested CV).
+</Callout>
+
+## 📖 Kavram
+**Hiperparametre vs parametre:** Parametreleri model **kendi öğrenir** (katsayılar). Hiperparametreleri **sen** seçersin, eğitimden önce. Yanlış hiperparametre = zayıf model.
+
+Arama yöntemleri:
+- **GridSearchCV:** Verdiğin tüm değer kombinasyonlarını **kapsamlı** dener. Garantili ama kombinasyon sayısı patlar (3 parametre × 5 değer = 125 deneme).
+- **RandomizedSearchCV:** Belirttiğin aralıktan **rastgele** N kombinasyon dener. Çok daha hızlı, genelde grid kadar iyi sonuç.
+- **Optuna:** **Bayesian/akıllı** arama; önceki denemelerin sonucuna bakarak umut verici bölgeye yönelir. En verimli ama ekstra kütüphane gerektirir (Pro Mod).
+
+**Nested CV (iç içe çapraz doğrulama):** Hiperparametre seçimini **iç** bir CV ile yaparsan, sonra **aynı** veriyle başarını ölçersen → **iyimser yanlılık** (optimistic bias): rapor ettiğin skor gerçekte tutmaz. Nested CV bunu çözer:
+- **Dış** döngü: gerçek başarıyı ölçer.
+- **İç** döngü: her dış kıvrımda hiperparametreyi seçer.
+Böylece "ayarı seçtiğin veri" ile "başarıyı ölçtüğün veri" **ayrı** kalır.
+
+## ▶️ Canlı Örnek — GridSearchCV vs RandomizedSearchCV
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.svm import SVC
+from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
+from scipy.stats import loguniform
+
+X, y = load_breast_cancer(return_X_y=True)
+
+# 1) GridSearch: TUM kombinasyonlar (2x3 = 6 deneme)
+izgara = {"C": [0.1, 1, 10], "gamma": ["scale", "auto"]}
+grid = GridSearchCV(SVC(), izgara, cv=5, n_jobs=1)
+grid.fit(X, y)
+print("Grid  en iyi:", grid.best_params_, "skor:", round(grid.best_score_, 4))
+
+# 2) RandomizedSearch: 6 RASTGELE deneme (genis araliktan)
+dagilim = {"C": loguniform(1e-2, 1e2), "gamma": ["scale", "auto"]}
+rast = RandomizedSearchCV(SVC(), dagilim, n_iter=6, cv=5, n_jobs=1, random_state=0)
+rast.fit(X, y)
+print("Random en iyi:", rast.best_params_, "skor:", round(rast.best_score_, 4))`} />
+
+İkisi de iyi parametre bulur; RandomizedSearch geniş aralıkları **daha az denemeyle** tarar.
+
+## ▶️ Canlı Örnek — nested CV ile dürüst skor
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.svm import SVC
+from sklearn.model_selection import GridSearchCV, cross_val_score
+
+X, y = load_breast_cancer(return_X_y=True)
+izgara = {"C": [0.1, 1, 10]}
+
+# Ic dongu: her katlamada en iyi C'yi sec
+ic = GridSearchCV(SVC(), izgara, cv=3, n_jobs=1)
+
+# Dis dongu: dürüst basari (ic secimi gormeyen veriyle)
+dis_skorlar = cross_val_score(ic, X, y, cv=5, n_jobs=1)
+print("Nested CV katlama skorlari:", dis_skorlar.round(4))
+print("Dürüst ortalama basari    :", round(dis_skorlar.mean(), 4))`} />
+
+`GridSearchCV`'yi `cross_val_score`'un **içine** koyduk: iç döngü C'yi seçer, dış döngü "C'nin seçildiği veriyi görmeyen" örneklerle ölçer. İşte iyimser yanlılıktan arınmış skor.
+
+## 🔬 Adım adım
+1. Aranacak değerleri belirle: `{"C": [...], "gamma": [...]}`.
+2. `GridSearchCV(model, izgara, cv=5)` → tüm kombinasyonlar; `RandomizedSearchCV(..., n_iter=N)` → N rastgele.
+3. `.best_params_` ve `.best_score_` → en iyi ayar ve iç CV skoru.
+4. **Nested CV:** `cross_val_score(GridSearchCV(...), X, y, cv=5)` → iç seçim + dış dürüst ölçüm.
+5. Tarayıcıda hepsinde `n_jobs=1` (paralellik yok).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`best_score_`'u nihai başarı olarak raporlama!** Bu skor, hiperparametrenin seçildiği veriden gelir → **iyimser**. Gerçek başarı için nested CV ya da en azından ayrı, hiç dokunulmamış bir test seti kullan.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — Optuna:** Büyük arama uzaylarında grid/random yetmez. Optuna akıllı (Bayesian) arama yapar: `uv add optuna`. Tipik kullanım: bir `objective(trial)` fonksiyonu tanımlar, `trial.suggest_float("C", 1e-3, 1e3, log=True)` ile parametre önerir, `study.optimize(objective, n_trials=50)` ile çalıştırırsın. Tarayıcıda kurulu değildir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/hiperparametre-optimizasyon/ex1"
+  prompt="load_breast_cancer verisinde SVC icin GridSearchCV calistir: izgara {'C': [0.1, 1, 10]}, cv=5, n_jobs=1. Sonucu 'grid' degiskenine ata ve fit et. grid.best_params_ icinde 'C' bulunmali."
+  starterCode={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import GridSearchCV\n\nX, y = load_breast_cancer(return_X_y=True)\nizgara = {"C": [0.1, 1, 10]}\n# grid = ...\n# grid.fit(X, y)`}
+  setup={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import GridSearchCV`}
+  tests={`assert "C" in grid.best_params_\nassert grid.best_score_ > 0.85`}
+  packages={['scikit-learn']}
+  hintOnFail={`grid = GridSearchCV(SVC(), izgara, cv=5, n_jobs=1); grid.fit(X, y)`}
+  solution={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import GridSearchCV\n\nX, y = load_breast_cancer(return_X_y=True)\nizgara = {"C": [0.1, 1, 10]}\ngrid = GridSearchCV(SVC(), izgara, cv=5, n_jobs=1)\ngrid.fit(X, y)`}
+/>
+
+## 📝 Özet
+- **Hiperparametre** = sen seçersin (eğitimden önce); **parametre** = model öğrenir
+- **GridSearchCV** = tüm kombinasyonlar (kapsamlı, yavaş)
+- **RandomizedSearchCV** = rastgele N deneme (hızlı, çoğu zaman yeterli)
+- **Optuna** = akıllı/Bayesian arama (en verimli, Pro Mod)
+- **Nested CV** = iç döngü ayar seçer, dış döngü **dürüst** ölçer → iyimser yanlılığı kaldırır
+- `best_score_`'u nihai başarı sanma; tarayıcıda her zaman `n_jobs=1`

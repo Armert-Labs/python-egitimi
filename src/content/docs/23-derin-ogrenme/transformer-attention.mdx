@@ -1,0 +1,118 @@
+---
+title: "Attention ve Transformer Mimarisi"
+description: "Modern NLP'nin kalbi — self-attention sezgisi, RNN/LSTM'in neden aşıldığı ve BERT vs GPT farkı"
+sidebar:
+  order: 3.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tüm modern LLM'lerin temelindeki mimariyi kavrayacaksın: **transformer**. **Attention**'ın (dikkat mekanizması, her kelimenin diğer kelimelere "ne kadar dikkat edeceğini" hesaplama) sezgisini, neden **RNN/LSTM**'in (sırayla okuyan eski dil modelleri) aşıldığını ve **BERT** (encoder, anlama odaklı) ile **GPT** (decoder, üretme odaklı) farkını öğreneceksin. Attention ağırlıklarının nasıl hesaplandığını `numpy` ile basitçe çalıştıracağız. Bu sezgi olmadan LLM/RAG mühendisliği yapılamaz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Toplantıda herkesi dinlemek:** Bir cümleyi anlamak, bir toplantı masasındaki herkesi aynı anda dinlemek gibidir. "Banka kenarında oturdu" cümlesinde "banka" kelimesinin anlamını çözmek için, o kelime masadaki diğerlerine bakar: "kenar" ve "oturdu" yüksek sesle "ben park bankıyım" der; "kenar" güçlü sinyal verir. **Attention** tam budur: her kelime, cümledeki **tüm** diğer kelimelere farklı **dikkat ağırlıkları** verir ve anlamını onlardan toplar. Eski yöntem (**RNN**) ise cümleyi soldan sağa **tek tek** okurdu — kulağı bir öncekine dönük, uzaktaki kelimeyi unutan bir dinleyici gibi. Transformer ise herkesi aynı anda, paralel duyar.
+</Callout>
+
+## 📖 Kavram
+Eski dil modelleri (**RNN**, **LSTM**) cümleyi kelime kelime, **sırayla** işlerdi. İki büyük sorunu vardı: (1) uzaktaki kelimeleri unuturlar (uzun bağımlılık zayıf), (2) sıralı oldukları için **paralelleştirilemezler** (yavaş eğitim). **Transformer** ikisini birden çözer.
+
+Kalbindeki fikir **self-attention** (öz-dikkat):
+
+- Her kelime üç vektör üretir: **Query** (sorgu: "ben ne arıyorum?"), **Key** (anahtar: "ben neyim?"), **Value** (değer: "taşıdığım bilgi").
+- Bir kelimenin Query'si, tüm kelimelerin Key'leriyle karşılaştırılır → her kelimeye bir **dikkat ağırlığı** çıkar (ilgili olana yüksek).
+- Çıktı, bu ağırlıklarla Value'ların toplamıdır. Yani her kelime, ilgili kelimelerden bilgi **toplar**.
+- Tüm kelimeler **aynı anda** (paralel) işlenir — RNN'in sıralı darboğazı yok.
+
+Transformer iki ana parçadan kurulur ve modern modeller bunları farklı kullanır:
+
+- **Encoder** (kodlayıcı): Metni **anlamaya** odaklanır, her iki yönü de görür. **BERT** budur — sınıflandırma, arama, anlamsal görevler için.
+- **Decoder** (çözücü): Metni **üretmeye** odaklanır, sadece soluna bakar (sonrakini görmeden tahmin eder). **GPT** budur — metin üretimi, sohbet, kod yazma.
+
+## ▶️ Canlı Örnek — Attention ağırlıkları
+Self-attention'ın kalbi: bir kelimenin diğerlerine ne kadar "dikkat" ettiğini, Query–Key benzerliğinden **softmax** ile hesaplamak. Toplamı 1 olan ağırlıklar çıkar:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# 3 kelimelik mini cumle, her kelime icin Key vektoru (basit)
+key = np.array([
+    [1.0, 0.0],   # kelime0
+    [0.9, 0.1],   # kelime1 (kelime0'a benzer)
+    [0.0, 1.0],   # kelime2 (farkli)
+])
+
+# kelime0'in sorgusu (Query)
+query = np.array([1.0, 0.0])
+
+# 1) Query ile her Key'in benzerligi (nokta carpim = skor)
+skorlar = key @ query
+print("Ham skorlar:", skorlar)
+
+# 2) Softmax -> toplami 1 olan dikkat agirliklari
+exp = np.exp(skorlar - np.max(skorlar))
+dikkat = exp / exp.sum()
+print("Dikkat agirliklari:", np.round(dikkat, 3))
+print("Toplam:", round(dikkat.sum(), 3))`} />
+
+kelime0 en çok kendine ve ona benzeyen kelime1'e dikkat eder, farklı olan kelime2'ye az. Bu ağırlıklarla Value'lar toplanınca kelime0'ın yeni, **bağlamla zenginleşmiş** temsili çıkar. Tüm kelimeler için aynı işlem paralel yapılır.
+
+## 🔬 Adım adım
+1. Her kelime için **Query, Key, Value** vektörleri üretilir (öğrenilmiş matrislerle).
+2. Bir kelimenin **Query**'si tüm **Key**'lerle çarpılır → ham **skorlar** (kim kime ilgili).
+3. **Softmax** → skorları toplamı 1 olan **dikkat ağırlıklarına** çevirir.
+4. Bu ağırlıklarla **Value**'lar toplanır → kelimenin bağlamla zenginleşmiş yeni temsili.
+5. Bu işlem tüm kelimeler için **paralel** yapılır; üst üste katmanlarla derinleşir.
+
+Gerçek transformer'ı sıfırdan yazmazsın; hazır bloklarla kullanılır (sonraki ders: Hugging Face). Kavramsal iskelet, **statik**:
+
+```python
+import torch.nn as nn
+
+# Tek bir transformer encoder katmani (kavramsal)
+katman = nn.TransformerEncoderLayer(d_model=512, nhead=8)
+encoder = nn.TransformerEncoder(katman, num_layers=6)
+# BERT ~ encoder yigini (anlama), GPT ~ decoder yigini (uretme)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Transformer'ı sıfırdan kurmak yerine genelde hazır modeller kullanılır. Bir sonraki derste **Hugging Face** ile BERT/GPT'yi birkaç satırda çalıştıracaksın. Yine de PyTorch katmanlarını denemek istersen:
+
+```bash
+uv pip install torch
+```
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**BERT ile GPT'yi karıştırmak.** **BERT (encoder)** metni **anlamaya** yarar — sınıflandırma, anlamsal arama, embedding çıkarma. **GPT (decoder)** metni **üretmeye** yarar — sohbet, yazı, kod. Sınıflandırma görevine GPT, üretim görevine BERT koşmak yanlış araç seçimidir. Önce görevin "anlama mı, üretme mi?" diye sor.
+</Callout>
+
+<Callout type="uyari">
+**Softmax'tan önce ölçeklemeyi unutmak.** Gerçek attention'da skorlar, vektör boyutunun kareköküne **bölünür** (`/ sqrt(d_k)`). Bu olmadan büyük boyutlarda skorlar şişer, softmax tek kelimeye %100 yapışır ve öğrenme bozulur. "Scaled dot-product attention" adındaki "scaled" tam bu yüzdendir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/transformer-attention/ex1"
+  prompt="Verilen 'skorlar' dizisine softmax uygula ve toplami 1 olan dikkat agirliklarini 'dikkat' degiskenine ata. (Kararlilik icin once max'i cikar.)"
+  starterCode={`import numpy as np\n\nskorlar = np.array([2.0, 1.0, 0.0])\n# exp = ...\n# dikkat = ...`}
+  setup={`import numpy as np`}
+  tests={`assert abs(dikkat.sum() - 1.0) < 1e-6\nassert dikkat[0] > dikkat[1] > dikkat[2]\nassert abs(dikkat[0] - 0.6652) < 1e-3`}
+  packages={['numpy']}
+  hintOnFail={`exp = np.exp(skorlar - np.max(skorlar)); dikkat = exp / exp.sum(). En yuksek skor en yuksek agirligi alir.`}
+  solution={`import numpy as np\n\nskorlar = np.array([2.0, 1.0, 0.0])\nexp = np.exp(skorlar - np.max(skorlar))\ndikkat = exp / exp.sum()`}
+/>
+
+## 📝 Özet
+- **Transformer** = tüm modern LLM'lerin temel mimarisi; kalbinde **self-attention** vardır.
+- **Attention** = her kelime diğer tüm kelimelere **dikkat ağırlığı** verir, anlamını onlardan toplar.
+- **Query/Key/Value** → Query-Key benzerliği + **softmax** = dikkat ağırlıkları → Value toplamı.
+- **RNN/LSTM** sırayla okur, uzağı unutur, yavaştır; transformer **paralel** ve uzun bağımlılıkta güçlü.
+- **BERT (encoder)** = anlama (sınıflandırma, arama); **GPT (decoder)** = üretme (sohbet, yazı).
+- Skorlar softmax'tan önce `sqrt(d_k)`'ye bölünür ("scaled" attention).
+- Bu sezgi olmadan **LLM/RAG mühendisliği** yapılamaz.

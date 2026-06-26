@@ -1,0 +1,128 @@
+---
+title: "Transfer Learning ve Fine-Tuning"
+description: "Sıfırdan değil hazır modelden başlamak — pretrained model, feature extraction vs full fine-tune ve augmentation"
+sidebar:
+  order: 2.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Az veriyle güçlü model çıkarmanın anahtarını öğreneceksin: **transfer learning** (öğrenme aktarımı, başkasının eğittiği bilgiyi devralma). **Pretrained model** (önceden eğitilmiş model) kavramını, iki stratejiyi — **feature extraction** (özellik çıkarma, gövdeyi dondurup sadece son katmanı eğitme) ve **full fine-tune** (tüm ağı az veriyle yeniden ayarlama) — ve görüntülerde **data augmentation**'ı (veri çoğaltma) kavrayacaksın. Stratejilerin parametre maliyetini saf Python ile hesaplayacağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Usta aşçıyı işe almak:** Yeni bir restoran açacaksın. İki seçenek var. Birincisi: hiç mutfak bilmeyen birini sıfırdan yıllarca eğitmek (sıfırdan model eğitmek — çok veri, çok zaman). İkincisi: yıllarca pişirmiş bir **usta aşçıyı** işe alıp ona sadece **senin menünü** öğretmek (transfer learning). Usta zaten doğramayı, ateşi, sosları biliyor — sen sadece birkaç özel tarifi gösterirsin. Birkaç günde hazır olur. İşte pretrained model bu ustadır: milyonlarca görüntüde "kenar, doku, şekil görmeyi" çoktan öğrenmiştir; sen ona sadece kendi sınıflarını öğretirsin.
+</Callout>
+
+## 📖 Kavram
+Bir sinir ağını **sıfırdan** eğitmek milyonlarca örnek ve çok GPU saati ister. Çoğu projede o kadar veri yoktur. **Transfer learning** bu sorunu çözer: ImageNet gibi dev veri setinde eğitilmiş bir modeli alır, onun öğrendiği genel özellikleri devralırsın.
+
+Bir görüntü modeli iki parçaya ayrılır:
+
+- **Gövde / backbone** (alt katmanlar): Kenar, doku, şekil gibi **genel** görsel özellikleri çıkarır. Bunlar her görüntüde işe yarar.
+- **Baş / head** (son katman): Bu özellikleri **senin sınıflarına** (kedi/köpek, kusurlu/sağlam) çevirir.
+
+İki strateji:
+
+- **Feature extraction**: Gövdeyi **dondurursun** (ağırlıkları sabit, `requires_grad=False`), sadece yeni başı eğitirsin. Çok az veriyle, hızlı. Veri azsa ilk tercih.
+- **Full fine-tune**: Gövdeyi de küçük bir learning rate ile **birlikte ayarlarsın**. Daha çok veri ve dikkat ister ama daha yüksek doğruluk verebilir.
+
+**Data augmentation**: Eldeki görüntüleri çevirerek, döndürerek, kırparak **yapay olarak çoğaltırsın**. Aynı kedinin aynalanmışı da kedidir — model böylece az veriden daha çok şey öğrenir ve ezberlemez.
+
+## ▶️ Canlı Örnek — İki stratejinin maliyeti
+Feature extraction'da neden çok daha az parametre eğittiğini sayıyla görelim. Gövde dondurulduğunda sadece baş eğitilir:
+
+<PyCell packages={[]} code={`# Tipik bir pretrained agin parametre dagilimi (yaklasik)
+govde_param = 23_000_000   # backbone: kenar/doku/sekil bilgisi
+bas_param   = 20_490       # head: 512 ozellik -> 10 sinif (512*40 + ...)
+
+toplam = govde_param + bas_param
+
+# Strateji 1: feature extraction -> sadece bas egitilir
+egitilen_fe = bas_param
+
+# Strateji 2: full fine-tune -> her sey egitilir
+egitilen_ft = toplam
+
+print("Toplam parametre        :", toplam)
+print("Feature extraction egitir:", egitilen_fe, "(govde DONDU)")
+print("Full fine-tune egitir    :", egitilen_ft)
+print("Oran:", round(egitilen_ft / egitilen_fe), "kat daha cok parametre")`} />
+
+Feature extraction binlerce parametre eğitirken full fine-tune milyonlarcasını eğitir. Az verin varsa, dondurulmuş gövde + küçük baş hem hızlı hem de overfitting'e dirençlidir.
+
+## 🔬 Adım adım
+1. Pretrained model = milyonlarca örnekte eğitilmiş, genel görsel bilgi içeren ağ.
+2. **Gövde** kenar/doku/şekil çıkarır (her görüntüde işe yarar) → bunu devralırsın.
+3. **Baş**ı kendi sınıf sayına göre **değiştirirsin** (ör. 1000 sınıf → 2 sınıf).
+4. **Feature extraction**: gövdeyi dondur, sadece yeni başı eğit (az veri, hızlı).
+5. **Full fine-tune**: yeterli verin varsa gövdeyi de küçük lr ile birlikte ayarla.
+
+Aşağıda PyTorch'ta transfer learning iskeleti var. Tarayıcıda çalışmaz, okumalık:
+
+```python
+import torch.nn as nn
+from torchvision import models, transforms
+
+# 1) Pretrained modeli yukle
+model = models.resnet18(weights="IMAGENET1K_V1")
+
+# 2) Feature extraction: govdeyi dondur
+for p in model.parameters():
+    p.requires_grad = False
+
+# 3) Basi kendi sinif sayinla degistir (ornek: 2 sinif)
+model.fc = nn.Linear(model.fc.in_features, 2)   # sadece bu egitilir
+
+# 4) Data augmentation (egitim icin)
+egitim_donusum = transforms.Compose([
+    transforms.RandomHorizontalFlip(),   # yatay aynala
+    transforms.RandomRotation(10),       # hafif dondur
+    transforms.ToTensor(),
+])
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Transfer learning'i çalıştırmak için PyTorch + torchvision kur. `uv` ile:
+
+```bash
+uv pip install torch torchvision
+```
+
+`torchvision.models` içinde ResNet, EfficientNet gibi hazır pretrained modeller vardır; tek satırla indirip kullanırsın. Az verili gerçek projede üretim modeli çıkarmanın en hızlı yolu budur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Başı değiştirmeyi unutmak.** Pretrained model 1000 ImageNet sınıfına göre kurulmuştur. Kendi 2 sınıflık verinle kullanmadan önce son katmanı (`model.fc`) **kendi sınıf sayına** göre değiştirmelisin. Aksi hâlde boyut hatası alır ya da yanlış sayıda çıktı üretirsin.
+</Callout>
+
+<Callout type="uyari">
+**Az veride full fine-tune'a koşmak.** Birkaç yüz görselle tüm 23M parametreyi eğitmeye kalkarsan model **ezberler** (overfitting). Az veride önce **feature extraction** dene (gövde dondurulu). Verin büyüdükçe ya da doğruluk yetmezse full fine-tune'a geç — küçük learning rate ile. Doğru sıra: önce dondur, gerekirse çöz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/transfer-learning/ex1"
+  prompt="Feature extraction'da sadece bas egitilir. govde_param dondurulduguna gore, egitilecek parametre sayisini 'egitilen' degiskenine ata. Ayrica full fine-tune full sayinin egitilen'in kac katini egittigini (tam sayiya yuvarla) 'kat' degiskenine yaz."
+  starterCode={`govde_param = 11_000_000\nbas_param = 5_130\n# egitilen = ...  (sadece bas)\n# kat = ...  (toplam / egitilen, round)`}
+  setup={``}
+  tests={`assert egitilen == 5130\nassert kat == round((11_000_000 + 5_130) / 5_130)`}
+  packages={[]}
+  hintOnFail={`egitilen = bas_param (govde dondu). toplam = govde_param + bas_param; kat = round(toplam / egitilen).`}
+  solution={`govde_param = 11_000_000\nbas_param = 5_130\negitilen = bas_param\ntoplam = govde_param + bas_param\nkat = round(toplam / egitilen)`}
+/>
+
+## 📝 Özet
+- **Transfer learning** = başkasının dev veride eğittiği bilgiyi devralmak; sıfırdan eğitmeye gerek kalmaz.
+- **Pretrained model** = milyonlarca örnekte eğitilmiş, genel görsel bilgi taşıyan ağ.
+- **Gövde** genel özellik çıkarır (devralınır), **baş** senin sınıflarına çevirir (değiştirilir).
+- **Feature extraction** = gövdeyi dondur, sadece başı eğit (az veri, hızlı, ilk tercih).
+- **Full fine-tune** = gövdeyi de küçük lr ile ayarla (çok veri, daha yüksek doğruluk).
+- **Data augmentation** = görselleri çevir/döndür/kırp ile çoğalt; az veriden çok öğren.
+- Gerçek kod **statik** — çalıştırmak için Pro Mod: `uv pip install torch torchvision`.

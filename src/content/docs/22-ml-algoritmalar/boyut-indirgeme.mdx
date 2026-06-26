@@ -1,0 +1,127 @@
+---
+title: "Boyut İndirgeme: PCA, t-SNE, UMAP"
+description: "PCA açıklanan varyans, t-SNE/UMAP görselleştirme tuzakları ve DBSCAN kümeleme"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Çok özellikli (yüksek boyutlu) veriyi az boyuta sıkıştıran **boyut indirgeme** yöntemlerini öğreneceksin: **PCA** (açıklanan varyansla doğrusal sıkıştırma), **t-SNE** ve **UMAP** (görselleştirme için doğrusal olmayan yöntemler). Ayrıca etiketsiz veride yapı bulmak için **DBSCAN** (yoğunluk tabanlı kümeleme) ve hiyerarşik kümelemeye değineceksin — ve görselleştirme tuzaklarını fark edeceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Heykelin gölgesi:** Karmaşık bir 3 boyutlu heykeli düz bir kâğıda anlatmak istiyorsun. **PCA** der ki: "Heykeli en **geniş göründüğü açıdan** aydınlat, gölgesini al — en çok bilgi o gölgede kalır." Gölge gerçek mesafeleri korur. **t-SNE/UMAP** ise farklıdır: "Komşuları bir arada tutayım da **gruplar** belli olsun" — ama bunu yaparken **gerçek uzaklıkları bozabilir**: iki küme arası mesafe veya küme boyutları yanıltıcı olur. Yani t-SNE haritası güzel görünür ama "şu küme şundan 3 kat uzak" diye **okuma yapamazsın**.
+</Callout>
+
+## 📖 Kavram
+**PCA (Principal Component Analysis):** Veriyi, varyansın (bilginin) en çok olduğu yeni eksenlere (temel bileşenler) **doğrusal** olarak yansıtır. **Açıklanan varyans oranı** (explained variance ratio) her bileşenin bilginin ne kadarını taşıdığını söyler. İlk 2-3 bileşen verinin çoğunu açıklıyorsa, kalanı atıp boyutu güvenle düşürebilirsin. PCA hem görselleştirme hem **gürültü azaltma/hızlandırma** için kullanılır.
+
+**t-SNE (t-distributed Stochastic Neighbor Embedding):** Doğrusal **değildir**. Yakın komşuları yakın tutarak veriyi 2B'ye iter. Kümeleri görsel olarak ayırmada harikadır ama:
+- Kümeler arası **mesafeler** anlamlı değildir.
+- Küme **boyutları** anlamlı değildir.
+- `perplexity` parametresine ve rastgeleliğe duyarlıdır.
+
+**UMAP:** t-SNE'ye benzer ama genelde **daha hızlı** ve global yapıyı biraz daha iyi korur. Ayrı kütüphane gerektirir (Pro Mod).
+
+**DBSCAN (Density-Based Spatial Clustering):** KMeans'ten farklı olarak **küme sayısını önceden istemez**. Yoğun bölgeleri küme yapar, seyrek noktaları **gürültü** (-1 etiketi) olarak işaretler. Tuhaf şekilli kümelerde ve aykırı değer tespitinde güçlüdür. **Hiyerarşik kümeleme** ise kümeleri ağaç gibi (dendrogram) iç içe kurar; istediğin seviyeden kesip küme sayısını seçersin.
+
+## ▶️ Canlı Örnek — PCA açıklanan varyans
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_digits
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+
+X, _ = load_digits(return_X_y=True)   # 64 ozellik (8x8 piksel)
+Xs = StandardScaler().fit_transform(X)
+
+pca = PCA().fit(Xs)
+birikimli = np.cumsum(pca.explained_variance_ratio_)
+
+for k in [2, 5, 10, 20, 30]:
+    print(f"Ilk {k:>2} bilesen verinin %{100*birikimli[k-1]:.1f}'ini acikliyor")`} />
+
+64 boyutu birkaç bileşene indirip bilginin büyük kısmını koruyabiliyoruz — işte boyut indirgemenin gücü.
+
+## ▶️ Canlı Örnek — PCA vs t-SNE görselleştirme
+
+<PyCell packages={['scikit-learn', 'matplotlib']} code={`import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+
+X, y = load_digits(return_X_y=True)
+Xs = StandardScaler().fit_transform(X)
+
+pca2  = PCA(n_components=2).fit_transform(Xs)
+tsne2 = TSNE(n_components=2, perplexity=30, random_state=0,
+             init="pca").fit_transform(Xs)
+
+fig, eksen = plt.subplots(1, 2, figsize=(10, 4))
+eksen[0].scatter(pca2[:, 0], pca2[:, 1], c=y, cmap="tab10", s=8)
+eksen[0].set_title("PCA (mesafeler anlamli)")
+eksen[1].scatter(tsne2[:, 0], tsne2[:, 1], c=y, cmap="tab10", s=8)
+eksen[1].set_title("t-SNE (kumeler net, mesafeler ALDATICI)")`} />
+
+t-SNE rakam kümelerini çok net ayırır ama o haritada "kümeler arası mesafe"yi yorumlama — t-SNE'nin tuzağı budur.
+
+## ▶️ Canlı Örnek — DBSCAN küme sayısını kendi bulur
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import make_moons
+from sklearn.cluster import DBSCAN, KMeans
+
+X, _ = make_moons(n_samples=300, noise=0.06, random_state=0)
+
+db = DBSCAN(eps=0.2, min_samples=5).fit(X)
+km = KMeans(n_clusters=2, random_state=0, n_init=10).fit(X)
+
+n_db = len(set(db.labels_) - {-1})   # -1 = gurultu
+print(f"DBSCAN bulunan kume sayisi: {n_db} (eps/min_samples'ten kendi cikardi)")
+print(f"DBSCAN gurultu nokta sayisi: {np.sum(db.labels_ == -1)}")
+print("KMeans 2 kume ister ama ay seklini duz boler; DBSCAN egriyi takip eder")`} />
+
+DBSCAN, ay şeklindeki iç içe iki yapıyı yoğunluğa bakarak yakalar ve aykırıları gürültü işaretler — KMeans bunu yapamaz.
+
+## 🔬 Adım adım
+1. PCA öncesi `StandardScaler` ile ölçekle (PCA varyansa bakar, ölçek önemlidir).
+2. `PCA().explained_variance_ratio_` → her bileşenin bilgi payı; `np.cumsum` ile birikimli bak.
+3. Görselleştirme için `PCA(n_components=2)` (mesafe korur) veya `TSNE(n_components=2)` (küme ayırır, mesafe bozar).
+4. `DBSCAN(eps, min_samples)` → küme sayısı **istemez**, gürültüyü `-1` ile işaretler.
+5. Etiketsiz veride yapı ararken birden çok yöntemi karşılaştır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**t-SNE/UMAP haritasında mesafe ve küme boyutu okuma!** "Bu iki küme birbirine çok uzak" veya "bu küme daha büyük" gibi yorumlar **yanlıştır** — bu yöntemler sadece komşuluğu korur, global geometriyi değil. Mesafe yorumu gerekiyorsa PCA kullan.
+</Callout>
+
+<Callout type="uyari">
+**DBSCAN'i ölçeklemeden ve `eps` ayarlamadan çalıştırma.** `eps` (komşuluk yarıçapı) veriye çok bağlıdır; yanlış `eps` ya her şeyi tek küme yapar ya da hepsini gürültü sayar. Önce `StandardScaler`, sonra `eps`'i k-distance grafiğiyle seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/boyut-indirgeme/ex1"
+  prompt="load_digits verisini StandardScaler ile olcekle, PCA ile ilk kac bilesenin verinin >=%90'ini acikladigini bul ve 'n_bilesen' degiskenine ata (birikimli aciklanan varyans >= 0.90 olan en kucuk sayi)."
+  starterCode={`import numpy as np\nfrom sklearn.datasets import load_digits\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.decomposition import PCA\n\nX, _ = load_digits(return_X_y=True)\nXs = StandardScaler().fit_transform(X)\n# pca = PCA().fit(Xs)\n# n_bilesen = ...`}
+  setup={`import numpy as np\nfrom sklearn.datasets import load_digits\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.decomposition import PCA\nX, _ = load_digits(return_X_y=True)\nXs = StandardScaler().fit_transform(X)`}
+  tests={`assert 1 <= n_bilesen <= 64\nbirikimli = np.cumsum(PCA().fit(Xs).explained_variance_ratio_)\nassert birikimli[n_bilesen-1] >= 0.90\nassert birikimli[n_bilesen-2] < 0.90, "En kucuk sayi olmali"`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`pca = PCA().fit(Xs); birikimli = np.cumsum(pca.explained_variance_ratio_); n_bilesen = int(np.argmax(birikimli >= 0.90)) + 1`}
+  solution={`import numpy as np\nfrom sklearn.datasets import load_digits\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.decomposition import PCA\n\nX, _ = load_digits(return_X_y=True)\nXs = StandardScaler().fit_transform(X)\npca = PCA().fit(Xs)\nbirikimli = np.cumsum(pca.explained_variance_ratio_)\nn_bilesen = int(np.argmax(birikimli >= 0.90)) + 1`}
+/>
+
+## 📝 Özet
+- **PCA** = doğrusal sıkıştırma; **açıklanan varyans** ile kaç bileşen yeter görürsün; mesafeleri korur
+- **t-SNE/UMAP** = doğrusal olmayan görselleştirme; kümeleri ayırır ama **mesafe/boyut aldatıcıdır**
+- **DBSCAN** = yoğunluk tabanlı; küme sayısı **istemez**, gürültüyü `-1` ile işaretler
+- **Hiyerarşik kümeleme** = dendrogram; istediğin seviyeden keserek küme sayısı seçilir
+- PCA ve DBSCAN öncesi **ölçekle** (`StandardScaler`); t-SNE haritasında mesafe okuma
+- Etiketsiz veride yapı bulmanın senior araçları bunlardır

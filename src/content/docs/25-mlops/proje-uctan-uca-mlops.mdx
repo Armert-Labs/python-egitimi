@@ -1,0 +1,188 @@
+---
+title: "Proje: Uçtan Uca MLOps Hattı"
+description: "MLflow takip, model registry, FastAPI serving, drift monitoring ve retraining tetikleyicisini tek hatta birleştirme"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track boyunca öğrendiğin parçaları **tek bir uçtan uca hatta** birleştireceksin: deney takibi (MLflow), **model registry**, **FastAPI** ile serving (servis etme), **drift monitoring** (kayma izleme) ve **retraining** (yeniden eğitim) tetikleyicisi. Amaç tek tek araçları ezberlemek değil; bir modelin doğumdan emekliliğe kadar olan **yaşam döngüsünü** uçtan uca görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoranın tüm işleyişi:** Şimdiye kadar mutfağın tek tek istasyonlarını öğrendin — tarif defteri (deney takibi), kiler rafı (registry), servis (FastAPI), kalite kontrol (drift izleme), menü yenileme (retraining). Bu proje, hepsini **çalışan bir restorana** dönüştürmek: sipariş gelir → mutfak hazırlar → servis eder → kalite izlenir → gerekirse menü yenilenir. Parçaları biliyorsun; şimdi **akışı** kuruyoruz.
+</Callout>
+
+## 🗺️ Proje Planı
+Hattı beş aşamada kuracağız:
+
+1. **Eğit + takip et:** Modeli eğit, parametre/metrikleri MLflow'a logla.
+2. **Registry'ye al:** En iyi modeli sürümlü olarak registry'ye kaydet, "Production" etiketle.
+3. **Serving:** FastAPI ile modeli bir `/tahmin` ucu (endpoint) olarak yayına al.
+4. **İzle:** Gelen veriyi referansla karşılaştırıp drift (PSI) ölç.
+5. **Retraining tetikle:** Drift eşiği aşılırsa "yeniden eğit" sinyali üret; yeni model eskiyi geçerse registry'de yeni sürüm.
+
+Aşağıdaki parçalardan **çalıştırılabilir olanları** tarayıcıda koşacağız (eğitim, registry mantığı, drift, retraining kararı). FastAPI ve MLflow sunucusu tarayıcıda çalışmaz → statik kod + Pro Mod.
+
+## 🧩 Parça 1 — Eğitim ve Deney Takibi (çalışır)
+
+Modeli eğitip "deney kaydı"nı bir sözlükle taklit edelim (MLflow'un loglama mantığı).
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+
+X, y = load_breast_cancer(return_X_y=True)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+# Skew'e karsi: olcekleme + model TEK Pipeline'da
+hat = Pipeline([("olcek", StandardScaler()),
+                ("model", LogisticRegression(max_iter=2000))])
+hat.fit(Xtr, ytr)
+
+# DENEY KAYDI (MLflow log_param/log_metric sezgisi)
+deney = {
+    "params": {"model": "LogisticRegression", "max_iter": 2000, "seed": 0},
+    "metrics": {"accuracy": round(hat.score(Xte, yte), 4)},
+}
+print("Deney kaydi:", deney)`} />
+
+## 🧩 Parça 2 — Model Registry (çalışır)
+
+Sürümlü bir registry'yi sözlükle taklit edelim: yeni sürüm ekle, "Production" işaretle.
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+
+X, y = load_breast_cancer(return_X_y=True)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+class Registry:
+    def __init__(self):
+        self.surumler = {}
+        self.production = None
+    def kaydet(self, model, metrik):
+        v = f"v{len(self.surumler) + 1}"
+        self.surumler[v] = {"model": model, "accuracy": metrik}
+        return v
+    def production_yap(self, v):
+        self.production = v
+
+reg = Registry()
+hat = Pipeline([("olcek", StandardScaler()),
+                ("model", LogisticRegression(max_iter=2000))]).fit(Xtr, ytr)
+v1 = reg.kaydet(hat, round(hat.score(Xte, yte), 4))
+reg.production_yap(v1)
+print("Kayitli surum:", v1, "| accuracy:", reg.surumler[v1]["accuracy"])
+print("Production surum:", reg.production)`} />
+
+## 🧩 Parça 3 — Serving (FastAPI, statik kod)
+
+FastAPI ve uvicorn tarayıcıda çalışmaz; tipik serving kodu şöyle görünür:
+
+```python
+from fastapi import FastAPI
+from pydantic import BaseModel
+import joblib
+
+app = FastAPI()
+model = joblib.load("production_model.joblib")  # registry'deki Production surumu
+
+class Istek(BaseModel):
+    ozellikler: list[float]
+
+@app.post("/tahmin")
+def tahmin(istek: Istek):
+    import numpy as np
+    X = np.array(istek.ozellikler).reshape(1, -1)
+    sonuc = int(model.predict(X)[0])     # Pipeline ham veriyi kendi olcekler
+    return {"tahmin": sonuc}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Serving'i kendi makinende ayağa kaldırmak için:
+
+```bash
+uv pip install fastapi uvicorn mlflow
+uvicorn servis:app --reload
+```
+
+Sonra `http://127.0.0.1:8000/docs` adresinden `/tahmin` ucunu deneyebilirsin. Üretimde modeli MLflow registry'den (`models:/Model/Production`) yüklersin; böylece serving her zaman **Production** etiketli sürümü kullanır.
+</Callout>
+
+## 🧩 Parça 4 — Drift İzleme (çalışır)
+
+Gelen üretim verisini referansla karşılaştırıp PSI ile drift ölç.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def psi(referans, uretim, kova=10):
+    sinir = np.percentile(referans, np.linspace(0, 100, kova + 1))
+    sinir[0], sinir[-1] = -np.inf, np.inf
+    r = np.clip(np.histogram(referans, bins=sinir)[0] / len(referans), 1e-6, None)
+    u = np.clip(np.histogram(uretim,  bins=sinir)[0] / len(uretim),  1e-6, None)
+    return float(np.sum((u - r) * np.log(u / r)))
+
+rng = np.random.default_rng(0)
+referans = rng.normal(50, 10, 1000)   # egitim zamani dagilimi
+gelen_normal = rng.normal(50, 10, 500)
+gelen_kaymis = rng.normal(60, 10, 500)
+
+print("PSI (normal):", round(psi(referans, gelen_normal), 4), "-> stabil")
+print("PSI (kaymis):", round(psi(referans, gelen_kaymis), 4), "-> drift")`} />
+
+## 🧩 Parça 5 — Retraining Tetikleyicisi (çalışır)
+
+Drift veya performans eşiği aşılınca "yeniden eğit" sinyalini üret — ve yeni model eskiyi geçerse registry'de yeni sürüm.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def hat_dongusu(psi_deger, eski_acc, yeni_acc, psi_esik=0.2):
+    karar = {"retrain": False, "deploy": False, "sebep": ""}
+    if psi_deger >= psi_esik:
+        karar["retrain"] = True
+        karar["sebep"] = f"drift (PSI={psi_deger} >= {psi_esik})"
+        # Yeniden egitildi; yeni model eskiyi GECTI mi?
+        if yeni_acc >= eski_acc:
+            karar["deploy"] = True   # registry'de yeni surum + Production
+        else:
+            karar["deploy"] = False  # ROLLBACK: eski surumu koru
+    return karar
+
+# Senaryo: drift var, yeni model eskiden iyi -> deploy
+print(hat_dongusu(psi_deger=0.35, eski_acc=0.90, yeni_acc=0.93))
+# Senaryo: drift var ama yeni model KOTU -> rollback (deploy False)
+print(hat_dongusu(psi_deger=0.35, eski_acc=0.90, yeni_acc=0.85))
+# Senaryo: drift yok -> hicbir sey yapma
+print(hat_dongusu(psi_deger=0.05, eski_acc=0.90, yeni_acc=0.90))`} />
+
+Üç senaryo da hattın karar mantığını gösterir: drift yoksa dur; drift varsa yeniden eğit; yeni model eskiyi geçerse deploy, geçemezse **rollback**.
+
+## ✅ Kontrol Listesi
+Uçtan uca bir MLOps hattı kurarken şunları işaretle:
+
+- [ ] **Pipeline** kullandın mı? (dönüşüm + model birlikte → skew yok)
+- [ ] Her eğitimi **takip** ettin mi? (parametre + metrik + seed kaydı)
+- [ ] En iyi modeli **registry**'ye sürümlü kaydedip Production işaretledin mi?
+- [ ] Serving Production sürümünü mü yüklüyor? (en güncel onaylı model)
+- [ ] **Drift** sürekli ölçülüyor mu? (PSI/KS, referansa karşı)
+- [ ] Retraining bir **tetikleyiciye** bağlı mı? (zaman + drift/performans)
+- [ ] Yeni model **doğrulanmadan** yayına gitmiyor mu? (geçemezse **rollback**)
+- [ ] Modelin bir **model card**'ı var mı? (sınırlar, etik, slice performansı)
+
+## 📝 Özet
+- Uçtan uca MLOps hattı = **eğit + takip → registry → serving → izle → retrain** döngüsü
+- **Pipeline** dönüşüm ve modeli birleştirir → training-serving skew engellenir
+- **MLflow** deneyleri loglar ve sürümlü **registry** sağlar; serving Production sürümünü yükler
+- **FastAPI** modeli bir `/tahmin` ucu olarak yayına alır (Pro Mod: `uvicorn`)
+- **Drift izleme** (PSI) gelen veriyi referansla karşılaştırır; eşik aşılınca **retraining** tetiklenir
+- Yeni model eskiyi geçemezse **rollback**; her sürüm registry'de kayıtlı kalır
+- Parçaları tek tek değil, **döngü** olarak düşün — model bir kez değil, sürekli yaşar

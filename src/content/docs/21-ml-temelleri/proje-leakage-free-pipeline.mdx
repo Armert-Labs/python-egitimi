@@ -1,0 +1,159 @@
+---
+title: "Proje: Sızıntısız Uçtan Uca Pipeline"
+description: "Split + imputation + encoding + scaling + SMOTE'u tek ColumnTransformer/Pipeline'da birleştirip baseline ile kıyaslama"
+sidebar:
+  order: 5.95
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track'te öğrendiğin her şeyi **tek bir sızıntısız pipeline'da** birleştireceksin: doğru bölme, eksik veri doldurma, encoding, scaling ve dengesizlik çözümü — hepsi `ColumnTransformer` + `Pipeline` içinde. Sonunda modelini **baseline ile** kıyaslayıp gerçekten değer kattığını kanıtlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek düğmeyle çalışan fabrika:** Önceki derslerde ham maddeyi (veri) elle her tezgahtan tek tek geçirdik: önce doldurma, sonra encoding, sonra ölçekleme... Her elle adım, bir şeyi unutma veya yanlış sıraya koyma (sızıntı) riskidir. Bu projede tüm tezgahları **tek bir banda** dizeceğiz. Tek `fit` düğmesine basınca bant, her adımı doğru sırada ve sadece eğitim verisiyle çalıştıracak. Sızıntı kapısı fiziksel olarak kapanır.
+</Callout>
+
+## 📋 Plan
+Senaryo: Müşteri ayrılacak mı (churn) tahmini. Veride sayısal ve kategorik sütunlar, eksik hücreler ve dengesiz hedef var.
+
+1. **Çerçevele + baseline:** Sınıflandırma, metrik = f1. `DummyClassifier` ile taban çizgisi.
+2. **Doğru böl:** `train_test_split(stratify=y)` (zaman/grup yoksa). Her ön işleme bölmeden **sonra**.
+3. **Sütunları ayır:** Sayısal → impute + scale. Kategorik → impute + one-hot. `ColumnTransformer` ile.
+4. **Tek pipeline:** ColumnTransformer + model tek zincirde. (Dengesizlik için class_weight; SMOTE Pro Mod notu.)
+5. **Değerlendir + kıyasla:** `cross_val_score(f1)` ile, baseline'ı geçti mi kontrol et.
+
+## 🧩 Parçalar
+- **ColumnTransformer**: sayısal ve kategorik sütunlara ayrı alt-pipeline.
+- **Sayısal alt-pipeline**: `SimpleImputer(median)` → `StandardScaler`.
+- **Kategorik alt-pipeline**: `SimpleImputer(most_frequent)` → `OneHotEncoder(handle_unknown="ignore")`.
+- **Model**: `LogisticRegression(class_weight="balanced")` (dengesizliği tek satırla çöz).
+- **Hepsi tek `Pipeline`** → fit/predict tek çağrı, sızıntı imkânsız.
+
+## ▶️ Tam Kod — Sızıntısız uçtan uca pipeline
+
+<PyCell packages={['scikit-learn', 'pandas', 'numpy']} code={`import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import f1_score
+
+# --- Sahte ama gercekci veri (eksikli, kategorik, dengesiz) ---
+rng = np.random.default_rng(0)
+n = 400
+df = pd.DataFrame({
+    "yas": rng.integers(18, 70, n).astype(float),
+    "aylik_harcama": rng.normal(200, 60, n),
+    "sehir": rng.choice(["Ankara", "Izmir", "Bursa"], n),
+    "paket": rng.choice(["temel", "pro", "kurumsal"], n),
+})
+# Hedef: bazi kosullara bagli, dengesiz (~%20 ayrilan)
+olasilik = 0.05 + 0.3 * (df["aylik_harcama"] < 170) + 0.2 * (df["paket"] == "temel")
+y = (rng.random(n) < olasilik).astype(int)
+# Rastgele eksikler ekle
+df.loc[rng.choice(n, 30, replace=False), "yas"] = np.nan
+df.loc[rng.choice(n, 25, replace=False), "sehir"] = np.nan
+
+X = df
+print("Sinif dagilimi:", np.bincount(y), "-> dengesiz")
+
+# --- 2) Once BOL (stratify ile) ---
+X_tr, X_te, y_tr, y_te = train_test_split(
+    X, y, test_size=0.25, random_state=42, stratify=y
+)
+
+# --- 1) BASELINE ---
+dummy = DummyClassifier(strategy="most_frequent").fit(X_tr, y_tr)
+print("Baseline f1:", round(f1_score(y_te, dummy.predict(X_te), zero_division=0), 3))
+
+# --- 3) Sutun gruplari + alt-pipeline'lar ---
+sayisal = ["yas", "aylik_harcama"]
+kategorik = ["sehir", "paket"]
+
+sayisal_pipe = Pipeline([
+    ("imp", SimpleImputer(strategy="median")),
+    ("scale", StandardScaler()),
+])
+kategorik_pipe = Pipeline([
+    ("imp", SimpleImputer(strategy="most_frequent")),
+    ("oh", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+])
+
+on_isleme = ColumnTransformer([
+    ("say", sayisal_pipe, sayisal),
+    ("kat", kategorik_pipe, kategorik),
+])
+
+# --- 4) TEK pipeline: on isleme + model (dengesizlik icin class_weight) ---
+model = Pipeline([
+    ("on", on_isleme),
+    ("clf", LogisticRegression(max_iter=1000, class_weight="balanced")),
+])
+
+# --- 5) Egit + degerlendir + kiyasla ---
+model.fit(X_tr, y_tr)
+print("Model f1   :", round(f1_score(y_te, model.predict(X_te), zero_division=0), 3))
+
+# Saglamlik icin capraz dogrulama (her fold kendi on islemesini ogrenir)
+cv_f1 = cross_val_score(model, X, y, cv=5, scoring="f1").mean()
+print("CV f1      :", round(cv_f1, 3))`} />
+
+Tüm doldurma/encoding/scaling istatistikleri **her fold'da yalnız eğitimden** öğrenilir — sızıntı kapısı kapalı. Model f1'i baseline f1'ini belirgin geçmeli.
+
+## 🔧 SMOTE eklemek (Pro Mod)
+
+Dengesizliği `class_weight` yerine SMOTE ile çözmek istersen, sklearn Pipeline yerine **imblearn Pipeline** kullan (SMOTE sadece eğitime uygulanır):
+
+```python
+from imblearn.pipeline import Pipeline as ImbPipeline
+from imblearn.over_sampling import SMOTE
+
+model = ImbPipeline([
+    ("on", on_isleme),
+    ("smote", SMOTE(random_state=0)),   # sadece fit sirasinda (egitimde)
+    ("clf", LogisticRegression(max_iter=1000)),
+])
+# cross_val_score her fold'da SMOTE'u yalniz egitime uygular -> sizinti yok
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerelde):** `uv pip install imbalanced-learn`. SMOTE'u **asla** ColumnTransformer'dan önce tüm veriye elle uygulama; mutlaka imblearn Pipeline adımı yap. Kural: yeniden örnekleme her zaman fit-zamanı, sadece eğitim.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Önce **böldüm**, ön işleme bölmeden sonra mı? (train-test contamination yok)
+- [ ] Imputer/scaler/encoder hepsi **pipeline içinde** mi? (fit sadece eğitimi gördü)
+- [ ] `OneHotEncoder(handle_unknown="ignore")` ile testteki yeni kategori çökertmiyor mu?
+- [ ] Zaman/grup var mıydı? Varsa `TimeSeriesSplit`/`GroupKFold` kullandım mı?
+- [ ] **Baseline** (DummyClassifier) çıkardım ve model onu **geçti** mi?
+- [ ] Dengesizliği `class_weight` veya **imblearn** SMOTE ile (fold içinde) çözdüm mü?
+- [ ] Metrik iş hedefine uygun mu (dengesizde **f1/recall**, accuracy değil)?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/proje-leakage-free-pipeline/ex1"
+  prompt="Sayisal sutunlar icin SimpleImputer(median)->StandardScaler, kategorik icin SimpleImputer(most_frequent)->OneHotEncoder(handle_unknown='ignore') yapan bir ColumnTransformer kur (degisken: on). Sayisal=['a'], kategorik=['b']. fit_transform sonucunu 'cikti' degiskenine ata; satir sayisi degismemeli."
+  starterCode={`import pandas as pd\nimport numpy as np\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.preprocessing import StandardScaler, OneHotEncoder\n\nX = pd.DataFrame({"a": [1.0, np.nan, 3.0, 4.0], "b": ["x", "y", None, "x"]})\n# say_pipe = Pipeline([...])\n# kat_pipe = Pipeline([...])\n# on = ColumnTransformer([...])\n# cikti = on.fit_transform(X)`}
+  setup={`import pandas as pd\nimport numpy as np\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.preprocessing import StandardScaler, OneHotEncoder`}
+  tests={`import numpy as np\nassert cikti.shape[0] == 4\nassert not np.isnan(np.asarray(cikti, dtype=float)).any()`}
+  packages={['scikit-learn', 'pandas', 'numpy']}
+  hintOnFail={`say_pipe = Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())]); kat_pipe = Pipeline([("imp", SimpleImputer(strategy="most_frequent")), ("oh", OneHotEncoder(handle_unknown="ignore", sparse_output=False))]); on = ColumnTransformer([("say", say_pipe, ["a"]), ("kat", kat_pipe, ["b"])]); cikti = on.fit_transform(X)`}
+  solution={`import pandas as pd\nimport numpy as np\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.preprocessing import StandardScaler, OneHotEncoder\n\nX = pd.DataFrame({"a": [1.0, np.nan, 3.0, 4.0], "b": ["x", "y", None, "x"]})\nsay_pipe = Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())])\nkat_pipe = Pipeline([("imp", SimpleImputer(strategy="most_frequent")), ("oh", OneHotEncoder(handle_unknown="ignore", sparse_output=False))])\non = ColumnTransformer([("say", say_pipe, ["a"]), ("kat", kat_pipe, ["b"])])\ncikti = on.fit_transform(X)`}
+/>
+
+## 📝 Özet
+- Tüm adımları (impute + encode + scale + model) **tek Pipeline + ColumnTransformer**'da birleştir
+- **Önce böl**, sonra her şeyi pipeline içinde → train-test contamination imkânsız
+- Sayısal ve kategorik sütunlara **ayrı alt-pipeline**; `OneHotEncoder(handle_unknown="ignore")`
+- Dengesizliği `class_weight` veya **imblearn** SMOTE (fold içinde) ile çöz
+- Her zaman **baseline** çıkar ve modelin onu geçtiğini doğrula; dengesizde **f1** ile ölç
+- Kontrol listesini her projede gözden geçir — sızıntı en pahalı ve en sinsi hatadır

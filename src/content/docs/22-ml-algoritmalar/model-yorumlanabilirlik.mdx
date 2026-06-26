@@ -1,0 +1,111 @@
+---
+title: "Model Yorumlanabilirliği: Permutation Importance ve SHAP"
+description: "Permutation importance ve SHAP ile model neden bu tahmini yaptı sorusunu yanıtlama"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Model neden bu tahmini yaptı?" sorusunu yanıtlayan **yorumlanabilirlik** (interpretability) araçlarını öğreneceksin: **permutation importance** (özelliği karıştırınca skor ne kadar düşer) ve **SHAP** (her özelliğin tahmine katkısını adilce paylaştıran yöntem). Üretimde regülasyon ve güven için açıklanabilirlik bir senior beklentisidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemeğin sırrını bulmak:** Bir aşçı harika bir çorba yaptı ama tarifi vermiyor. Hangi malzeme **kritik**? **Permutation importance** der ki: "Tek bir malzemeyi gizlice **rastgele biriyle değiştir**, çorba çok bozulduysa o malzeme önemliydi." **SHAP** ise daha adildir: "Her malzemenin lezzete **tam olarak ne kadar** kattığını, tüm kombinasyonları düşünerek paylaştırayım" — sonunda her malzemenin puanları toplandığında çorbanın toplam lezzeti çıkar. Biri kabaca önemi sıralar, diğeri tahmini malzemelere **tam olarak böler**.
+</Callout>
+
+## 📖 Kavram
+Karmaşık modeller (Random Forest, boosting) **kara kutudur**: doğru tahmin eder ama "neden?" demez. Yorumlanabilirlik bu kutuyu açar.
+
+**Permutation importance:** Bir özelliğin değerlerini **rastgele karıştırırsın** (sütunu shuffle). Eğer model skoru **çok düşerse** o özellik önemliydi; az düşerse önemsizdi. Modelden bağımsız (model-agnostik), basit ve güvenilir. **Global** bir ölçüdür: "genel olarak hangi özellik önemli?"
+
+**SHAP** (SHapley Additive exPlanations): Oyun teorisinden gelen **Shapley değeri** fikrine dayanır. Bir tahmini, özelliklerin **katkılarına** adilce böler: `tahmin = taban değer + her özelliğin katkısı`. İki düzeyde çalışır:
+- **Local (yerel):** "**Bu tek** tahminde hangi özellik ne kadar itti/çekti?"
+- **Global:** Tüm yerel açıklamaları toplayıp genel önem çıkarır.
+
+SHAP daha zengindir (yön + büyüklük verir) ama hesabı pahalıdır ve ayrı bir kütüphane gerektirir (Pro Mod). Permutation importance ise `scikit-learn`'de dahili gelir, tarayıcıda çalışır.
+
+## ▶️ Canlı Örnek — permutation importance
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.inspection import permutation_importance
+
+veri = load_breast_cancer()
+X, y, isimler = veri.data, veri.target, veri.feature_names
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+model = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)
+
+sonuc = permutation_importance(model, Xte, yte, n_repeats=10,
+                               random_state=0, n_jobs=1)
+sirali = np.argsort(sonuc.importances_mean)[::-1]
+print("En onemli 5 ozellik (karistirilinca skoru en cok dusuren):")
+for i in sirali[:5]:
+    print(f"  {isimler[i]:<28} onem={sonuc.importances_mean[i]:.4f}")`} />
+
+En üstteki özellikler, karıştırıldığında modelin başarısını en çok düşürenler — yani model **en çok onlara güveniyor**.
+
+## ▶️ Canlı Örnek — Random Forest yerleşik önem ile karşılaştırma
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+
+veri = load_breast_cancer()
+X, y, isimler = veri.data, veri.target, veri.feature_names
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+model = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)
+
+# Agac tabanli modellerin dahili feature_importances_
+sirali = np.argsort(model.feature_importances_)[::-1]
+print("RF dahili onem - en onemli 5:")
+for i in sirali[:5]:
+    print(f"  {isimler[i]:<28} {model.feature_importances_[i]:.4f}")`} />
+
+Yerleşik `feature_importances_` hızlıdır ama yanlı olabilir (çok kategorili özellikleri abartır). Permutation importance genelde **daha güvenilir** bir çapraz kontroldür.
+
+## 🔬 Adım adım
+1. Modeli eğit (`RandomForestClassifier`).
+2. `permutation_importance(model, Xte, yte, n_repeats=10, n_jobs=1)` → her özelliği 10 kez karıştırıp skor düşüşünü ölç.
+3. `importances_mean` → ortalama önem; `np.argsort(...)[::-1]` ile büyükten küçüğe sırala.
+4. Yüksek değer = model o özelliğe çok güveniyor.
+5. `feature_importances_` (yerleşik) ile karşılaştır — tutarlıysa güven artar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Permutation importance'ı eğitim verisinde hesaplama.** Eğitim setinde önem şişer (model ezberlediği özelliklere haksız puan verir). Her zaman **test/doğrulama** verisinde hesapla; gerçek genelleme önemini orada görürsün.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — SHAP:** Yerel açıklama ("bu hastanın tahmini neden 0.92?") için SHAP en güçlüsüdür. `uv add shap`. Tipik kullanım: `explainer = shap.TreeExplainer(model)`, `shap_values = explainer.shap_values(X)`, sonra `shap.summary_plot(...)`. Tarayıcıda kurulu değildir; burada permutation importance ile aynı amacı global düzeyde karşılıyoruz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/model-yorumlanabilirlik/ex1"
+  prompt="Egitilmis RandomForest modelinde test verisi uzerinde permutation_importance hesapla (n_repeats=10, random_state=0, n_jobs=1). En onemli ozelligin indeksini 'en_onemli' degiskenine ata (importances_mean en buyuk olan)."
+  starterCode={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.inspection import permutation_importance\n\nX, y = load_breast_cancer(return_X_y=True)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)\n# sonuc = ...\n# en_onemli = ...`}
+  setup={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.inspection import permutation_importance\nX, y = load_breast_cancer(return_X_y=True)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)`}
+  tests={`assert 0 <= en_onemli < X.shape[1]\nassert sonuc.importances_mean[en_onemli] == sonuc.importances_mean.max()`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`sonuc = permutation_importance(model, Xte, yte, n_repeats=10, random_state=0, n_jobs=1); en_onemli = int(np.argmax(sonuc.importances_mean))`}
+  solution={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.inspection import permutation_importance\n\nX, y = load_breast_cancer(return_X_y=True)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)\nsonuc = permutation_importance(model, Xte, yte, n_repeats=10, random_state=0, n_jobs=1)\nen_onemli = int(np.argmax(sonuc.importances_mean))`}
+/>
+
+## 📝 Özet
+- **Yorumlanabilirlik** = kara kutuyu açıp "neden bu tahmin?" sorusuna cevap
+- **Permutation importance:** özelliği karıştır, skor ne kadar düşerse o kadar önemli (global, model-agnostik)
+- **SHAP:** tahmini özelliklerin katkılarına **adilce böler** (local + global, Pro Mod)
+- Yerleşik `feature_importances_` hızlı ama yanlı olabilir → permutation ile çapraz kontrol
+- Permutation importance'ı **test verisinde** hesapla, eğitimde değil
+- Üretimde regülasyon/güven için açıklanabilirlik **senior beklentisidir**

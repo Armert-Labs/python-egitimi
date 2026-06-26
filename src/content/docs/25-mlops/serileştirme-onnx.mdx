@@ -1,0 +1,120 @@
+---
+title: "Model Serileştirme: pickle Tuzakları ve ONNX"
+description: "joblib/pickle güvenlik ve sürüm tuzakları, ONNX ile taşınabilir model paketleme"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modeli diske kaydetmenin (serileştirme, yani modeli dosyaya çevirme) göründüğü kadar masum olmadığını öğreneceksin. `pickle` ve `joblib`'in hangi tuzakları (güvenlik açığı ve sürüm uyumsuzluğu) içerdiğini, **ONNX** (Open Neural Network Exchange, taşınabilir model formatı) ile bu tuzaklardan nasıl kaçınıldığını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yabancının kavanozdaki yemeği:** `pickle` ile kaydedilmiş bir model, kapalı bir kavanoz gibidir — içinde ne olduğunu açmadan göremezsin ve açtığın an içindekini yemek zorunda kalırsın. Tanımadığın birinden gelen kavanozu açıp yemek tehlikelidir; içine zehir konmuş olabilir. **ONNX** ise etiketi okunabilen, içeriği standart bir kutu konservedir: hangi fabrikadan (kütüphane sürümünden) çıktığı önemli değil, her açacak onu açabilir ve içeriği bellidir.
+</Callout>
+
+## 📖 Kavram
+**Serileştirme:** Bellekteki bir Python nesnesini (eğitilmiş modeli) bir dosyaya çevirip sonra geri yükleyebilmek. scikit-learn dünyasında iki yaygın yol var:
+
+- **`pickle` / `joblib`:** Python nesnesini olduğu gibi byte'lara çevirir. Hızlı ve kolaydır ama iki büyük tuzağı vardır:
+  - **Güvenlik:** `pickle.load` dosyayı açarken içindeki kodu **çalıştırır**. Kötü niyetli biri zararlı kod gömerse, sen dosyayı yüklediğin an o kod senin makinende çalışır. Bu yüzden **güvenmediğin kaynaktan gelen pickle'ı asla yükleme**.
+  - **Sürüm kırılganlığı:** pickle, kaydedildiği scikit-learn/NumPy **sürümüne** bağlıdır. Modeli sklearn 1.2 ile kaydedip 1.5 ile açmaya çalışırsan uyarı alır veya bozulabilir.
+
+- **ONNX:** Modeli kütüphaneden bağımsız, **standart bir çizelge** (hesaplama grafiği) olarak saklar. Bir kez ONNX'e çevirdin mi, onu C++, C#, Java, JavaScript veya farklı sklearn sürümünde **kod çalıştırmadan** yükleyebilirsin. Taşınabilirlik ve güvenlik kazanırsın.
+
+## ▶️ Canlı Örnek — Aynı Süreçte joblib ile Kaydet/Yükle
+
+Tarayıcıda gerçek dosya yok; bu yüzden `io.BytesIO` (bellekte sahte dosya) kullanıp `joblib`'in temel davranışını güvenle gösterelim.
+
+<PyCell packages={['scikit-learn', 'joblib']} code={`import io, joblib
+from sklearn.linear_model import LogisticRegression
+from sklearn.datasets import load_iris
+
+X, y = load_iris(return_X_y=True)
+model = LogisticRegression(max_iter=500).fit(X, y)
+
+# Bellekteki sahte dosyaya kaydet (gercek diske degil)
+tampon = io.BytesIO()
+joblib.dump(model, tampon)
+print("Kaydedilen byte sayisi:", len(tampon.getvalue()))
+
+# Geri yukle ve ayni mi diye kontrol et
+tampon.seek(0)
+geri = joblib.load(tampon)
+print("Ilk 3 tahmin (orijinal):", model.predict(X[:3]).tolist())
+print("Ilk 3 tahmin (yuklenen):", geri.predict(X[:3]).tolist())`} />
+
+İki tahmin satırı birebir aynı çıkar — serileştirme başarılı. Ama dikkat: bu güven **aynı ortamda** geçerli. Farklı sürümde aynı byte'lar sorun çıkarabilir.
+
+## 🔬 Adım adım
+1. **Modeli eğit:** Sıradan bir `fit` — kaydedeceğimiz nesne bu.
+2. **`joblib.dump(model, hedef)`:** Modeli byte'lara çevirip hedefe (dosya veya tampon) yazar.
+3. **`joblib.load(kaynak)`:** Byte'ları geri okuyup modeli yeniden inşa eder.
+4. **Doğrula:** Yüklenen modelin tahminleri orijinalle aynı olmalı.
+5. **Sürümü not et:** Üretimde `joblib` dosyasının yanına `scikit-learn==1.x.y` sürümünü mutlaka yaz — yoksa gelecekte açılmayabilir.
+
+## 📄 Statik Kod — ONNX'e Çevirme (çalıştırılamaz, sadece okuma)
+
+ONNX araçları offline ortamımızda yok; ama tipik dönüşüm tam olarak böyle görünür:
+
+```python
+from skl2onnx import to_onnx
+import numpy as np
+import onnxruntime as ort
+
+# Egitilmis sklearn modelini ONNX'e cevir
+onx = to_onnx(model, X[:1].astype(np.float32))
+with open("model.onnx", "wb") as f:
+    f.write(onx.SerializeToString())
+
+# ONNX modelini KOD CALISTIRMADAN, guvenle yukle ve tahmin al
+oturum = ort.InferenceSession("model.onnx")
+girdi_adi = oturum.get_inputs()[0].name
+sonuc = oturum.run(None, {girdi_adi: X[:3].astype(np.float32)})
+print(sonuc)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kendi bilgisayarında denemek için:
+
+```bash
+uv pip install skl2onnx onnxruntime
+```
+
+`onnxruntime` modeli yüklerken Python kodu çalıştırmaz; sadece sayısal grafiği yorumlar. Bu yüzden ONNX, güvenmediğin kaynaktan model alırken pickle'a göre çok daha güvenlidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Güvenmediğin pickle'ı yüklemek:** İnternetten indirilen bir `.pkl` veya `.joblib` dosyasını `load` etmek, kaynak kodunu görmeden bir programı çalıştırmakla aynıdır. İçine gömülü kod makinende çalışır. Bilmediğin kaynaktan gelen pickle'ı **asla** yükleme; mümkünse ONNX gibi kod çalıştırmayan formatları tercih et.
+</Callout>
+
+<Callout type="uyari">
+**Sürümü kaydetmemek:** "Model çalışıyordu, bir yıl sonra açılmıyor" şikâyetinin sebebi neredeyse her zaman sürüm uyumsuzluğudur. pickle/joblib dosyasının yanına eğitildiği `scikit-learn`, `numpy` sürümlerini (örn. bir `requirements.txt`) **mutlaka** kaydet.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/serileştirme-onnx/ex1"
+  prompt="Egitilmis 'model'i io.BytesIO tamponuna joblib ile kaydet, geri yukle ve yuklenen modeli 'geri' degiskenine ata. Yuklenen modelin X[:5] icin tahminini 'tahmin' degiskenine yaz."
+  starterCode={`import io, joblib\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_iris\n\nX, y = load_iris(return_X_y=True)\nmodel = LogisticRegression(max_iter=500).fit(X, y)\n\n# tampon = ...\n# joblib.dump(...)\n# geri = ...\n# tahmin = ...`}
+  setup={`import io, joblib\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_iris\nX, y = load_iris(return_X_y=True)\nmodel = LogisticRegression(max_iter=500).fit(X, y)`}
+  tests={`import numpy as np\nassert geri is not None\nassert len(tahmin) == 5\nassert np.array_equal(tahmin, model.predict(X[:5]))`}
+  packages={['scikit-learn', 'joblib']}
+  hintOnFail={`tampon = io.BytesIO(); joblib.dump(model, tampon); tampon.seek(0); geri = joblib.load(tampon); tahmin = geri.predict(X[:5])`}
+  solution={`import io, joblib\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_iris\n\nX, y = load_iris(return_X_y=True)\nmodel = LogisticRegression(max_iter=500).fit(X, y)\n\ntampon = io.BytesIO()\njoblib.dump(model, tampon)\ntampon.seek(0)\ngeri = joblib.load(tampon)\ntahmin = geri.predict(X[:5])`}
+/>
+
+## 📝 Özet
+- **Serileştirme:** modeli dosyaya çevirip geri yükleyebilmek
+- **pickle/joblib:** kolay ama iki tuzaklı — yüklerken **kod çalıştırır** (güvenlik) ve **sürüme bağlıdır** (kırılganlık)
+- Güvenmediğin kaynaktan gelen pickle'ı **asla** yükleme
+- **ONNX:** kütüphaneden bağımsız, kod çalıştırmayan, taşınabilir model formatı
+- Hangi yolu seçersen seç, modelin yanına eğitildiği **kütüphane sürümlerini** kaydet
+- Pro Mod: `uv pip install skl2onnx onnxruntime`

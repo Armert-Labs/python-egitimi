@@ -1,0 +1,120 @@
+---
+title: "ML Problemini Çerçeveleme ve Baseline"
+description: "Bir işi ML problemine çevirme, doğru metriği seçme ve DummyClassifier ile baseline kurma"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Model kurmadan **önce** sorman gereken soruları öğreneceksin: "Bu gerçekten bir ML problemi mi? Hedefim ne? Hangi sayı (metrik) başarımı doğru anlatır?" Sonra **baseline** (taban çizgisi) denen, en aptal tahminin skorunu çıkarıp modelini ona göre kıyaslamayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Koşu yarışında kendi gölgenle yarışmak:** Yeni bir koşu ayakkabısı aldın, "harika, 10 dakikada 2 km koştum" diyorsun. Ama önceki ayakkabıyla da 10 dakikada 2 km koşuyordun! Yani yeni ayakkabı **hiçbir şey katmadı**. **Baseline**, "önceki ayakkabının skorudur": en basit, akılsız tahminin ne kadar başarılı olduğudur. Modelin baseline'ı **geçemiyorsa**, model bir işe yaramıyor demektir.
+</Callout>
+
+## 📖 Kavram
+İyi bir ML projesi modelle değil, **üç soruyla** başlar:
+
+1. **Bu bir ML problemi mi?** Tahmin edilecek bir hedef (etiket) var mı ve onu açıklayacak veri elimizde mi? Kural net ve sabitse (KDV ekle gibi) ML gereksizdir.
+2. **Hedef ne ve hangi tip?** Kategori mi tahmin ediyoruz (sınıflandırma) yoksa sayı mı (regresyon)? Bu, metriği belirler.
+3. **Hangi metrik iş hedefini temsil eder?** "Doğruluk" (accuracy) her zaman doğru ölçü değildir.
+
+**Metrik** (metric), modelin başarısını tek sayıya indiren ölçüttür. Yanlış metrik seçmek, yanlış pusulayla yola çıkmaktır:
+
+- **accuracy** (doğruluk): Doğru tahmin oranı. Sınıflar **dengesizse** yanıltır (aşağıda göreceğiz).
+- **precision** (kesinlik): "Pozitif" dediklerimin kaçı gerçekten pozitif? Yanlış alarm pahalıysa önemli.
+- **recall** (duyarlılık): Gerçek pozitiflerin kaçını yakaladım? Kaçırmak pahalıysa (kanser teşhisi) önemli.
+- **f1**: precision ve recall'un dengesi.
+
+**Baseline** (taban çizgisi), öğrenmeyen en basit tahmincinin skorudur. scikit-learn'de `DummyClassifier` (sınıflandırma için) ve `DummyRegressor` (regresyon için) bunu verir. Modelin **ancak baseline'ı belirgin geçtiğinde** değerlidir.
+
+<Callout type="ipucu">
+Dengesiz veride accuracy neden yanıltır? 100 hastanın 95'i sağlıklıysa, "herkese sağlıklı de" diyen aptal model **%95 accuracy** alır — ama tek bir hastayı bile yakalayamaz. Baseline tam da bunu gözüne sokar.
+</Callout>
+
+## ▶️ Canlı Örnek — Baseline kurmak
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.dummy import DummyClassifier
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+import numpy as np
+
+# Dengesiz veri: 95 saglikli (0), 5 hasta (1)
+rng = np.random.default_rng(0)
+X = rng.normal(size=(100, 3))
+y = np.array([0] * 95 + [1] * 5)
+
+X_tr, X_te, y_tr, y_te = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y
+)
+
+# BASELINE: her zaman en sik sinifi tahmin et
+dummy = DummyClassifier(strategy="most_frequent")
+dummy.fit(X_tr, y_tr)
+print("Baseline accuracy:", accuracy_score(y_te, dummy.predict(X_te)))
+
+# Gercek model
+agac = DecisionTreeClassifier(random_state=0)
+agac.fit(X_tr, y_tr)
+print("Model accuracy   :", accuracy_score(y_te, agac.predict(X_te)))`} />
+
+Baseline accuracy çok yüksek görünür (çünkü çoğunluk sınıfını söyler). Model bunu geçemiyorsa "yüksek accuracy" bizi kandırıyor demektir.
+
+## ▶️ Canlı Örnek — Regresyon baseline'ı
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.dummy import DummyRegressor
+from sklearn.metrics import mean_absolute_error
+import numpy as np
+
+y_tr = np.array([10.0, 12.0, 11.0, 13.0, 9.0])
+y_te = np.array([11.0, 10.0, 12.0])
+
+# Baseline: hep egitim ortalamasini tahmin et
+dummy = DummyRegressor(strategy="mean")
+dummy.fit(np.zeros((len(y_tr), 1)), y_tr)
+tahmin = dummy.predict(np.zeros((len(y_te), 1)))
+print("Ortalama tahmin:", tahmin[0])
+print("Baseline MAE   :", mean_absolute_error(y_te, tahmin))`} />
+
+## 🔬 Adım adım
+1. **Çerçevele:** Hedefi yaz. "Müşteri ayrılacak mı?" → kategori → **sınıflandırma**. "Kaç TL harcayacak?" → sayı → **regresyon**.
+2. **Metrik seç:** İş hedefini düşün. Kaçırmak pahalıysa **recall**, yanlış alarm pahalıysa **precision**, sınıflar dengesizse accuracy yerine **f1**.
+3. **Baseline kur:** `DummyClassifier(strategy="most_frequent")` veya `DummyRegressor(strategy="mean")` ile en basit skoru çıkar.
+4. **Kıyasla:** Gerçek modelini eğit, **aynı metrikle** baseline ile yan yana koy. Geçemiyorsa modeli (veya problemi) gözden geçir.
+5. **Karar:** Model baseline'ı anlamlı geçiyorsa devam; geçmiyorsa daha çok veri / daha iyi özellik / farklı yaklaşım gerekir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Baseline kurmadan "%92 accuracy aldım, harika!" demek.** Eğer verinin %92'si zaten tek sınıfsa, modelin **sıfır** bilgi katmış olabilir. Her zaman önce DummyClassifier skorunu çıkar; model onu geçmeli.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış metrik seçmek.** Dolandırıcılık tespitinde accuracy'ye bakmak felakettir — %99.9 işlem temizdir, "hepsi temiz" diyen model %99.9 alır ama tek dolandırıcıyı yakalamaz. Burada **recall** ve **precision** konuşur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/baseline-ve-cerceveleme/ex1"
+  prompt="Verilen dengesiz y icin most_frequent stratejili bir DummyClassifier kur (degisken adi: dummy), egit ve test accuracy'sini 'baseline' degiskenine ata. Dengesiz oldugu icin baseline 0.8'den buyuk cikmali."
+  starterCode={`from sklearn.dummy import DummyClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import accuracy_score\nimport numpy as np\n\nX = np.random.default_rng(0).normal(size=(100, 2))\ny = np.array([0] * 90 + [1] * 10)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)\n# dummy = ...\n# baseline = ...`}
+  setup={`from sklearn.dummy import DummyClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import accuracy_score\nimport numpy as np`}
+  tests={`assert baseline > 0.8\nassert hasattr(dummy, "predict")`}
+  packages={['scikit-learn']}
+  hintOnFail={`dummy = DummyClassifier(strategy="most_frequent"); dummy.fit(X_tr, y_tr); baseline = accuracy_score(y_te, dummy.predict(X_te))`}
+  solution={`from sklearn.dummy import DummyClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import accuracy_score\nimport numpy as np\n\nX = np.random.default_rng(0).normal(size=(100, 2))\ny = np.array([0] * 90 + [1] * 10)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)\ndummy = DummyClassifier(strategy="most_frequent")\ndummy.fit(X_tr, y_tr)\nbaseline = accuracy_score(y_te, dummy.predict(X_te))`}
+/>
+
+## 📝 Özet
+- ML'e **modelle değil, üç soruyla** başla: ML problemi mi? Hedef ne tip? Hangi metrik iş hedefini temsil eder?
+- **Sınıflandırma** = kategori, **regresyon** = sayı tahmini; metrik buna göre seçilir
+- **accuracy** dengesiz veride yanıltır; duruma göre **precision / recall / f1** seç
+- **Baseline** = en aptal tahmincinin skoru: `DummyClassifier` / `DummyRegressor`
+- Model **ancak baseline'ı anlamlı geçtiğinde** değerlidir — önce taban çizgisini çiz

@@ -1,0 +1,117 @@
+---
+title: "Özellik Seçimi"
+description: "Filter (mutual information), wrapper (RFE), embedded (L1/ağaç importance) ve multicollinearity/VIF"
+sidebar:
+  order: 5.85
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Elindeki onlarca özellikten **gerçekten bilgi katanları** seçmeyi öğreneceksin. Üç aile var: filter (mutual information), wrapper (RFE), embedded (L1/ağaç importance). Ayrıca birbirini tekrar eden özellikleri (**multicollinearity**, VIF) tanıyacaksın. Gereksiz özellik = gürültü = overfit.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sırt çantasını fazla eşyayla doldurmak:** Bir geziye çıkıyorsun ve "lazım olabilir" diye her şeyi çantaya tıkıyorsun. Çanta ağırlaşıyor, gerçekten lazım olan eşyayı bulmak zorlaşıyor. **Gereksiz özellikler** de böyledir: modeli yavaşlatır, gürültü ekler ve "ezberlemesine" (overfit) yol açar. İyi bir gezgin sadece **işe yarayan** eşyayı alır. Özellik seçimi, çantadan ölü ağırlığı atmaktır.
+</Callout>
+
+## 📖 Kavram
+**Özellik seçimi** (feature selection), en bilgilendirici sütunları seçip gerisini atmaktır. Üç yaklaşım:
+
+- **Filter** (filtre): Modelden bağımsız, istatistiksel skorla ele. **Mutual information** (karşılıklı bilgi), bir özelliğin hedef hakkında ne kadar bilgi taşıdığını ölçer (doğrusal olmayan ilişkileri de yakalar). Hızlı, ön eleme için ideal.
+- **Wrapper** (sarmalayıcı): Modeli tekrar tekrar eğitip özellik ekleyip çıkararak en iyi alt kümeyi arar. **RFE** (Recursive Feature Elimination), en zayıf özelliği tek tek eler. Güçlü ama yavaş.
+- **Embedded** (gömülü): Seçim, modelin eğitimine gömülüdür. **L1 (Lasso)** bazı katsayıları sıfıra çeker → o özellikleri "kapatır". **Ağaç importance** (feature_importances_), her özelliğin ağaçta ne kadar kullanıldığını verir.
+
+**Multicollinearity** (çoklu doğrusal bağıntı): İki özellik birbirinin neredeyse aynısıysa (boy_cm ve boy_inç) model kafası karışır, katsayılar güvenilmez olur. **VIF** (Variance Inflation Factor) bunu ölçer; VIF yüksekse (>5-10) o özelliklerden biri atılmalı.
+
+<Callout type="ipucu">
+Özellik seçimini de **eğitimden öğren**: hangi özelliklerin seçileceğini test verisine bakarak belirlersen sızıntı olur. Seçiciyi (`SelectKBest`, `RFE`) pipeline'ın bir adımı yap; her fold kendi seçimini yapsın.
+</Callout>
+
+## ▶️ Canlı Örnek — Mutual information ve ağaç importance
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.feature_selection import mutual_info_classif, SelectKBest
+from sklearn.ensemble import RandomForestClassifier
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 200
+x_yararli = rng.normal(size=n)
+y = (x_yararli > 0).astype(int)
+x_gurultu = rng.normal(size=n)          # hedefle ilgisiz
+X = np.column_stack([x_yararli, x_gurultu, rng.normal(size=n)])
+
+# Filter: mutual information skorlari
+mi = mutual_info_classif(X, y, random_state=0)
+print("MI skorlari (yuksek = bilgili):", mi.round(3))
+
+# Embedded: agac importance
+rf = RandomForestClassifier(n_estimators=50, random_state=0, n_jobs=1)
+rf.fit(X, y)
+print("Agac importance:", rf.feature_importances_.round(3))`} />
+
+İlk özelliğin (gerçekten yararlı olan) hem MI hem importance skoru yüksek; gürültü sütunları düşük çıkar.
+
+## ▶️ Canlı Örnek — RFE ve pipeline'da seçim
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.feature_selection import RFE, SelectKBest, mutual_info_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.model_selection import cross_val_score
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(200, 6))
+y = (X[:, 0] + X[:, 1] > 0).astype(int)  # sadece ilk 2 sutun yararli
+
+# Wrapper: en iyi 2 ozelligi sec
+rfe = RFE(LogisticRegression(max_iter=1000), n_features_to_select=2)
+rfe.fit(X, y)
+print("RFE'nin sectigi sutunlar:", np.where(rfe.support_)[0].tolist())
+
+# Secimi pipeline'a koy -> her fold kendi secimini yapar (sizinti yok)
+pipe = Pipeline([
+    ("sec", SelectKBest(mutual_info_classif, k=2)),
+    ("model", LogisticRegression(max_iter=1000)),
+])
+print("CV skoru:", round(cross_val_score(pipe, X, y, cv=5).mean(), 3))`} />
+
+## 🔬 Adım adım
+1. **Çok özellik mi var?** Önce **filter** (mutual information / SelectKBest) ile kabaca ele; bariz gürültüyü at.
+2. **Tekrarı bul:** Korelasyon matrisi veya **VIF** ile birbirinin kopyası olan sütunları tespit et, birini tut.
+3. **İnce ayar için wrapper:** Az sayıda aday kaldıysa **RFE** ile en iyi alt kümeyi seç.
+4. **Modelden öğren:** L1 (Lasso) veya ağaç **importance** ile modelin hangi özellikleri kullandığına bak.
+5. **Pipeline'a göm:** Seçiciyi pipeline adımı yap; `cross_val_score` ile değerlendir, sızıntı olmasın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Özellik seçimini tüm veride bir kez yapıp sonra CV'ye girmek.** Hangi özelliklerin seçileceğini test verisine bakarak belirlersen sızıntı olur ve skor yanıltıcı yükselir. Seçiciyi pipeline'a koy; her fold kendi seçimini yapsın.
+</Callout>
+
+<Callout type="uyari">
+**Birbirinin kopyası özellikleri ikisini de tutmak.** boy_cm ve boy_inç gibi çakışan (multicollinear) sütunlar doğrusal modelin katsayılarını güvenilmez yapar. VIF/korelasyonla tespit edip birini at.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/feature-selection/ex1"
+  prompt="SelectKBest ile mutual_info_classif skoruna gore en iyi 2 ozelligi secen bir secici olustur (degisken: secici), fit et ve donusturulmus X'i 'X_secili' degiskenine ata. X_secili 2 sutunlu olmali."
+  starterCode={`from sklearn.feature_selection import SelectKBest, mutual_info_classif\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(100, 5))\ny = (X[:, 0] + X[:, 1] > 0).astype(int)\n# secici = ...\n# X_secili = ...`}
+  setup={`from sklearn.feature_selection import SelectKBest, mutual_info_classif\nimport numpy as np`}
+  tests={`assert X_secili.shape[1] == 2\nassert hasattr(secici, "get_support")`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`secici = SelectKBest(mutual_info_classif, k=2); X_secili = secici.fit_transform(X, y)`}
+  solution={`from sklearn.feature_selection import SelectKBest, mutual_info_classif\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(100, 5))\ny = (X[:, 0] + X[:, 1] > 0).astype(int)\nsecici = SelectKBest(mutual_info_classif, k=2)\nX_secili = secici.fit_transform(X, y)`}
+/>
+
+## 📝 Özet
+- **Özellik seçimi**: bilgi katan sütunları tut, gürültüyü at → daha az overfit, daha hızlı model
+- **Filter** (mutual information): hızlı, modelden bağımsız ön eleme
+- **Wrapper** (RFE): modeli tekrar eğitip en iyi alt kümeyi arar; güçlü ama yavaş
+- **Embedded** (L1/Lasso, ağaç importance): seçim modelin eğitimine gömülü
+- **Multicollinearity/VIF**: birbirinin kopyası özellikleri tespit edip birini at
+- Seçiciyi **pipeline'a göm** → her fold kendi seçimini yapar, sızıntı olmaz

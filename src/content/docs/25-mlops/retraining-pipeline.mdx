@@ -1,0 +1,93 @@
+---
+title: Yeniden Eğitim Döngüsü ve Rollback
+description: "Zaman ve drift tabanlı retraining tetikleyicileri ile güvenli rollback stratejisi"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modelin zamanla **sessizce kötüleştiğini** ve bunu engellemek için **yeniden eğitim** (retraining) döngüsü kurmak gerektiğini öğreneceksin. Retraining'i **ne zaman** tetikleyeceğini (zaman bazlı vs drift/performans bazlı) ve yeni model bozuksa **rollback** (eski sürüme geri dönme) stratejisini kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pusulayı yeniden ayarlamak:** Bir gemi pusulası zamanla manyetik etkilerle kayar — kaptan onu düzenli olarak **gerçek kuzeye** göre yeniden ayarlamazsa gemi farkında olmadan rotadan çıkar. Model de öyledir: dünya değiştikçe (drift) tahminleri "kuzeyden" sapar. **Yeniden eğitim**, pusulayı yeni veriyle tekrar ayarlamaktır. Ve eğer yeni ayar pusulayı bozarsa, kaptan eski güvenilir ayara **geri döner** (rollback) — körü körüne yeniye güvenmez.
+</Callout>
+
+## 📖 Kavram
+Model üretimde durağan değildir; etrafındaki veri değiştikçe performansı düşer. Çözüm: bir **yeniden eğitim döngüsü**. İki tetikleme yaklaşımı:
+
+- **Zaman bazlı (scheduled):** "Her hafta/ay yeniden eğit." Basit ve öngörülebilir. Ama gereksiz yere eğitebilir (hiç değişim yokken) veya geç kalabilir (ani değişimde).
+- **Tetikleyici bazlı (triggered):** Bir **sinyal** retraining'i başlatır:
+  - **Drift sinyali:** PSI/KS bir eşiği aşınca (önceki drift dersinden) → veri kaydı, yeniden eğit.
+  - **Performans sinyali:** Gerçek sonuçlar gelince ölçülen doğruluk bir eşiğin altına düşünce → yeniden eğit.
+
+Olgun sistemler **ikisini birleştirir**: hem güvenlik için periyodik, hem de anlık değişim için tetikleyici.
+
+**Rollback:** Yeniden eğitim her zaman daha iyi model üretmez — bazen yeni veri kirli olur, yeni model eskisinden **kötü** çıkar. Bu yüzden yeni modeli **doğrulamadan** üretime almazsın. Yeni model eskisini geçemezse, üretimde **eski sürümü tutar** (rollback). Model registry (önceki ders) sürümleri sakladığı için geri dönüş kolaydır.
+
+## ▶️ Canlı Örnek — Retraining Tetikleyici Mantığı
+
+Bir karar fonksiyonu yazalım: PSI eşiği aşılmış **veya** performans düşmüşse retraining gereksin.
+
+<PyCell packages={[]} code={`def retraining_gerekli_mi(psi, dogruluk, gun_sayisi,
+                          psi_esik=0.2, dogruluk_esik=0.85, max_gun=30):
+    sebepler = []
+    if psi >= psi_esik:
+        sebepler.append(f"drift (PSI={psi} >= {psi_esik})")
+    if dogruluk < dogruluk_esik:
+        sebepler.append(f"performans dustu (acc={dogruluk} < {dogruluk_esik})")
+    if gun_sayisi >= max_gun:
+        sebepler.append(f"zaman doldu ({gun_sayisi} >= {max_gun} gun)")
+    return (len(sebepler) > 0, sebepler)
+
+# Durum 1: her sey yolunda -> retraining GEREKMEZ
+print(retraining_gerekli_mi(psi=0.05, dogruluk=0.92, gun_sayisi=10))
+# Durum 2: drift var -> GEREKIR
+print(retraining_gerekli_mi(psi=0.30, dogruluk=0.91, gun_sayisi=5))
+# Durum 3: performans dustu -> GEREKIR
+print(retraining_gerekli_mi(psi=0.05, dogruluk=0.70, gun_sayisi=3))`} />
+
+Fonksiyon hem **neden** retraining gerektiğini (drift mi, performans mı, zaman mı) hem de **gerekip gerekmediğini** döndürür. Gerçek bir hatta bu karar otomatik koşar.
+
+## 🔬 Adım adım — Güvenli Retraining Döngüsü
+1. **İzle:** Drift (PSI/KS) ve performans metriklerini sürekli ölç (izleme dersinden).
+2. **Tetikle:** Eşik aşılınca veya zaman dolunca retraining'i başlat — sinyal otomatik gelir.
+3. **Yeni model eğit:** Güncel veriyle yeni bir sürüm üret (kod + veri + seed sabit).
+4. **Doğrula (gate):** Yeni modeli eski modelle **aynı test setinde** karşılaştır. Yeni en az eski kadar iyi mi?
+5. **Karar:** Yeni iyiyse kademeli çıkışla (canary) yayına al; **kötüyse eski sürümü koru** (rollback).
+6. **Kaydet:** Registry'ye yeni sürümü ekle ama hangi sürümün üretimde olduğunu işaretle — geri dönüş tek tuş.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yeni modeli körü körüne yayına almak:** "Yeniden eğittim, yenisi daha taze, kullanırım" demek tehlikelidir. Yeni veri kirliyse yeni model eskisinden **kötü** olabilir. Yeni modeli her zaman eskiyle **karşılaştır**; geçemezse rollback yap. Yenilik tek başına iyilik garantisi değildir.
+</Callout>
+
+<Callout type="uyari">
+**Sadece zamana güvenmek:** "Ayda bir eğitirim" demek, ay ortasında ani bir veri kaymasını **ıskalar** — model bozulur ama bir sonraki takvime kadar beklersin. Zaman bazlı eğitimi **drift/performans tetikleyicileriyle** birleştir; ani değişimde takvimi bekleme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/retraining-pipeline/ex1"
+  prompt="retraining_gerekli_mi fonksiyonunu yaz: psi >= 0.2 VEYA dogruluk < 0.85 VEYA gun >= 30 ise True dondursun, aksi halde False. Sonra durum1 (psi=0.05, acc=0.9, gun=5) ve durum2 (psi=0.3, acc=0.9, gun=5) icin sonuclari 'd1' ve 'd2' degiskenlerine ata."
+  starterCode={`def retraining_gerekli_mi(psi, dogruluk, gun):\n    ...\n\n# d1 = retraining_gerekli_mi(0.05, 0.9, 5)\n# d2 = retraining_gerekli_mi(0.3, 0.9, 5)`}
+  setup={``}
+  tests={`assert retraining_gerekli_mi(0.05, 0.9, 5) is False\nassert retraining_gerekli_mi(0.3, 0.9, 5) is True\nassert retraining_gerekli_mi(0.05, 0.7, 5) is True\nassert retraining_gerekli_mi(0.05, 0.9, 40) is True\nassert d1 is False and d2 is True`}
+  packages={[]}
+  hintOnFail={`def retraining_gerekli_mi(psi, dogruluk, gun): return bool(psi >= 0.2 or dogruluk < 0.85 or gun >= 30)\nd1 = retraining_gerekli_mi(0.05, 0.9, 5); d2 = retraining_gerekli_mi(0.3, 0.9, 5)`}
+  solution={`def retraining_gerekli_mi(psi, dogruluk, gun):\n    return bool(psi >= 0.2 or dogruluk < 0.85 or gun >= 30)\n\nd1 = retraining_gerekli_mi(0.05, 0.9, 5)\nd2 = retraining_gerekli_mi(0.3, 0.9, 5)`}
+/>
+
+## 📝 Özet
+- Model üretimde **sessizce kötüleşir**; yeniden eğitim döngüsü olmadan fark edilmez
+- **Zaman bazlı** retraining: basit ama ani değişimi ıskalar / gereksiz eğitebilir
+- **Tetikleyici bazlı:** drift (PSI/KS) veya performans eşiği aşılınca eğit
+- Olgun sistem **ikisini birleştirir**: periyodik + tetikleyici
+- Yeni modeli **doğrulamadan** yayına alma; eskiyi geçemezse **rollback** yap
+- Registry sürümleri sakladığı için geri dönüş tek tuştur

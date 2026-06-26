@@ -1,0 +1,144 @@
+---
+title: "Proje: Model Seçim Turnuvası"
+description: "Baseline + lineer + RF + Gradient Boosting'i nested CV, kalibrasyon ve önem ile kıyaslama"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir veri seti üzerinde **bir model turnuvası** düzenleyeceksin: **baseline** (aptal model), **lineer model**, **Random Forest** ve **Gradient Boosting** yarışacak. Kazananı **nested CV** ile dürüstçe seçecek, ardından olasılıklarını **kalibre** edecek ve **permutation importance** ile "neden bu model, neye bakıyor?" sorusunu yanıtlayacaksın. Yani bir senior'ın model seçim refleksini baştan sona uygulayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şampiyonluk turnuvası:** Tek bir maça bakıp "bu takım en iyisi" demezsin — şans olabilir. Adil bir turnuva kurarsın: herkes **aynı sahalarda** (aynı CV katlamaları) oynar, hakem tarafsızdır (nested CV ile kimse kendi sahasında avantaj kazanmaz). Şampiyon belli olunca da onu **sağlık kontrolünden** geçirirsin (kalibrasyon) ve "nasıl kazanıyor?" diye taktiğini çözersin (önem analizi). İşte profesyonel model seçimi tam budur.
+</Callout>
+
+## 📖 Plan
+Projeyi 5 parçaya bölüyoruz:
+
+1. **Veri + baseline:** `breast_cancer` verisini yükle, `DummyClassifier` ile bir taban skor kur. Hiçbir model bundan kötü olmamalı.
+2. **Yarışmacılar:** Lineer (`LogisticRegression`, ölçeklenmiş), `RandomForestClassifier`, `GradientBoostingClassifier`. Ölçekleme gerektirenleri `Pipeline` içine al.
+3. **Adil kıyas (nested CV):** Her modeli aynı CV ile değerlendir; hiperparametre arayan modeller için `GridSearchCV`'yi `cross_val_score` içine koyarak iyimser yanlılığı engelle.
+4. **Kalibrasyon:** Kazananı `CalibratedClassifierCV` ile kalibre et, Brier skoruyla doğrula.
+5. **Açıklama:** `permutation_importance` ile kazanan modelin en güvendiği özellikleri çıkar.
+
+## 🧩 Parça 1 — Veri ve baseline
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.dummy import DummyClassifier
+from sklearn.model_selection import cross_val_score
+
+X, y = load_breast_cancer(return_X_y=True)
+print("Veri sekli:", X.shape, "| Pozitif oran:", round(y.mean(), 3))
+
+baseline = DummyClassifier(strategy="most_frequent")
+b = cross_val_score(baseline, X, y, cv=5, n_jobs=1).mean()
+print("BASELINE (hep cogunluk) dogruluk:", round(b, 4))
+print("-> Hicbir gercek model bunun altinda kalmamali")`} />
+
+## 🧩 Parça 2 ve 3 — Yarışmacılar ve nested CV ile adil kıyas
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.model_selection import GridSearchCV, cross_val_score, StratifiedKFold
+
+X, y = load_breast_cancer(return_X_y=True)
+dis = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+
+# Lineer model hiperparametre aramasiyla (nested: ic GridSearch)
+lineer = GridSearchCV(
+    make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
+    {"logisticregression__C": [0.1, 1, 10]}, cv=3, n_jobs=1)
+
+yarismacilar = {
+    "Lineer (CV'li)":     lineer,
+    "Random Forest":      RandomForestClassifier(n_estimators=200, random_state=0),
+    "Gradient Boosting":  GradientBoostingClassifier(random_state=0),
+}
+
+sonuc = {}
+for ad, model in yarismacilar.items():
+    skor = cross_val_score(model, X, y, cv=dis, scoring="roc_auc", n_jobs=1)
+    sonuc[ad] = skor.mean()
+    print(f"{ad:>18}: ROC-AUC = {skor.mean():.4f} (+/- {skor.std():.4f})")
+
+kazanan = max(sonuc, key=sonuc.get)
+print("\\nKAZANAN:", kazanan)`} />
+
+<Callout type="ipucu">
+`scoring="roc_auc"` kullandık çünkü tıbbi teşhiste sıralama kalitesi accuracy'den önemli. Lineer modelin `GridSearchCV`'si `cross_val_score`'un **içinde** çalıştığı için C seçimi dış ölçümü kirletmez — bu **nested CV**'dir.
+</Callout>
+
+## 🧩 Parça 4 — Kazananı kalibre et
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import brier_score_loss
+
+X, y = load_breast_cancer(return_X_y=True)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+
+ham = GradientBoostingClassifier(random_state=0).fit(Xtr, ytr)
+kalibre = CalibratedClassifierCV(
+    GradientBoostingClassifier(random_state=0), method="isotonic", cv=3).fit(Xtr, ytr)
+
+b_ham     = brier_score_loss(yte, ham.predict_proba(Xte)[:, 1])
+b_kalibre = brier_score_loss(yte, kalibre.predict_proba(Xte)[:, 1])
+print(f"Ham     Brier: {b_ham:.4f}")
+print(f"Kalibre Brier: {b_kalibre:.4f}  (dusuk = daha guvenilir olasilik)")`} />
+
+## 🧩 Parça 5 — Kazananı açıkla (permutation importance)
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.inspection import permutation_importance
+
+veri = load_breast_cancer()
+X, y, isimler = veri.data, veri.target, veri.feature_names
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+
+model = GradientBoostingClassifier(random_state=0).fit(Xtr, ytr)
+onem = permutation_importance(model, Xte, yte, n_repeats=10, random_state=0, n_jobs=1)
+
+print("Kazanan modelin en cok guvendigi 5 ozellik:")
+for i in np.argsort(onem.importances_mean)[::-1][:5]:
+    print(f"  {isimler[i]:<28} {onem.importances_mean[i]:.4f}")`} />
+
+## ✅ Kontrol listesi
+- [ ] **Baseline** kuruldu ve tüm modeller onu geçti.
+- [ ] En az 3 farklı aile yarıştı (lineer + bagging + boosting).
+- [ ] Kıyas **aynı CV katlamalarıyla** ve uygun `scoring` ile yapıldı.
+- [ ] Hiperparametre arayan model **nested CV** içinde değerlendirildi (iyimser yanlılık yok).
+- [ ] Ölçekleme gerektiren model `Pipeline` içine alındı (sızıntı yok).
+- [ ] Kazanan **kalibre** edildi, Brier skoruyla doğrulandı.
+- [ ] Kazananın kararı **permutation importance** ile açıklandı.
+- [ ] Tarayıcıda her yerde `n_jobs=1`.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçeklemeyi tüm veride yapıp sonra bölme = veri sızıntısı (data leakage).** `StandardScaler`'ı `Pipeline` içine koy ki her CV katlamasında **yalnız eğitim parçasına** uydurulsun. Tüm veride `fit_transform` yapıp böldüğünde test bilgisi eğitime sızar, skor sahte yükselir.
+</Callout>
+
+<Callout type="uyari">
+**Kazananı `best_score_`'a veya tek bir train/test split'e göre seçme.** Tek split şansa bağlıdır; en yüksek tek skor genelde en **şanslı** modeldir, en iyisi değil. Karar dış CV ortalamasına **ve** sapmasına (kararlılığa) göre verilir.
+</Callout>
+
+## 📝 Özet
+- **Turnuva kurgusu:** baseline → lineer → Random Forest → Gradient Boosting, aynı CV ile adil kıyas
+- **Nested CV:** hiperparametre seçimini iç döngüye koy → **iyimser yanlılık** yok
+- **Pipeline:** ölçeklemeyi içine al → **veri sızıntısı** yok
+- **Kalibrasyon:** kazananın olasılıklarını düzelt, **Brier** ile doğrula
+- **Permutation importance:** kazananın "neye baktığını" açıkla
+- Karar tek skora değil, **dış CV ortalaması + kararlılık + iş metriğine** dayanır

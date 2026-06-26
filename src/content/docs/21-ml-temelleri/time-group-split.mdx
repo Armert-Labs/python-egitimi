@@ -1,0 +1,104 @@
+---
+title: "Zaman ve Grup Bilinçli Bölme"
+description: "TimeSeriesSplit ve GroupKFold ile zaman ve grup sızıntısını önleyen doğru bölme"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki kritik durumda rastgele bölmenin neden **yasak** olduğunu ve yerine ne kullanacağını öğreneceksin: zaman serisinde `TimeSeriesSplit`, tekrarlı varlıklarda `GroupKFold`. Bu, sızıntı dersindeki temporal ve group leakage'ın pratik çözümüdür.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yarınki havayı dünkü gazeteyle test etmek:** Hava durumu modelini test ederken modele yanlışlıkla **yarının** verisini gösterirsen, "harika tahmin etti" dersin. Ama gerçek hayatta yarın henüz olmamıştır! Zaman serisinde rastgele bölme tam bunu yapar. Doğrusu: model hep **geçmişle** eğitilip **sonraki** günle test edilmeli — zaman okunu kırmadan.
+</Callout>
+
+## 📖 Kavram
+Standart `train_test_split` ve `KFold` satırları **rastgele** karıştırır. Bu iki durumda felakettir:
+
+**1. Zaman serisi.** Satırların bir sırası var (gün, saat). Rastgele karıştırırsan model "gelecekteki" örnekleri görür → temporal leakage. Çözüm **`TimeSeriesSplit`**: her kat (fold), önceki tüm zamanı eğitim, hemen sonrasını test alır. Eğitim penceresi hep geçmişte kalır.
+
+**2. Tekrarlı varlık (grup).** Aynı kullanıcının/hastanın birden çok kaydı varsa, rastgele bölmede aynı kişinin bir kaydı eğitimde, diğeri testte olabilir → group leakage; model kişiyi ezberler. Çözüm **`GroupKFold`**: bir `groups` dizisi verirsin (her satırın kimliği), aynı grubun tüm satırları **ya hep eğitimde ya hep testte** olur.
+
+<Callout type="ipucu">
+Karar ağacı basit: Veride **zaman sırası mı** var? → `TimeSeriesSplit`. Aynı **varlık tekrar ediyor mu**? → `GroupKFold`. İkisi de yoksa normal `KFold` / `train_test_split` yeterli.
+</Callout>
+
+## ▶️ Canlı Örnek — TimeSeriesSplit
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.model_selection import TimeSeriesSplit
+import numpy as np
+
+# 10 gunluk siralanmis veri
+X = np.arange(10).reshape(-1, 1)
+y = np.arange(10)
+
+tscv = TimeSeriesSplit(n_splits=3)
+for i, (tr_idx, te_idx) in enumerate(tscv.split(X), start=1):
+    print(f"Kat {i}: egitim={tr_idx.tolist()}  test={te_idx.tolist()}")
+    # Egitim indeksleri HEP test indekslerinden kucuktur (gecmis -> gelecek)
+    assert tr_idx.max() < te_idx.min()
+print("Her katta egitim daima testten ONCE -> zaman oku korundu")`} />
+
+Eğitim penceresi her katta büyür ama hep test penceresinden **önce** kalır. Gelecek asla geçmişe sızmaz.
+
+## ▶️ Canlı Örnek — GroupKFold
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.model_selection import GroupKFold
+import numpy as np
+
+X = np.arange(12).reshape(-1, 1)
+y = np.array([0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
+# Her satirin kullanici kimligi (ayni kullanici birden cok kez)
+groups = np.array([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6])
+
+gkf = GroupKFold(n_splits=3)
+for i, (tr_idx, te_idx) in enumerate(gkf.split(X, y, groups), start=1):
+    tr_g = set(groups[tr_idx])
+    te_g = set(groups[te_idx])
+    print(f"Kat {i}: egitim gruplari={sorted(tr_g)}  test gruplari={sorted(te_g)}")
+    # Hicbir grup hem egitimde hem testte olamaz
+    assert tr_g.isdisjoint(te_g)
+print("Ayni kullanici asla hem egitimde hem testte degil -> grup sizintisi yok")`} />
+
+## 🔬 Adım adım
+1. **Veriyi tanı:** Zaman sütunu var mı? Aynı kimlik tekrar ediyor mu? Buna göre yöntem seç.
+2. **Zaman serisinde sırala:** Önce tarihe göre `sort_values`, sonra `TimeSeriesSplit(n_splits=k)`.
+3. **Grupta `groups` hazırla:** Her satırın varlık kimliğini (kullanıcı_id gibi) bir diziye al, `GroupKFold.split(X, y, groups)`'a ver.
+4. **`cross_val_score`'a `cv=` olarak ver:** `cross_val_score(model, X, y, cv=tscv)` ya da grup için `groups=` parametresiyle.
+5. **Doğrula:** Her katta eğitim/test örtüşmemeli (gruplar ayrık, zaman önce/sonra).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Zaman serisinde önce karıştırıp sonra `TimeSeriesSplit` kullanmak.** TimeSeriesSplit satırları **verildiği sırayla** kabul eder; karıştırılmış veriye uygularsan zaman oku yine bozulur. Önce tarihe göre sırala, sonra böl.
+</Callout>
+
+<Callout type="uyari">
+**GroupKFold'a `groups` vermeyi unutmak veya normal cross_val_score kullanmak.** `groups` parametresini geçmezsen grup koruması çalışmaz. Grup mantığını taşıyan kimlik dizisini mutlaka ver.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/time-group-split/ex1"
+  prompt="3 katli bir TimeSeriesSplit olustur (degisken adi: tscv). Verilen X uzerinde split edip, ilk katin egitim ve test indekslerini sirayla 'ilk_egitim' ve 'ilk_test' degiskenlerine (liste olarak) ata."
+  starterCode={`from sklearn.model_selection import TimeSeriesSplit\nimport numpy as np\n\nX = np.arange(8).reshape(-1, 1)\n# tscv = ...\n# katlar = list(tscv.split(X))\n# ilk_egitim = ...\n# ilk_test = ...`}
+  setup={`from sklearn.model_selection import TimeSeriesSplit\nimport numpy as np`}
+  tests={`assert len(list(tscv.split(X))) == 3\nassert max(ilk_egitim) < min(ilk_test)`}
+  packages={['scikit-learn', 'numpy']}
+  hintOnFail={`tscv = TimeSeriesSplit(n_splits=3); katlar = list(tscv.split(X)); ilk_egitim = katlar[0][0].tolist(); ilk_test = katlar[0][1].tolist()`}
+  solution={`from sklearn.model_selection import TimeSeriesSplit\nimport numpy as np\n\nX = np.arange(8).reshape(-1, 1)\ntscv = TimeSeriesSplit(n_splits=3)\nkatlar = list(tscv.split(X))\nilk_egitim = katlar[0][0].tolist()\nilk_test = katlar[0][1].tolist()`}
+/>
+
+## 📝 Özet
+- Rastgele bölme **iki durumda yasak**: zaman serisi ve tekrarlı varlık (grup)
+- **TimeSeriesSplit**: eğitim hep geçmişte, test hemen sonrasında → temporal leakage yok
+- **GroupKFold**: `groups` diziyle aynı varlığın tüm kayıtları tek tarafta → group leakage yok
+- Zaman serisinde **önce tarihe göre sırala**, sonra böl
+- GroupKFold'a `groups` parametresini vermeyi **asla unutma**
+- Karar: zaman → TimeSeriesSplit, tekrarlı kimlik → GroupKFold, ikisi de yoksa normal KFold

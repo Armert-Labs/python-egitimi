@@ -1,0 +1,116 @@
+---
+title: Veri Versiyonlama (DVC) ve Reproducibility
+description: "Hangi veri, kod ve parametre bu modeli üretti sorusunu hash ve seed ile cevaplama"
+sidebar:
+  order: 4.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Bu modeli **hangi veri + hangi kod + hangi parametre** üretti?" sorusunu cevaplayabilmeyi öğreneceksin. Kod için `git` kullanırız; ama veri büyük olduğu için git'e sığmaz. İşte burada **DVC** (Data Version Control, veri sürüm kontrolü) devreye girer. **Reproducibility** (yeniden üretilebilirlik) için verinin **hash**'ini, tohumu (seed) ve ortamı sabitlemenin neden şart olduğunu kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemeğin tarif kartı + malzeme fişi:** Bir restoran ödüllü bir yemeği bir daha aynısını yapmak isterse, sadece **tarifi** (kod) değil, hangi **malzeme partisini** (veri) kullandığını da bilmeli. Aynı tarif, farklı parti domatesle farklı tat verir. **DVC**, malzeme fişidir: "bu yemek, 14 Mart'taki #A7F3 numaralı domates partisinden yapıldı" der. Tarif (git) + malzeme fişi (DVC) birlikte, yemeği **birebir** yeniden üretmeni sağlar.
+</Callout>
+
+## 📖 Kavram
+Yeniden üretilebilirlik için bir modeli üreten **her şeyi** sabitlemelisin:
+
+- **Kod:** `git` ile sürümlenir (commit hash). Klasik, çözülmüş problem.
+- **Veri:** Büyük dosyalar git'e konmaz. **DVC**, veriyi ayrı bir depoda (cloud storage) tutar; git'e ise verinin **hash**'ini (parmak izi) içeren küçük bir `.dvc` dosyası koyar. Veri değişirse hash değişir → fark görülür.
+- **Parametreler:** Öğrenme hızı, ağaç derinliği gibi ayarlar bir dosyada (örn. `params.yaml`) versiyonlanır.
+- **Tohum (seed):** `random_state` sabitlenmezse aynı veri + kodla bile **farklı** model çıkar.
+- **Ortam:** Kütüphane sürümleri (`requirements.txt`) — farklı sürüm farklı sonuç verebilir.
+
+Kilit fikir: **hash**. Bir verinin içeriğinden hesaplanan kısa bir parmak izidir. Aynı veri → aynı hash. Veride tek bir bayt değişirse hash tamamen değişir. Böylece "bu eğitimde kullandığım veri, şu anki veriyle **aynı mı**?" sorusunu kesin cevaplarsın.
+
+## ▶️ Canlı Örnek — Verinin Hash'ini Hesaplamak
+
+DVC'nin kalbindeki fikri görelim: aynı veri aynı hash'i, değişmiş veri farklı hash'i verir.
+
+<PyCell packages={['pandas']} code={`import hashlib, io
+import pandas as pd
+
+def veri_hash(df):
+    # DataFrame'i deterministik bir byte dizisine cevir, sonra hash'le
+    ham = df.to_csv(index=False).encode("utf-8")
+    return hashlib.sha256(ham).hexdigest()[:12]  # ilk 12 karakter yeter
+
+veri_v1 = pd.DataFrame({"x": [1, 2, 3], "y": [10, 20, 30]})
+veri_v1_kopya = pd.DataFrame({"x": [1, 2, 3], "y": [10, 20, 30]})
+veri_v2 = pd.DataFrame({"x": [1, 2, 3], "y": [10, 20, 99]})  # tek deger degisti
+
+print("v1       hash:", veri_hash(veri_v1))
+print("v1 kopya hash:", veri_hash(veri_v1_kopya), "(ayni veri -> AYNI hash)")
+print("v2       hash:", veri_hash(veri_v2), "(tek deger degisti -> FARKLI hash)")`} />
+
+Aynı içerikli iki veri **aynı** hash'i, tek değeri değişmiş veri **tamamen farklı** bir hash verir. DVC tam olarak bunu yapar: verinin hash'ini git'e kaydeder, böylece hangi sürümün kullanıldığını kesinleştirir.
+
+## 🔬 Adım adım
+1. **Kodu git'le:** Her değişiklik bir commit; commit hash = kodun sürüm kimliği.
+2. **Veriyi DVC'le:** `dvc add veri.csv` → DVC veriyi uzak depoya koyar, git'e küçük `veri.csv.dvc` (hash içeren) dosyasını ekler.
+3. **Parametreleri dosyala:** `params.yaml` içine ayarları yaz, bunu da git'le.
+4. **Tohumu sabitle:** Eğitimde `random_state` ver — aksi halde aynı girdiyle farklı model çıkar.
+5. **Ortamı kilitle:** `requirements.txt` ile kütüphane sürümlerini sabitle.
+6. **Birleştir:** Bir commit = belirli kod + belirli veri hash'i + belirli parametre. Bu üçlüyü geri yüklersen modeli **birebir** yeniden üretirsin.
+
+## 📄 Statik Kod — DVC Komutları (çalıştırılamaz, sadece okuma)
+
+```bash
+dvc init                       # projede DVC'yi baslat
+dvc add data/egitim.csv        # veriyi DVC takibine al (git'e .dvc dosyasi eklenir)
+git add data/egitim.csv.dvc .gitignore
+git commit -m "veri v1 eklendi"
+
+dvc remote add -d depo s3://benim-kovam/dvc
+dvc push                       # veriyi uzak depoya gonder
+
+# Aylar sonra eski sureme donmek:
+git checkout <eski-commit>
+dvc checkout                   # o commit'teki veri surumunu geri getirir
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek DVC denemek için:
+
+```bash
+uv pip install dvc
+```
+
+`git` kodu, `dvc` veriyi sürümler. İkisi birlikte: bir commit'e döndüğünde `dvc checkout` o commit'in tam veri sürümünü de geri getirir — kod ve veri **eşlenik** kalır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Veriyi versiyonlamamak:** Kodu git'liyorsun ama veri "data/son_final_v2.csv" gibi elle isimlenmiş dosyalar olarak duruyor. Üç ay sonra "hangi veri bu modeli üretti?" sorusunun cevabı **yok**. Kod kadar veriyi de (hash'iyle) versiyonla — yoksa reproducibility imkânsızdır.
+</Callout>
+
+<Callout type="uyari">
+**Seed ve ortamı unutmak:** Aynı kod + aynı veriyle bile, `random_state` sabit değilse veya kütüphane sürümü farklıysa **farklı** model çıkar. "Aynı her şey, farklı sonuç" kâbusundan kaçmak için tohumu **ve** kütüphane sürümlerini sabitle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/veri-versiyonlama-dvc/ex1"
+  prompt="veri_hash fonksiyonunu yaz: bir DataFrame'i CSV'ye cevirip sha256 hash'inin ilk 12 karakterini dondursun. Sonra ayni_mi degiskenini, df_a ile df_b'nin hash'leri esitse True olacak sekilde hesapla."
+  starterCode={`import hashlib\nimport pandas as pd\n\ndf_a = pd.DataFrame({"x": [1, 2, 3]})\ndf_b = pd.DataFrame({"x": [1, 2, 3]})\n\ndef veri_hash(df):\n    ...\n\n# ayni_mi = ...`}
+  setup={`import hashlib\nimport pandas as pd\ndf_a = pd.DataFrame({"x": [1,2,3]})\ndf_b = pd.DataFrame({"x": [1,2,3]})`}
+  tests={`h = veri_hash(df_a)\nassert isinstance(h, str) and len(h) == 12\nassert ayni_mi is True\ndf_c = pd.DataFrame({"x": [1, 2, 9]})\nassert veri_hash(df_a) != veri_hash(df_c)`}
+  packages={['pandas']}
+  hintOnFail={`def veri_hash(df): return hashlib.sha256(df.to_csv(index=False).encode("utf-8")).hexdigest()[:12]\nayni_mi = veri_hash(df_a) == veri_hash(df_b)`}
+  solution={`import hashlib\nimport pandas as pd\n\ndf_a = pd.DataFrame({"x": [1, 2, 3]})\ndf_b = pd.DataFrame({"x": [1, 2, 3]})\n\ndef veri_hash(df):\n    ham = df.to_csv(index=False).encode("utf-8")\n    return hashlib.sha256(ham).hexdigest()[:12]\n\nayni_mi = veri_hash(df_a) == veri_hash(df_b)`}
+/>
+
+## 📝 Özet
+- **Reproducibility:** "hangi veri + kod + parametre bu modeli üretti?" sorusuna kesin cevap
+- **Kod** → git; **büyük veri** → git'e sığmaz, **DVC** ile versiyonlanır
+- DVC veriyi uzak depoda tutar, git'e verinin **hash**'ini (parmak izi) koyar
+- **Hash:** aynı veri → aynı hash; tek bayt değişirse hash tamamen değişir
+- Tohumu (`random_state`), parametreleri ve **kütüphane sürümlerini** de sabitle
+- Veriyi versiyonlamadan reproducibility imkânsızdır — Pro Mod: `uv pip install dvc`

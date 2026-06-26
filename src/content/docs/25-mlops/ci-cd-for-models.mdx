@@ -1,0 +1,126 @@
+---
+title: ML için CI/CD
+description: "Model testleri, otomatik eğitim/deploy ve veri/şema doğrulama (great_expectations sezgisi)"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Model kodunun da sıradan yazılım gibi **test edilmesi** ve dağıtımının **otomatikleştirilmesi** gerektiğini öğreneceksin. **CI/CD** (Continuous Integration / Continuous Delivery, sürekli bütünleştirme/teslimat) fikrini ML'e taşıyacağız: model testleri, otomatik eğitim/deploy ve **veri/şema doğrulama**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Fabrikanın kalite kontrol hattı:** Bir araba fabrikasında her araç bant sonunda **otomatik kontrolden** geçer: frenler tutuyor mu, kapılar kapanıyor mu? Tek bir araba bile elle değil, **her seferinde aynı** kontrol listesiyle denetlenir. **CI/CD**, ML projesinin kalite kontrol hattıdır: her kod değişikliğinde testler otomatik koşar, veri kontrolden geçer, model eğitilir ve ancak **tüm kontroller yeşilse** üretime çıkar. Manuel "ben baktım, iyi görünüyor" yoktur.
+</Callout>
+
+## 📖 Kavram
+Klasik yazılımda CI/CD: kod değişince testler otomatik koşar, geçerse otomatik dağıtılır. ML'de **üç** test katmanı eklenir:
+
+- **Kod testleri:** Feature dönüşümü, yardımcı fonksiyonlar doğru mu? (sıradan birim testi)
+- **Veri/şema doğrulama:** Gelen veri **beklenen biçimde** mi? Sütunlar var mı, tipler doğru mu, değerler makul aralıkta mı? Bu, `great_expectations` gibi araçların işidir — veriye "beklenti" (expectation) yazarsın, veri bunları geçmek zorundadır.
+- **Model testleri:** Eğitilen model **minimum bir kalite eşiğini** geçiyor mu? Örn. "doğruluk %85'in altındaysa deploy etme". Buna model için "smoke test" denir.
+
+ML CI/CD akışı: kod değişir → kod testleri koşar → veri şeması doğrulanır → model eğitilir → model kalite eşiği kontrol edilir → hepsi yeşilse otomatik deploy. Tek bir aşama kırmızıysa **dur**.
+
+## ▶️ Canlı Örnek — Veri Şeması ve Model Eşiği Kontrolü
+
+`great_expectations` offline yok; mantığını saf Python'la yazalım. Önce veriyi doğrula, sonra modeli eğitip kalite eşiğini "test" et.
+
+<PyCell packages={['pandas', 'scikit-learn']} code={`import pandas as pd
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+
+X, y = load_iris(return_X_y=True, as_frame=True)
+
+# --- 1) VERI/SEMA DOGRULAMA (great_expectations sezgisi) ---
+def veriyi_dogrula(df):
+    assert list(df.columns) == ["sepal length (cm)", "sepal width (cm)",
+                                "petal length (cm)", "petal width (cm)"], "sutunlar beklenenden farkli"
+    assert df.notna().all().all(), "eksik deger var"
+    assert (df >= 0).all().all(), "negatif deger var (gecersiz)"
+    return True
+
+print("Veri dogrulama:", "GECTI" if veriyi_dogrula(X) else "KALDI")
+
+# --- 2) MODELI EGIT ---
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+model = DecisionTreeClassifier(max_depth=3, random_state=0).fit(Xtr, ytr)
+
+# --- 3) MODEL KALITE ESIGI (deploy gate) ---
+ESIK = 0.85
+dogruluk = model.score(Xte, yte)
+deploy_edilebilir = dogruluk >= ESIK
+print(f"Dogruluk: {dogruluk:.3f} | esik: {ESIK} | deploy: {deploy_edilebilir}")`} />
+
+Üç kapı: veri geçerli mi, model eğitildi mi, kalite eşiğini aştı mı. Üçü de yeşilse `deploy_edilebilir = True`. Aksi halde hat **durur** ve kötü model üretime hiç ulaşmaz.
+
+## 🔬 Adım adım
+1. **Veri sözleşmesi yaz:** Beklediğin sütun, tip ve değer aralıklarını **test** olarak kodla (`assert` veya great_expectations).
+2. **Her değişiklikte koş:** Kod push edilince CI bu kontrolleri otomatik çalıştırır — elle tetiklemezsin.
+3. **Modeli eğit:** Veri geçtiyse hat modeli yeniden eğitir.
+4. **Kalite eşiği (gate):** Yeni model bir minimum metriği geçmek zorundadır; geçmezse deploy **bloklanır**.
+5. **Otomatik deploy:** Tüm kapılar yeşilse model paketlenip servise gider — kademeli çıkış (canary) ile birleştirilebilir.
+
+## 📄 Statik Kod — Bir CI Hattı Tanımı (çalıştırılamaz, sadece okuma)
+
+GitHub Actions gibi bir CI dosyası tipik olarak şöyle görünür:
+
+```yaml
+name: ml-ci
+on: [push]
+jobs:
+  test-and-train:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv pip install -r requirements.txt
+      - run: pytest tests/            # kod + veri dogrulama testleri
+      - run: python egit.py           # modeli egit
+      - run: python kalite_kapisi.py  # esigi gecmiyorsa cikis kodu != 0 -> hat durur
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Veri doğrulamayı gerçek bir araçla yapmak için:
+
+```bash
+uv pip install great_expectations pytest
+```
+
+`great_expectations` ile veriye okunabilir beklentiler yazarsın (örn. `expect_column_values_to_not_be_null`). `pytest` ise hem kod hem model testlerini koşar; CI bu komutları otomatik çalıştırır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece kodu test edip veriyi etmemek:** ML'de hatanın büyük kısmı koddan değil **veriden** gelir — bir sütun kaybolur, tip değişir, değer aralığı kayar. Kodun yeşil olması yetmez; gelen verinin şemasını ve değer aralıklarını da **her seferinde** doğrula.
+</Callout>
+
+<Callout type="uyari">
+**Kalite kapısı olmadan deploy:** Modeli eğitip "herhalde iyidir" diyerek otomatik deploy etmek tehlikelidir. Mutlaka bir **minimum metrik eşiği** koy; model bu eşiği geçemezse hat durmalı, kötü model üretime **asla** ulaşmamalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/ci-cd-for-models/ex1"
+  prompt="veriyi_dogrula fonksiyonunu yaz: df'te eksik deger YOKSA ve tum degerler >= 0 ise True dondursun (degisken adi olarak fonksiyonu kullan). Sonra dogruluk 0.90 ve esik 0.85 ile 'deploy_edilebilir' bool degiskenini hesapla."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({"a": [1, 2, 3], "b": [0.1, 0.2, 0.3]})\ndogruluk = 0.90\nESIK = 0.85\n\ndef veriyi_dogrula(df):\n    ...\n\n# deploy_edilebilir = ...`}
+  setup={`import pandas as pd\ndf = pd.DataFrame({"a": [1,2,3], "b": [0.1,0.2,0.3]})\ndogruluk = 0.90\nESIK = 0.85`}
+  tests={`assert veriyi_dogrula(df) is True\nimport pandas as pd\nkotu = pd.DataFrame({"a": [1, None], "b": [0.1, 0.2]})\nassert veriyi_dogrula(kotu) is False\nassert deploy_edilebilir is True`}
+  packages={['pandas']}
+  hintOnFail={`def veriyi_dogrula(df): return bool(df.notna().all().all() and (df >= 0).all().all())\ndeploy_edilebilir = dogruluk >= ESIK`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({"a": [1, 2, 3], "b": [0.1, 0.2, 0.3]})\ndogruluk = 0.90\nESIK = 0.85\n\ndef veriyi_dogrula(df):\n    return bool(df.notna().all().all() and (df >= 0).all().all())\n\ndeploy_edilebilir = dogruluk >= ESIK`}
+/>
+
+## 📝 Özet
+- **CI/CD:** her değişiklikte otomatik test + dağıtım; manuel deploy senior işi değildir
+- ML'de **üç** test katmanı: kod testleri, **veri/şema doğrulama**, model kalite testleri
+- Veri doğrulama (great_expectations sezgisi): sütun/tip/değer aralığı beklenen mi?
+- **Kalite kapısı (gate):** model minimum metriği geçmezse deploy **bloklanır**
+- En sık hata: sadece kodu test edip veriyi atlamak ve kalite kapısı koymamak
+- Pro Mod: `uv pip install great_expectations pytest`

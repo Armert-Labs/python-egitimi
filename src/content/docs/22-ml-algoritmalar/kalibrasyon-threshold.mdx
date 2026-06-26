@@ -1,0 +1,118 @@
+---
+title: Olasılık Kalibrasyonu ve Eşik Ayarı
+description: "Platt/isotonic kalibrasyon, reliability diagram ve 0.5 dışında eşik seçimi"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir modelin verdiği olasılığın (`predict_proba`) **ne kadar güvenilir** olduğunu (kalibrasyon — calibration), nasıl düzeltileceğini (**Platt** ve **isotonic** yöntemleri) ve sınıflandırmada karar **eşiğinin** (threshold) neden **0.5 olmak zorunda olmadığını** öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aşırı kendine güvenen hava durumu sunucusu:** Sunucu "%90 yağmur" diyor ama gerçekte o "%90" dediği günlerin sadece yarısında yağmur yağıyor. Yani olasılıkları **kalibre değil** — söylediği yüzde, gerçek sıklığı tutmuyor. **Kalibrasyon** bu sunucuyu eğitip "%90 dediğinde gerçekten 10 günden 9'unda yağmur yağsın" hâline getirmektir. **Eşik** ise ayrı bir karar: şemsiye almak için %50 mi, yoksa "ıslanmaktan çok korkuyorsam" %30 olasılıkta mı çıkacağın — bu **senin maliyetine** bağlıdır, sabit 0.5 değil.
+</Callout>
+
+## 📖 Kavram
+**Kalibrasyon:** Bir model "%80 olasılıkla pozitif" dediğinde, gerçekten bu tür durumların **%80'i** pozitif çıkıyorsa model **kalibredir**. Birçok model (özellikle SVM, ağaç toplulukları) iyi sıralar ama olasılıkları **çarpıktır** — çok emin veya çok temkinli konuşurlar.
+
+İki düzeltme yöntemi:
+- **Platt scaling (sigmoid):** Olasılıkları bir sigmoid eğrisiyle yeniden ölçekler. Az veride ve S-şekilli bozulmada iyi.
+- **Isotonic regression:** Daha esnek, basamaklı (monotonik) bir düzeltme. Çok veride güçlü ama az veride aşırı öğrenebilir.
+
+**Reliability diagram** (güvenilirlik grafiği): X ekseni "modelin dediği olasılık", Y ekseni "gerçekte gözlenen sıklık". Mükemmel kalibre model **köşegen** (45°) üzerindedir. Köşegenden sapma = kalibrasyon bozukluğu.
+
+**Eşik (threshold) ayarı:** `predict` varsayılan olarak olasılık **> 0.5** ise pozitif der. Ama 0.5 **sihirli değildir**. Hangi hatadan daha çok korkuyorsun?
+- Pozitifi kaçırmak (FN) çok pahalıysa (kanser taraması) → eşiği **düşür** (örn. 0.2), daha çok yakala.
+- Yanlış alarm (FP) çok pahalıysa → eşiği **yükselt** (örn. 0.8), daha temkinli ol.
+
+Eşik = `predict_proba` + **iş kuralı**. Bunu ayarlamak, kursların atladığı kritik bir beceridir.
+
+## ▶️ Canlı Örnek — eşiği değiştirince recall/precision değişir
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import precision_score, recall_score
+
+X, y = make_classification(n_samples=2000, weights=[0.85, 0.15],
+                           n_informative=5, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+model = LogisticRegression(max_iter=500).fit(Xtr, ytr)
+olasilik = model.predict_proba(Xte)[:, 1]
+
+print(f"{'esik':>5} {'precision':>10} {'recall':>8}")
+for esik in [0.3, 0.5, 0.7]:
+    tahmin = (olasilik >= esik).astype(int)
+    p = precision_score(yte, tahmin, zero_division=0)
+    r = recall_score(yte, tahmin)
+    print(f"{esik:>5} {p:>10.3f} {r:>8.3f}")`} />
+
+Eşiği düşürdükçe **recall artar** (daha çok yakalar) ama **precision düşer** (daha çok yanlış alarm). 0.5 sadece bir varsayılandır — iş kuralın belirler.
+
+## ▶️ Canlı Örnek — kalibrasyon sonrası olasılıklar düzelir
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.svm import SVC
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import brier_score_loss
+
+X, y = make_classification(n_samples=2000, n_informative=6, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)
+
+# SVM olasiliklari genelde kotu kalibredir
+ham = SVC(probability=True, random_state=0).fit(Xtr, ytr)
+kalibre = CalibratedClassifierCV(SVC(random_state=0), method="sigmoid", cv=3).fit(Xtr, ytr)
+
+# Brier skoru: ne kadar dusukse o kadar iyi kalibre
+b_ham     = brier_score_loss(yte, ham.predict_proba(Xte)[:, 1])
+b_kalibre = brier_score_loss(yte, kalibre.predict_proba(Xte)[:, 1])
+print(f"Ham SVM     Brier: {b_ham:.4f}")
+print(f"Kalibre SVM Brier: {b_kalibre:.4f}  <- daha dusuk = daha iyi kalibre")`} />
+
+`CalibratedClassifierCV` ile `method="sigmoid"` (Platt) veya `method="isotonic"` seçersin; Brier skoru genelde düşer.
+
+## 🔬 Adım adım
+1. `predict_proba(Xte)[:, 1]` → pozitif sınıf olasılıkları.
+2. `(olasilik >= esik)` → **kendi eşiğinle** karar ver, `predict`'in 0.5'ine mahkûm değilsin.
+3. Eşik ↓ → recall ↑, precision ↓ (daha çok yakala, daha çok yanlış alarm).
+4. `CalibratedClassifierCV(..., method="sigmoid")` → Platt; `method="isotonic"` → isotonic.
+5. `brier_score_loss` → kalibrasyon kalitesi; **düşük = iyi**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Eşiği test verisinde optimize edip aynı veride raporlama.** Eşik bir hiperparametredir; **validation** (doğrulama) setinde seçilmeli, **ayrı** bir test setinde değerlendirilmeli. Yoksa iyimser, gerçekte tutmayan bir eşik bulursun.
+</Callout>
+
+<Callout type="uyari">
+**Kalibrasyonu eğitim verisinde yapma.** `CalibratedClassifierCV` zaten içeride çapraz doğrulama (`cv`) kullanır; modeli eğittiğin veriyle kalibre edersen olasılıklar yine yanıltıcı çıkar. Kalibrasyon **ayrı** veri ister.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/kalibrasyon-threshold/ex1"
+  prompt="Pozitif olasiliklar 'olasilik' degiskeninde hazir. Esik 0.3 kullanarak tahminleri uret (>= 0.3 ise 1) ve recall'u 'recall_03' degiskenine ata. 0.5 esige gore recall daha yuksek olmali."
+  starterCode={`import numpy as np\nfrom sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\n\nX, y = make_classification(n_samples=2000, weights=[0.85, 0.15], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]\n# tahmin = ...\n# recall_03 = ...`}
+  setup={`import numpy as np\nfrom sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\nX, y = make_classification(n_samples=2000, weights=[0.85, 0.15], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]`}
+  tests={`r05 = recall_score(yte, (olasilik >= 0.5).astype(int))\nassert recall_03 >= r05, "Dusuk esik recall'u artirmali"`}
+  packages={['scikit-learn']}
+  hintOnFail={`tahmin = (olasilik >= 0.3).astype(int); recall_03 = recall_score(yte, tahmin)`}
+  solution={`import numpy as np\nfrom sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\n\nX, y = make_classification(n_samples=2000, weights=[0.85, 0.15], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]\ntahmin = (olasilik >= 0.3).astype(int)\nrecall_03 = recall_score(yte, tahmin)`}
+/>
+
+## 📝 Özet
+- **Kalibrasyon:** model "%80" dediğinde gerçekten %80 pozitif çıkmalı
+- **Platt (sigmoid)** ve **isotonic** = iki olasılık düzeltme yöntemi
+- **Reliability diagram:** kalibre model köşegen üzerindedir; **Brier skoru** düşük = iyi
+- **Eşik 0.5 sihirli değil:** FN pahalıysa eşiği düşür, FP pahalıysa yükselt
+- Eşik ↓ → recall ↑ / precision ↓; eşik = `predict_proba` + **iş kuralı**
+- Eşiği ve kalibrasyonu **ayrı veride** seç, eğitim/test verisinde optimize etme

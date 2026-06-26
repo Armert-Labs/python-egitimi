@@ -1,0 +1,136 @@
+---
+title: "Proje: Klasik vs Modern Metin Sınıflandırma"
+description: "TF-IDF baseline kurup embedding/transformer yaklaşımıyla kıyaslamak — baseline disiplinini gösteren bitirme projesi"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek bir **metin sınıflandırma** projesini uçtan uca kuracaksın: yorumları "olumlu / olumsuz" diye etiketleyen bir model. Önce **TF-IDF + lojistik regresyon** ile çalışan bir **baseline** (taban model, kıyas için kurulan en basit çalışır çözüm) kuracak, sonra modern **embedding/transformer** yaklaşımının nerede devreye girdiğini kavrayacaksın. Asıl ders şu: **baseline kurmadan transformer'a koşmamak**. Baseline'ı bu sayfada gerçekten çalıştıracağız; modern kısım statik kalacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yürümeden koşmak:** Yeni bir sorunu çözerken hemen en güçlü, en pahalı araca (dev transformer) sarılmak, daha yürümeyi denemeden 100 metre koşuya çıkmak gibidir. Belki de basit bir TF-IDF modeli %88 doğruluk veriyordur ve sorunun çoğu çözülmüştür. Transformer'a geçmek belki sadece %2 ekler ama 50 kat daha karmaşık, yavaş ve pahalıdır. **Baseline** bu yüzden vardır: önce ucuz ve hızlı bir "taban" kurarsın, sonra her karmaşık adımın **gerçekten değer kattığını** ona karşı ölçersin. Baseline'sız "iyi" diye bir şey yoktur — neye göre iyi?
+</Callout>
+
+## 📖 Proje Planı
+Bir bitirme projesini parçalara böleceğiz:
+
+- **Parça 1 — Veri**: Küçük, etiketli bir yorum seti (olumlu=1, olumsuz=0). Eğitim ve test diye ikiye ayırırız.
+- **Parça 2 — Baseline**: `TfidfVectorizer` + `LogisticRegression`. Hızlı, yorumlanabilir, çoğu işte şaşırtıcı kadar iyi.
+- **Parça 3 — Değerlendirme**: Doğruluk (accuracy) ile baseline'ın skorunu ölç. Bu **kıyas çizgisi** olur.
+- **Parça 4 — Modern yaklaşım**: Embedding/transformer (Hugging Face) ile aynı görevi çözmenin iskeleti (statik). Ne zaman buna geçilir, tartışırız.
+- **Parça 5 — Kontrol listesi**: Doğru disiplini izledik mi?
+
+## ▶️ Parça 2+3 — Baseline'ı kur ve ölç
+TF-IDF baseline'ı gerçekten çalıştıralım. Veriyi eğitim/test'e ayır, modeli eğit, doğruluğu ölç:
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score
+
+# Kucuk etiketli yorum seti (1=olumlu, 0=olumsuz)
+metinler = [
+    "film harikaydi cok begendim", "muhtesem bir yapim bayildim",
+    "kesinlikle tavsiye ederim guzeldi", "oyunculuk superdi keyif aldim",
+    "berbat bir filmdi hic begenmedim", "zaman kaybi cok kotuydu",
+    "sikici ve uzundu pisman oldum", "rezalet bir senaryo bayildim sandim ama hayir",
+    "guzel ve etkileyici bir hikaye", "kotu cekilmis sevmedim",
+]
+etiketler = [1, 1, 1, 1, 0, 0, 0, 0, 1, 0]
+
+X_tr, X_te, y_tr, y_te = train_test_split(
+    metinler, etiketler, test_size=0.3, random_state=0
+)
+
+# Baseline: TF-IDF + Lojistik Regresyon (tek boru hatti)
+baseline = make_pipeline(TfidfVectorizer(), LogisticRegression())
+baseline.fit(X_tr, y_tr)
+
+tahmin = baseline.predict(X_te)
+print("Test dogrulugu (baseline):", accuracy_score(y_te, tahmin))
+
+# Yeni bir yorumda dene
+yeni = ["cok guzel bir film tavsiye ederim", "berbat zaman kaybi"]
+print("Yeni tahminler:", baseline.predict(yeni))`} />
+
+Birkaç satırda çalışan bir sınıflandırıcı kurduk ve doğruluğunu ölçtük. Bu skor artık **kıyas çizgimiz**; modern bir yöntemin değerli olup olmadığını buna karşı ölçeceğiz.
+
+## 🔬 Adım adım
+1. `metinler` + `etiketler` → etiketli veri (1=olumlu, 0=olumsuz).
+2. `train_test_split` → veriyi **eğitim** ve **test** diye ayır; test, modelin görmediği veridir.
+3. `make_pipeline(TfidfVectorizer(), LogisticRegression())` → vektörleştirme + sınıflandırmayı tek boru hattında birleştir.
+4. `fit(X_tr, y_tr)` → baseline'ı **eğit**.
+5. `accuracy_score(y_te, tahmin)` → test verisinde **doğruluğu** ölç → **kıyas çizgisi** hazır.
+
+## 🧩 Parça 4 — Modern yaklaşım (statik)
+Aynı görevi Hugging Face ile çözmenin iskeleti. Tarayıcıda çalışmaz, okumalık:
+
+```python
+from transformers import pipeline
+
+# Hazir bir duygu modeli (sifirdan egitim YOK)
+duygu = pipeline("sentiment-analysis")
+print(duygu("cok guzel bir film tavsiye ederim"))
+# -> [{'label': 'POSITIVE', 'score': 0.99}]
+
+# Kendi verinle fine-tune yolu (kavramsal):
+# 1) tokenizer ile metinleri token id'lerine cevir
+# 2) pretrained modeli kendi etiketlerinle fine-tune et
+# 3) test setinde dogrulugu OL ve baseline ile KIYASLA
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Modern yaklaşımı çalıştırmak için:
+
+```bash
+uv pip install transformers torch scikit-learn
+```
+
+Kararını **kıyasla** ver: Hugging Face modelinin doğruluğu baseline'dan **anlamlı** ölçüde yüksekse (ve gecikme/maliyet kabul edilebilirse) geç. Değilse basit baseline üretim için yeterlidir — daha hızlı, daha ucuz, daha kolay bakımı yapılır.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Veriyi **eğitim/test** diye ayırdım (test'i eğitimde kullanmadım).
+- [ ] Önce **baseline** (TF-IDF + LogisticRegression) kurdum ve skorunu ölçtüm.
+- [ ] Doğruluğu **test** verisinde, eğitimde değil ölçtüm.
+- [ ] Modern yöntemi baseline'a **karşı kıyasladım**, körlemesine seçmedim.
+- [ ] Ek karmaşıklığın (transformer) **gerçekten değer kattığını** doğruladım.
+- [ ] Yeni/görülmemiş örneklerde tahmini elle kontrol ettim.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Test verisini eğitime sızdırmak (data leakage).** `TfidfVectorizer`'ı **tüm** veride (test dahil) `fit` edersen, model test hakkında önceden bilgi edinir ve doğruluk **yanıltıcı yüksek** çıkar. Doğrusu: vectorizer'ı yalnızca **eğitim** verisinde fit et. `Pipeline` + `train_test_split` bu sırayı doğru kurduğu için güvenlidir.
+</Callout>
+
+<Callout type="uyari">
+**Baseline'sız transformer'a koşmak.** Bu projenin asıl dersi budur. Baseline kurmadan dev modele atlarsan, ne kadar iyi olduğunu **bilemezsin** — belki TF-IDF zaten yeterliydi. Senior her zaman önce ucuz bir taban kurar, sonra her karmaşık adımı ona karşı tartar. "Daha güçlü" her zaman "daha doğru" demek değildir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/proje-metin-siniflandirma/ex1"
+  prompt="TF-IDF + LogisticRegression baseline'i bir Pipeline olarak kur, egitim verisinde egit ve test verisinde dogrulugu hesapla. Pipeline'i 'baseline', dogrulugu 'dogruluk' degiskenine ata."
+  starterCode={`from sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.metrics import accuracy_score\n\nX_tr = ["harika film", "berbat film", "guzel ve keyifli", "kotu ve sikici"]\ny_tr = [1, 0, 1, 0]\nX_te = ["harika ve keyifli", "berbat ve sikici"]\ny_te = [1, 0]\n# baseline = ...\n# baseline.fit(...)\n# dogruluk = ...`}
+  setup={`from sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.metrics import accuracy_score`}
+  tests={`assert dogruluk == 1.0\nassert list(baseline.predict(["harika film"])) == [1]`}
+  packages={['scikit-learn']}
+  hintOnFail={`baseline = make_pipeline(TfidfVectorizer(), LogisticRegression()); baseline.fit(X_tr, y_tr); dogruluk = accuracy_score(y_te, baseline.predict(X_te))`}
+  solution={`from sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.metrics import accuracy_score\n\nX_tr = ["harika film", "berbat film", "guzel ve keyifli", "kotu ve sikici"]\ny_tr = [1, 0, 1, 0]\nX_te = ["harika ve keyifli", "berbat ve sikici"]\ny_te = [1, 0]\nbaseline = make_pipeline(TfidfVectorizer(), LogisticRegression())\nbaseline.fit(X_tr, y_tr)\ndogruluk = accuracy_score(y_te, baseline.predict(X_te))`}
+/>
+
+## 📝 Özet
+- Bir metin sınıflandırma projesini uçtan uca kurduk: veri → baseline → değerlendirme → modern kıyas.
+- **Baseline** = TF-IDF + LogisticRegression; hızlı, yorumlanabilir, çoğu işte şaşırtıcı kadar iyi.
+- Doğruluğu hep **görülmemiş test** verisinde ölç; vectorizer'ı sadece **eğitimde** fit et (leakage yok).
+- Modern yaklaşıma (embedding/transformer) ancak baseline'a **karşı anlamlı kazanç** varsa geç.
+- Asıl disiplin: **baseline kurmadan transformer'a koşma** — "daha güçlü" her zaman "daha doğru" değildir.
+- Baseline bu sayfada **çalışır**; modern kısım statik — Pro Mod: `uv pip install transformers torch scikit-learn`.

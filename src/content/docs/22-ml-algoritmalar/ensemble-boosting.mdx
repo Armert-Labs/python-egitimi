@@ -1,0 +1,113 @@
+---
+title: "Ensemble: Random Forest, Gradient Boosting, XGBoost"
+description: "Bagging vs boosting, Random Forest ve Gradient Boosting ile güçlü tablosal modeller"
+sidebar:
+  order: 2.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Topluluk öğrenmesini** (ensemble — birçok zayıf modeli birleştirip güçlü model elde etme) öğreneceksin. İki ana yaklaşımı, **bagging** (Random Forest) ve **boosting** (Gradient Boosting / XGBoost / LightGBM), aralarındaki farkı ve temel hiperparametreleri kavrayacaksın. Tablosal (satır-sütun) veride bu modeller hâlâ derin öğrenmeyi (deep learning) yener.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek uzman vs jüri:** Tek bir kişiye soru sorarsan yanılabilir. Bunun yerine **bir jüri** kur. **Bagging** (Random Forest) jürisi şöyle çalışır: herkese verinin **rastgele bir parçasını** verirsin, hepsi **bağımsız** oy kullanır, sonra **çoğunluk** kazanır — yanılgılar birbirini götürür. **Boosting** jürisi ise sıralı çalışır: ikinci uzman, **birincinin yanıldığı** soruların üzerine eğilir; üçüncü, ilk ikisinin kaçırdığını toplar. Her yeni üye, **önceki hataları düzelten** bir uzmandır.
+</Callout>
+
+## 📖 Kavram
+Tek bir karar ağacı (decision tree) kolayca **aşırı öğrenir** (overfitting). Çözüm: birçok ağaç kurup birleştirmek. İki temel strateji var:
+
+**Bagging (Bootstrap Aggregating) → Random Forest:**
+- Her ağaç, verinin **rastgele örneklenmiş** bir alt kümesiyle ve rastgele özelliklerle eğitilir.
+- Ağaçlar **birbirinden bağımsız**, paralel kurulur.
+- Tahmin = ağaçların **oy çokluğu** (sınıflandırma) veya **ortalaması** (regresyon).
+- Amaç: **varyansı** (oynaklığı) düşürmek. Ezberi azaltır, kararlı sonuç verir.
+
+**Boosting → Gradient Boosting / XGBoost / LightGBM / CatBoost:**
+- Ağaçlar **sırayla** kurulur; her yeni ağaç **öncekilerin hatasını** (residual) düzeltmeye odaklanır.
+- Amaç: **bias'ı** (sistematik hatayı) düşürmek. Genelde Random Forest'tan daha yüksek doğruluk verir ama **ayar (tuning) gerektirir** ve aşırı öğrenmeye daha yatkındır.
+
+**Temel hiperparametreler:**
+| Parametre | Anlamı | Etkisi |
+| --- | --- | --- |
+| `n_estimators` | Ağaç sayısı | Boosting'te çok → overfit riski; RF'te çok → genelde güvenli |
+| `max_depth` | Ağaç derinliği | Derin → karmaşık, ezbere yatkın |
+| `learning_rate` | (boosting) öğrenme hızı | Küçük → yavaş ama sağlam; büyük → hızlı ama riskli |
+
+**XGBoost/LightGBM/CatBoost** gradient boosting'in optimize edilmiş, üretim seviyesi kütüphaneleridir. Bunlar tarayıcıda kurulu değildir (Pro Mod'da `uv` ile kurulur); burada `scikit-learn`'ün dahili `GradientBoostingClassifier` ile aynı fikri çalıştırıyoruz.
+
+## ▶️ Canlı Örnek — Random Forest vs Gradient Boosting
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import cross_val_score
+
+X, y = load_breast_cancer(return_X_y=True)
+
+modeller = {
+    "Tek Agac (baseline)": DecisionTreeClassifier(random_state=0),
+    "Random Forest (bagging)": RandomForestClassifier(n_estimators=100, random_state=0),
+    "Gradient Boosting": GradientBoostingClassifier(random_state=0),
+}
+for ad, m in modeller.items():
+    skor = cross_val_score(m, X, y, cv=5, n_jobs=1).mean()
+    print(f"{ad:>26}: {skor:.4f}")`} />
+
+Tek ağaç en zayıf; topluluk yöntemleri belirgin üstün. Bu fark, ensemble'ın gücüdür.
+
+## ▶️ Canlı Örnek — learning_rate'in boosting üzerindeki etkisi
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.model_selection import cross_val_score
+
+X, y = load_breast_cancer(return_X_y=True)
+
+for lr in [0.01, 0.1, 0.5, 1.0]:
+    m = GradientBoostingClassifier(learning_rate=lr, n_estimators=100, random_state=0)
+    skor = cross_val_score(m, X, y, cv=5, n_jobs=1).mean()
+    print(f"learning_rate={lr:<5}: dogruluk={skor:.4f}")`} />
+
+Çok küçük `learning_rate` (0.01) yavaş öğrenir; çok büyük (1.0) aceleci olup overfit edebilir. Genelde küçük `learning_rate` + çok ağaç en sağlam kombinasyondur.
+
+## 🔬 Adım adım
+1. **Baseline** kur: tek `DecisionTreeClassifier` → kıyas noktası.
+2. `RandomForestClassifier(n_estimators=100)` → 100 bağımsız ağaç, oy çokluğu → **bagging**.
+3. `GradientBoostingClassifier()` → sıralı ağaçlar, her biri öncekinin hatasını düzeltir → **boosting**.
+4. `learning_rate` küçük + `n_estimators` büyük → boosting'te en kararlı reçete.
+5. Hepsini `cross_val_score(..., n_jobs=1)` ile adil kıyasla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Boosting'te `n_estimators`'ı düşünmeden büyütmek overfit eder.** Random Forest'ta ağaç eklemek genelde güvenlidir (varyansı düşürür), ama boosting'te her ağaç hataya daha çok uyduğundan, fazla ağaç **ezbere** götürür. Boosting'te `n_estimators` ve `learning_rate`'i **birlikte**, erken durdurma (early stopping) ile ayarla.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek projede XGBoost/LightGBM/CatBoost tablosal veride genelde en iyileridir. Yerelde kur: `uv add xgboost lightgbm catboost`. Tarayıcıda kurulu olmadıkları için burada `scikit-learn`'ün `GradientBoostingClassifier`'ı ile aynı fikri öğreniyoruz; API'leri çok benzerdir (`fit`/`predict`).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/ensemble-boosting/ex1"
+  prompt="load_breast_cancer verisinde RandomForestClassifier(n_estimators=100, random_state=0) icin 5-katli capraz dogrulama yap (cv=5, n_jobs=1). Ortalama dogrulugu 'dogruluk' degiskenine ata. 0.9 ustu olmali."
+  starterCode={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_breast_cancer(return_X_y=True)\n# model = ...\n# dogruluk = ...`}
+  setup={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import cross_val_score`}
+  tests={`assert dogruluk > 0.9, "Random Forest breast_cancer'da 0.95 civari olmali"`}
+  packages={['scikit-learn']}
+  hintOnFail={`model = RandomForestClassifier(n_estimators=100, random_state=0); dogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
+  solution={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0)\ndogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
+/>
+
+## 📝 Özet
+- **Ensemble** = birçok zayıf modeli birleştir → tek modelden güçlü
+- **Bagging (Random Forest):** bağımsız paralel ağaçlar + oy çokluğu → **varyansı** düşürür
+- **Boosting (Gradient Boosting/XGBoost):** sıralı ağaçlar, her biri öncekinin hatasını düzeltir → **bias'ı** düşürür
+- Boosting genelde daha doğru ama **ayar gerektirir** ve overfit'e yatkın
+- Temel ayarlar: `n_estimators`, `max_depth`, `learning_rate` (boosting)
+- Tablosal veride **XGBoost/LightGBM/CatBoost** hâlâ deep learning'i yener (Pro Mod'da kur)

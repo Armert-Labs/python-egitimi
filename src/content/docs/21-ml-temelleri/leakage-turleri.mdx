@@ -1,0 +1,112 @@
+---
+title: "Veri Sızıntısı Türleri (Target/Temporal/Group)"
+description: "Train-test contamination, target leakage, temporal ve group leakage'ı tanıma ve önleme"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Veri sızıntısının** (data leakage) tek bir tür olmadığını; dört ayrı kapıdan girebildiğini öğreneceksin: bölme kirlenmesi, hedef sızıntısı, zaman sızıntısı ve grup sızıntısı. Bunları tanımak, "%98 aldım!" diye sevinip canlıda %33'e düşmeyi önler.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınavın sorularını önceden görmek:** Birisi sana sınav sorularını sızdırırsa %98 alırsın — ama hiçbir şey öğrenmemişsindir. Gerçek (yeni) sınavda çakarsın. **Veri sızıntısı** budur: modelin **test sırasında bilemeyeceği** bir bilgi, gizlice eğitime karışır. Test skoru parlar ama gerçek dünyada model çöker. İş, sızıntının **hangi kapıdan** girdiğini fark etmektir.
+</Callout>
+
+## 📖 Kavram
+Sızıntı: gerçek tahmin anında **elimizde olmayacak** bir bilginin modele ulaşması. Dört ana türü:
+
+- **Train-test contamination** (bölme kirlenmesi): Ön işleme (scaling, imputation, encoding) istatistiklerini **bölmeden önce tüm veriden** hesaplamak. Test verisi, eğitim istatistiklerine sızar. (Pipeline dersinde gördük; çözümü: önce böl.)
+- **Target leakage** (hedef sızıntısı): Bir özellik, **hedefin kendisinden türemiş** ya da tahmin anında **henüz var olmayan** bilgidir. Örnek: "müşteri ayrıldı mı" tahmininde `iptal_tarihi` sütununu kullanmak — bu sütun zaten cevabı söyler!
+- **Temporal leakage** (zaman sızıntısı): Geleceği kullanıp geçmişi tahmin etmek. Zaman serisinde **rastgele bölme** yaparsan, model "gelecekteki" satırları görerek "geçmişi" tahmin eder — gerçekte imkânsız.
+- **Group leakage** (grup sızıntısı): Aynı varlığın (kullanıcı, hasta, cihaz) bazı kayıtları eğitimde, bazıları testte. Model kişiyi "ezberler", özelliği değil. Test skoru şişer.
+
+<Callout type="ipucu">
+Altın soru: **"Modelin tahmin yaptığı an, bu özellik gerçekten elimde olur muydu?"** Cevap "hayır" ise o özellik sızıntıdır. Bu tek soru dört türü de yakalar.
+</Callout>
+
+## ▶️ Canlı Örnek — Target leakage'ı görmek
+
+<PyCell packages={['scikit-learn', 'pandas']} code={`import pandas as pd
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import cross_val_score
+
+# Hedef: musteri ayrildi mi (churn)?
+df = pd.DataFrame({
+    "kullanim_suresi": [12, 3, 24, 1, 18, 2, 30, 4],
+    "destek_cagrisi":  [1, 5, 0, 6, 1, 4, 0, 5],
+    "ayrildi":         [0, 1, 0, 1, 0, 1, 0, 1],
+})
+# SIZINTILI ozellik: ayrilanlara hesap kapatma ucreti yansir
+df["kapatma_ucreti"] = df["ayrildi"] * 50
+
+X_sizintili = df[["kullanim_suresi", "destek_cagrisi", "kapatma_ucreti"]]
+X_temiz     = df[["kullanim_suresi", "destek_cagrisi"]]
+y = df["ayrildi"]
+
+agac = DecisionTreeClassifier(random_state=0)
+print("Sizintili skor:", cross_val_score(agac, X_sizintili, y, cv=2).mean())
+print("Temiz skor    :", cross_val_score(agac, X_temiz, y, cv=2).mean())`} />
+
+`kapatma_ucreti` doğrudan cevaptan türediği için skor mükemmele yakın çıkar — ama canlıda bu sütun tahmin **anında yoktur**. Temiz skor gerçeği gösterir.
+
+## ▶️ Canlı Örnek — Temporal leakage
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Zaman serisi: rastgele bolersek gelecek gecmise sizar
+df = pd.DataFrame({
+    "gun": pd.date_range("2024-01-01", periods=8, freq="D"),
+    "satis": [10, 12, 13, 11, 15, 14, 16, 18],
+})
+
+# YANLIS: rastgele bolme -> egitimde "yarin", testte "bugun" olabilir
+# DOGRU: zamana gore bol, gecmisle egit gelecegi test et
+esik = df["gun"].quantile(0.7)
+train = df[df["gun"] <= esik]
+test  = df[df["gun"] >  esik]
+print("Egitim gunleri:", list(train["gun"].dt.day))
+print("Test gunleri  :", list(test["gun"].dt.day))
+print("Egitimin en buyuk gunu testin en kucuk gununden kucuk olmali")`} />
+
+## 🔬 Adım adım
+1. **Her özelliği sorgula:** "Tahmin anında bu değer elimde olur muydu?" Hayırsa at.
+2. **Hedeften türeyeni avla:** Hedefle çok yüksek korelasyonlu, "fazla iyi" özelliklere şüpheyle bak (kapatma ücreti, iptal tarihi gibi).
+3. **Zaman varsa rastgele bölme.** Zamana göre sırala, **geçmişle eğit, gelecekle test et**.
+4. **Tekrarlı varlık varsa grup bütünlüğünü koru.** Aynı kullanıcının tüm kayıtları ya hep eğitimde ya hep testte olsun.
+5. **Ön işlemeyi pipeline'a koy.** fit sadece eğitimi görsün; bölme kirlenmesini bu kapatır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Skor çok yüksek, harika!" tuzağı.** Gerçek problemlerde %99'a yakın skor genellikle **kutlama değil alarmdır** — büyük ihtimalle sızıntı vardır. Önce "bu özellik tahmin anında var mıydı?" diye sor.
+</Callout>
+
+<Callout type="uyari">
+**Zaman serisinde `train_test_split(shuffle=True)` kullanmak.** Varsayılan karıştırma, geleceği eğitime sokar. Zaman varsa mutlaka zaman-bilinçli bölme yap (sonraki ders).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/leakage-turleri/ex1"
+  prompt="df icindeki sizintili 'kapatma_ucreti' sutununu cikar; sadece guvenli ozellikleri ['kullanim_suresi', 'destek_cagrisi'] iceren bir DataFrame'i 'X_temiz' degiskenine ata."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({\n    "kullanim_suresi": [12, 3, 24, 1],\n    "destek_cagrisi": [1, 5, 0, 6],\n    "kapatma_ucreti": [0, 50, 0, 50],\n    "ayrildi": [0, 1, 0, 1],\n})\n# X_temiz = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert list(X_temiz.columns) == ["kullanim_suresi", "destek_cagrisi"]\nassert "kapatma_ucreti" not in X_temiz.columns`}
+  packages={['pandas']}
+  hintOnFail={`X_temiz = df[["kullanim_suresi", "destek_cagrisi"]]`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "kullanim_suresi": [12, 3, 24, 1],\n    "destek_cagrisi": [1, 5, 0, 6],\n    "kapatma_ucreti": [0, 50, 0, 50],\n    "ayrildi": [0, 1, 0, 1],\n})\nX_temiz = df[["kullanim_suresi", "destek_cagrisi"]]`}
+/>
+
+## 📝 Özet
+- **Sızıntı** = tahmin anında elimizde olmayacak bilginin eğitime karışması; test skoru şişer, canlıda çöker
+- **Train-test contamination**: ön işlemeyi bölmeden önce yapmak → pipeline ile çöz
+- **Target leakage**: hedeften türemiş / sonradan oluşan özellik → "tahmin anında var mıydı?" diye sor
+- **Temporal leakage**: zaman serisinde rastgele bölme → geçmişle eğit, gelecekle test et
+- **Group leakage**: aynı varlık hem eğitimde hem testte → grup bütünlüğünü koru
+- Çok yüksek skor genelde kutlama değil, **sızıntı alarmıdır**

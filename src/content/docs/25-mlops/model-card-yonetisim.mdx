@@ -1,0 +1,123 @@
+---
+title: Model Card ve Yönetişim
+description: "Model card ile sınır, etik ve kullanım amacını belgeleme; slice bazlı fairness sinyalleri"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir üretim modelinin sadece "iyi tahmin etmesi" yetmediğini; **sorumluluk ve şeffaflık** gerektirdiğini öğreneceksin. **Model card** (model künyesi) ile modelin **sınırlarını, etik kaygılarını ve kullanım amacını** belgelemeyi; **slice bazlı** (alt grup bazlı) fairness (adillik) sinyalleriyle modelin farklı gruplarda eşit çalışıp çalışmadığını kontrol etmeyi kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İlacın prospektüsü:** Bir ilaç kutusundan çıkan prospektüs sadece "ne işe yarar"ı değil; **kimler kullanmamalı**, **yan etkiler**, **hangi durumda riskli** olduğunu da yazar. Doktor bu bilgiye güvenerek reçete yazar. **Model card**, modelin prospektüsüdür: "bu model ne için eğitildi, hangi veriyle, nerede iyi çalışır, **nerede çalışmaz**, hangi grupta dikkatli olunmalı" der. Prospektüssüz ilaç gibi, model card'sız model de sorumsuzdur.
+</Callout>
+
+## 📖 Kavram
+**Model card**, bir modelin yanında giden, insan tarafından okunabilir belgedir. Tipik bölümler:
+
+- **Kullanım amacı:** Model ne için tasarlandı? Hangi kullanımlar **uygun değil**?
+- **Eğitim verisi:** Hangi veriyle, hangi dönemden eğitildi? Hangi gruplar **eksik temsil** edildi?
+- **Performans:** Genel metrikler **ve** alt gruplara göre kırılım.
+- **Sınırlar ve etik:** Model nerede yanılır? Hangi yanlılık (bias) riski var?
+
+**Slice bazlı değerlendirme:** Modelin genel doğruluğu yüksek olabilir ama belirli bir **alt grupta** (örn. bir yaş aralığı, bir bölge) çok daha kötü olabilir. Genel ortalama bunu **gizler**. Bu yüzden performansı dilimlere (slice) bölüp her grupta ayrı ölçersin. Gruplar arası büyük fark = **fairness** sinyali → araştır.
+
+**Yönetişim (governance):** "Bu model kim tarafından, neyle, hangi sorumlulukla yayına alındı?" sorularının kayıt altına alınması. Model card + registry + onay süreci birlikte yönetişimi oluşturur.
+
+## ▶️ Canlı Örnek — Slice Bazlı Performans Kontrolü
+
+Genel doğruluğun yüksek olduğu ama bir alt grupta düştüğü durumu görelim — ortalamanın nasıl gizlediğini.
+
+<PyCell packages={['pandas', 'numpy']} code={`import pandas as pd, numpy as np
+
+# Tahminler ve gercek etiketler, bir de 'grup' sutunu
+df = pd.DataFrame({
+    "grup":   ["A"]*100 + ["B"]*20,
+    "gercek": [1]*50 + [0]*50 + [1]*10 + [0]*10,
+    "tahmin": [1]*48 + [0]*2 + [0]*2 + [1]*48 + [1]*7 + [0]*3 + [0]*7 + [1]*3,
+})
+
+def dogruluk(alt):
+    return (alt["gercek"] == alt["tahmin"]).mean()
+
+genel = dogruluk(df)
+print("GENEL dogruluk:", round(genel, 3))
+
+# Slice bazli: her grup icin ayri olc
+for ad, alt in df.groupby("grup"):
+    print(f"  grup {ad}: dogruluk = {round(dogruluk(alt), 3)} (n={len(alt)})")
+
+print("Genel yuksek gorunse de bir grupta dusukse -> fairness sinyali, arastir")`} />
+
+Genel doğruluk yüksek çıkar ama gruplar ayrıştırılınca **B grubunun** çok daha kötü olduğu ortaya çıkar. Ortalama bunu gizliyordu — slice bazlı bakış görünür kılar.
+
+## 🔬 Adım adım
+1. **Amacı yaz:** Model card'ın ilk satırı: bu model **ne için** ve **ne için değil**.
+2. **Veriyi belgele:** Hangi veri, hangi dönem, hangi gruplar eksik? Bilinen yanlılıkları açıkça yaz.
+3. **Genel performansı ölç:** Standart metrikler (doğruluk, F1...).
+4. **Dilimlere böl:** Performansı anlamlı alt gruplara (yaş, bölge, cinsiyet vb.) göre **ayrı** ölç.
+5. **Fairness sinyalini değerlendir:** Gruplar arası büyük fark varsa not düş, mümkünse düzelt; düzeltemiyorsan **sınır olarak belgele**.
+6. **Yönetişime bağla:** Model card'ı registry'deki sürümle eşle; onay olmadan deploy edilmesin.
+
+## 📄 Statik Örnek — Bir Model Card İskeleti (okuma)
+
+```markdown
+# Model Card: Kredi Risk Skoru v3
+## Kullanim Amaci
+- AMAC: basvuru on-elemesinde risk siralamasi
+- UYGUN DEGIL: nihai red karari (insan onayi sart)
+## Egitim Verisi
+- 2022-2023 basvurulari; X bolgesi az temsil edildi
+## Performans
+- Genel AUC: 0.88
+- Slice: bolge X icin AUC 0.71 (DIKKAT)
+## Sinirlar ve Etik
+- X bolgesinde dusuk dogruluk -> manuel inceleme onerilir
+- Korumali ozellikler model girdisi DEGIL
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Slice bazlı fairness'ı araçla incelemek için Google'ın `fairlearn` veya `aif360` kütüphaneleri kullanılır:
+
+```bash
+uv pip install fairlearn
+```
+
+`fairlearn`, gruplar arası metrik farklarını (örn. `demographic_parity_difference`) hesaplayıp raporlar — model card'ın fairness bölümünü bu çıktılarla doldurursun.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece genel metriğe bakmak:** %92 genel doğruluk gurur verici görünür ama bir alt grupta %60 olabilir — ortalama bunu **gizler**. Üretim modelini her zaman anlamlı dilimlere böl ve grup grup ölç; aksi halde belirli kullanıcılara sistematik haksızlık edersin ve fark etmezsin.
+</Callout>
+
+<Callout type="uyari">
+**Model card'ı atlamak:** "Model çalışıyor, belge sonra" deyip card yazmamak, modeli kullananları (ve gelecekteki seni) kör bırakır. Sınırları, uygun olmayan kullanımları ve bilinen yanlılıkları **yazmadan** model üretime çıkmamalı — sorumluluk belgelemeyi gerektirir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/model-card-yonetisim/ex1"
+  prompt="df icin her grubun dogrulugunu hesaplayan slice mantigini kur. En dusuk grup dogrulugunu 'en_dusuk' degiskenine ata. Bu deger 0.85'in altindaysa 'fairness_uyarisi' True olsun."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({\n    "grup":   ["A","A","A","A","B","B","B","B"],\n    "gercek": [1, 0, 1, 0, 1, 0, 1, 0],\n    "tahmin": [1, 0, 1, 0, 0, 1, 0, 0],\n})\n\n# Her grup icin dogruluk hesapla\n# en_dusuk = ...\n# fairness_uyarisi = ...`}
+  setup={`import pandas as pd\ndf = pd.DataFrame({"grup": ["A","A","A","A","B","B","B","B"], "gercek": [1,0,1,0,1,0,1,0], "tahmin": [1,0,1,0,0,1,0,0]})`}
+  tests={`assert abs(en_dusuk - 0.25) < 1e-9\nassert fairness_uyarisi is True`}
+  packages={['pandas']}
+  hintOnFail={`gruplar = df.groupby("grup").apply(lambda a: (a["gercek"]==a["tahmin"]).mean()); en_dusuk = gruplar.min(); fairness_uyarisi = en_dusuk < 0.85`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "grup":   ["A","A","A","A","B","B","B","B"],\n    "gercek": [1, 0, 1, 0, 1, 0, 1, 0],\n    "tahmin": [1, 0, 1, 0, 0, 1, 0, 0],\n})\n\ngruplar = df.groupby("grup").apply(lambda a: (a["gercek"] == a["tahmin"]).mean())\nen_dusuk = gruplar.min()\nfairness_uyarisi = en_dusuk < 0.85`}
+/>
+
+## 📝 Özet
+- Üretim modeli "iyi tahmin" yetmez; **sorumluluk ve şeffaflık** ister
+- **Model card:** modelin prospektüsü — amaç, eğitim verisi, performans, **sınırlar ve etik**
+- **Slice bazlı değerlendirme:** performansı alt gruplara böl; genel ortalama düşük grupları **gizler**
+- Gruplar arası büyük fark = **fairness** sinyali → araştır ve belgele
+- **Yönetişim:** model card + registry + onay süreci birlikte
+- Pro Mod: `uv pip install fairlearn`

@@ -1,0 +1,113 @@
+---
+title: "Aykırı Değer Tespiti ve Ele Alış"
+description: "IQR/z-score/Isolation Forest ile outlier tespiti ve RobustScaler ile dirençli ölçekleme"
+sidebar:
+  order: 5.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Verideki **aykırı değerleri** (outlier) — yani diğerlerinden çok uzak, sıra dışı noktaları — tespit etmeyi öğreneceksin: IQR, z-score, Isolation Forest. Ve en önemlisi: senior gibi **körü körüne silmemeyi**; etkisini anlamayı ve uygun ölçekleyiciyi (`RobustScaler`) seçmeyi.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıfa giren milyoner:** Bir sınıfın ortalama servetini hesaplıyorsun, herkes orta hâlli. Sonra içeri bir milyarder girer. Artık "ortalama servet" milyon dolar! Tek bir aykırı nokta ortalamayı **uçurdu**. Oysa **medyan** (ortadaki kişi) hiç değişmedi. Aykırı değerlerin oyunu budur: ortalama ve standart sapma gibi ölçüleri bozar. Çözüm ya onları fark etmek ya da onlardan **etkilenmeyen** ölçüler kullanmaktır.
+</Callout>
+
+## 📖 Kavram
+**Aykırı değer**, diğer gözlemlerden belirgin uzakta duran noktadır. Üç tespit yolu:
+
+- **IQR yöntemi** (Interquartile Range): Verinin %25'lik (Q1) ve %75'lik (Q3) noktaları arasındaki açıklık IQR'dır. `Q1 - 1.5*IQR` altı veya `Q3 + 1.5*IQR` üstü aykırı sayılır. Dağılımdan bağımsız, sağlam.
+- **z-score**: Bir noktanın ortalamadan kaç standart sapma uzakta olduğu. `|z| > 3` genelde aykırı. Ama z-score'un kendisi ortalama/sapmayı kullandığından aykırılara duyarlıdır — normal dağılımda iyi çalışır.
+- **Isolation Forest**: Çok boyutlu, model tabanlı yöntem. Aykırı noktaları "izole etmek" (ayırmak) kolay olduğu fikrine dayanır; tek sütuna sığmayan, çok özellikli aykırılıkları yakalar.
+
+**Ele alış** — silmek tek seçenek değil:
+- **Sil**: Sadece gerçekten hatalıysa (negatif yaş, ölçüm hatası).
+- **Kırp/sınırla** (winsorize/clip): Aşırı değeri eşiğe çek.
+- **Dönüştür**: log dönüşümü uzun kuyruğu sıkıştırır.
+- **Dirençli ölçekle**: **RobustScaler** ortalama/sapma yerine **medyan ve IQR** kullanır → aykırılardan etkilenmez.
+
+<Callout type="ipucu">
+Aykırı değer her zaman "çöp" değildir. Dolandırıcılık, arıza, nadir hastalık — bunlar tam da aykırı noktalardır ve bazen **asıl aradığımız şeydir**. Silmeden önce sor: bu gürültü mü, yoksa sinyal mi?
+</Callout>
+
+## ▶️ Canlı Örnek — IQR ve z-score
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy import stats
+
+veri = np.array([10, 12, 11, 13, 12, 11, 200, 10, 12, 13])
+
+# IQR yontemi
+q1, q3 = np.percentile(veri, [25, 75])
+iqr = q3 - q1
+alt, ust = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+iqr_aykiri = veri[(veri < alt) | (veri > ust)]
+print("IQR sinirlari:", round(alt, 1), "-", round(ust, 1))
+print("IQR aykirilari:", iqr_aykiri)
+
+# z-score yontemi
+z = np.abs(stats.zscore(veri))
+print("z-score aykirilari (|z|>2):", veri[z > 2])`} />
+
+200 değeri her iki yöntemde de yakalanır. Normal değerlerin sınırlarını bozmadan.
+
+## ▶️ Canlı Örnek — Isolation Forest ve RobustScaler
+
+<PyCell packages={['scikit-learn', 'numpy']} code={`from sklearn.ensemble import IsolationForest
+from sklearn.preprocessing import RobustScaler, StandardScaler
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(50, 2))
+X = np.vstack([X, [[8, 8], [9, -9]]])  # 2 aykiri ekle
+
+iso = IsolationForest(contamination=0.05, random_state=0, n_jobs=1)
+etiket = iso.fit_predict(X)  # -1 = aykiri, 1 = normal
+print("Aykiri sayisi:", int((etiket == -1).sum()))
+
+# RobustScaler vs StandardScaler: aykiri etkisi
+print("Standard olcek (son nokta):", StandardScaler().fit_transform(X)[-1].round(2))
+print("Robust   olcek (son nokta):", RobustScaler().fit_transform(X)[-1].round(2))`} />
+
+`RobustScaler` medyan/IQR kullandığı için aykırı noktanın ölçeklenmiş değeri daha makul kalır.
+
+## 🔬 Adım adım
+1. **Önce bak:** `df.describe()` ile min/max ve çeyrekleri incele; tek sütun için IQR, normal dağılımda z-score.
+2. **Çok boyutluysa Isolation Forest:** Birden çok özelliğin birlikte tuhaf olduğu durumları yakalar.
+3. **Sınıflandır:** Bu nokta hata mı (ölçüm), nadir gerçek mi (sinyal)? Karar buna göre değişir.
+4. **Ele al:** Hata → sil/düzelt. Gerçek ama uçuk → `clip`/log. Modeli korumak istiyorsan **RobustScaler**.
+5. **Sızıntıya dikkat:** Aykırı eşiklerini ve scaler'ı **sadece eğitimden** öğren; pipeline içine koy.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tüm aykırıları düşünmeden silmek.** Aykırılar verinin %10'uysa ya veriyi yanlış anlıyorsundur ya da onlar asıl olaydır (dolandırıcılık tespiti). Silmeden önce nedenini araştır; bazen aykırı = aradığın etiket.
+</Callout>
+
+<Callout type="uyari">
+**Aykırı eşiğini tüm veriden hesaplamak.** IQR sınırlarını veya scaler istatistiğini test dahil tüm veriden çıkarırsan sızıntı olur. Eşikleri eğitim fold'undan öğren, pipeline kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="21-ml-temelleri/aykiri-deger/ex1"
+  prompt="IQR yontemiyle 'veri' dizisindeki aykiri degerleri bul. Q1 ve Q3'u np.percentile ile hesapla, 1.5*IQR kuralini uygula ve aykiri degerleri (np.array) 'aykirilar' degiskenine ata."
+  starterCode={`import numpy as np\n\nveri = np.array([5, 6, 7, 6, 5, 7, 100, 6, 5, 7])\n# q1, q3 = ...\n# iqr = ...\n# aykirilar = ...`}
+  setup={`import numpy as np`}
+  tests={`import numpy as np\nassert 100 in aykirilar\nassert len(aykirilar) == 1`}
+  packages={['numpy']}
+  hintOnFail={`q1, q3 = np.percentile(veri, [25, 75]); iqr = q3 - q1; aykirilar = veri[(veri < q1 - 1.5*iqr) | (veri > q3 + 1.5*iqr)]`}
+  solution={`import numpy as np\n\nveri = np.array([5, 6, 7, 6, 5, 7, 100, 6, 5, 7])\nq1, q3 = np.percentile(veri, [25, 75])\niqr = q3 - q1\naykirilar = veri[(veri < q1 - 1.5*iqr) | (veri > q3 + 1.5*iqr)]`}
+/>
+
+## 📝 Özet
+- **Aykırı değer** = diğerlerinden çok uzak nokta; ortalama/sapma gibi ölçüleri bozar
+- Tespit: **IQR** (1.5×IQR kuralı), **z-score** (|z|>3), **Isolation Forest** (çok boyutlu)
+- Ele alış: sil (sadece hataysa), clip/log ile sınırla, ya da **RobustScaler** (medyan/IQR) ile dirençli ölçekle
+- Aykırı = her zaman çöp değil; bazen **aradığın sinyaldir** (dolandırıcılık, arıza)
+- Eşikleri ve scaler'ı **eğitimden öğren**, pipeline'a koy — yoksa sızıntı

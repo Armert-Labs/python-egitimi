@@ -1,0 +1,136 @@
+---
+title: "CNN Mimarisi ve Görsel Görevler"
+description: "Konvolüsyon, pooling ve parametre paylaşımı — CNN neden görüntüde işe yarar, ResNet sezgisi ve görev haritası"
+sidebar:
+  order: 2.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**CNN**'in (Convolutional Neural Network, evrişimli sinir ağı) neden görüntülerde bu kadar güçlü olduğunu kavrayacaksın. **Konvolüsyon** (filtrenin görüntü üzerinde kayması), **pooling** (görüntüyü küçültüp önemli sinyali tutma) ve **parametre paylaşımı** (aynı filtreyi tüm görüntüde kullanma) kavramlarını öğreneceksin. **ResNet** sezgisine (çok derin ağları eğitilebilir kılan kısayol bağlantıları) ve görüntü görevlerinin haritasına — **sınıflandırma / tespit / segmentasyon** — bakacağız. Konvolüsyonu saf `numpy` ile elle çalıştıracağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Büyüteçle gezinen dedektif:** Bir dedektif, koca bir fotoğrafı tek bakışta çözmez. Elinde küçük bir **büyüteç** (filtre) vardır; onu fotoğrafın üzerinde **kare kare gezdirir**. Her durakta sadece o küçük bölgeye bakar: "burada bir kenar var mı? bir köşe? bir göz?" Aynı büyüteci tüm fotoğrafta kullanır — kedinin kulağı sol üstte de olsa sağ altta da, **aynı büyüteç** onu yakalar. İşte konvolüsyon budur: küçük bir filtre, tüm görüntüyü tarayarak yerel desenleri bulur. Sıradan bir ağ ise fotoğrafı tek bir uzun listeye düzleştirip bu "yerellik" avantajını çöpe atar.
+</Callout>
+
+## 📖 Kavram
+Bir görüntüyü düzleştirip sıradan bir ağa vermek iki şeyi mahveder: **komşuluk** bilgisini (yan yana pikseller ilişkilidir) ve **konum bağımsızlığını** (kedi nerede olursa olsun kedidir). CNN bunları korur:
+
+- **Konvolüsyon** (convolution): Küçük bir **filtre** (ör. 3×3 ağırlık matrisi) görüntü üzerinde kayar; her konumda o bölgeyle çarpılıp toplanır. Sonuç bir **feature map** (özellik haritası): "bu desen nerede var?" Filtreler kenar, köşe, doku gibi yerel desenleri öğrenir.
+- **Parametre paylaşımı** (parameter sharing): **Aynı** filtre tüm görüntüde kullanılır. Bu yüzden CNN, düz bağlı ağdan çok daha **az parametreyle** çalışır ve örüntüyü her konumda tanır.
+- **Pooling** (havuzlama): Feature map'i küçültür (ör. 2×2 bölgeden en büyüğü). Boyutu düşürür, önemli sinyali tutar, küçük kaymalara dayanıklılık verir.
+
+Derinleştikçe filtreler basitten karmaşığa gider: ilk katmanlar kenar, ortadakiler şekil, sondakiler "göz/tekerlek" gibi nesne parçaları öğrenir. Ama ağ çok derinleşince eğitim bozulur; **ResNet** bunu **skip connection** (kısayol bağlantı: katmanın girdisini çıktısına ekleme) ile çözer, böylece yüzlerce katman eğitilebilir hâle gelir.
+
+Görüntü görevleri haritası:
+
+- **Sınıflandırma** (classification): "Bu görüntü ne?" → tek etiket (kedi).
+- **Tespit** (detection): "Nesne nerede?" → kutu + etiket (şurada bir kedi).
+- **Segmentasyon** (segmentation): "Hangi pikseller nesneye ait?" → piksel piksel maske.
+
+## ▶️ Canlı Örnek — Konvolüsyonu elle yap
+PyTorch tarayıcıda çalışmaz; ama konvolüsyonun kalbi basit. 3×3 bir **kenar filtresini** küçük bir görüntü üzerinde kaydırıp feature map üretelim:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Kucuk gri goruntu (5x5): sol yarisi koyu, sag yarisi acik -> dikey kenar
+goruntu = np.array([
+    [0, 0, 0, 9, 9],
+    [0, 0, 0, 9, 9],
+    [0, 0, 0, 9, 9],
+    [0, 0, 0, 9, 9],
+    [0, 0, 0, 9, 9],
+], dtype=float)
+
+# Dikey kenar filtresi (3x3)
+filtre = np.array([
+    [-1, 0, 1],
+    [-1, 0, 1],
+    [-1, 0, 1],
+], dtype=float)
+
+H, W = goruntu.shape
+fh, fw = filtre.shape
+cikti = np.zeros((H - fh + 1, W - fw + 1))
+
+# Filtreyi goruntu uzerinde kaydir (konvolusyon)
+for i in range(cikti.shape[0]):
+    for j in range(cikti.shape[1]):
+        bolge = goruntu[i:i+fh, j:j+fw]
+        cikti[i, j] = np.sum(bolge * filtre)
+
+print("Feature map (kenar tepkisi):")
+print(cikti.astype(int))`} />
+
+Çıktıda kenarın olduğu sütunda yüksek değerler belirir, düz bölgelerde 0 kalır. Tek bir küçük filtre, "dikey kenar" desenini **tüm görüntüde** yakaladı — parametre paylaşımının gücü budur.
+
+## 🔬 Adım adım
+1. `goruntu` → 5×5 sayı matrisi; solu koyu, sağı açık (ortada dikey kenar).
+2. `filtre` → 3×3 kenar dedektörü; solu negatif, sağı pozitif ağırlıklı.
+3. İç içe döngü → filtreyi her konuma **kaydırır** (konvolüsyon).
+4. `np.sum(bolge * filtre)` → o bölgenin filtreyle çarpım-toplamı = o noktadaki **kenar tepkisi**.
+5. Sonuç **feature map**: kenarın olduğu yerde yüksek, düz yerde 0. **Pooling** bunu küçültüp en güçlü tepkileri tutar.
+
+Aşağıda gerçek bir CNN iskeleti var. Tarayıcıda çalışmaz, okumalık:
+
+```python
+import torch.nn as nn
+
+cnn = nn.Sequential(
+    nn.Conv2d(1, 16, kernel_size=3),  # 1 kanal -> 16 filtre
+    nn.ReLU(),
+    nn.MaxPool2d(2),                  # pooling: yariya kucult
+    nn.Conv2d(16, 32, kernel_size=3),
+    nn.ReLU(),
+    nn.MaxPool2d(2),
+    nn.Flatten(),
+    nn.Linear(32 * 5 * 5, 10),        # 10 sinif
+)
+# ResNet: derin aglarda 'skip connection' (x + katman(x)) ile egitilebilirlik
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** CNN'i gerçek görüntülerde çalıştırmak için PyTorch + torchvision kur. `uv` ile:
+
+```bash
+uv pip install torch torchvision
+```
+
+`torchvision.models` içinde hazır **ResNet** vardır; tespit için `fasterrcnn`, segmentasyon için `deeplabv3` gibi hazır modeller de gelir. Sıfırdan yazmak yerine bunları kullanmak çoğu projede doğru tercihtir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Görüntüyü düzleştirip düz ağa vermek.** 28×28 görüntüyü 784'lük diziye `flatten` edip sadece `nn.Linear` katmanlarına verirsen komşuluk ve konum bilgisini kaybedersin — kedi sola kaysa model şaşırır. CNN tam da bu yüzden vardır: yereli korur. Görüntü işinde **önce konvolüsyon**, en sonda flatten.
+</Callout>
+
+<Callout type="uyari">
+**Görevle modeli karıştırmak.** "Nesne nerede?" sorusuna sınıflandırma modeli cevap veremez — o sadece tek etiket verir. Konum istiyorsan **tespit** (detection), piksel maskesi istiyorsan **segmentasyon** modeli gerekir. Önce görevini netleştir, sonra mimariyi seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="23-derin-ogrenme/cnn-mimari/ex1"
+  prompt="3x3 filtreyi 4x4 goruntu uzerinde tek konuma uygula. goruntu'nun sol-ust 3x3 bolgesini filtre ile carpip topla (konvolusyonun tek adimi) ve sonucu 'deger' degiskenine ata."
+  starterCode={`import numpy as np\n\ngoruntu = np.array([\n    [1, 2, 0, 1],\n    [0, 1, 3, 1],\n    [2, 0, 1, 0],\n    [1, 1, 0, 2],\n], dtype=float)\nfiltre = np.array([\n    [1, 0, -1],\n    [1, 0, -1],\n    [1, 0, -1],\n], dtype=float)\n# bolge = goruntu[0:3, 0:3]\n# deger = ...`}
+  setup={`import numpy as np`}
+  tests={`assert abs(deger - 1.0) < 1e-6`}
+  packages={['numpy']}
+  hintOnFail={`bolge = goruntu[0:3, 0:3]; deger = float(np.sum(bolge * filtre)). Sol sutun toplami (1+0+2)=3, sag sutun (0+3+1)=4, 3-4=-1... dikkatli topla.`}
+  solution={`import numpy as np\n\ngoruntu = np.array([\n    [1, 2, 0, 1],\n    [0, 1, 3, 1],\n    [2, 0, 1, 0],\n    [1, 1, 0, 2],\n], dtype=float)\nfiltre = np.array([\n    [1, 0, -1],\n    [1, 0, -1],\n    [1, 0, -1],\n], dtype=float)\nbolge = goruntu[0:3, 0:3]\ndeger = float(np.sum(bolge * filtre))`}
+/>
+
+## 📝 Özet
+- **CNN** komşuluk ve konum bilgisini korur; düz ağ bunları düzleştirip atar.
+- **Konvolüsyon** = küçük filtre görüntüde kayar, yerel desen (kenar/doku) yakalar → **feature map**.
+- **Parametre paylaşımı** = aynı filtre her yerde; az parametre, konumdan bağımsız tanıma.
+- **Pooling** = küçültür, önemli sinyali tutar, küçük kaymalara dayanıklılık verir.
+- **ResNet** = skip connection ile çok derin ağları eğitilebilir kılar.
+- Görevler: **sınıflandırma** (ne?), **tespit** (nerede?), **segmentasyon** (hangi pikseller?).
+- Gerçek CNN kodu **statik** — çalıştırmak için Pro Mod: `uv pip install torch torchvision`.

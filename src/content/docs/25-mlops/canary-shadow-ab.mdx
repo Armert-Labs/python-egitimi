@@ -1,0 +1,90 @@
+---
+title: "Güvenli Model Çıkışı: Canary, Shadow, A/B"
+description: "Shadow ve canary deployment ile A/B testi kullanarak riskli model çıkışını güvenli yapma"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yeni bir modeli üretime çıkarmanın **güvenli** yollarını öğreneceksin. Bir senior, yeni modeli tüm trafiğe bir anda açmaz; **shadow** (gölge), **canary** (kanarya) ve **A/B testi** ile riski adım adım azaltır. Bu üç stratejiyi ne zaman ve nasıl kullanacağını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Madendeki kanarya:** Eskiden madenciler ocağa inerken yanlarında bir kanarya götürürdü. Zehirli gaz varsa kanarya önce etkilenir, madenci de "tehlike var" diye anlardı. **Canary deployment** tam budur: yeni modeli önce trafiğin **küçük bir kısmına** (kanaryaya) açarsın. Sorun çıkarsa sadece o küçük grup etkilenir, sen hemen geri dönersin — tüm maden zehirlenmez.
+</Callout>
+
+## 📖 Kavram
+Üç güvenli çıkış stratejisi, riskin azalan sırasıyla:
+
+- **Shadow (gölge):** Yeni model trafiği **alır ama cevabı kullanıcıya gitmez**. Eski model cevap verir; yeni model "sessizce" aynı isteklere tahmin üretir ve kaydedilir. Karşılaştırırsın. Risk **sıfır** çünkü kullanıcı yeni modeli hiç görmez. "Üretim verisiyle prova" gibidir.
+
+- **Canary (kanarya):** Yeni modeli trafiğin **küçük bir yüzdesine** (örn. %5) açarsın. O grup gerçekten yeni modeli kullanır. Metrikler iyiyse yüzdeyi kademeli artırırsın (%5 → %25 → %100). Kötüyse hemen %0'a düşürürsün (rollback).
+
+- **A/B testi:** İki modeli (A=eski, B=yeni) **eş zamanlı** çalıştırıp kullanıcıları rastgele bölersin. Amaç sadece "bozulmadı mı" değil, **hangisi iş metriğinde daha iyi** (tıklama, satış) sorusunu **istatistiksel** olarak yanıtlamaktır.
+
+Özet: Shadow → "çalışıyor mu?" (risksiz prova). Canary → "küçük grupta güvenli mi?" (kademeli açılış). A/B → "yeni gerçekten daha mı iyi?" (istatistiksel kanıt).
+
+## ▶️ Canlı Örnek — Canary Trafik Bölme
+
+Bir yönlendiriciyi (router) taklit edelim: istekleri belli bir oranda yeni modele yönlendirsin ve gerçek oranın hedefe yakınlığını görelim.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+
+def yonlendir(canary_orani, istek_sayisi=10000):
+    # Her istek icin 0-1 arasi rastgele sayi; oranin altindaysa YENI modele git
+    zar = rng.random(istek_sayisi)
+    yeniye_giden = zar < canary_orani
+    return yeniye_giden
+
+for oran in [0.05, 0.25, 1.0]:
+    giden = yonlendir(oran)
+    gercek = giden.mean()
+    print(f"Hedef canary: %{int(oran*100):>3} | gercek yonlenen: %{gercek*100:5.1f}")
+
+print("Kucuk oranla basla; metrik iyiyse orani buyut, kotuyse 0'a dusur (rollback)")`} />
+
+Gerçek yönlenen oran hedefe çok yakındır. Canary'nin özü budur: oranı bir **kadran** gibi çevirip yeni modele giden trafiği kontrol etmek.
+
+## 🔬 Adım adım — Güvenli Çıkış Akışı
+1. **Shadow ile başla:** Yeni modeli üretim trafiğine bağla ama cevabını **kullanıcıya gönderme**. Eski modelle karşılaştır; teknik hatalar (çökme, yavaşlık) burada yakalanır.
+2. **Canary'ye geç:** Shadow temizse trafiğin **%5**'ini yeni modele aç. Operasyonel + iş metriklerini izle.
+3. **Kademeli büyüt:** Metrikler iyiyse %5 → %25 → %50 → %100. Her adımda dur ve izle.
+4. **A/B ile kanıtla:** Yeni modelin gerçekten daha iyi olduğunu (örn. dönüşüm oranı) **istatistiksel** olarak doğrula — şans eseri mi, gerçek iyileşme mi?
+5. **Rollback hazır olsun:** Herhangi bir adımda metrik bozulursa oranı **anında %0**'a düşür. Geri dönüş tek tuş olmalı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Big-bang çıkış (hepsini birden açmak):** Yeni modeli %0'dan %100'e tek hamlede açmak en riskli harekettir. Bir sorun varsa **tüm** kullanıcılar etkilenir ve geri dönmek geç olur. Her zaman kademeli aç: önce shadow, sonra küçük canary.
+</Callout>
+
+<Callout type="uyari">
+**A/B'de erken karar:** Birkaç saatlik veriyle "yeni model daha iyi" demek yanıltıcıdır — rastgele dalgalanmayı iyileşme sanırsın. Yeterli örnek ve süre topla, farkın **istatistiksel olarak anlamlı** olduğunu (p-değeri vb.) doğrula. Acele istatistik yanlış karardır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="25-mlops/canary-shadow-ab/ex1"
+  prompt="yonlendir fonksiyonunu kullanarak %10 canary orani icin 5000 istegi yonlendir. Yeni modele gidenlerin oranini 'gercek_oran' degiskenine ata. Bu oranin 0.08 ile 0.12 arasinda oldugunu gosteren 'makul' bool degiskenini hesapla."
+  starterCode={`import numpy as np\n\nrng = np.random.default_rng(0)\n\ndef yonlendir(canary_orani, istek_sayisi):\n    zar = rng.random(istek_sayisi)\n    return zar < canary_orani\n\n# gercek_oran = ...\n# makul = ...`}
+  setup={`import numpy as np\nrng = np.random.default_rng(0)\ndef yonlendir(canary_orani, istek_sayisi):\n    zar = rng.random(istek_sayisi)\n    return zar < canary_orani`}
+  tests={`assert 0.08 <= gercek_oran <= 0.12\nassert makul is True`}
+  packages={['numpy']}
+  hintOnFail={`giden = yonlendir(0.10, 5000); gercek_oran = giden.mean(); makul = 0.08 <= gercek_oran <= 0.12`}
+  solution={`import numpy as np\n\nrng = np.random.default_rng(0)\n\ndef yonlendir(canary_orani, istek_sayisi):\n    zar = rng.random(istek_sayisi)\n    return zar < canary_orani\n\ngiden = yonlendir(0.10, 5000)\ngercek_oran = giden.mean()\nmakul = 0.08 <= gercek_oran <= 0.12`}
+/>
+
+## 📝 Özet
+- Senior, yeni modeli **tüm trafiğe bir anda açmaz** — riski adım adım azaltır
+- **Shadow:** yeni model çalışır ama cevabı kullanıcıya gitmez → **risksiz** prova
+- **Canary:** trafiğin küçük yüzdesine aç, iyiyse kademeli büyüt, kötüyse hemen düşür
+- **A/B testi:** iki modeli eş zamanlı çalıştırıp **hangisi gerçekten daha iyi**yi istatistikle kanıtla
+- **Rollback** tek tuş olmalı; her adımda geri dönüş hazır dursun
+- Big-bang çıkış ve erken A/B kararı en sık iki hatadır

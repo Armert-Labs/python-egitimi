@@ -1,0 +1,146 @@
+---
+title: Hibrit Arama ve Reranking
+description: "Dense ve sparse/BM25 aramayı birleştirip cross-encoder ile yeniden sıralama; retrieval kalitesini yükseltmenin en yüksek ROI'li yolu"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Hibrit arama** (dense + sparse) ve **reranking** (yeniden sıralama) nedir öğreneceksin. Anlam araması (embedding) ile **kelime** araması (BM25 sezgisi) neden birbirini tamamlar göreceksin ve iki listeyi birleştiren basit bir reranker'ı saf Python ile yazacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki farklı dedektör:** Birinci dedektif "ifadenin **anlamına**" bakar — "araba kazası" ile "trafik çarpışması"nı aynı sayar (dense/embedding). İkinci dedektif "tam **kelimeye**" bakar — sen "X-42 model numarası" arıyorsan bu birebir eşleşmeyi yakalar (sparse/BM25). Tek dedektifle çalışırsan ya anlam ya kelime kaçar. İkisini birlikte koşturup sonra bir **baş dedektif** (reranker) ikisinin bulduklarını tek tek yeniden inceleyip en iyilerini seçerse — işte **en isabetli getirme** budur.
+</Callout>
+
+## 📖 Kavram
+Getirmenin iki büyük yöntemi vardır:
+
+- **Dense (yoğun) arama:** Metni embedding'e çevirip **cosine** ile anlam yakınlığı arar. Eş anlamlıları, parafrazları yakalar. Ama nadir bir ürün kodunu, özel ismi ıskalayabilir.
+- **Sparse (seyrek) arama / BM25:** Klasik **kelime sıklığı** temelli arama. Nadir ama tam eşleşen kelimelerde (model no, isim, kod) çok güçlü. Ama "araba" ≠ "otomobil" — eş anlamlıyı göremez.
+
+**Hibrit arama**, ikisini birden koşturup skorları birleştirir → dense'in anlamı + sparse'ın kelime keskinliği.
+
+**Reranking** (yeniden sıralama): Önce ucuz yöntemlerle (dense+sparse) çok aday (örn. top-50) getir; sonra **pahalı ama isabetli** bir model (cross-encoder) soru ile her adayı **birlikte** okuyup yeniden puanlar, en iyi 3-5'i seçer. İlk getirme "geniş ağ atar", reranker "ağdakini eler".
+
+<Callout type="ipucu">
+**Neden bu kadar değerli?** RAG'de gerçek darboğaz **getirmedir** — yanlış parça gelirse en iyi LLM bile kötü cevap verir. Reranking, getirme kalitesini en az kodla en çok artıran adımdır; bu yüzden en aranan ve en yüksek **ROI**'li (yatırım getirisi) becerilerden biridir.
+</Callout>
+
+## ▶️ Canlı Örnek — İki Skoru Birleştirmek
+
+Dense skoru cosine ile, sparse skoru kaba bir kelime örtüşmesiyle taklit edip birleştirelim:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def cosine(a, b):
+    a, b = np.array(a, float), np.array(b, float)
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+def sparse_skor(soru, belge):
+    # BM25 yerine cok kaba bir kelime ortusmesi
+    s, b = set(soru.lower().split()), set(belge.lower().split())
+    return len(s & b) / len(s) if s else 0.0
+
+# (metin, elle uydurulmus dense vektor)
+belgeler = [
+    ("X-42 model arizasi cozumu", [0.2, 0.9], "X-42 model arizasi cozumu"),
+    ("otomobil motoru tamiri",    [0.8, 0.3], "otomobil motoru tamiri"),
+]
+soru, soru_vec = "X-42 nasil tamir edilir", [0.7, 0.5]
+
+print("Belge bazinda skorlar (alpha=0.5):")
+for ad, vec, metin in belgeler:
+    d = cosine(soru_vec, vec)
+    s = sparse_skor(soru, metin)
+    hibrit = 0.5 * d + 0.5 * s         # agirlikli birlestirme
+    print(f"  dense={d:.2f}  sparse={s:.2f}  hibrit={hibrit:.2f}  <- {ad}")`} />
+
+"X-42" gibi nadir bir terim sparse skorunu yükseltir; tek başına dense onu kaçırabilirdi. Hibrit ikisinin gücünü toplar.
+
+### Reranking: çok aday getir, en iyileri seç
+
+<PyCell code={`def hibrit_skor(dense, sparse, alpha=0.5):
+    return alpha * dense + (1 - alpha) * sparse
+
+# Ilk getirmeden gelen 5 aday: (metin, dense, sparse)
+adaylar = [
+    ("dogru cevap burada",  0.71, 0.90),
+    ("yakin ama eksik",     0.68, 0.40),
+    ("ilgisiz paragraf",    0.55, 0.10),
+    ("kismen ilgili",       0.60, 0.50),
+    ("cok ilgisiz",         0.30, 0.05),
+]
+
+# Rerank = hibrit skora gore yeniden sirala, top-2 sec
+siralanmis = sorted(adaylar, key=lambda a: hibrit_skor(a[1], a[2]), reverse=True)
+
+print("Rerank sonrasi top-2 (LLM'e bunlar gider):")
+for metin, d, s in siralanmis[:2]:
+    print(f"  {hibrit_skor(d, s):.2f}  ->  {metin}")`} />
+
+## 🔬 Adım adım
+1. Soruyu **hem** embedding'e çevir (dense) **hem** kelimelerine ayır (sparse).
+2. Dense ile cosine, sparse ile BM25/kelime skoru hesapla → her belgeye iki skor.
+3. **Birleştir:** `hibrit = alpha * dense + (1-alpha) * sparse`. `alpha` veriye göre ayarlanır.
+4. Geniş bir aday havuzu getir (örn. top-50).
+5. **Rerank:** her adayı soruyla yeniden puanla (üretimde cross-encoder), en iyi 3-5'i seç.
+6. Sadece bu elenmiş, isabetli parçaları LLM'e bağlam ver.
+
+## ⚙️ Gerçek reranker (Pro Mod)
+
+Gerçek reranking bir **cross-encoder** modeliyle yapılır; soru ile belgeyi birlikte okuyup tek bir alaka skoru verir. Bu kod tarayıcıda **çalışmaz**:
+
+```python
+# Bu kod tarayicida CALISMAZ — sadece ornek
+from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+soru = "X-42 nasil tamir edilir"
+adaylar = ["X-42 model arizasi cozumu", "otomobil motoru tamiri"]
+
+ciftler = [(soru, a) for a in adaylar]
+skorlar = reranker.predict(ciftler)      # her cift icin alaka skoru
+print(sorted(zip(skorlar, adaylar), reverse=True))
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek hibrit arama + reranker için:
+
+```bash
+uv pip install sentence-transformers rank-bm25
+```
+
+`rank-bm25` sparse skoru, `CrossEncoder` ise reranking'i sağlar. Bu derste yazdığın "iki skoru birleştir + yeniden sırala" mantığı, o araçların yaptığı işin çekirdeğidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece dense kullanmak nadir terimleri kaçırır.** "Model X-42", "ICD-10 kodu", özel isimler — embedding bunları bulanıklaştırır. Bu durumlarda **sparse/BM25 olmadan** sistem doğru belgeyi hiç getiremez ve sebebi de görünmez. Kelime keskinliği gereken alanlarda hibrit neredeyse zorunludur.
+</Callout>
+
+<Callout type="uyari">
+**Reranker'ı her belgeye değil, sadece adaylara uygula.** Cross-encoder pahalıdır; tüm veritabanını rerank'lamak çok yavaş ve gereksizdir. Doğru akış: **ucuz** getirme ile top-N aday → **pahalı** reranker ile top-K. İlk eleme olmadan reranking maliyeti patlar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="24-llm-rag/hybrid-search-reranking/ex1"
+  prompt="hibrit_skor(dense, sparse, alpha) yaz: alpha*dense + (1-alpha)*sparse dondur. Sonra adaylar listesini ('metin', dense, sparse uclusu) hibrit skora gore AZALAN sirala (alpha=0.5) ve en iyi metni 'kazanan' degiskenine ata."
+  starterCode={`def hibrit_skor(dense, sparse, alpha=0.5):\n    # return ...\n    pass\n\nadaylar = [\n    ("A", 0.2, 0.9),\n    ("B", 0.8, 0.1),\n]\n# siralanmis = ...\n# kazanan = ...`}
+  tests={`assert abs(hibrit_skor(1.0, 0.0, 0.5) - 0.5) < 1e-9\nassert kazanan in ("A", "B")\nassert kazanan == "A"`}
+  hintOnFail={`return alpha*dense + (1-alpha)*sparse; siralanmis = sorted(adaylar, key=lambda a: hibrit_skor(a[1], a[2]), reverse=True); kazanan = siralanmis[0][0]`}
+  solution={`def hibrit_skor(dense, sparse, alpha=0.5):\n    return alpha * dense + (1 - alpha) * sparse\n\nadaylar = [\n    ("A", 0.2, 0.9),\n    ("B", 0.8, 0.1),\n]\nsiralanmis = sorted(adaylar, key=lambda a: hibrit_skor(a[1], a[2]), reverse=True)\nkazanan = siralanmis[0][0]`}
+/>
+
+## 📝 Özet
+- **Dense** anlam yakalar (eş anlamlı), **sparse/BM25** kelime keskinliği verir (nadir terim) — **hibrit** ikisini birleştirir
+- Birleştirme: `alpha * dense + (1-alpha) * sparse`; `alpha` veriye göre ayarlanır
+- **Reranking** = ucuzla çok aday getir, **pahalı cross-encoder** ile en iyileri ele; sadece adaylara uygula
+- Getirme darboğazını en az kodla en çok iyileştiren adımdır → en yüksek **ROI**'li beceri; gerçeği için Pro Mod (`uv pip install sentence-transformers rank-bm25`)

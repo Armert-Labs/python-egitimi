@@ -1,0 +1,101 @@
+---
+title: SVM ve Naive Bayes
+description: "Destek vektör makineleri, margin/kernel trick ve Naive Bayes'in bağımsızlık varsayımı"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki güçlü sınıflandırma ailesini tanıyacaksın: **SVM** (Support Vector Machine — destek vektör makinesi) ve **Naive Bayes** (saf Bayes). SVM'de **margin** (sınıfları ayıran boşluk) ve **kernel trick** (doğrusal olmayan veriyi ayırma hilesi) sezgisini; Naive Bayes'te ise **bağımsızlık varsayımının** ne demek olduğunu ve her algoritmanın güçlü/zayıf yanını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki köyün arasına yol çizmek:** İki köyü ayıracak bir yol çizeceksin. **SVM** der ki: "Yolu öyle bir yere çiz ki, **iki köye de en uzak** olsun — en geniş tampon bölge kalsın." Eğer köyler düz bir çizgiyle ayrılamıyorsa (iç içe geçmişse), SVM araziyi **yukarı kaldırıp** (kernel) üstten bakar, orada düz bir çizgiyle ayırır. **Naive Bayes** ise dedikoducu bir muhtar gibidir: "Her ipucunu **ayrı ayrı** dinlerim, hepsinin birbirinden bağımsız olduğunu varsayarım" — bu varsayım çoğu zaman yanlıştır ama şaşırtıcı derecede iyi çalışır.
+</Callout>
+
+## 📖 Kavram
+
+**SVM:** İki sınıfı ayıran **en geniş boşluklu** çizgiyi (veya yüzeyi) arar. Bu boşluğa **margin** denir; margin'i belirleyen sınıra en yakın noktalara **destek vektörleri** denir. Geniş margin = daha güvenli, daha genellenebilir model.
+
+Peki sınıflar düz çizgiyle ayrılamıyorsa? İşte **kernel trick** devreye girer: veriyi daha yüksek boyutlu bir uzaya **taşıyormuş gibi** davranır (gerçekte taşımadan, matematiksel kısayolla). En yaygın iki kernel:
+- **linear** (doğrusal): düz çizgi/düzlem ile ayırır; veri zaten doğrusal ayrılabiliyorsa hızlı ve yeterli.
+- **RBF** (Radial Basis Function): kıvrımlı, eğri sınırlar çizebilir; iç içe geçmiş verilerde güçlü.
+
+**Naive Bayes:** Olasılık temelli (Bayes teoremi) bir sınıflandırıcıdır. "Naive" (saf) denmesinin nedeni şu **bağımsızlık varsayımıdır**: tüm özelliklerin birbirinden **bağımsız** olduğunu kabul eder. Gerçekte özellikler genelde ilişkilidir (örn. boy ile kilo), yani varsayım çoğu zaman yanlıştır — ama yine de, özellikle **metin sınıflandırmada** (spam tespiti gibi) çok hızlı ve etkilidir.
+
+**Güçlü/zayıf yanlar:**
+| Algoritma | Güçlü | Zayıf |
+| --- | --- | --- |
+| SVM (RBF) | Karmaşık sınırlar, yüksek doğruluk | Büyük veride yavaş, ölçeklemeye duyarlı |
+| Naive Bayes | Çok hızlı, az veriyle çalışır, metinde harika | Bağımsızlık varsayımı yanlışsa zayıflar |
+
+## ▶️ Canlı Örnek — SVM: linear vs RBF kernel
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import make_moons
+from sklearn.svm import SVC
+from sklearn.model_selection import cross_val_score
+
+# "Ay" sekilli, dogrusal AYRILAMAYAN veri
+X, y = make_moons(n_samples=200, noise=0.2, random_state=0)
+
+for cekirdek in ["linear", "rbf"]:
+    model = SVC(kernel=cekirdek, random_state=0)
+    skor = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()
+    print(f"kernel={cekirdek:>6}: dogruluk = {skor:.3f}")`} />
+
+Doğrusal ayrılamayan "ay" verisinde **RBF**, **linear**'dan belirgin üstün — çünkü eğri sınır çizebilir.
+
+## ▶️ Canlı Örnek — Naive Bayes hızı ve doğruluğu
+
+<PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
+from sklearn.naive_bayes import GaussianNB
+from sklearn.model_selection import cross_val_score
+
+X, y = load_iris(return_X_y=True)
+
+model = GaussianNB()   # surekli sayilar icin Gauss varsayimi
+skor = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()
+print("GaussianNB dogruluk:", round(skor, 3))
+print("(Hicbir hiperparametre ayari olmadan, aninda calisir)")`} />
+
+## 🔬 Adım adım
+1. `make_moons` → iç içe geçmiş, **doğrusal ayrılamayan** veri üretir.
+2. `SVC(kernel="linear")` → düz çizgiyle ayırmaya çalışır, ay verisinde zorlanır.
+3. `SVC(kernel="rbf")` → kernel trick ile eğri sınır çizer, ay verisinde başarılı.
+4. `GaussianNB()` → sürekli sayılar için Naive Bayes; her özelliği bağımsız ve normal dağılımlı varsayar.
+5. `cross_val_score(..., n_jobs=1)` → tarayıcıda paralellik yok, **mutlaka 1**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**SVM ölçeklemeye çok duyarlıdır.** Özellikler farklı aralıklardaysa RBF kernel bozulur. SVM öncesi **mutlaka** `StandardScaler` kullan (ideali bir `Pipeline` içinde). Ölçeklemeden çalıştırmak en sık yapılan hatadır.
+</Callout>
+
+<Callout type="uyari">
+**Naive Bayes'in "bağımsızlık varsayımı" gerçek dünyada genelde yanlıştır** — ama bu onu işe yaramaz yapmaz. Özellikleriniz **çok güçlü ilişkiliyse** (örn. aynı bilgiyi tekrarlayan kolonlar) doğruluk düşer. O zaman SVM veya ağaç tabanlı modeller daha iyi seçimdir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="22-ml-algoritmalar/svm-naive-bayes/ex1"
+  prompt="make_moons (noise=0.2, random_state=0) verisinde RBF cekirdekli SVC icin 5-katli capraz dogrulama yap (cv=5, n_jobs=1). Ortalama dogrulugu 'dogruluk' degiskenine ata. 0.85 ustu olmali."
+  starterCode={`from sklearn.datasets import make_moons\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import cross_val_score\n\nX, y = make_moons(n_samples=200, noise=0.2, random_state=0)\n# model = ...\n# dogruluk = ...`}
+  setup={`from sklearn.datasets import make_moons\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import cross_val_score`}
+  tests={`assert dogruluk > 0.85, "RBF SVM ay verisinde 0.9 civari olmali"`}
+  packages={['scikit-learn']}
+  hintOnFail={`model = SVC(kernel="rbf", random_state=0); dogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
+  solution={`from sklearn.datasets import make_moons\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import cross_val_score\n\nX, y = make_moons(n_samples=200, noise=0.2, random_state=0)\nmodel = SVC(kernel="rbf", random_state=0)\ndogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
+/>
+
+## 📝 Özet
+- **SVM** = sınıfları **en geniş margin** ile ayırır; sınıra en yakın noktalar **destek vektörleri**
+- **kernel trick** = doğrusal ayrılamayan veriyi yüksek boyuta taşıyormuş gibi ayırma
+- **linear** kernel düz sınır, **RBF** kernel eğri sınır; iç içe veride RBF üstün
+- **Naive Bayes** = Bayes + **bağımsızlık varsayımı**; hızlı, metinde harika
+- Varsayım çoğu zaman yanlış ama yine de iyi çalışır; güçlü ilişkili özelliklerde zayıflar
+- **SVM ölçeklemeye duyarlı** → `StandardScaler` şart; `n_jobs=1` kuralını unutma

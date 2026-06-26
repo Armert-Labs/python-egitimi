@@ -1,0 +1,117 @@
+---
+title: "Küme Operatörleri ve Upsert"
+description: "UNION, INTERSECT, EXCEPT ve ON CONFLICT ile idempotent insert-or-update"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki sorgunun sonucunu birbiriyle **küme** gibi işlemeyi öğreneceksin: birleştir (`UNION`), kesişimini al (`INTERSECT`), farkını al (`EXCEPT`). Sonra **upsert** (`INSERT ... ON CONFLICT`) ile "varsa güncelle, yoksa ekle" işlemini tek komutla, idempotent (defalarca çalıştırınca sonuç değişmeyen) biçimde yazacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki misafir listesi:** Düğüne iki kişi davetiye listesi hazırladı. **`UNION`** "iki listeyi birleştir, tekrarları sil" der (toplam davetli). **`INTERSECT`** "ikisinde de olanlar kimler?" (ortak davetli). **`EXCEPT`** "benim listemde olup senin listende olmayanlar" der. Upsert ise konuk defterine isim yazarken "bu isim zaten varsa üstüne yeni bilgiyi yaz, yoksa yeni satır aç" demektir.
+</Callout>
+
+## 📖 Kavram
+Küme operatörleri **iki SELECT sonucunu** birleştirir; sütun sayıları ve tipleri uyumlu olmalı:
+
+| Operatör | Anlamı |
+|----------|--------|
+| `UNION` | İki sonucu birleştir, **tekrarları sil** |
+| `UNION ALL` | Birleştir, tekrarları **silme** (daha hızlı) |
+| `INTERSECT` | Sadece **her ikisinde de** olan satırlar |
+| `EXCEPT` | İlkinde olup **ikincide olmayan** satırlar |
+
+```
+SELECT email FROM bulten_aboneleri
+EXCEPT
+SELECT email FROM ayrilanlar
+```
+
+**Upsert (`ON CONFLICT`):** Bir satır eklemeye çalışırken `UNIQUE`/`PRIMARY KEY` çakışması olursa, hata vermek yerine **güncelle**:
+
+```
+INSERT INTO stok (urun, adet) VALUES ('Kalem', 5)
+ON CONFLICT(urun) DO UPDATE SET adet = adet + excluded.adet
+```
+
+`excluded`, eklenmeye çalışılan (çakışan) satırı temsil eder — yani yeni gelen değeri.
+
+<Callout type="ipucu">
+**İdempotency neden önemli?** Bir veri yükleme işi (pipeline) yarıda kalıp tekrar çalışırsa, normal `INSERT` "zaten var" diye patlar ya da kopya satır üretir. Upsert ise "ikinci kez çalışsa da sonuç aynı" garantisi verir — bu, güvenilir veri yazımının temel refleksidir.
+</Callout>
+
+## ▶️ Canlı Örnek — Küme Operatörleri ve Upsert
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE liste_a (email TEXT)")
+imlec.executemany("INSERT INTO liste_a VALUES (?)", [('a@x.com',),('b@x.com',),('c@x.com',)])
+imlec.execute("CREATE TABLE liste_b (email TEXT)")
+imlec.executemany("INSERT INTO liste_b VALUES (?)", [('b@x.com',),('c@x.com',),('d@x.com',)])
+
+print("UNION (hepsi, tekrarsız):")
+imlec.execute("SELECT email FROM liste_a UNION SELECT email FROM liste_b ORDER BY email")
+print([r[0] for r in imlec.fetchall()])
+
+print("INTERSECT (ortak):")
+imlec.execute("SELECT email FROM liste_a INTERSECT SELECT email FROM liste_b ORDER BY email")
+print([r[0] for r in imlec.fetchall()])
+
+print("EXCEPT (a'da olup b'de olmayan):")
+imlec.execute("SELECT email FROM liste_a EXCEPT SELECT email FROM liste_b ORDER BY email")
+print([r[0] for r in imlec.fetchall()])
+
+print("--- UPSERT ---")
+imlec.execute("CREATE TABLE stok (urun TEXT UNIQUE, adet INTEGER)")
+for _ in range(2):  # iki kez çalıştır -> idempotent davranışı görelim
+    imlec.execute("""INSERT INTO stok (urun, adet) VALUES ('Kalem', 5)
+    ON CONFLICT(urun) DO UPDATE SET adet = adet + excluded.adet""")
+imlec.execute("SELECT urun, adet FROM stok")
+print("Stok:", imlec.fetchall())`} />
+
+## 🔬 Adım adım
+1. `UNION` → iki listenin tüm e-postaları, tekrarsız: a, b, c, d.
+2. `INTERSECT` → ikisinde de olanlar: b, c.
+3. `EXCEPT` → a'da olup b'de olmayan: a.
+4. **Upsert 1. tur:** `stok` boş, çakışma yok → `('Kalem', 5)` eklenir.
+5. **Upsert 2. tur:** `Kalem` zaten var (`UNIQUE` çakışması) → `DO UPDATE` çalışır, `adet = 5 + excluded.adet (5) = 10`. Aynı komut tekrar koşunca yeni satır açılmadı, mevcut güncellendi.
+
+<Callout type="ipucu">
+`DO NOTHING` da bir seçenektir: `ON CONFLICT(urun) DO NOTHING` çakışmada hiçbir şey yapmaz, sessizce geçer. "Varsa dokunma, yoksa ekle" (kopya yok sayma) senaryosunda kullanılır. `DO UPDATE` ise "varsa güncelle" içindir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`UNION` ile `JOIN`'i karıştırmak:** `JOIN` tabloları **yana** ekler (sütun ekler), `UNION` **alta** ekler (satır ekler). İki tablonun sütunlarını yan yana görmek istiyorsan JOIN; iki sonucu üst üste yığmak istiyorsan UNION.
+
+**Gereksiz `UNION` kullanmak:** `UNION` tekrarları silmek için sonucu sıralar/karşılaştırır — pahalıdır. Tekrar olmayacağını biliyorsan `UNION ALL` kullan, çok daha hızlıdır.
+
+**Upsert için `UNIQUE`/`PRIMARY KEY` olmaması:** `ON CONFLICT(urun)` çalışması için `urun` sütununda bir `UNIQUE` veya `PRIMARY KEY` kısıtı **olmalı**. Yoksa çakışma tetiklenmez, her seferinde yeni satır eklenir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/set-operatorleri/ex1"
+  prompt="gecen_ay(urun) ve bu_ay(urun) tablolarında satılan ürünler var. SADECE bu ay satılıp geçen ay satılmayan (yeni) ürünleri bul, alfabetik sırayla her birini ayrı satıra yazdır. EXCEPT kullan."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE gecen_ay (urun TEXT)")\nimlec.executemany("INSERT INTO gecen_ay VALUES (?)", [('Kalem',),('Defter',),('Silgi',)])\nimlec.execute("CREATE TABLE bu_ay (urun TEXT)")\nimlec.executemany("INSERT INTO bu_ay VALUES (?)", [('Defter',),('Çanta',),('Kitap',)])`}
+  starterCode={`# Bu ay olup gecen ay olmayan = bu_ay EXCEPT gecen_ay\n# imlec.execute("SELECT urun FROM bu_ay EXCEPT SELECT urun FROM gecen_ay ORDER BY urun")\n# for r in imlec.fetchall():\n#     print(r[0])\n`}
+  expectStdout={`Kitap\nÇanta`}
+  hintOnFail={`Yon onemli: bu_ay EXCEPT gecen_ay (bu ayda olup gecen ayda olmayan). Cikan: Canta, Kitap. ORDER BY urun ile Kitap once gelir (alfabetik).`}
+  solution={`imlec.execute("SELECT urun FROM bu_ay EXCEPT SELECT urun FROM gecen_ay ORDER BY urun")\nfor r in imlec.fetchall():\n    print(r[0])`}
+/>
+
+## 📝 Özet
+- Küme operatörleri iki `SELECT` sonucunu **alta** ekler: `UNION` (tekrarsız birleştir), `UNION ALL` (tekrar dahil, hızlı), `INTERSECT` (ortak), `EXCEPT` (fark).
+- `JOIN` sütun ekler (yana), `UNION` satır ekler (alta) — karıştırma.
+- Upsert `INSERT ... ON CONFLICT(sütun) DO UPDATE/DO NOTHING` ile "varsa güncelle/atla, yoksa ekle" yapar; `excluded` yeni gelen satırdır.
+- Upsert idempotenttir (tekrar çalışınca bozulmaz) ama çakışma sütununda `UNIQUE`/`PRIMARY KEY` gerektirir.

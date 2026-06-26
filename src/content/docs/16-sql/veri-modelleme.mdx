@@ -1,0 +1,110 @@
+---
+title: "Veri Modelleme: Anahtarlar ve İlişkiler"
+description: "Surrogate vs natural key, M:N junction tablolar, soft delete ve audit pattern"
+sidebar:
+  order: 6.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Uzun ömürlü bir şemanın bel kemiği olan kararları öğreneceksin: anahtar seçimi (surrogate vs natural key), çoktan-çoğa (M:N) ilişkileri bağlayan **junction** (köprü) tablolar, soft delete (yumuşak silme) ve `created_at`/`updated_at` gibi **audit** (denetim) alanları, ve ne zaman `JSON` sütunu kullanılacağı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Öğrenci numarası mı, kimlik no mu?** Bir okul her öğrenciye bir **numara** verir (1, 2, 3...). Neden kimlik numarasını kullanmaz? Çünkü numara okula özeldir, asla değişmez ve kısa-tutarlıdır; kimlik no ise dışarıya ait, hata düzeltmesi gerekebilir ve gizlidir. İşte **surrogate key** (yapay anahtar) okulun verdiği o numaradır — anlamı yok ama hep çalışır. **Natural key** (doğal anahtar) ise kimlik no gibi gerçek dünyadan gelen, anlamı olan ama değişebilen bir tanımlayıcıdır.
+</Callout>
+
+## 📖 Kavram
+**Surrogate vs Natural key:**
+- **Surrogate** (yapay): Otomatik artan `id` (ya da UUID). Anlamı yok, asla değişmez, kısa. Çoğu durumda **önerilen** birincil anahtardır.
+- **Natural** (doğal): Gerçek dünyadan gelen değer (e-posta, TC no, ISBN). Anlamlı ama değişebilir; değişince ona işaret eden her yer bozulur. `UNIQUE` kısıt olarak iyidir, birincil anahtar olarak riskli.
+
+**M:N (çoktan-çoğa) ilişki ve junction tablo:** Bir öğrenci çok derse, bir ders çok öğrenciye yazılır. Bunu iki tablo doğrudan ifade edemez; araya bir **köprü tablo** konur:
+```
+ogrenciler(id, ad)
+dersler(id, ad)
+kayitlar(ogrenci_id, ders_id)   -- junction: her satır bir "X öğrencisi Y dersine yazıldı"
+```
+
+**Audit alanları:** Her tabloya `created_at`, `updated_at` koymak "bu kayıt ne zaman oluştu/değişti" sorusunu yanıtlar — hata ayıklama ve denetim için paha biçilmez.
+
+**Soft delete:** `DELETE` yerine `silindi_mi`/`deleted_at` işaretle. Veri fiziksel olarak kalır ("kazara silme"den korur, geçmiş raporlanabilir); sorgular `WHERE deleted_at IS NULL` ile aktifleri süzer.
+
+**JSON sütunu ne zaman?** Yapısı **değişken** ya da şemaya bağlamak istemediğin veriler için (esnek ayarlar, dış API yanıtı). Ama sık sorgulanan, ilişkilendirilen alanları JSON'a gömme — onlar normal sütun/tablo olmalı.
+
+<Callout type="ipucu">
+**Yabancı anahtar (foreign key):** `kayitlar.ogrenci_id`, `ogrenciler.id`'ye işaret eder. `FOREIGN KEY` kısıtı koyarsan veritabanı "olmayan bir öğrenciye kayıt" eklenmesini **engeller** (referans bütünlüğü). SQLite'ta yabancı anahtarları `PRAGMA foreign_keys=ON` ile açman gerekir.
+</Callout>
+
+## ▶️ Örnek — M:N Junction + Audit + Soft Delete
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE ogrenciler (id INTEGER PRIMARY KEY, ad TEXT, deleted_at TEXT)")
+imlec.execute("CREATE TABLE dersler (id INTEGER PRIMARY KEY, ad TEXT)")
+# junction tablo: bileşik anahtar (ogrenci_id, ders_id) -> aynı kayıt iki kez olamaz
+imlec.execute("""CREATE TABLE kayitlar (
+    ogrenci_id INTEGER, ders_id INTEGER, created_at TEXT,
+    PRIMARY KEY (ogrenci_id, ders_id))""")
+
+imlec.executemany("INSERT INTO ogrenciler VALUES (?,?,NULL)", [(1,'Ali'),(2,'Veli'),(3,'Ece')])
+imlec.executemany("INSERT INTO dersler VALUES (?,?)", [(10,'Matematik'),(20,'Fizik')])
+imlec.executemany("INSERT INTO kayitlar VALUES (?,?,?)", [
+    (1,10,'2024-01'),(1,20,'2024-01'),(2,10,'2024-02'),(3,20,'2024-02')])
+
+# Ece'yi SOFT delete: silmek yerine işaretle
+imlec.execute("UPDATE ogrenciler SET deleted_at='2024-03' WHERE id=3")
+
+# Matematik'e yazılı AKTİF öğrenciler (deleted_at IS NULL)
+imlec.execute("""SELECT o.ad FROM ogrenciler o
+JOIN kayitlar k ON k.ogrenci_id=o.id
+JOIN dersler d ON d.id=k.ders_id
+WHERE d.ad='Matematik' AND o.deleted_at IS NULL
+ORDER BY o.ad""")
+print("Matematik (aktif):", [r[0] for r in imlec.fetchall()])`} />
+
+## 🔬 Adım adım
+1. `ogrenciler` ve `dersler` surrogate `id` (PRIMARY KEY) ile tanımlı — yapay, değişmez anahtarlar.
+2. `kayitlar` junction tablosu M:N ilişkiyi taşır; bileşik `PRIMARY KEY (ogrenci_id, ders_id)` aynı öğrenci-ders çiftinin **iki kez** girilmesini engeller.
+3. `created_at` her kaydın ne zaman oluştuğunu tutar (audit).
+4. Ece silinmek yerine `deleted_at` ile **işaretlenir** (soft delete); satır fiziksel olarak durur.
+5. Sorgu `WHERE o.deleted_at IS NULL` ile sadece aktifleri getirir → Ali gelir, silinmiş Ece gelmez.
+
+<Callout type="ipucu">
+Junction tabloya ekstra bilgi de koyabilirsin: `kayitlar(ogrenci_id, ders_id, not_)` ile "bu öğrencinin bu dersteki notu" gibi **ilişkiye ait** veriyi tutarsın. M:N ilişkisinin kendisine ait alanlar tam da buraya gider.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Değişebilen natural key'i birincil anahtar yapmak:** E-postayı `PRIMARY KEY` yapıp her yerden ona işaret edersen, kullanıcı e-postasını değiştirince zincir kopar. Surrogate `id` kullan, e-postayı `UNIQUE` yap.
+
+**M:N'i junction'sız çözmeye çalışmak:** "Öğrenciye virgüllü ders listesi" ya da "10 tane ders_id sütunu" anti-pattern'dir. Doğru çözüm tek bir junction tablodur.
+
+**Hard delete'in geri dönüşü olmaması:** Kritik veride doğrudan `DELETE` kazara silmede felakettir ve geçmiş raporlanamaz. Soft delete (`deleted_at`) + düzenli arşivleme daha güvenlidir (ama her sorguya filtre eklemeyi unutma).
+
+**Her şeyi JSON'a tıkmak:** Sık sorgulanan/filtrelenen alanları JSON içine gömmek index ve `JOIN` avantajını kaybettirir. JSON'u gerçekten değişken/şemasız veri için sakla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/veri-modelleme/ex1"
+  prompt="M:N junction tablo kayitlar(ogrenci_id, ders_id) ve ogrenciler(id, ad), dersler(id, ad) hazır. id=10 (Matematik) dersine yazılı öğrencilerin adlarını alfabetik sırayla, her birini ayrı satıra yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE ogrenciler (id INTEGER, ad TEXT)")\nimlec.executemany("INSERT INTO ogrenciler VALUES (?,?)", [(1,'Ali'),(2,'Veli'),(3,'Ece')])\nimlec.execute("CREATE TABLE dersler (id INTEGER, ad TEXT)")\nimlec.executemany("INSERT INTO dersler VALUES (?,?)", [(10,'Matematik'),(20,'Fizik')])\nimlec.execute("CREATE TABLE kayitlar (ogrenci_id INTEGER, ders_id INTEGER)")\nimlec.executemany("INSERT INTO kayitlar VALUES (?,?)", [(1,10),(2,10),(3,20),(2,20)])`}
+  starterCode={`# kayitlar junction tablosunu ogrenciler ile JOIN et, ders_id=10 filtrele\n# imlec.execute("SELECT o.ad FROM ogrenciler o JOIN kayitlar k ON k.ogrenci_id=o.id WHERE k.ders_id=10 ORDER BY o.ad")\n# for r in imlec.fetchall():\n#     print(r[0])\n`}
+  expectStdout={`Ali\nVeli`}
+  hintOnFail={`Junction kayitlar tablosunu ogrenciler ile k.ogrenci_id=o.id uzerinden JOIN et, WHERE k.ders_id=10, ORDER BY o.ad.`}
+  solution={`imlec.execute("SELECT o.ad FROM ogrenciler o JOIN kayitlar k ON k.ogrenci_id=o.id WHERE k.ders_id=10 ORDER BY o.ad")\nfor r in imlec.fetchall():\n    print(r[0])`}
+/>
+
+## 📝 Özet
+- **Surrogate key** (yapay `id`/UUID) çoğu durumda birincil anahtar için tercih edilir; **natural key** (e-posta vb.) `UNIQUE` olarak iyi ama PK olarak riskli (değişebilir).
+- **M:N** ilişki bir **junction** (köprü) tablo ister; ilişkiye ait veri (not, tarih) de oraya konur.
+- **Audit** alanları (`created_at`/`updated_at`) ve **soft delete** (`deleted_at`) geçmişi korur ve hata ayıklamayı kolaylaştırır.
+- **JSON** sütunu yalnızca değişken/şemasız veri için; sık sorgulanan alanlar normal sütun/tablo olmalı. Yabancı anahtar referans bütünlüğünü korur.

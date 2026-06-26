@@ -1,0 +1,117 @@
+---
+title: "Proje: Bootstrap ile Belirsizlik Simülasyonu"
+description: "CLT, bootstrap ve güven aralığını birleştiren uçtan uca proje"
+sidebar:
+  order: 7.1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir metriğin güven aralığını **iki yoldan** hesaplayıp karşılaştıracaksın: klasik **formül** (CLT'ye dayalı) ve **bootstrap** (yeniden örnekleme). İkisinin neredeyse aynı sonucu verdiğini göreceksin — ama bootstrap'ın hiçbir dağılım varsayımı yapmadığını. Bu proje CLT + standart hata + güven aralığı + bootstrap derslerini birleştirir.
+
+## 🗺️ Plan
+Projeyi dört parçaya böleceğiz:
+
+1. **Veri:** Çarpık bir metrik üretelim (sipariş tutarları gibi).
+2. **Formül CI:** `ortalama ± 1.96 × SE` ile %95 güven aralığı.
+3. **Bootstrap CI:** Yerine koyarak yeniden örnekleme ile %95 aralık.
+4. **Karşılaştır + medyan:** İki aralığı kıyasla, sonra formülü olmayan **medyan** için bootstrap'ın gücünü göster.
+
+## 📦 Parça 1 — Çarpık Veri Üret
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+# Sipariş tutarları: çoğu küçük, birkaç büyük (çarpık)
+siparis = rng.exponential(scale=120, size=300)
+
+print("n          :", len(siparis))
+print("Ortalama   :", round(siparis.mean(), 2))
+print("Medyan     :", round(np.median(siparis), 2))
+print("Carpik mi? Ortalama > Medyan:", siparis.mean() > np.median(siparis))`} />
+
+Ortalama medyandan büyükse veri sağa çarpıktır — gerçek dünya metriklerinin çoğu böyledir.
+
+## 📦 Parça 2 — Formülle %95 CI
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+siparis = rng.exponential(120, 300)
+
+ort = siparis.mean()
+se = siparis.std(ddof=1) / np.sqrt(len(siparis))
+alt_f, ust_f = ort - 1.96*se, ort + 1.96*se
+
+print("Standart hata:", round(se, 2))
+print(f"Formul %95 CI: [{alt_f:.2f}, {ust_f:.2f}]")`} />
+
+CLT sayesinde, veri çarpık olsa bile ortalamanın dağılımı normale yakındır, bu yüzden formül burada çalışır.
+
+## 📦 Parça 3 — Bootstrap %95 CI
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+siparis = rng.exponential(120, 300)
+
+boot = np.array([
+    rng.choice(siparis, size=len(siparis), replace=True).mean()
+    for _ in range(5000)
+])
+alt_b, ust_b = np.percentile(boot, [2.5, 97.5])
+print(f"Bootstrap %95 CI: [{alt_b:.2f}, {ust_b:.2f}]")`} />
+
+<Callout type="ipucu">
+Bootstrap'ın kalbi `replace=True`'dur — yerine koyarak örnekleme. Her tur farklı bir "alternatif evren" yaratır; bunların ortalamalarının yayılımı belirsizliği verir.
+</Callout>
+
+## 📦 Parça 4 — Karşılaştır ve Medyana Geç
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+siparis = rng.exponential(120, 300)
+
+# Ortalama icin iki yontem
+ort = siparis.mean()
+se = siparis.std(ddof=1)/np.sqrt(len(siparis))
+formul = (ort-1.96*se, ort+1.96*se)
+boot_m = np.array([rng.choice(siparis, len(siparis), True).mean() for _ in range(5000)])
+boots = tuple(np.percentile(boot_m, [2.5, 97.5]))
+print("Ortalama formul CI :", tuple(round(v,1) for v in formul))
+print("Ortalama bootstrap :", tuple(round(v,1) for v in boots), "(cok yakin!)")
+
+# MEDYAN icin basit formul YOK -> bootstrap parlar
+boot_med = np.array([np.median(rng.choice(siparis, len(siparis), True)) for _ in range(5000)])
+med_ci = tuple(np.percentile(boot_med, [2.5, 97.5]))
+print("Medyan bootstrap CI:", tuple(round(v,1) for v in med_ci), "(formulsuz!)")`} />
+
+Ortalama için iki yöntem örtüşür. Ama **medyanın** basit bir SE formülü yoktur — bootstrap orada hâlâ çalışır. İşte bootstrap'ın gerçek gücü budur.
+
+## ✅ Kontrol Listesi
+- [ ] Veri gerçekten çarpık mı? (ortalama ≠ medyan)
+- [ ] Formül CI hesaplandı mı? (`ort ± 1.96·SE`)
+- [ ] Bootstrap'ta `replace=True` kullanıldı mı?
+- [ ] En az 1000+ bootstrap tekrarı yapıldı mı?
+- [ ] İki ortalama CI'sı birbirine yakın mı?
+- [ ] Medyan CI'sı yalnızca bootstrap ile elde edildi mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/proje-bootstrap-simulasyon/ex1"
+  prompt="veri verildi. 2000 bootstrap örneğiyle ortalamanın %95 güven aralığını hesapla; alt sınırı 'alt', üst sınırı 'ust' değişkenine ata (np.percentile ile %2.5 ve %97.5)."
+  starterCode={`import numpy as np\nrng = np.random.default_rng(0)\nveri = rng.normal(50, 10, 200)\nboot = np.array([rng.choice(veri, len(veri), replace=True).mean() for _ in range(2000)])\n# alt, ust = ...`}
+  tests={`assert alt < veri.mean() < ust\nassert ust - alt < 6`}
+  hintOnFail={`alt, ust = np.percentile(boot, [2.5, 97.5])`}
+  solution={`import numpy as np\nrng = np.random.default_rng(0)\nveri = rng.normal(50, 10, 200)\nboot = np.array([rng.choice(veri, len(veri), replace=True).mean() for _ in range(2000)])\nalt, ust = np.percentile(boot, [2.5, 97.5])`}
+/>
+
+## 📝 Özet
+- Aynı %95 CI'yı **iki yoldan** hesapladık: formül (CLT) ve bootstrap
+- Ortalama için ikisi **örtüşür** — CLT'nin gücünün kanıtı
+- **Bootstrap** `replace=True` ile yeniden örnekleyip yüzdeliklerden CI üretir
+- Bootstrap'ın asıl gücü: **formülü olmayan** istatistikler (medyan, oran, korelasyon)
+- Çarpık veride bile ortalama CI'sı normal yaklaşımla uyumlu çıkar

@@ -1,0 +1,136 @@
+---
+title: "Proje: Vektörel Mesafe Matrisi ve k-NN Çekirdeği"
+description: "Broadcasting, lineer cebir ve argsort ile döngüsüz Öklid mesafe matrisi ve en yakın komşular"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki nokta kümesi arasındaki tüm ikili **Öklid mesafelerini** tek bir döngü bile yazmadan hesaplayacaksın (mesafe matrisi). Sonra `argsort` ile her nokta için **en yakın komşuları** bulup basit bir **k-NN** (k-Nearest Neighbors — k en yakın komşu) çekirdeği kuracaksın. Bu projede **broadcasting**, **lineer cebir** ve **sıralama** birleşiyor.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şehirler arası mesafe tablosu:** Eski karayolu haritalarının arkasında bir üçgen tablo olurdu: satırda İstanbul, sütunda Ankara, kesişimde "454 km". Mesafe matrisi tam budur — bir küme noktayı satıra, diğerini sütuna koyarsın, her hücre o ikisinin uzaklığını tutar. En yakın komşu bulmak ise her satırda **en küçük sayıyı** aramaktır.
+</Callout>
+
+## 📖 Plan
+İki nokta kümesi `A` (m nokta) ve `B` (n nokta), her nokta `d` boyutlu. Hedef: `(m, n)` mesafe matrisi.
+
+1. **Naif (döngülü)** yöntemle bir referans sonucu üret — doğruluğu karşılaştırmak için.
+2. **Broadcasting** ile döngüsüz mesafe: `A[:, None, :] - B[None, :, :]`.
+3. **Cebirsel hile** ile daha hızlı: `||a-b||² = ||a||² + ||b||² - 2 a·b`.
+4. `argsort` / `argmin` ile her nokta için en yakın komşuları seç.
+5. Basit bir **k-NN sınıflandırma** çekirdeği yaz (komşuların etiketinden oy).
+
+<Callout type="ipucu">
+Karelerin toplamından karekök alırken negatif yuvarlama hatasına dikkat: cebirsel formülde küçük negatif değerler çıkabilir, `np.clip(..., 0, None)` ile sıfır altını kes, sonra `sqrt` al.
+</Callout>
+
+## 🧩 Parçalar ve Kod
+
+### 1) Broadcasting ile mesafe matrisi
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+A = rng.random((4, 2))   # 4 nokta, 2 boyut
+B = rng.random((3, 2))   # 3 nokta, 2 boyut
+
+# A[:,None,:] -> (4,1,2),  B[None,:,:] -> (1,3,2)  => fark (4,3,2)
+fark = A[:, None, :] - B[None, :, :]
+D = np.sqrt((fark ** 2).sum(axis=2))    # son ekseni topla -> (4,3)
+
+print("Mesafe matrisi shape:", D.shape)
+print(D.round(3))`} />
+
+### 2) Cebirsel (hızlı) yöntem ve doğrulama
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+A = rng.random((4, 2))
+B = rng.random((3, 2))
+
+# ||a-b||^2 = ||a||^2 + ||b||^2 - 2 a.b
+A2 = (A ** 2).sum(axis=1)[:, None]   # (4,1)
+B2 = (B ** 2).sum(axis=1)[None, :]   # (1,3)
+capraz = A @ B.T                     # (4,3) matris çarpımı
+D2 = A2 + B2 - 2 * capraz
+D_hizli = np.sqrt(np.clip(D2, 0, None))   # negatif yuvarlamayı kes
+
+# Broadcasting yöntemiyle karşılaştır
+fark = A[:, None, :] - B[None, :, :]
+D_naif = np.sqrt((fark ** 2).sum(axis=2))
+print("İki yöntem aynı mı?:", np.allclose(D_hizli, D_naif))`} />
+
+### 3) En yakın komşular (argsort / argmin)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(1)
+noktalar = rng.random((6, 2))
+
+# Kendi içinde mesafe matrisi (6,6)
+fark = noktalar[:, None, :] - noktalar[None, :, :]
+D = np.sqrt((fark ** 2).sum(axis=2))
+np.fill_diagonal(D, np.inf)   # kendine mesafe 0 -> en yakın komşu olmasın
+
+# Her satır için en yakın komşunun indeksi
+en_yakin = D.argmin(axis=1)
+print("Her noktanın en yakın komşusu:", en_yakin)
+
+# Her satır için en yakın 2 komşu (argsort ilk 2)
+ilk2 = np.argsort(D, axis=1)[:, :2]
+print("En yakın 2 komşu:\\n", ilk2)`} />
+
+### 4) Basit k-NN sınıflandırma çekirdeği
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(2)
+# Eğitim: 6 nokta + etiketleri (0/1)
+X = rng.random((6, 2))
+y = np.array([0, 0, 1, 1, 0, 1])
+# Tahmin edilecek 2 yeni nokta
+yeni = rng.random((2, 2))
+
+# Mesafe matrisi yeni->X  (2,6)
+fark = yeni[:, None, :] - X[None, :, :]
+D = np.sqrt((fark ** 2).sum(axis=2))
+
+k = 3
+komsu = np.argsort(D, axis=1)[:, :k]   # her yeni nokta için en yakın k
+oylar = y[komsu]                        # komşuların etiketleri (2,k)
+# Çoğunluk oyu (0/1 için ortalama >0.5 -> 1)
+tahmin = (oylar.mean(axis=1) > 0.5).astype(int)
+print("k-NN tahminleri:", tahmin)`} />
+
+## ✅ Kontrol Listesi
+- [ ] Mesafe matrisinin şekli `(m, n)` mi (A'nın nokta sayısı × B'nin nokta sayısı)?
+- [ ] Broadcasting'de fark dizisi `(m, n, d)` çıktı, `axis=2`'yi mi topladın?
+- [ ] Cebirsel yöntem broadcasting ile `allclose` mu? (doğrulama)
+- [ ] `clip(0, None)` ile karekök öncesi negatif yuvarlamayı kestin mi?
+- [ ] Kendi içinde komşulukta köşegeni `inf` yaptın mı (nokta kendine komşu olmasın)?
+- [ ] `argsort(...)[:, :k]` ile en yakın **k** komşuyu seçtin mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/proje-mesafe-matrisi/ex1"
+  prompt="A = np.array([[0.0,0.0],[3.0,0.0]]) ve B = np.array([[0.0,4.0],[3.0,4.0]]) verildi. Broadcasting ile (2,2) Öklid mesafe matrisini 'D' değişkenine hesapla. (D[0,0]=4, D[0,1]=5, D[1,0]=5, D[1,1]=4 olmalı)"
+  starterCode={`import numpy as np\nA = np.array([[0.0,0.0],[3.0,0.0]])\nB = np.array([[0.0,4.0],[3.0,4.0]])\n# D = ...  # (2,2)`}
+  tests={`import numpy as np\nbek = np.array([[4.0,5.0],[5.0,4.0]])\nassert D.shape == (2,2)\nassert np.allclose(D, bek)`}
+  hintOnFail={`fark = A[:,None,:] - B[None,:,:] -> (2,2,2). D = np.sqrt((fark**2).sum(axis=2)).`}
+  solution={`import numpy as np\nA = np.array([[0.0,0.0],[3.0,0.0]])\nB = np.array([[0.0,4.0],[3.0,4.0]])\nfark = A[:, None, :] - B[None, :, :]\nD = np.sqrt((fark ** 2).sum(axis=2))`}
+/>
+
+## 📝 Özet
+- **Mesafe matrisi**: `A[:,None,:] - B[None,:,:]` ile `(m,n,d)` fark, `axis=2`'de karekök → `(m,n)`.
+- **Cebirsel hile** `||a||² + ||b||² - 2 a·b` matris çarpımıyla (`A @ B.T`) daha hızlıdır; sonucu `allclose` ile doğrula.
+- Karekök öncesi `clip(0, None)` ile negatif yuvarlamayı kes.
+- **`argmin`/`argsort`** ile en yakın komşuları bul; kendi içinde köşegeni `inf` yap.
+- Komşuların etiketinden **çoğunluk oyu** alarak basit bir **k-NN** sınıflandırıcı kurulur — hepsi döngüsüz.

@@ -1,0 +1,107 @@
+---
+title: "SQL Injection ve Parametre Binding"
+description: "Neden string-format yerine ? / named parametre tek doğru savunmadır"
+sidebar:
+  order: 6.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+SQL injection (sorguya kötü niyetli komut sızdırma) saldırısının **nasıl** çalıştığını somut olarak göreceksin ve neden parametre binding'in (`?` ya da isimli parametreler) string birleştirmeye karşı **tek** doğru savunma olduğunu — kaçış karakterleri veya filtreleme değil — derinlemesine anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Komut ile veriyi ayırmak:** Bir garsona "müşterinin adını sipariş fişine yaz" dersin. Müşterinin adı "Ali; mutfağı kapat" olsa bile garson bunu **bir isim** olarak yazar, "mutfağı kapat"ı bir **emir** sanmaz. String birleştirme ise tam tersini yapar: kullanıcının yazdığını doğrudan sorgu metnine yapıştırır, böylece kullanıcı "veri" yazıyormuş gibi yapıp aslında **komut** sızdırabilir. Parametre binding, garson gibi, veriyi her zaman veri olarak tutar — asla komuta dönüşmez.
+</Callout>
+
+## 📖 Kavram
+**Tehlike — string birleştirme:**
+```python
+# ASLA BÖYLE YAPMA
+ad = "' OR '1'='1"
+imlec.execute("SELECT * FROM kullanicilar WHERE ad = '" + ad + "'")
+# Oluşan sorgu: SELECT * FROM kullanicilar WHERE ad = '' OR '1'='1'
+# '1'='1' her zaman doğru -> TÜM satırlar döner (kimlik doğrulama atlanır!)
+```
+
+**Savunma — parametre binding:**
+```python
+imlec.execute("SELECT * FROM kullanicilar WHERE ad = ?", (ad,))
+```
+Burada `?` bir **yer tutucudur**. Veritabanı sorgunun yapısını **önce** derler (komut iskeleti sabittir), sonra `ad`'ı saf **veri** olarak yerleştirir. İçinde `'`, `;`, `OR` ne olursa olsun bunlar komuta dönüşemez — çünkü sorgu yapısı değeri görmeden önce kilitlenmiştir.
+
+İki stil vardır (sqlite3):
+- **Konumsal:** `WHERE ad = ?` + tuple `(ad,)`
+- **İsimli:** `WHERE ad = :ad` + sözlük `{"ad": ad}`
+
+<Callout type="uyari">
+Kaçış karakteri (escaping) ya da "tehlikeli kelimeleri filtrele" **doğru çözüm değildir** — atlanabilir, eksik kalır, kodlamaya/dile göre kırılır. Tek güvenilir savunma, veriyi sorgu metnine **hiç katmamak**: parametre binding.
+</Callout>
+
+## ▶️ Canlı Örnek — Injection vs Binding
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE kullanicilar (ad TEXT, rol TEXT)")
+imlec.executemany("INSERT INTO kullanicilar VALUES (?,?)",
+    [('ali','user'), ('admin','admin')])
+
+kotu_girdi = "yok' OR '1'='1"
+
+print("--- 1) String birleştirme (AÇIK) ---")
+sorgu = "SELECT * FROM kullanicilar WHERE ad = '" + kotu_girdi + "'"
+print("Oluşan sorgu:", sorgu)
+imlec.execute(sorgu)
+print("Dönen satırlar:", imlec.fetchall(), "<- TÜM tablo sızdı!")
+
+print("--- 2) Parametre binding (GÜVENLİ) ---")
+imlec.execute("SELECT * FROM kullanicilar WHERE ad = ?", (kotu_girdi,))
+print("Dönen satırlar:", imlec.fetchall(), "<- 'yok' OR ... diye bir ad yok, boş döndü")
+
+print("--- 3) İsimli parametre ---")
+imlec.execute("SELECT rol FROM kullanicilar WHERE ad = :ad", {"ad": "admin"})
+print("admin rolü:", imlec.fetchone())`} />
+
+## 🔬 Adım adım
+1. **String birleştirme:** Kötü girdi `yok' OR '1'='1` sorgu metnine yapışınca `WHERE ad = 'yok' OR '1'='1'` oluşur. `'1'='1'` her zaman doğru olduğundan **bütün** satırlar döner — kimlik kontrolü atlanır.
+2. **Parametre binding:** Aynı kötü girdi `?` ile verilince, veritabanı onu **tek bir metin değeri** olarak arar: "tam olarak `yok' OR '1'='1` adlı kullanıcı" — öyle biri yok, sonuç boş. Saldırı etkisiz.
+3. **İsimli parametre** (`:ad` + sözlük) çok parametreli sorgularda okunaklıdır ve aynı güvenliği sağlar.
+
+<Callout type="ipucu">
+Parametre binding sadece **değerler** içindir (WHERE'deki bir isim, sayı). **Tablo/sütun adlarını** parametreyle veremezsin (`SELECT * FROM ?` çalışmaz). Sütun adı kullanıcıdan geliyorsa, onu bir **izin verilenler listesiyle** (allowlist) doğrula, asla doğrudan metne ekleme.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**f-string/`%`/`+` ile sorgu kurmak:** `f"... WHERE ad='{ad}'"` görünüşte temiz ama injection'a açıktır. "Sadece sayı geliyor" diye düşünme — alışkanlığı **hiç** edinme, her zaman `?`/`:ad` kullan.
+
+**Kaçış/filtrelemeye güvenmek:** `ad.replace("'", "''")` gibi elle kaçış eksik ve kırılgandır. Doğru savunma binding'dir; kaçışı veritabanı sürücüsüne bırak.
+
+**Tablo/sütun adını parametre sanmak:** Binding değerler içindir; tanımlayıcılar (tablo/sütun) için allowlist gerekir.
+
+**LIKE jokerini güvenli sanmak:** `WHERE ad LIKE ?` ile `("%" + arama + "%",)` injection'a karşı güvenlidir, ama kullanıcı `%`/`_` yazarsa joker olarak yorumlanır. İstenmiyorsa bu karakterleri kaçışla — bu güvenlik değil, davranış meselesidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/sql-injection-parametre/ex1"
+  prompt="urunler(ad, fiyat) tablosu var. 'aranan' değişkenindeki ada SAHİP ürünün fiyatını GÜVENLİ (parametreli ?) sorguyla bul ve 'AD: FIYAT' biçiminde yazdır. String birleştirme KULLANMA. aranan='Çanta' verildi."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urunler (ad TEXT, fiyat INTEGER)")\nimlec.executemany("INSERT INTO urunler VALUES (?,?)", [('Kalem',5),('Çanta',120),('Defter',15)])\naranan = 'Çanta'`}
+  starterCode={`# Parametreli ? kullan, tuple ile ver -> guvenli\n# imlec.execute("SELECT ad, fiyat FROM urunler WHERE ad = ?", (aranan,))\n# ad, fiyat = imlec.fetchone()\n# print(f"{ad}: {fiyat}")\n`}
+  expectStdout={`Çanta: 120`}
+  hintOnFail={`String birlestirme YOK. imlec.execute("SELECT ad, fiyat FROM urunler WHERE ad = ?", (aranan,)) sonra fetchone ile ad, fiyat al, print(f"{ad}: {fiyat}").`}
+  solution={`imlec.execute("SELECT ad, fiyat FROM urunler WHERE ad = ?", (aranan,))\nad, fiyat = imlec.fetchone()\nprint(f"{ad}: {fiyat}")`}
+/>
+
+## 📝 Özet
+- **SQL injection**: kullanıcı girdisi sorgu metnine yapışınca "veri" yerine "komut" olarak çalışır (`' OR '1'='1`).
+- **Parametre binding** (`?` konumsal / `:ad` isimli) sorgu yapısını veriyi görmeden derler; değer asla komuta dönüşemez — tek doğru savunma.
+- Kaçış/filtreleme yetersizdir; f-string/`+`/`%` ile sorgu kurma alışkanlığını **hiç** edinme.
+- Binding yalnızca **değerler** içindir; tablo/sütun adları için allowlist kullan.

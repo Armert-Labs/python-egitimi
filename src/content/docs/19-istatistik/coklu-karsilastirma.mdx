@@ -1,0 +1,108 @@
+---
+title: "Çoklu Karşılaştırma Düzeltmesi ve p-hacking"
+description: "Bonferroni, Benjamini-Hochberg (FDR) ve p-hacking farkındalığı"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek bir testte güvendiğin "%5 yanlış-pozitif" oranının, **çok test yapınca neden patladığını** öğreneceksin. **Bonferroni** ve **Benjamini-Hochberg (FDR)** düzeltmelerini uygulayacak, **p-hacking** denen istatistiksel günahı tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Piyango biletleri:** Bir bilet alırsan kazanma şansın düşüktür. Ama **100 bilet** alırsan, içlerinden en az birinin tutması neredeyse kesindir. İstatistikte de öyle: tek testte %5 yanlış-pozitif kabul edilebilir, ama **20 test** yaparsan, hiç gerçek etki olmasa bile en az bir "sahte anlamlı" sonuç görmen neredeyse garantidir. Çok ararsan, **şans eseri** bir şey bulursun.
+</Callout>
+
+## 📖 Kavram
+Her testte yanlış-pozitif (gerçekte fark yokken "var" deme) olasılığı α = 0.05'tir. Birden çok test yaparsan, **en az bir** yanlış-pozitif görme olasılığı (family-wise error rate, FWER) hızla artar:
+
+```
+P(en az bir hata) = 1 − (1 − 0.05)^m
+```
+
+20 bağımsız test için bu **%64**'tür! Yani hiç gerçek etki olmasa bile, büyük ihtimalle "anlamlı" bir şey bulursun. İki klasik çözüm:
+
+- **Bonferroni:** Eşiği test sayısına böl. m test varsa her birini **α/m** ile karşılaştır. Çok katı (muhafazakâr) — gerçek etkileri de kaçırabilir.
+- **Benjamini-Hochberg (FDR):** **Yanlış keşif oranını** (false discovery rate) kontrol eder — "anlamlı dediklerimin en fazla %5'i yanlış olsun". Daha az katı, çok testte (ör. genomik, çok metrikli A/B) tercih edilir.
+
+**p-hacking:** Anlamlı bir sonuç çıkana kadar veriyi/analizi kurcalamak — birçok değişken denemek, anlamlı çıkanı raporlayıp gerisini saklamak, durmadan "biraz daha veri" eklemek. Sonuç istatistiksel olarak **sahte**dir.
+
+## ▶️ Canlı Örnek — Hiç Etki Yokken Sahte Anlamlılık
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import ttest_ind
+rng = np.random.default_rng(42)
+
+# 20 test, HEPSI gerçekte fark yok (ayni dağılım)
+yanlis_pozitif = 0
+for _ in range(20):
+    a = rng.normal(0, 1, 30)
+    b = rng.normal(0, 1, 30)  # ayni evren!
+    _, p = ttest_ind(a, b)
+    if p < 0.05:
+        yanlis_pozitif += 1
+
+print("Gercek fark olmamasina ragmen 'anlamli' cikan test sayisi:", yanlis_pozitif)
+print("--> Cok test = sahte kesif riski.")`} />
+
+Hiçbir grupta gerçek fark olmamasına rağmen genelde 1 veya daha fazla "anlamlı" sonuç çıkar. Bunlar tamamen şanstır.
+
+## ▶️ Bonferroni ve FDR Düzeltmesi
+
+<PyCell packages={['numpy','statsmodels']} code={`import numpy as np
+from statsmodels.stats.multitest import multipletests
+
+# 6 testten gelen ham p-değerleri
+p = np.array([0.001, 0.013, 0.021, 0.04, 0.06, 0.30])
+
+duzel_b = multipletests(p, alpha=0.05, method='bonferroni')[0]
+duzel_f = multipletests(p, alpha=0.05, method='fdr_bh')[0]
+
+print("Ham p<0.05  :", (p < 0.05).sum(), "test anlamli")
+print("Bonferroni  :", duzel_b.sum(), "test anlamli (en kati)")
+print("FDR (BH)    :", duzel_f.sum(), "test anlamli (dengeli)")`} />
+
+Bonferroni en az sonucu "anlamlı" bırakır (katı); FDR ortada bir yol tutar. Düzeltmesiz raporlama, sahte keşifleri gerçek gibi sunmaktır.
+
+## 🔬 Adım adım
+Birden çok test yapıyorsan:
+
+1. **Kaç test yaptığını say** (m). Raporladığın değil, **denediğin** tüm testler.
+2. Düzeltme yöntemi seç: az test + kesinlik → **Bonferroni**; çok test + keşif → **FDR (BH)**.
+3. `multipletests(p_listesi, method=...)` ile düzeltilmiş kararı al.
+4. **Tüm** testleri raporla — sadece anlamlı çıkanı değil.
+5. Hipotezi **veriyi görmeden önce** kur; sonradan "ilginç" olanı seçme.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Düzeltmesiz çoklu test:** 20 test = ~%64 sahte-pozitif şansı. Mutlaka düzeltme uygula.
+- **Sadece anlamlıyı raporlamak:** Denenen 50 değişkenden 3 anlamlıyı sunmak klasik **p-hacking**'tir.
+- **"Biraz daha veri" döngüsü:** Anlamlı çıkana kadar veri eklemek (optional stopping) yanlış-pozitifi şişirir.
+- **Bonferroni'yi her yerde kullanmak:** Yüzlerce testte aşırı katı kalır; orada FDR daha mantıklıdır.
+- **HARKing:** Sonucu görüp hipotezi sonradan uydurmak (hypothesizing after results known) sahte bilimdir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/coklu-karsilastirma/ex1"
+  prompt="p = [0.01, 0.02, 0.04] üç testin p-değeri. Bonferroni düzeltmesinde kaç testin anlamlı kaldığını (alpha=0.05) 'sayi' değişkenine tamsayı olarak ata (statsmodels.multipletests kullan)."
+  starterCode={`from statsmodels.stats.multitest import multipletests\np = [0.01, 0.02, 0.04]\n# red = multipletests(...)[0]\n# sayi = ...`}
+  tests={`assert sayi == 1`}
+  hintOnFail={`red = multipletests(p, alpha=0.05, method='bonferroni')[0]; sayi = int(red.sum())`}
+  solution={`from statsmodels.stats.multitest import multipletests\np = [0.01, 0.02, 0.04]\nred = multipletests(p, alpha=0.05, method='bonferroni')[0]\nsayi = int(red.sum())`}
+/>
+
+## 📝 Özet
+- Çok test = **şişen yanlış-pozitif** oranı (20 test ≈ %64 sahte keşif şansı)
+- **Bonferroni:** eşiği α/m'e böl — katı, kesinlik isteyen az test için
+- **Benjamini-Hochberg (FDR):** yanlış keşif oranını kontrol eder — çok test için dengeli
+- **p-hacking:** anlamlı çıkana kadar kurcalamak/seçmek — sahte sonuç üretir
+- Tüm testleri raporla, hipotezi **veriyi görmeden** kur

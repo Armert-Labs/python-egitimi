@@ -1,0 +1,124 @@
+---
+title: "ANOVA, Post-hoc (Tukey) ve Ki-kare"
+description: "Çoklu grup karşılaştırması ve kategorik bağımsızlık testi"
+sidebar:
+  order: 5.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**İkiden fazla** grubu aynı anda karşılaştırmayı öğreneceksin: **ANOVA** (analysis of variance). Hangi grupların farklı olduğunu **Tukey HSD** post-hoc testiyle bulacak, ve sayısal değil **kategorik** değişkenlerin ilişkisini **ki-kare** (chi-square) testiyle sınayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üç koro:** Üç koronun aynı tonda söyleyip söylemediğini merak ediyorsun. Her ikiliyi tek tek karşılaştırmak (A-B, A-C, B-C) hem yorucu hem **çoklu test tuzağı** doğurur. ANOVA tek seferde sorar: *"Bu üç koro arasında en az bir tane farklı söyleyen var mı?"* "Evet" derse, **hangisi** sorusunu Tukey yanıtlar.
+</Callout>
+
+## 📖 Kavram
+**Neden t-test'i tekrarlamıyoruz?** 3 grup için 3 ikili t-test yapmak yanlış-pozitif oranını şişirir (çoklu karşılaştırma sorunu). **ANOVA** tek testle çözer.
+
+- **ANOVA H₀:** Bütün grup ortalamaları eşit.
+- **ANOVA H₁:** En az biri farklı.
+- Çıktı: **F istatistiği** ve **p-değeri**. p &lt; 0.05 → "en az bir grup farklı" (ama hangisi belli değil).
+
+**Tukey HSD** (honestly significant difference) ANOVA'dan sonra **hangi** ikililerin farklı olduğunu, çoklu karşılaştırmayı düzelterek söyler.
+
+**Ki-kare bağımsızlık testi:** İki **kategorik** değişken birbirinden bağımsız mı? (Ör. cinsiyet ile ürün tercihi.) Gözlenen frekansları "bağımsız olsalardı beklenecek" frekanslarla karşılaştırır.
+
+- **H₀:** İki değişken bağımsız (ilişki yok).
+- p &lt; 0.05 → değişkenler **ilişkili**.
+
+## ▶️ Canlı Örnek — Tek Yönlü ANOVA
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import f_oneway
+rng = np.random.default_rng(0)
+
+# Üç gübre, B belirgin yüksek
+A = rng.normal(50, 5, 30)
+B = rng.normal(58, 5, 30)
+C = rng.normal(51, 5, 30)
+
+f, p = f_oneway(A, B, C)
+print("F istatistigi:", round(f, 2))
+print("p-degeri     :", round(p, 6))
+print("Sonuc:", "En az bir grup farkli" if p < 0.05 else "Fark yok")`} />
+
+p küçük çıkar → en az bir grup farklı. Ama hangisi? Bunu Tukey söyler.
+
+## ▶️ Tukey ile Hangi Grup Farklı?
+
+<PyCell packages={['numpy','statsmodels']} code={`import numpy as np
+from statsmodels.stats.multicomp import pairwise_tukeyhsd
+rng = np.random.default_rng(0)
+
+A = rng.normal(50, 5, 30); B = rng.normal(58, 5, 30); C = rng.normal(51, 5, 30)
+deger = np.concatenate([A, B, C])
+grup = ['A']*30 + ['B']*30 + ['C']*30
+
+sonuc = pairwise_tukeyhsd(deger, grup, alpha=0.05)
+print(sonuc)
+print("reject=True olan ikililer gercekten farkli.")`} />
+
+Tablo her ikiliyi gösterir; `reject=True` olanlar anlamlı farklıdır. Genelde B-A ve B-C farklı, A-C farksız çıkar.
+
+## ▶️ Ki-kare — Kategorik İlişki
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import chi2_contingency
+
+# Satır: cinsiyet, sütun: ürün tercihi (X / Y)
+#            UrunX  UrunY
+# Kadin       40     60
+# Erkek       55     45
+tablo = np.array([[40, 60],
+                  [55, 45]])
+
+chi2, p, dof, beklenen = chi2_contingency(tablo)
+print("Ki-kare:", round(chi2, 2))
+print("p-degeri:", round(p, 4))
+print("Sonuc:", "Iliski VAR" if p < 0.05 else "Bagimsiz")`} />
+
+p &lt; 0.05 ise cinsiyet ile ürün tercihi **ilişkilidir** (bağımsız değil).
+
+## 🔬 Adım adım
+Çok gruplu / kategorik analiz akışı:
+
+1. **Veri türünü belirle:** Sayısal grup ortalamaları → ANOVA; kategorik frekanslar → ki-kare.
+2. **ANOVA için:** Varsayımları (normallik, varyans) kontrol et, `f_oneway` çalıştır.
+3. p &lt; 0.05 ise **Tukey HSD** ile hangi ikililer farklı bul.
+4. **Ki-kare için:** Çapraz tabloyu (contingency table) oluştur, `chi2_contingency` çalıştır.
+5. Sonucu yorumla: ANOVA "fark var mı", ki-kare "ilişki var mı".
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **İkili t-test'i tekrarlamak:** 3+ grupta ikili t-test'ler yanlış-pozitifi şişirir; ANOVA kullan.
+- **ANOVA'da durmak:** ANOVA "fark var" der ama **hangisi** demez; Tukey şart.
+- **Ki-kare'de küçük frekans:** Beklenen frekanslar &lt; 5 ise ki-kare güvenilmez (Fisher exact test düşün).
+- **Ki-kare'yi sayısal veride kullanmak:** Ki-kare **kategorik** içindir; sayısal değişkende ANOVA/korelasyon.
+- **Varsayım atlamak:** ANOVA da normallik ve varyans eşitliği varsayar; çok bozuksa Kruskal-Wallis (parametrik-olmayan ANOVA).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/anova-kikare/ex1"
+  prompt="Üç grup g1, g2, g3 verildi. Tek yönlü ANOVA uygulayıp p-değerini 'p', anlamlı mı (p<0.05) sorusunu 'anlamli' (bool) değişkenine ata."
+  starterCode={`from scipy.stats import f_oneway\ng1 = [10, 11, 9, 10, 12]\ng2 = [20, 21, 19, 22, 20]\ng3 = [30, 31, 29, 30, 32]\n# f, p = ...\n# anlamli = ...`}
+  tests={`assert p < 0.05\nassert anlamli is True`}
+  hintOnFail={`f, p = f_oneway(g1, g2, g3); anlamli = p < 0.05`}
+  solution={`from scipy.stats import f_oneway\ng1 = [10, 11, 9, 10, 12]\ng2 = [20, 21, 19, 22, 20]\ng3 = [30, 31, 29, 30, 32]\nf, p = f_oneway(g1, g2, g3)\nanlamli = p < 0.05`}
+/>
+
+## 📝 Özet
+- **ANOVA:** 3+ grubu tek testle karşılaştırır (H₀: tüm ortalamalar eşit)
+- ANOVA p &lt; 0.05 → "en az biri farklı", ama **hangisi belli değil**
+- **Tukey HSD:** hangi ikililerin farklı olduğunu (düzeltmeli) söyler
+- **Ki-kare:** iki **kategorik** değişkenin bağımsızlığını test eder
+- Beklenen frekans &lt; 5 ise ki-kare yerine Fisher exact düşün

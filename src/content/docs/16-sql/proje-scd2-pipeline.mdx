@@ -1,0 +1,130 @@
+---
+title: "Proje: SCD Type 2 Geçmiş Takip Mini-Ambarı"
+description: "Star schema + SCD Type 2 + upsert ile fiyat/bölge değişimini time-travel raporlama"
+sidebar:
+  order: 7.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede küçük bir **analitik ambar** kuracak ve **SCD Type 2** ile geçmişi takip eden bir veri yükleme akışı (pipeline) yazacaksın. Bir ürünün **fiyatı/bölgesi değiştiğinde** geçmişi koruyacak, ve "satış anındaki fiyat neydi?" gibi **time-travel** (zamanda yolculuk) sorularını yanıtlayacaksın. Star schema, SCD Type 2 ve upsert/idempotency derslerini birleştireceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Fotoğraf albümü vs tek kare:** Bir ürünün fiyatını tek bir hücrede tutmak, sürekli silinip üzerine yazılan **tek bir kare** gibidir — dünün fiyatını asla göremezsin. SCD Type 2 ise bir **fotoğraf albümüdür**: her fiyat değişiminde yeni bir kare (satır) eklenir, eskiler kalır. Böylece "geçen yıl bu ürün kaça satılıyordu?" diye albümü geriye çevirip bakabilirsin.
+</Callout>
+
+## 📋 Plan
+1. **Star schema:** `urun_dim` (SCD2 boyut), `satis_fact` (olgu).
+2. **SCD2 yükleme:** Yeni fiyat gelince eski versiyonu **kapat** (`gecerli_bitis`, `aktif=0`), yeni versiyon **ekle**.
+3. **İdempotency:** Aynı yükleme iki kez koşsa da yinelenen versiyon oluşmasın.
+4. **Time-travel raporu:** Her satışı, o **andaki** doğru fiyat versiyonuyla eşleştir.
+
+## 🧩 Parça 1 — Boyut, Olgu ve SCD2 Yükleme Fonksiyonu
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("""CREATE TABLE urun_dim (
+    sk INTEGER PRIMARY KEY AUTOINCREMENT,
+    urun_no INTEGER, ad TEXT, fiyat INTEGER,
+    gecerli_baslangic TEXT, gecerli_bitis TEXT, aktif INTEGER)""")
+imlec.execute("CREATE TABLE satis_fact (tarih TEXT, urun_sk INTEGER, adet INTEGER)")
+
+def scd2_yukle(urun_no, ad, fiyat, tarih):
+    # Aktif versiyonu bul
+    imlec.execute("SELECT sk, fiyat FROM urun_dim WHERE urun_no=? AND aktif=1", (urun_no,))
+    mevcut = imlec.fetchone()
+    if mevcut and mevcut[1] == fiyat:
+        return  # İDEMPOTENT: fiyat değişmemiş, hiçbir şey yapma
+    if mevcut:
+        # Eski versiyonu KAPAT
+        imlec.execute("UPDATE urun_dim SET gecerli_bitis=?, aktif=0 WHERE sk=?",
+                      (tarih, mevcut[0]))
+    # Yeni versiyonu EKLE
+    imlec.execute("""INSERT INTO urun_dim (urun_no, ad, fiyat, gecerli_baslangic, gecerli_bitis, aktif)
+                     VALUES (?,?,?,?,NULL,1)""", (urun_no, ad, fiyat, tarih))
+
+# Zaman içinde fiyat değişimleri
+scd2_yukle(100, 'Kalem', 10, '2023-01')   # ilk versiyon: 10 TL
+scd2_yukle(100, 'Kalem', 10, '2023-06')   # AYNI fiyat -> idempotent, eklenmez
+scd2_yukle(100, 'Kalem', 15, '2024-01')   # fiyat arttı -> yeni versiyon
+
+print("urun_dim versiyonları:")
+for r in imlec.execute("SELECT sk, fiyat, gecerli_baslangic, gecerli_bitis, aktif FROM urun_dim"):
+    print("  ", r)`} />
+
+## 🔬 Adım adım — SCD2 Yükleme Mantığı
+1. Aktif versiyonu (`aktif=1`) bul. İlk yüklemede yoktur → doğrudan yeni versiyon ekle (fiyat 10, sk=1).
+2. **İkinci yükleme aynı fiyatla (10):** Aktif versiyonun fiyatı zaten 10 → **idempotent**, hiçbir şey yapma. Tekrar tekrar çalışsa da yeni satır oluşmaz.
+3. **Üçüncü yükleme yeni fiyatla (15):** Aktif versiyon (sk=1) `gecerli_bitis='2024-01'`, `aktif=0` ile **kapatılır**; yeni versiyon (sk=2, fiyat 15, aktif=1) eklenir.
+4. Sonuç: iki versiyon — 10 TL'lik kapalı dönem ve 15 TL'lik aktif dönem.
+
+<Callout type="ipucu">
+İdempotency burada "fiyat değişmediyse hiçbir şey yapma" kuralıyla sağlanır. Bir veri yükleme işi yarıda kalıp tekrar koşarsa, bu kural sayesinde tabloda **kopya versiyon** oluşmaz — güvenilir pipeline'ın temel garantisidir.
+</Callout>
+
+## 🧩 Parça 2 — Time-Travel Raporu
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("""CREATE TABLE urun_dim (
+    sk INTEGER, urun_no INTEGER, ad TEXT, fiyat INTEGER,
+    gecerli_baslangic TEXT, gecerli_bitis TEXT, aktif INTEGER)""")
+imlec.executemany("INSERT INTO urun_dim VALUES (?,?,?,?,?,?,?)", [
+    (1, 100, 'Kalem', 10, '2023-01', '2024-01', 0),
+    (2, 100, 'Kalem', 15, '2024-01', None, 1)])
+imlec.execute("CREATE TABLE satis_fact (tarih TEXT, urun_sk INTEGER, adet INTEGER)")
+imlec.executemany("INSERT INTO satis_fact VALUES (?,?,?)", [
+    ('2023-05', 1, 3),   # 10 TL döneminde
+    ('2024-03', 2, 2)])  # 15 TL döneminde
+
+# Her satışın O ANKİ fiyatla cirosu (fact zaten doğru sk'ye bağlı)
+imlec.execute("""SELECT f.tarih, d.fiyat, f.adet, d.fiyat * f.adet AS ciro
+FROM satis_fact f JOIN urun_dim d ON f.urun_sk = d.sk ORDER BY f.tarih""")
+print("Tarih | Birim Fiyat | Adet | Ciro")
+toplam = 0
+for tarih, fiyat, adet, ciro in imlec.fetchall():
+    print(f"{tarih} | {fiyat} | {adet} | {ciro}")
+    toplam += ciro
+print("TOPLAM CİRO:", toplam)`} />
+
+## 🔬 Adım adım — Time-Travel Nasıl Çalışır
+1. Her satış (`satis_fact`) o **andaki** boyut versiyonunun `sk`'sine bağlıdır: 2023 satışı sk=1 (10 TL), 2024 satışı sk=2 (15 TL).
+2. `JOIN ... ON f.urun_sk = d.sk` → satışı doğru fiyat versiyonuyla eşleştirir.
+3. `d.fiyat * f.adet` → her satışın o günkü gerçek cirosunu hesaplar: 2023'te 10×3=30, 2024'te 15×2=30.
+4. Eğer SCD2 yerine fiyatı üzerine yazsaydık, 2023 satışı da 15 TL'den hesaplanır ve geçmiş **yanlış** raporlanırdı.
+
+<Callout type="ipucu">
+Anahtar fikir: fact tablosu **surrogate_id**'ye bağlanır, ürün numarasına değil. Aynı ürünün farklı dönemleri farklı `sk`'lerdir; satış doğru döneme işaret ettiği için "satış anındaki fiyat" otomatik doğru gelir.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] `urun_dim` SCD2: her değişimde yeni satır, eskisi `gecerli_bitis`+`aktif=0` ile kapalı.
+- [ ] Yükleme **idempotent**: aynı fiyatla tekrar koşunca kopya versiyon oluşmuyor.
+- [ ] `satis_fact` boyuta **surrogate_id** ile bağlı (ürün numarasına değil).
+- [ ] Time-travel raporu her satışı o anki fiyat versiyonuyla eşleştiriyor.
+- [ ] Sonucu küçük veride elle doğruladın (her satışın o günkü fiyatı doğru mu).
+
+## ✏️ Alıştırma — Güncel Fiyatı Bul
+
+<Exercise
+  id="16-sql/proje-scd2-pipeline/ex1"
+  prompt="SCD2 urun_dim tablosunda urun_no=100 (Kalem) iki versiyonlu: eski (aktif=0) ve güncel (aktif=1). Kalem'in GÜNCEL (aktif=1) fiyatını bulup 'Kalem: FIYAT' biçiminde yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urun_dim (sk INTEGER, urun_no INTEGER, ad TEXT, fiyat INTEGER, aktif INTEGER)")\nimlec.executemany("INSERT INTO urun_dim VALUES (?,?,?,?,?)", [(1,100,'Kalem',10,0),(2,100,'Kalem',15,1)])`}
+  starterCode={`# Guncel versiyon: aktif=1 olan satir\n# imlec.execute("SELECT ad, fiyat FROM urun_dim WHERE urun_no=100 AND aktif=1")\n# ad, fiyat = imlec.fetchone()\n# print(f"{ad}: {fiyat}")\n`}
+  expectStdout={`Kalem: 15`}
+  hintOnFail={`Guncel versiyon WHERE aktif=1 ile bulunur (eski versiyon aktif=0). aktif=1 olan satirin fiyati 15.`}
+  solution={`imlec.execute("SELECT ad, fiyat FROM urun_dim WHERE urun_no=100 AND aktif=1")\nad, fiyat = imlec.fetchone()\nprint(f"{ad}: {fiyat}")`}
+/>
+
+## 📝 Özet
+- **Star schema**: `satis_fact` (olgu) + `urun_dim` (SCD2 boyut); fact boyuta **surrogate_id** ile bağlanır.
+- **SCD Type 2** yükleme: değişimde eski versiyonu kapat (`gecerli_bitis`, `aktif=0`), yeni versiyon ekle → geçmiş korunur.
+- **İdempotency**: "değişmediyse dokunma" kuralı, tekrar koşan pipeline'da kopya versiyonu engeller.
+- **Time-travel**: her satış o anki versiyona bağlı olduğundan "satış anındaki fiyat/bölge" sorusu doğru yanıtlanır.

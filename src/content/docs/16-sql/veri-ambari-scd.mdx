@@ -1,0 +1,109 @@
+---
+title: "Veri Ambarı, Star Schema ve SCD Type 2"
+description: "Fact/dimension ayrımı ve SCD Type 2 ile geçmişi koruyan versiyonlama"
+sidebar:
+  order: 6.95
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Analitik sistemlerin omurgası olan **veri ambarı** (data warehouse) tasarımını öğreneceksin: **fact** (olgu) ve **dimension** (boyut) tablolarından oluşan **star schema** (yıldız şema), ve "satış anındaki müşteri bölgesi neydi?" gibi soruları yanıtlayan **SCD Type 2** (Slowly Changing Dimension — yavaş değişen boyut) versiyonlama.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Olaylar ve sözlükler:** Bir spor müsabakası düşün. **Fact** tablosu olayların kaydıdır: "şu dakikada, şu oyuncu, şu kadar sayı attı" — sayılarla dolu, sürekli büyür. **Dimension** tablosu ise sözlüktür: "oyuncu 7 = Ali, takımı Kırmızı" — açıklayıcı, görece sabit. Star schema bir fact tablosunun ortada durup etrafındaki dimension'lara `id`'lerle bağlanmasıdır (yıldız gibi). SCD Type 2 ise "Ali geçen sezon Mavi takımdaydı, bu sezon Kırmızı" gibi **geçmişi** de saklamaktır — eski kaydı silmeyip yeni bir versiyon eklersin.
+</Callout>
+
+## 📖 Kavram
+**Star schema** iki tür tablodan oluşur:
+
+- **Fact (olgu) tablosu:** Ölçülebilir olaylar. Çok satır, çok sayısal kolon (miktar, tutar) ve dimension'lara işaret eden yabancı anahtarlar. Örn: `satislar(tarih_id, musteri_id, urun_id, adet, tutar)`.
+- **Dimension (boyut) tablosu:** Olayı **betimleyen** açıklayıcı veri. Örn: `musteri_dim(id, ad, bolge)`, `urun_dim(id, ad, kategori)`, `tarih_dim(id, yil, ay, gun)`.
+
+Sorgular fact'i dimension'larla `JOIN`'leyip gruplar: "bölgeye göre aylık ciro" gibi.
+
+**SCD Type 2 — geçmişi koruyan boyut:** Bir müşterinin bölgesi değişirse, kaydı **güncellemek** geçmişi yok eder ("eski satışlar da yeni bölgede sanılır"). Bunun yerine:
+- Eski satırı **kapatırsın** (`gecerli_bitis` tarihini doldurur, `aktif=0` yaparsın).
+- **Yeni** bir satır eklersin (yeni bölge, yeni `gecerli_baslangic`, `aktif=1`).
+
+Böylece her satış, o **andaki** doğru boyut versiyonuna bağlanır ve "satış anındaki bölge" sorusu yanıtlanabilir.
+
+| Sürüm | Müşteri | Bölge | gecerli_baslangic | gecerli_bitis | aktif |
+|-------|---------|-------|-------------------|---------------|-------|
+| 1 | Ali | Ankara | 2023-01 | 2024-06 | 0 |
+| 2 | Ali | İzmir | 2024-06 | (boş) | 1 |
+
+<Callout type="ipucu">
+SCD Type 1 sadece **üzerine yazar** (geçmiş kaybolur — "şu anki bölge" yeterliyse). **Type 2** geçmişi versiyonlar (her değişim yeni satır). "Geçmişteki haliyle raporlamam gerekiyor mu?" sorusunun cevabı evet ise Type 2 gerekir.
+</Callout>
+
+## ▶️ Örnek — SCD Type 2 ve "Satış Anındaki Bölge"
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+# Dimension (SCD2): aynı musteri_no'nun birden çok versiyonu olabilir
+imlec.execute("""CREATE TABLE musteri_dim (
+    surrogate_id INTEGER PRIMARY KEY, musteri_no INTEGER, ad TEXT, bolge TEXT,
+    gecerli_baslangic TEXT, gecerli_bitis TEXT, aktif INTEGER)""")
+imlec.executemany("INSERT INTO musteri_dim VALUES (?,?,?,?,?,?,?)", [
+    (1, 100, 'Ali', 'Ankara', '2023-01', '2024-06', 0),   # eski versiyon
+    (2, 100, 'Ali', 'İzmir',  '2024-06', None,      1),    # güncel versiyon
+])
+# Fact: her satış, o andaki dimension SÜRÜMÜNE (surrogate_id) bağlı
+imlec.execute("CREATE TABLE satis_fact (tarih TEXT, musteri_sk INTEGER, tutar INTEGER)")
+imlec.executemany("INSERT INTO satis_fact VALUES (?,?,?)", [
+    ('2023-05', 1, 200),   # Ali Ankara'dayken
+    ('2024-09', 2, 300),   # Ali İzmir'e taşındıktan sonra
+])
+
+# Bölgeye göre toplam satış -> geçmiş DOĞRU yansır
+imlec.execute("""SELECT d.bolge, SUM(f.tutar) FROM satis_fact f
+JOIN musteri_dim d ON f.musteri_sk = d.surrogate_id
+GROUP BY d.bolge ORDER BY d.bolge""")
+for bolge, toplam in imlec.fetchall():
+    print(bolge, "->", toplam)`} />
+
+## 🔬 Adım adım
+1. `musteri_dim`'de aynı müşteri (`musteri_no=100`, Ali) **iki versiyon** olarak durur: Ankara dönemi (kapalı) ve İzmir dönemi (aktif). Her versiyonun ayrı `surrogate_id`'si var.
+2. `satis_fact` her satışı, o **anki** versiyonun `surrogate_id`'sine (`musteri_sk`) bağlar: 2023 satışı versiyon 1'e (Ankara), 2024 satışı versiyon 2'ye (İzmir).
+3. `JOIN` ile bölgeye göre toplandığında 2023 satışı Ankara'ya, 2024 satışı İzmir'e gider → **geçmiş doğru** raporlanır.
+4. Eğer SCD Type 1 (üzerine yazma) kullansaydık Ali tek satır olur, her iki satış da İzmir'de görünürdü — geçmiş bozulurdu.
+
+<Callout type="ipucu">
+Star schema'da fact tablosu dimension'lara **surrogate_id** ile bağlanır, müşterinin gerçek numarasına değil. SCD Type 2 tam da bunu mümkün kılar: aynı gerçek müşterinin farklı dönemleri farklı surrogate_id'lerdir, fact doğru döneme işaret eder.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dimension'ı doğrudan güncellemek (Type 1 sanmak):** SCD2 gereken yerde `UPDATE musteri_dim SET bolge='İzmir'` geçmişi siler; tüm eski satışlar yeni bölgede görünür. Geçmiş gerekiyorsa eski satırı kapat, yeni satır ekle.
+
+**Fact'i gerçek anahtara bağlamak:** Fact `musteri_no`'ya (gerçek no) bağlanırsa, versiyonu seçemez — "satış anındaki versiyon" kaybolur. Fact daima **surrogate_id**'ye bağlanmalı.
+
+**Aktif sürümü bulmayı unutmak:** "Müşterinin **güncel** bölgesi" için `WHERE aktif=1` (ya da `gecerli_bitis IS NULL`) filtrelemelisin; yoksa eski versiyon da gelir.
+
+**OLTP şemasını ambar sanmak:** Ağır normalize OLTP şemasında her rapor onlarca JOIN ister. Analitik için fact/dimension'lı star schema bilinçli olarak daha düz ve denormalizedir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/veri-ambari-scd/ex1"
+  prompt="SCD Type 2 dimension urun_dim(sk, urun_no, ad, kategori, aktif) ve satis_fact(urun_sk, tutar) hazır. KATEGORİYE göre toplam satışı, kategori adına göre alfabetik, 'KATEGORI: TOPLAM' biçiminde yazdır. (Fact, dimension'a urun_sk ile bağlı.)"
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urun_dim (sk INTEGER, urun_no INTEGER, ad TEXT, kategori TEXT, aktif INTEGER)")\nimlec.executemany("INSERT INTO urun_dim VALUES (?,?,?,?,?)", [(1,50,'Kalem','Ucuz',0),(2,50,'Kalem','Premium',1),(3,60,'Çanta','Premium',1)])\nimlec.execute("CREATE TABLE satis_fact (urun_sk INTEGER, tutar INTEGER)")\nimlec.executemany("INSERT INTO satis_fact VALUES (?,?)", [(1,100),(2,300),(3,500)])`}
+  starterCode={`# Fact'i dimension'a urun_sk = sk ile JOIN et, kategoriye gore topla\n# imlec.execute("SELECT d.kategori, SUM(f.tutar) FROM satis_fact f JOIN urun_dim d ON f.urun_sk=d.sk GROUP BY d.kategori ORDER BY d.kategori")\n# for k, t in imlec.fetchall():\n#     print(f"{k}: {t}")\n`}
+  expectStdout={`Premium: 800\nUcuz: 100`}
+  hintOnFail={`f.urun_sk = d.sk uzerinden JOIN; sk=1 (Ucuz) satisi 100, sk=2 ve 3 (Premium) 300+500=800. GROUP BY d.kategori ORDER BY d.kategori.`}
+  solution={`imlec.execute("SELECT d.kategori, SUM(f.tutar) FROM satis_fact f JOIN urun_dim d ON f.urun_sk=d.sk GROUP BY d.kategori ORDER BY d.kategori")\nfor k, t in imlec.fetchall():\n    print(f"{k}: {t}")`}
+/>
+
+## 📝 Özet
+- **Veri ambarı** analitik içindir; **star schema** ortadaki **fact** (olgu, sayısal, çok satır) tablosunun çevresindeki **dimension** (boyut, açıklayıcı) tablolarına bağlanmasıdır.
+- Fact, dimension'a **surrogate_id** ile bağlanır — bu, "olay anındaki versiyonu" yakalamayı sağlar.
+- **SCD Type 1** üzerine yazar (geçmiş kaybolur); **SCD Type 2** her değişimde yeni satır ekler, eskiyi kapatır (geçmiş korunur).
+- "Satış anındaki bölge/fiyat" gibi sorular ancak SCD Type 2 ile doğru yanıtlanır.

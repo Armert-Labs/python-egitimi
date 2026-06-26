@@ -1,0 +1,142 @@
+---
+title: "Proje: Saf NumPy ile Görüntü İşleme"
+description: "View-vs-copy, broadcasting ve indekslemeyi birleştirip bir görüntü matrisinde bölge, filtre ve kanal işlemleri"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir görüntünün aslında bir **sayı tablosundan** ibaret olduğunu görecek ve hiç döngü yazmadan (vektörel) üzerinde işlem yapacaksın: bölge güncelleme, gri tonlama, parlaklık ayarı, eşikleme ve kanal işlemleri. Bu projede önceki derslerin hepsi birleşiyor — **indeksleme**, **view vs copy**, **broadcasting**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Boyama kitabı ızgarası:** Bir görüntü, milimetrik bir kağıdın her karesine bir parlaklık sayısı (0 = siyah, 255 = beyaz) yazılmış halidir. Renkli görüntüde her karede **üç** sayı vardır: Kırmızı, Yeşil, Mavi (RGB). Bir bölgeyi karartmak, o karelerdeki sayıları topluca değiştirmektir — tek tek değil, **dilimle seçip tek hamlede**.
+</Callout>
+
+## 📖 Plan
+Görüntüyü `matplotlib`'in hazır örnek resmiyle alıp NumPy array olarak işleyeceğiz. Adımlar:
+
+1. Görüntüyü yükle, `shape` ve `dtype`'ına bak (yükseklik, genişlik, kanal).
+2. Bir **bölgeyi** dilimleyerek beyaza boya (indeksleme + view).
+3. **Gri tonlama**: RGB kanallarını ağırlıklı topla (broadcasting).
+4. **Parlaklık** ayarı ve `clip` ile taşmayı önle.
+5. **Eşikleme** (boolean maske) ile siyah-beyaz maske üret.
+6. Tek bir **kanalı** sıfırla (renk oyunu).
+
+<Callout type="ipucu">
+Görüntü değerleri genelde `uint8`'dir (0–255). Bu türde **taşma** olur: `200 + 100` → 44'e sarar! Bu yüzden aritmetik öncesi `int`/`float`'a çıkıp sonunda `clip(0,255)` ile geri dönmek güvenlidir.
+</Callout>
+
+## 🧩 Parçalar ve Kod
+
+### 1) Görüntüyü yükle ve tanı
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib import pyplot as plt
+
+img = plt.imread("https://does-not-exist") if False else None
+# Gerçek dosya yok; matplotlib'in dahili örnek resmini kullanalım:
+import matplotlib.cbook as cbook
+with cbook.get_sample_data("grace_hopper.jpg") as f:
+    img = plt.imread(f)
+
+print("shape (yükseklik, genişlik, kanal):", img.shape)
+print("dtype:", img.dtype)        # genelde uint8
+print("min/max değer:", img.min(), img.max())`} />
+
+### 2) Bir bölgeyi beyaza boya (dilim = view)
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib import pyplot as plt
+import matplotlib.cbook as cbook
+with cbook.get_sample_data("grace_hopper.jpg") as f:
+    img = plt.imread(f)
+
+# Orijinali bozmamak için KOPYA al (view-vs-copy dersi!)
+calisma = img.copy()
+
+# Üst-sol köşede 60x60'lık bir kareyi beyaz yap (255)
+calisma[0:60, 0:60] = 255
+
+print("Bölge ortalaması (beyaz ~255):", calisma[0:60, 0:60].mean())
+print("Orijinal aynı yer (değişmedi):", img[0:60, 0:60].mean())`} />
+
+### 3) Gri tonlama (broadcasting ile kanal toplama)
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib import pyplot as plt
+import matplotlib.cbook as cbook
+with cbook.get_sample_data("grace_hopper.jpg") as f:
+    img = plt.imread(f)
+
+# Standart parlaklık ağırlıkları: R, G, B
+agirlik = np.array([0.2989, 0.5870, 0.1140])
+
+# (H,W,3) * (3,) -> son eksende çarpıp topla = gri
+gri = (img[..., :3] * agirlik).sum(axis=2)
+print("Gri shape:", gri.shape)          # (H, W) -> kanal kalmadı
+print("Gri min/max:", gri.min().round(1), gri.max().round(1))`} />
+
+### 4) Parlaklık + clip ile taşmayı önle
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib import pyplot as plt
+import matplotlib.cbook as cbook
+with cbook.get_sample_data("grace_hopper.jpg") as f:
+    img = plt.imread(f)
+
+# uint8 taşmasını önlemek için float'a çık
+parlak = img[..., :3].astype("float32") + 60     # +60 parlaklık
+parlak = np.clip(parlak, 0, 255).astype("uint8") # taşmayı kes, geri dön
+
+print("Önce max:", img[..., :3].max(), "Sonra max:", parlak.max())  # 255'te sabit`} />
+
+### 5) Eşikleme (boolean maske) ve kanal sıfırlama
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib import pyplot as plt
+import matplotlib.cbook as cbook
+with cbook.get_sample_data("grace_hopper.jpg") as f:
+    img = plt.imread(f)
+
+agirlik = np.array([0.2989, 0.5870, 0.1140])
+gri = (img[..., :3] * agirlik).sum(axis=2)
+
+# Eşikleme: 128'den parlak pikseller True
+maske = gri > 128
+print("Parlak piksel oranı:", maske.mean().round(3))
+
+# Kanal oyunu: mavi kanalı sıfırla (sadece sarımsı kalır)
+oyun = img.copy()
+oyun[..., 2] = 0
+print("Mavi kanal max (0 olmalı):", oyun[..., 2].max())`} />
+
+## ✅ Kontrol Listesi
+- [ ] Görüntü `shape`'ini (H, W, kanal) ve `dtype`'ını (`uint8`) doğru okudun mu?
+- [ ] Orijinali bozmamak için `.copy()` ile çalıştın mı? (view-vs-copy)
+- [ ] Bölge güncellemeyi **dilim atamasıyla** (`img[a:b, c:d] = ...`) döngüsüz yaptın mı?
+- [ ] Gri tonlamada kanal eksenini (`axis=2`) topladın, sonuç `(H, W)` mı?
+- [ ] Aritmetik öncesi `float`'a çıkıp sonunda `clip(0,255)` ile `uint8`'e döndün mü?
+- [ ] Eşiklemede boolean maske `.mean()`'i mantıklı bir oran verdi mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/proje-goruntu-isleme/ex1"
+  prompt="3x3'lük gri bir görüntü g = np.array([[10,200,30],[255,128,0],[90,140,255]], dtype='uint8') var. 128'den BÜYÜK pikselleri beyaz (255), küçük/eşit olanları siyah (0) yapan ikili (binary) görüntüyü 'ikili' değişkenine ata. uint8 dtype kalsın."
+  starterCode={`import numpy as np\ng = np.array([[10,200,30],[255,128,0],[90,140,255]], dtype='uint8')\n# ikili = ...`}
+  tests={`import numpy as np\nbek = np.array([[0,255,0],[255,0,0],[0,255,255]], dtype='uint8')\nassert ikili.dtype == np.uint8\nassert np.array_equal(ikili, bek)`}
+  hintOnFail={`Boolean maske (g > 128) True/False verir; bunu 255 ile çarpıp uint8'e çevir: ((g > 128) * 255).astype('uint8').`}
+  solution={`import numpy as np\ng = np.array([[10,200,30],[255,128,0],[90,140,255]], dtype='uint8')\nikili = ((g > 128) * 255).astype('uint8')`}
+/>
+
+## 📝 Özet
+- Görüntü = sayı tablosu; gri `(H, W)`, renkli `(H, W, 3)` (RGB), tür genelde `uint8` (0–255).
+- **Bölge güncelleme**: dilim atamasıyla döngüsüz (`img[a:b, c:d] = ...`); orijinali bozmamak için `.copy()`.
+- **Gri tonlama**: kanalları ağırlıklarla **broadcasting** ile çarpıp `axis=2`'de topla.
+- `uint8` **taşar**: aritmetik öncesi `float`'a çık, sonunda `np.clip(0,255)` ile geri dön.
+- **Eşikleme** boolean maskeyle ikili görüntü; tek kanalı sıfırlamak renk oyunları sağlar.

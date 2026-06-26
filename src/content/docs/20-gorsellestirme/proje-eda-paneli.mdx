@@ -1,0 +1,167 @@
+---
+title: "Proje: Uçtan Uca EDA Paneli ve Rapor"
+description: "Ham veriye metodolojik EDA + çok panelli figür + bulgu anlatısı"
+sidebar:
+  order: 7.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ham bir veri setini sıfırdan keşfedip **tek bir EDA paneli** (çok panelli figür) ve kısa bir **bulgu anlatısı** üreteceksin. Bu projede üç dersi birleştiriyorsun: sistematik EDA metodolojisi (sıra), çok değişkenli görselleştirme ve OO API ile çok panelli figür.
+
+## 🗺️ Plan
+1. **Veriyi yükle** ve yapısını çıkar (satır/sütun/tip)
+2. **Tek değişken:** sayısal sütunların dağılımı (histogram)
+3. **Çift değişken:** anahtar ilişki (scatter) + korelasyon matrisi
+4. **Tuzak taraması:** eksik değer ve aykırı (IQR çiti)
+5. Hepsini **2×2 EDA paneline** yerleştir (OO API)
+6. Gözlemlerden **3 maddelik bulgu anlatısı** yaz
+
+<Callout type="benzetme">
+**Dedektifin pano duvarı:** Bir dedektif ipuçlarını tek tek toplar, sonra hepsini bir panoya iğneler ve aralarına ip çeker — böylece bütün resmi tek bakışta görür. EDA paneli senin pano duvarındır: dağılım, ilişki, eksiklik, aykırı; hepsi tek figürde, hikâye kendini anlatır.
+</Callout>
+
+## 🧩 Parçalar
+
+### Parça 1 — Yükle ve Yapıyı Çıkar
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import io
+
+veri = """sehir,sicaklik,nem,dondurma,gun
+Izmir,32,45,420,hafta_sonu
+Izmir,28,50,310,hafta_ici
+Bursa,24,60,180,hafta_ici
+Bursa,30,48,360,hafta_sonu
+Izmir,35,40,500,hafta_sonu
+Bursa,22,65,150,hafta_ici
+Izmir,33,42,
+Bursa,26,55,240,hafta_ici"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+print("Boyut:", df.shape)
+print(df.dtypes.to_string())
+print("Eksik:", df.isna().sum().to_dict())`} />
+
+### Parça 2 — Aykırı Sınırını Hesapla (IQR)
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import numpy as np
+import io
+
+veri = """sicaklik,dondurma
+32,420
+28,310
+24,180
+30,360
+35,500
+22,150
+26,240
+33,990"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+q1 = df["dondurma"].quantile(0.25)
+q3 = df["dondurma"].quantile(0.75)
+iqr = q3 - q1
+ust = q3 + 1.5 * iqr
+alt = q1 - 1.5 * iqr
+
+aykiri = df[(df["dondurma"] < alt) | (df["dondurma"] > ust)]
+print("Cit:", round(alt, 1), "->", round(ust, 1))
+print("Aykiri satir sayisi:", len(aykiri))
+print(aykiri["dondurma"].tolist())`} />
+
+<Callout type="ipucu">
+`df["x"].quantile(0.25)` Q1'i verir (numpy'nin `percentile(x, 25)` ile aynı). EDA panelinde aykırı sınırını çizgi olarak göstereceğiz ki "şu noktanın üstündekiler şüpheli" mesajı görsel olsun.
+</Callout>
+
+### Parça 3 — Tam EDA Paneli (2×2, OO API)
+
+<PyCell packages={['pandas','numpy','matplotlib']} code={`import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import io
+
+veri = """sehir,sicaklik,nem,dondurma
+Izmir,32,45,420
+Izmir,28,50,310
+Bursa,24,60,180
+Bursa,30,48,360
+Izmir,35,40,500
+Bursa,22,65,150
+Bursa,26,55,240
+Izmir,33,42,470"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+fig, axes = plt.subplots(2, 2, figsize=(11, 8))
+
+# (0,0) Tek değişken: sıcaklık dağılımı
+axes[0][0].hist(df["sicaklik"], bins=6, color="lightsteelblue", edgecolor="white")
+axes[0][0].set_title("1) Sicaklik Dagilimi")
+axes[0][0].set_xlabel("Sicaklik (C)")
+
+# (0,1) Çift değişken: sıcaklık - dondurma ilişkisi
+axes[0][1].scatter(df["sicaklik"], df["dondurma"], color="crimson")
+axes[0][1].set_title("2) Sicaklik - Dondurma")
+axes[0][1].set_xlabel("Sicaklik (C)")
+axes[0][1].set_ylabel("Satis")
+
+# (1,0) Kategori karşılaştırması: şehre göre ortalama satış
+ort = df.groupby("sehir")["dondurma"].mean()
+axes[1][0].bar(ort.index, ort.values, color="seagreen")
+axes[1][0].set_title("3) Sehre Gore Ort. Satis")
+axes[1][0].set_ylim(0, ort.max() * 1.2)
+
+# (1,1) Aykırı çiti ile box plot
+axes[1][1].boxplot(df["dondurma"], tick_labels=["dondurma"])
+axes[1][1].set_title("4) Satis Dagilimi + Aykiri")
+
+fig.suptitle("Dondurma Satisi - EDA Paneli", fontsize=14)
+fig.tight_layout()`} />
+
+<Callout type="ipucu">
+Dört panel EDA'nın dört adımını temsil eder: tek değişken (1), çift değişken (2), kategori karşılaştırması (3), dağılım/aykırı (4). `fig.suptitle` bütün figüre tek başlık verir, `fig.tight_layout()` başlıkların çakışmasını önler. Bu tek figür, bir CSV'yi tanımak için ihtiyacın olanın çoğunu verir.
+</Callout>
+
+## 🔬 Adım adım
+1. Veriyi `io.StringIO` ile yükle, `shape/dtypes/isna` ile yapıyı çıkar
+2. Aykırı sınırını IQR ile hesapla (Q1, Q3, çitler)
+3. `plt.subplots(2, 2)` ile dört panelli figür kur
+4. Sırayla doldur: histogram → scatter → grup-bar → boxplot
+5. `fig.suptitle` + `fig.tight_layout()` ile toparla
+6. Gözlemleri 3 maddelik anlatıya dök (aşağıdaki kontrol listesi)
+
+## ✅ Kontrol Listesi
+- [ ] Veri yüklendi, boyut ve sütun tipleri yazıldı
+- [ ] Eksik değer sayıldı ve "neden eksik?" diye düşünüldü
+- [ ] Aykırı sınırı IQR ile hesaplandı
+- [ ] Panelde **dört** farklı EDA adımı var (tek/çift değişken, kategori, dağılım)
+- [ ] `fig.suptitle` ve `tight_layout` uygulandı
+- [ ] **Bulgu anlatısı** yazıldı: (1) ana ilişki, (2) bir tuzak/eksik, (3) sonraki adım
+
+<Callout type="uyari">
+**Panel güzel ama yorum yok:** Grafik üretmek işin yarısıdır. EDA panelinin altına mutlaka **kelimelerle** ne gördüğünü yaz: "Sıcaklık arttıkça satış artıyor; bir şehirde eksik kayıt var; X değeri aykırı, nedeni araştırılmalı." Yorumsuz grafik yarım rapordur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/proje-eda-paneli/ex1"
+  prompt="DataFrame'de 'satis' sütunu için IQR üst çitini hesapla (Q3 + 1.5*IQR), bu çitin ÜSTÜNDE kaç satır olduğunu print et. (Beklenen: 1)"
+  starterCode={`import pandas as pd\nimport io\n\nveri = """gun,satis\n1,100\n2,120\n3,110\n4,130\n5,125\n6,900"""\n\ndf = pd.read_csv(io.StringIO(veri))\nq1 = df["satis"].quantile(0.25)\nq3 = df["satis"].quantile(0.75)\n# iqr, ust hesapla; ust üstündeki satır sayısını print et`}
+  expectStdout={`1`}
+  hintOnFail={`iqr=q3-q1; ust=q3+1.5*iqr; print((df["satis"]>ust).sum())`}
+  solution={`import pandas as pd\nimport io\n\nveri = """gun,satis\n1,100\n2,120\n3,110\n4,130\n5,125\n6,900"""\n\ndf = pd.read_csv(io.StringIO(veri))\nq1 = df["satis"].quantile(0.25)\nq3 = df["satis"].quantile(0.75)\niqr = q3 - q1\nust = q3 + 1.5 * iqr\nprint(int((df["satis"] > ust).sum()))`}
+/>
+
+## 📝 Özet
+- EDA paneli = tek figürde dört adım: tek değişken, çift değişken, kategori, dağılım/aykırı
+- Önce **yapı** (shape/dtypes/isna), sonra **ilişki**, sonra **tuzaklar** (eksik/aykırı)
+- IQR çitiyle aykırı sınırını hesapla ve görselleştir
+- OO API (`plt.subplots(2,2)`, `ax...`, `fig.suptitle`, `tight_layout`) ile düzenle
+- Paneli **bulgu anlatısıyla** tamamla — grafik + yorum birlikte rapordur

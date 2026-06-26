@@ -1,0 +1,129 @@
+---
+title: "Proje: Satış Zaman Serisi Raporu"
+description: "DatetimeIndex + resample + rolling + sızıntı-önleme ile 7-günlük hareketli ortalama ve aylık resample raporu"
+sidebar:
+  order: 15
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Günlük satış verisinden iki klasik zaman serisi raporu üreteceksin:
+- **7 günlük hareketli ortalama** (`rolling`) — gürültüyü yumuşatıp trendi gösterir.
+- **Aylık özet** (`resample`) — günlük veriyi ay bazında toplar.
+
+Bunu yaparken en kritik kuralı uygulayacaksın: pencereler **yalnızca geçmişe bakmalı**, geleceği görmemeli (veri sızıntısı yok).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Termometrede günlük dalga vs mevsim:** Hava sıcaklığını günlük ölçersen değerler zıplar (bir gün 18, ertesi 25). "Isınıyor muyuz?" sorusuna tek gün cevap vermez. Son 7 günün ortalamasına bakarsan günlük gürültü silinir, **gerçek eğilim** ortaya çıkar. Hareketli ortalama tam bunu yapar; resample ise "her ayın toplamı" gibi daha kaba ama net bir özet verir.
+</Callout>
+
+## 🗺️ Plan
+1. Günlük satış verisini yükle, tarihi `DatetimeIndex` yap.
+2. Tarihte boşluk (eksik gün) varsa düşün; sıralamayı garantile.
+3. `rolling(7)` ile 7 günlük hareketli ortalama (geçmişe bakan).
+4. `resample("ME")` ile aylık toplam/ortalama.
+5. Sızıntı kontrolü: hiçbir özellik geleceği görmemeli.
+
+## 🧩 Parça 1 — Veri ve DatetimeIndex
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+# 14 gunluk gunluk satis
+csv = "tarih,satis\\n" + "\\n".join(
+    f"2024-01-{g:02d},{v}" for g, v in zip(range(1, 15),
+    [10, 12, 9, 15, 14, 20, 8, 22, 19, 25, 17, 30, 21, 28])
+)
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"])
+df = df.set_index("tarih").sort_index()
+print(df.head())
+print("--- Index tipi:", type(df.index).__name__)`} />
+
+`set_index("tarih").sort_index()` → tarihi index yaptık ve sıraladık. Zaman işlemleri (resample/rolling) sıralı `DatetimeIndex` ister.
+
+## 🧩 Parça 2 — 7 Günlük Hareketli Ortalama (rolling)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = "tarih,satis\\n" + "\\n".join(
+    f"2024-01-{g:02d},{v}" for g, v in zip(range(1, 15),
+    [10, 12, 9, 15, 14, 20, 8, 22, 19, 25, 17, 30, 21, 28])
+)
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"]).set_index("tarih").sort_index()
+
+# 7 gunluk hareketli ortalama: her gun, KENDISI DAHIL onceki 7 gun
+df["ma7"] = df["satis"].rolling(window=7).mean()
+print(df)`} />
+
+İlk 6 satır `NaN` çünkü 7 günlük pencereyi doldurmaya geçmiş yetmiyor. Bu **doğru**; pandas geleceği uydurmaz.
+
+## 🧩 Parça 3 — Aylık Resample
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = "tarih,satis\\n" + "\\n".join(
+    f"2024-01-{g:02d},{v}" for g, v in zip(range(1, 15),
+    [10, 12, 9, 15, 14, 20, 8, 22, 19, 25, 17, 30, 21, 28])
+)
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"]).set_index("tarih").sort_index()
+
+# Aylik toplam ve ortalama tek seferde
+aylik = df["satis"].resample("ME").agg(["sum", "mean", "count"])
+print(aylik)`} />
+
+`resample("ME")` her ayı tek satıra topladı; `agg(["sum","mean","count"])` ile aynı anda toplam, ortalama ve gün sayısını aldık.
+
+## 🧩 Parça 4 — Sızıntı Kontrolü (kritik)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = "tarih,satis\\n" + "\\n".join(
+    f"2024-01-{g:02d},{v}" for g, v in zip(range(1, 15),
+    [10, 12, 9, 15, 14, 20, 8, 22, 19, 25, 17, 30, 21, 28])
+)
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"]).set_index("tarih").sort_index()
+
+# DOGRU: yarini tahmin icin DUNE kadarki ortalama -> shift(1) ile bir gun geri kaydir
+df["ma7_dogru"] = df["satis"].rolling(7).mean().shift(1)
+
+# YANLIS (sizintili): bugunku satisi da iceren ortalamayi "tahmin ozelligi" sanmak
+df["ma7_sizintili"] = df["satis"].rolling(7).mean()
+
+print(df[["satis", "ma7_dogru", "ma7_sizintili"]].tail(4))`} />
+
+<Callout type="uyari">
+Eğer amacın **yarının satışını tahmin etmek** ise, özellik o gün **bilinemeyecek** bir bilgi içermemeli. Bugünün satışını içeren hareketli ortalamayı "bugünün tahmin özelliği" yapmak sızıntıdır. `shift(1)` ile pencereyi bir gün geri kaydırarak özelliği yalnızca geçmişe dayandır.
+</Callout>
+
+## 🧩 Parça 5 — Eksik Günleri Doldurmak (asfreq)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Bazi gunler eksik (3 ve 5 Ocak yok)
+idx = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-04", "2024-01-06"])
+s = pd.Series([10, 12, 15, 20], index=idx)
+
+# Gunluk frekansa tamamla: eksik gunler NaN olarak gorunur
+tam = s.asfreq("D")
+print(tam)`} />
+
+`asfreq("D")` takvimdeki boşlukları görünür kılar; böylece "veri eksik gün" ile "satış sıfır gün" karışmaz.
+
+## ✅ Kontrol Listesi
+- [ ] Tarih `DatetimeIndex` mi ve `sort_index` ile sıralı mı?
+- [ ] `rolling(7)` penceresinin ilk satırları `NaN` mı (geçmiş yetmiyor — doğru)?
+- [ ] `resample` için doğru frekans kodunu mu kullandın (`ME` = ay sonu)?
+- [ ] Tahmin amacı varsa özelliği `shift(1)` ile geçmişe kaydırıp sızıntıyı önledin mi?
+- [ ] Eksik takvim günlerini `asfreq` ile görünür kıldın mı (gerekliyse)?
+
+## 📝 Özet
+- Zaman serisi raporu: `DatetimeIndex` → `rolling` (trend) + `resample` (dönemsel özet)
+- `rolling(7).mean()` → 7 günlük hareketli ortalama; ilk satırlar haklı olarak `NaN`
+- `resample("ME").agg([...])` → aylık toplam/ortalama/sayım tek çağrıda
+- **Sızıntı önleme**: tahmin özelliği geleceği görmesin; `shift(1)` ile pencereyi geçmişe kaydır

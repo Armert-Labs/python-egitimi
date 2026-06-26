@@ -1,0 +1,137 @@
+---
+title: "Proje: Uçtan Uca A/B Test Analizi"
+description: "Power planlama, test seçimi, etki büyüklüğü ve çoklu karşılaştırma birlikte"
+sidebar:
+  order: 7.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir A/B testini **baştan sona** doğru yöneteceksin: deney **öncesi** örneklem boyutunu planla (power), doğru **testi** seç, sonucu **etki büyüklüğüyle** raporla ve birden çok metriği **çoklu karşılaştırma** ile düzelt. Bu proje power, test-seçimi, etki-büyüklüğü ve çoklu-karşılaştırma derslerini tek akışta birleştirir.
+
+## 🗺️ Plan
+Beş parça:
+
+1. **Planlama:** Hedef etkiyi yakalamak için gereken n'i hesapla (power analizi).
+2. **Veri:** Planlanan n ile A (kontrol) ve B (varyant) üret.
+3. **Test seçimi:** Varsayımları kontrol et, doğru testi çalıştır.
+4. **Etki büyüklüğü:** Cohen's d ile farkın büyüklüğünü ölç.
+5. **Çoklu metrik:** Birden çok metriği test edip FDR ile düzelt.
+
+## 📦 Parça 1 — Önce Planla (Power)
+
+<PyCell packages={['statsmodels']} code={`import math
+from statsmodels.stats.power import TTestIndPower
+
+# Anlamli bulacagimiz en kucuk etki: d=0.3 (kucuk-orta)
+analiz = TTestIndPower()
+n = analiz.solve_power(effect_size=0.3, power=0.80, alpha=0.05, alternative='two-sided')
+print("Grup basina gereken n:", math.ceil(n))
+print("Toplam denek:", 2*math.ceil(n))
+print("--> Deneyi BU n'e gelmeden bitirme (peeking yok).")`} />
+
+Deneyi başlatmadan önce n'i belirledik; "ne zaman duracağımızı" baştan biliyoruz.
+
+## 📦 Parça 2 — Veriyi Üret
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+n = 175  # power analizinden
+# Asıl metrik: oturum suresi (saniye). B biraz daha iyi.
+a = rng.normal(120, 30, n)   # kontrol
+b = rng.normal(130, 30, n)   # varyant
+
+print("A ortalama:", round(a.mean(), 1))
+print("B ortalama:", round(b.mean(), 1))`} />
+
+## 📦 Parça 3 — Varsayım + Test Seçimi
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import shapiro, levene, ttest_ind, mannwhitneyu
+rng = np.random.default_rng(0)
+n = 175
+a = rng.normal(120, 30, n); b = rng.normal(130, 30, n)
+
+normal = shapiro(a).pvalue > 0.05 and shapiro(b).pvalue > 0.05
+esit_var = levene(a, b).pvalue > 0.05
+print("Normal mi?", normal, "| Esit varyans mi?", esit_var)
+
+if normal:
+    t, p = ttest_ind(a, b, equal_var=esit_var)
+    print("Test: t-test (Welch)" if not esit_var else "Test: t-test")
+else:
+    t, p = mannwhitneyu(a, b)
+    print("Test: Mann-Whitney")
+print("p-degeri:", round(p, 5))`} />
+
+Haritaya göre doğru testi otomatik seçtik — körü körüne t-test'e zorlamadık.
+
+## 📦 Parça 4 — Etki Büyüklüğü
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+n = 175
+a = rng.normal(120, 30, n); b = rng.normal(130, 30, n)
+
+sp = np.sqrt(((n-1)*a.var(ddof=1) + (n-1)*b.var(ddof=1)) / (2*n-2))
+d = (b.mean() - a.mean()) / sp
+print("Cohen's d:", round(d, 3))
+print("Yorum:", "kucuk" if abs(d)<0.5 else "orta/buyuk")
+print("--> p anlamli OLSA BILE d kucukse pratik deger sorgulanir.")`} />
+
+<Callout type="uyari">
+p tek başına yetmez. Anlamlı bir fark, **iş için değerli** bir fark demek değildir. Her zaman **hem p hem d** raporla.
+</Callout>
+
+## 📦 Parça 5 — Çoklu Metrik Düzeltmesi
+
+<PyCell packages={['numpy','scipy','statsmodels']} code={`import numpy as np
+from scipy.stats import ttest_ind
+from statsmodels.stats.multitest import multipletests
+rng = np.random.default_rng(1)
+n = 175
+
+# 4 metrik test ediliyor: sure, tiklama, gelir, sayfa/oturum
+ham_p = []
+for etki in [10, 0, 0, 0]:   # sadece ilki gercek etki
+    a = rng.normal(100, 25, n)
+    b = rng.normal(100+etki, 25, n)
+    ham_p.append(ttest_ind(a, b).pvalue)
+
+red, duzel_p, _, _ = multipletests(ham_p, alpha=0.05, method='fdr_bh')
+for i,(hp, dp, r) in enumerate(zip(ham_p, duzel_p, red)):
+    print(f"Metrik {i+1}: ham p={hp:.3f}  FDR p={dp:.3f}  anlamli={r}")
+print("4 metrik test ettik -> duzeltmesiz sahte-pozitif riski var.")`} />
+
+Birden çok metrik test ettiğimiz için FDR düzeltmesi uyguladık — yoksa şans eseri "anlamlı" çıkan bir metrik bizi yanıltırdı.
+
+## ✅ Kontrol Listesi
+- [ ] Örneklem boyutu deney **öncesi** power ile planlandı mı?
+- [ ] Planlanan n'e gelmeden sonuca bakılmadı mı (peeking yok)?
+- [ ] Normallik/varyans kontrol edilip doğru test seçildi mi?
+- [ ] Sonuç hem **p** hem **Cohen's d** ile raporlandı mı?
+- [ ] Birden çok metrik varsa **çoklu karşılaştırma** düzeltildi mi?
+- [ ] İstatistiksel anlamlılık ile **pratik** anlamlılık ayrıştırıldı mı?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/proje-ab-test-analizi/ex1"
+  prompt="a ve b iki grup. Welch t-test (equal_var=False) ile p-değerini 'p' değişkenine, Cohen's d'yi 'd' değişkenine ata (pooled std ile, iki grup eşit boyutlu)."
+  starterCode={`import numpy as np\nfrom scipy.stats import ttest_ind\na = np.array([100,102,98,101,99,103,97,100.0])\nb = np.array([110,112,108,111,109,113,107,110.0])\n# t, p = ...\n# sp = ...\n# d = ...`}
+  tests={`assert p < 0.05\nassert d > 2`}
+  hintOnFail={`t, p = ttest_ind(a, b, equal_var=False)\nn = len(a)\nsp = np.sqrt(((n-1)*a.var(ddof=1)+(n-1)*b.var(ddof=1))/(2*n-2))\nd = abs(b.mean()-a.mean())/sp`}
+  solution={`import numpy as np\nfrom scipy.stats import ttest_ind\na = np.array([100,102,98,101,99,103,97,100.0])\nb = np.array([110,112,108,111,109,113,107,110.0])\nt, p = ttest_ind(a, b, equal_var=False)\nn = len(a)\nsp = np.sqrt(((n-1)*a.var(ddof=1)+(n-1)*b.var(ddof=1))/(2*n-2))\nd = abs(b.mean()-a.mean())/sp`}
+/>
+
+## 📝 Özet
+- **Önce planla:** power analizi ile gereken n; sonra peeking yapma
+- **Doğru test:** varsayım kontrolü → t-test / Welch / Mann-Whitney
+- **Etki büyüklüğü:** Cohen's d ile farkın **pratik** önemini ölç
+- **Çoklu metrik:** FDR (Benjamini-Hochberg) ile yanlış-pozitifi düzelt
+- Karar = anlamlı p **+ anlamlı d + bozulmamış guardrail**

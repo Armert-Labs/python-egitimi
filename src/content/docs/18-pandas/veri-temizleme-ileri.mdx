@@ -1,0 +1,119 @@
+---
+title: "İleri Veri Temizleme: str accessor, tip dönüşümü, duplicate"
+description: ".str ile vektörel metin temizliği, to_numeric/to_datetime/convert_dtypes ile tip düzeltme, drop_duplicates ile tekrar temizliği"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eksik değerlerin ötesine geçip **metin ve tip katmanını** temizlemeyi öğreneceksin: `.str` accessor ile vektörel metin işleme, `to_numeric`/`to_datetime`/`convert_dtypes` ile tip düzeltme ve `drop_duplicates` ile tekrarları temizleme. Gerçek veri her zaman kirlidir; bu katman onu analize hazır hale getirir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Toptan ütü vs tek tek ütü:** Bir sepet dolusu gömleği tek tek elle ütülemek yerine, hepsini aynı anda işleyen bir presse koymak gibi düşün. `.str` accessor ("erişimci") tam budur: bir sütundaki **tüm metinleri tek komutla** kırpar, küçültür, değiştirir. Döngü yazmazsın; pandas hepsine aynı işlemi vektörel (toplu) uygular.
+</Callout>
+
+## 📖 Kavram
+Üç temizlik cephesi:
+
+- **`.str` accessor**: Bir metin sütununa Python string metotlarını **vektörel** uygular. `df["ad"].str.strip()` (boşluk kırp), `.str.lower()` (küçült), `.str.replace(",", ".")`, `.str.contains("...")`, `.str.split("-")`. Hücre hücre döngüye gerek kalmaz.
+- **Tip dönüşümü**:
+  - `pd.to_numeric(seri, errors="coerce")` → metni sayıya çevirir; çevrilemeyenleri `NaN` yapar (`coerce` = "zorla, olmayanı boşa yaz").
+  - `pd.to_datetime(seri)` → metni tarihe çevirir.
+  - `df.convert_dtypes()` → her sütun için en uygun (genelde nullable) tipi otomatik seçer.
+- **`drop_duplicates`**: Tekrar eden satırları siler. `subset=` ile hangi sütunlara bakılacağını, `keep="first"/"last"` ile hangisinin kalacağını belirtirsin. `df.duplicated()` önce tekrarları işaretler.
+
+## ▶️ Canlı Örnek — .str ile Metin Temizliği
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({"sehir": ["  Ankara ", "IZMIR", "istanbul  "]})
+
+# Bosluk kirp + hepsini kucuk harf + bas harf buyut, tek satirda zincirle
+df["sehir"] = df["sehir"].str.strip().str.lower().str.capitalize()
+print(df)`} />
+
+`.str.strip().str.lower().str.capitalize()` → üç metin işlemini zincirleyerek tüm sütunu tek geçişte normalleştirdik.
+
+## 🔬 Adım adım
+1. `.str.strip()` → baştaki/sondaki boşlukları siler.
+2. `.str.lower()` → hepsini küçük harfe çevirir (IZMIR → izmir).
+3. `.str.capitalize()` → ilk harfi büyütür (izmir → Izmir).
+4. Üçü zincirlendiği için tek satırda tüm sütun tutarlı hale gelir — döngü yok.
+
+### Tip dönüşümü: kirli sayıyı düzeltmek
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({"fiyat": ["10,5", "20.0", "bilinmiyor", "30,0"]})
+
+# Once virgulu noktaya cevir, sonra sayiya zorla (cevrilemeyen -> NaN)
+temiz = df["fiyat"].str.replace(",", ".", regex=False)
+df["fiyat_sayi"] = pd.to_numeric(temiz, errors="coerce")
+print(df)
+print("--- dtype:", df["fiyat_sayi"].dtype)`} />
+
+`errors="coerce"` sayesinde "bilinmiyor" gibi çevrilemeyen değer programı çökertmez; sessizce `NaN` olur.
+
+### to_datetime ve drop_duplicates
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "tarih": ["2024-01-05", "2024-01-05", "2024-02-10"],
+    "musteri": ["A", "A", "B"],
+    "tutar": [100, 100, 200],
+})
+
+df["tarih"] = pd.to_datetime(df["tarih"])
+
+# Tamamen ayni satirlari sil (ilkini tut)
+oncesi = len(df)
+df = df.drop_duplicates()
+print("Tekrar silindi:", oncesi, "->", len(df))
+print(df)
+print("--- tarih dtype:", df["tarih"].dtype)`} />
+
+### convert_dtypes — en uygun tipleri seçtir
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+print("Once:"); print(df.dtypes)
+
+df2 = df.convert_dtypes()
+print("--- convert_dtypes sonrasi (nullable tipler):")
+print(df2.dtypes)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+`.str` accessor yalnızca **metin (object/string) tipindeki** sütunlarda çalışır. Sütun sayısalsa `.str` hata verir. Bir sütunun karışık tipte olduğundan şüpheleniyorsan önce `df["x"].astype(str)` ile metne çevir, sonra `.str` uygula.
+</Callout>
+
+<Callout type="uyari">
+`to_numeric`'i `errors="coerce"` olmadan kirli veride çağırırsan, çevrilemeyen tek bir değer bile tüm işlemi **hata ile durdurur.** Kirli veride neredeyse her zaman `errors="coerce"` istersin — sonra oluşan `NaN`'leri ayrıca ele alırsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/veri-temizleme-ileri/ex1"
+  prompt="df'teki 'ad' sutununu temizle: bastaki/sondaki bosluklari kirp ve hepsini kucuk harf yap. Sonucu yine 'ad' sutununa yaz."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({"ad": ["  ALI ", "Veli", " CAN "]})\n# df["ad"] = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert list(df["ad"]) == ["ali", "veli", "can"]`}
+  packages={['pandas']}
+  hintOnFail={`df["ad"] = df["ad"].str.strip().str.lower()`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({"ad": ["  ALI ", "Veli", " CAN "]})\ndf["ad"] = df["ad"].str.strip().str.lower()`}
+/>
+
+## 📝 Özet
+- `.str` accessor → bir metin sütununa vektörel string işlemleri (strip/lower/replace/contains), döngüsüz
+- `pd.to_numeric(..., errors="coerce")` → metni sayıya, çevrilemeyeni `NaN` yapar
+- `pd.to_datetime(...)` → metni tarihe; `convert_dtypes()` → en uygun nullable tipleri seçer
+- `drop_duplicates(subset=, keep=)` → tekrar eden satırları temizler

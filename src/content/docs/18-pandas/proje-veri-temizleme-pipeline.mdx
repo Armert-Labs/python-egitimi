@@ -1,0 +1,159 @@
+---
+title: "Proje: Uçtan Uca Veri Temizleme Pipeline'ı"
+description: "Eksik değer mekanizması + str accessor + tip dönüşümü + method chaining ile kirli bir veri setini analiz-hazır hale getir"
+sidebar:
+  order: 14
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek hayattaki gibi **kirli** bir veri setini (boşluklu metinler, virgüllü sayılar, tutarsız büyük/küçük harf, eksik değerler, tekrar eden satırlar) tek bir **okunur pipeline** ile analiz-hazır hale getireceksin. `.str` temizliği, tip dönüşümü, eksik değer kararı ve method chaining'i bir arada kullanacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sebze yıkama istasyonu:** Markete gelen sebzeler topraklı, çürükleri karışık ve farklı boylardadır. Mutfağa girmeden önce bir bant boyunca **yıkanır, çürükler ayıklanır, boylanır.** Veri temizleme pipeline'ı tam bu banttır: ham veri bir uçtan girer, her istasyon (kırp, tipini düzelt, eksiği ele al, tekrarı sil) bir iş yapar, diğer uçtan tertemiz "yemeğe hazır" veri çıkar.
+</Callout>
+
+## 🗺️ Plan
+1. Kirli veriyi yükle ve sorunları **teşhis** et.
+2. Metin sütunlarını `.str` ile normalleştir.
+3. Sayısal/tarih sütunlarını doğru tipe çevir (`to_numeric`, `to_datetime`).
+4. Eksik değerleri **mekanizmayı düşünerek** ele al.
+5. Tekrarları temizle.
+6. Adımları tek bir method chaining akışında birleştir.
+
+## 🧩 Parça 1 — Kirli Veri ve Teşhis
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """ad,sehir,fiyat,tarih
+  Ali ,ankara,"10,5",2024-01-05
+Veli,IZMIR,"20.0",2024-01-08
+ali,Ankara,"bilinmiyor",2024-01-05
+ Can,izmir,,2024-02-10
+Can,Izmir,,2024-02-10"""
+
+df = pd.read_csv(io.StringIO(csv))
+print(df)
+print("--- dtypes:"); print(df.dtypes)
+print("--- eksikler:"); print(df.isna().sum())`} />
+
+Teşhis: `ad`/`sehir` boşluklu ve tutarsız harfli, `fiyat` metin (virgül + "bilinmiyor"), `tarih` metin, son iki satır tekrar.
+
+## 🧩 Parça 2 — Metin Normalizasyonu (.str)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """ad,sehir,fiyat,tarih
+  Ali ,ankara,"10,5",2024-01-05
+Veli,IZMIR,"20.0",2024-01-08
+ali,Ankara,"bilinmiyor",2024-01-05
+ Can,izmir,,2024-02-10
+Can,Izmir,,2024-02-10"""
+df = pd.read_csv(io.StringIO(csv))
+
+df["ad"] = df["ad"].str.strip().str.capitalize()
+df["sehir"] = df["sehir"].str.strip().str.lower().str.capitalize()
+print(df[["ad", "sehir"]])`} />
+
+Artık "  Ali " / "ali" → "Ali", "IZMIR" / "izmir" → "Izmir". Tutarlı isimler gruplama ve birleştirmeyi doğru yapar.
+
+## 🧩 Parça 3 — Tip Dönüşümü
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """ad,sehir,fiyat,tarih
+  Ali ,ankara,"10,5",2024-01-05
+Veli,IZMIR,"20.0",2024-01-08
+ali,Ankara,"bilinmiyor",2024-01-05
+ Can,izmir,,2024-02-10
+Can,Izmir,,2024-02-10"""
+df = pd.read_csv(io.StringIO(csv))
+
+# Virgulu noktaya cevir, sonra sayiya zorla (cevrilemeyen -> NaN)
+df["fiyat"] = pd.to_numeric(
+    df["fiyat"].str.replace(",", ".", regex=False), errors="coerce"
+)
+df["tarih"] = pd.to_datetime(df["tarih"])
+print(df.dtypes)
+print("--- fiyat:"); print(df["fiyat"].tolist())`} />
+
+`errors="coerce"` sayesinde "bilinmiyor" değeri programı çökertmeden `NaN` oldu; `tarih` artık gerçek `datetime`.
+
+## 🧩 Parça 4 — Eksik Değer Kararı
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """ad,sehir,fiyat,tarih
+  Ali ,ankara,"10,5",2024-01-05
+Veli,IZMIR,"20.0",2024-01-08
+ali,Ankara,"bilinmiyor",2024-01-05
+ Can,izmir,,2024-02-10
+Can,Izmir,,2024-02-10"""
+df = pd.read_csv(io.StringIO(csv))
+df["fiyat"] = pd.to_numeric(df["fiyat"].str.replace(",", ".", regex=False), errors="coerce")
+
+# Eksikligi onbilgi olarak isaretle, sonra sehir-bazli medyan ile doldur (MAR varsayimi)
+df["sehir"] = df["sehir"].str.strip().str.lower().str.capitalize()
+df["fiyat_eksikti"] = df["fiyat"].isna()
+df["fiyat"] = df["fiyat"].fillna(
+    df.groupby("sehir")["fiyat"].transform("median")
+)
+print(df[["sehir", "fiyat", "fiyat_eksikti"]])`} />
+
+<Callout type="uyari">
+Eksik fiyatı **global ortalamayla körlemesine doldurmadık.** Önce eksikliği bir bayrak sütununda sakladık, sonra şehir-bazlı medyanla doldurduk (eksiklik şehre bağlıysa = MAR daha az önyargılı). Mekanizmayı sorgulamadan doldurmak sessiz önyargı yaratır.
+</Callout>
+
+## 🧩 Parça 5 — Tek Akışta Pipeline (Method Chaining)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """ad,sehir,fiyat,tarih
+  Ali ,ankara,"10,5",2024-01-05
+Veli,IZMIR,"20.0",2024-01-08
+ali,Ankara,"bilinmiyor",2024-01-05
+ Can,izmir,,2024-02-10
+Can,Izmir,,2024-02-10"""
+
+def temizle(d):
+    return (
+        d
+        .assign(
+            ad=lambda x: x["ad"].str.strip().str.capitalize(),
+            sehir=lambda x: x["sehir"].str.strip().str.lower().str.capitalize(),
+            fiyat=lambda x: pd.to_numeric(
+                x["fiyat"].str.replace(",", ".", regex=False), errors="coerce"
+            ),
+            tarih=lambda x: pd.to_datetime(x["tarih"]),
+        )
+        .drop_duplicates()
+    )
+
+ham = pd.read_csv(io.StringIO(csv))
+temiz = ham.pipe(temizle)
+print(temiz)
+print("--- Satir:", len(ham), "->", len(temiz), "(tekrar silindi)")`} />
+
+Tüm temizlik tek bir `temizle` fonksiyonunda zincirlendi; `pipe` ile akışa takıldı. Okunur, tekrar kullanılabilir ve test edilebilir.
+
+## ✅ Kontrol Listesi
+- [ ] Metin sütunlarında boşluk/harf tutarsızlığını `.str` ile giderdin mi?
+- [ ] Sayısal dönüşümde `errors="coerce"` kullandın mı (kirli değer çökertmesin)?
+- [ ] Tarihi `to_datetime` ile gerçek `datetime`'a çevirdin mi?
+- [ ] Eksik değeri doldurmadan önce **mekanizmayı** sorguladın mı? Eksiklik bayrağı tuttun mu?
+- [ ] `drop_duplicates` ile tekrarları temizledin mi?
+- [ ] Tüm adımları tek bir okunur pipeline'da topladın mı?
+
+## 📝 Özet
+- Pipeline = ham veri → (metin temizliği → tip dönüşümü → eksik kararı → tekrar temizliği) → analiz-hazır
+- `.str` ile metin, `to_numeric(errors="coerce")` / `to_datetime` ile tip, mekanizma-bilinçli doldurma
+- Eksikliği `isna()` bayrağıyla sakla, grup-bazlı doldur (körlemesine global ortalama değil)
+- Tüm adımları `assign` + `pipe` ile tek okunur method chaining akışında birleştir

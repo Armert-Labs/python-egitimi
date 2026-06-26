@@ -1,0 +1,114 @@
+---
+title: "View vs Copy: Sessiz Bug'ların Ana Kaynağı"
+description: "Temel dilimleme VIEW, boolean/fancy indeksleme COPY döndürür; may_share_memory ve base ile doğrulama"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Bir dilim aldım, onu değiştirdim, ama orijinal dizi de değişti — neden?" sorusunun cevabını öğreneceksin. Temel dilimlemenin bir **view** (görünüm — aynı belleğe pencere), boolean ve fancy indekslemenin ise bir **copy** (kopya — bağımsız bellek) döndürdüğünü ve bunu `may_share_memory` / `base` ile nasıl doğrulayacağını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Google Doküman vs. fotokopi:** Bir arkadaşına dokümanının **paylaşım linkini** (view) verirsen, o linkten yaptığı her değişiklik senin orijinal dokümanına da işler — çünkü ikiniz aynı dosyaya bakıyorsunuz. Ama dokümanın **çıktısını alıp fotokopisini** (copy) verirsen, fotokopinin üstünü karalaması orijinali etkilemez. NumPy'da bazı işlemler link verir (view), bazıları fotokopi (copy). Hangisinin link, hangisinin fotokopi olduğunu bilmezsen, beklenmedik anda orijinalin değişir.
+</Callout>
+
+## 📖 Kavram
+**View** (görünüm): Aynı bellek bloğuna açılan ikinci bir penceredir. View'ı değiştirirsen orijinal de değişir; çünkü ikisi **aynı veriyi** paylaşır. NumPy bunu hız için yapar — kopyalamak pahalıdır.
+
+**Copy** (kopya): Verinin bağımsız bir kopyasıdır. Kopyayı değiştirmek orijinali **etkilemez**.
+
+Hangi işlem ne döndürür:
+
+| İşlem | Sonuç | Örnek |
+|---|---|---|
+| Temel dilimleme `a[1:4]` | **VIEW** | `a[1:4] = 0` orijinali değiştirir |
+| Boolean (maske) indeksleme `a[a>5]` | **COPY** | bağımsız |
+| Fancy indeksleme `a[[0,2,4]]` | **COPY** | bağımsız |
+| `.reshape()` (çoğunlukla) | VIEW | belleği bozmuyorsa |
+| `.copy()` | **COPY** | her zaman bağımsız |
+
+Doğrulama araçları:
+- **`a.base`** → eğer view ise, "asıl sahip" diziyi gösterir; bağımsız (copy/orijinal) ise `None` döner.
+- **`np.may_share_memory(a, b)`** → iki dizi aynı belleği paylaşıyor olabilir mi? `True`/`False`.
+
+## ▶️ Canlı Örnek
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+orijinal = np.array([10, 20, 30, 40, 50])
+
+# Temel dilimleme -> VIEW
+dilim = orijinal[1:4]
+dilim[0] = 999          # dilimi değiştir
+
+print("Dilim:", dilim)
+print("Orijinal:", orijinal)   # 20 -> 999 OLDU! (view paylaşıyor)
+print("base None mu?:", dilim.base is None)  # False -> view`} />
+
+### Boolean ve fancy indeksleme COPY döndürür
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+orijinal = np.array([10, 20, 30, 40, 50])
+
+# Boolean maske -> COPY
+buyukler = orijinal[orijinal > 25]
+buyukler[0] = -1
+print("Maske sonucu:", buyukler)
+print("Orijinal:", orijinal)   # DEĞİŞMEDİ (copy bağımsız)
+
+# Fancy (liste ile) indeksleme -> COPY
+secili = orijinal[[0, 2, 4]]
+secili[0] = -1
+print("Orijinal yine:", orijinal)  # DEĞİŞMEDİ`} />
+
+### Doğrula: paylaşıyorlar mı?
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+a = np.array([1, 2, 3, 4, 5])
+view = a[::2]          # temel dilimleme -> view
+kopya = a[a > 2]       # boolean -> copy
+
+print("view paylaşıyor mu?:", np.may_share_memory(a, view))   # True
+print("kopya paylaşıyor mu?:", np.may_share_memory(a, kopya)) # False`} />
+
+## 🔬 Adım adım
+1. `orijinal[1:4]` → temel dilimleme, bir **view** verir; aynı belleğe bakar.
+2. `dilim[0] = 999` → view üzerinden yazdığın için **orijinal de** değişir.
+3. `orijinal[orijinal > 25]` → boolean maske, bağımsız bir **copy** verir; değiştirmek orijinali etkilemez.
+4. `orijinal[[0,2,4]]` → fancy (liste/dizi ile) indeksleme de **copy**'dir.
+5. Emin değilsen: `dilim.base is None` (None ise bağımsız) veya `np.may_share_memory(a, b)` ile kontrol et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Diziyi bozmadan üzerinde çalışmak istiyorsan `.copy()` kullan.** `kucuk = buyuk[10:20]` sonra `kucuk[:] = 0` yazarsan `buyuk` da bozulur. Güvenli yol: `kucuk = buyuk[10:20].copy()`.
+</Callout>
+
+<Callout type="uyari">
+**Fonksiyona dizi geçince dikkat:** Fonksiyon içinde bir **dilim** alıp değiştirirsen, dışarıdaki orijinal dizi de değişir (yan etki). Bir fonksiyonun girdisini bozmaması gerekiyorsa, içeride önce `.copy()` al.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/view-vs-copy/ex1"
+  prompt="kaynak = np.array([5, 10, 15, 20, 25]) var. kaynak'tan etkilenMEYECEK bağımsız bir dilim almak istiyoruz: ilk 3 elemanın KOPYASINI 'guvenli' değişkenine ata, sonra guvenli[0] = 0 yap. Sonunda kaynak DEĞİŞMEMİŞ olmalı."
+  starterCode={`import numpy as np\nkaynak = np.array([5, 10, 15, 20, 25])\n# guvenli = ...\n# guvenli[0] = 0`}
+  tests={`import numpy as np\nassert list(kaynak) == [5, 10, 15, 20, 25]\nassert list(guvenli) == [0, 10, 15]`}
+  hintOnFail={`Düz dilim view'dir ve kaynağı bozar. kaynak[:3].copy() ile bağımsız kopya al, SONRA guvenli[0]=0 yap.`}
+  solution={`import numpy as np\nkaynak = np.array([5, 10, 15, 20, 25])\nguvenli = kaynak[:3].copy()\nguvenli[0] = 0`}
+/>
+
+## 📝 Özet
+- **Temel dilimleme** (`a[1:4]`, `a[::2]`) bir **VIEW** verir: değiştirirsen orijinal de değişir.
+- **Boolean** (`a[a>5]`) ve **fancy** (`a[[0,2]]`) indeksleme **COPY** verir: bağımsızdır.
+- `a.base` → view ise sahibini gösterir, copy/orijinal ise `None`'dır.
+- `np.may_share_memory(a, b)` → aynı belleği paylaşıp paylaşmadıklarını söyler.
+- Orijinali bozmadan çalışmak için **`.copy()`** kullan; fonksiyonlarda yan etkiye dikkat et.

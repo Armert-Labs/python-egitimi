@@ -1,0 +1,122 @@
+---
+title: "Zaman Serisi: DatetimeIndex, resample, rolling, Timezone"
+description: "resample vs rolling farkı, tz_localize vs tz_convert tuzağı ve geleceği görmeden (sızıntısız) özellik üretme"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Zaman serileriyle çalışmayı öğreneceksin: tarihi index yapmak (`DatetimeIndex`), `resample` (zamanı yeniden frekansla, örn. günlük→aylık), `rolling` (hareketli pencere), ve timezone (zaman dilimi) yönetimi. En kritik konu: **geleceği görmeden** (veri sızıntısı yaratmadan) özellik üretmek — yanlış pencere sahte model başarısına yol açar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hava durumu tahmini:** Yarının havasını tahmin ederken yalnızca **bugüne kadarki** verileri kullanabilirsin. Eğer hesabına "yarının sıcaklığını" da katarsan, sınavda cevap anahtarına bakmış gibi olursun — model harika görünür ama gerçekte işe yaramaz. Zaman serisinde "geleceği görmek" (data leakage / veri sızıntısı) tam bu hatadır; `rolling` pencereleri hep **geçmişe** bakmalıdır.
+</Callout>
+
+## 📖 Kavram
+- **`DatetimeIndex`**: Tarihi index yapmak (`df.set_index("tarih")`), tüm zaman işlemlerinin ön koşuludur.
+- **`resample`**: Zamanın **frekansını değiştirir** (granülerlik). Günlük veriyi aylığa indirmek (downsample, "M"/"ME" = ay sonu) veya saatliğe çıkarmak (upsample). groupby'ın zaman versiyonu gibidir: her dönemi toplar/ortalar.
+- **`rolling`**: **Sabit boyutlu kayan pencere** (örn. 7 günlük hareketli ortalama). Frekansı değiştirmez; her satır için "son N gözlemin özeti"ni hesaplar. Çıktı orijinalle aynı uzunlukta.
+- **Timezone**:
+  - `tz_localize("...")` → **naif** (zaman dilimsiz) bir zamana "bu aslında şu dilimdeydi" etiketi yapıştırır. Saati değiştirmez, sadece etiketler.
+  - `tz_convert("...")` → **zaten dilimli** bir zamanı başka dilime çevirir. Saati gerçekten kaydırır.
+
+**resample vs rolling:** resample dönem sayısını **azaltır/değiştirir** (özet); rolling satır sayısını **korur** (her noktada geçmişin özeti).
+
+## ▶️ Canlı Örnek — resample (günlük → aylık)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+tarihler = pd.date_range("2024-01-01", periods=60, freq="D")
+df = pd.DataFrame({"satis": range(1, 61)}, index=tarihler)
+
+# Gunluk veriyi aylik TOPLAMA indir
+aylik = df.resample("ME").sum()
+print(aylik)`} />
+
+`resample("ME")` her ayı tek satıra topladı (ME = month end, ay sonu). 60 günlük veri 2 satıra indi.
+
+## 🔬 Adım adım
+1. `date_range(...)` → 60 günlük bir DatetimeIndex üretir.
+2. Tarih index olduğu için `resample` çalışabilir.
+3. `resample("ME").sum()` → her ayın günlük satışlarını toplar; Ocak ve Şubat için iki satır verir.
+
+### rolling — 7 günlük hareketli ortalama (geçmişe bakan)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+tarihler = pd.date_range("2024-01-01", periods=10, freq="D")
+df = pd.DataFrame({"satis": [10, 12, 8, 15, 20, 18, 22, 25, 19, 30]}, index=tarihler)
+
+# Son 3 gunun ortalamasi (pencere GECMISE bakar)
+df["ort3"] = df["satis"].rolling(window=3).mean()
+print(df)`} />
+
+İlk iki satır `NaN` çünkü 3 günlük pencereyi doldurmaya geçmiş yetmez — bu **doğru** davranıştır; geleceği uydurmaz.
+
+### Sızıntı tuzağı: pencereyi geleceğe kaydırmak
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+s = pd.Series([10, 20, 30, 40, 50])
+
+# DOGRU: bugun dahil gecmis 3 nokta
+dogru = s.rolling(3).mean()
+# SIZINTILI: shift(-1) ile gelecekteki noktayi ortalamaya katmak -> YANLIS
+sizintili = s.shift(-1).rolling(3).mean()
+
+print("Dogru (gecmise bakan):"); print(dogru.tolist())
+print("Sizintili (gelecegi goren):"); print(sizintili.tolist())`} />
+
+<Callout type="ipucu">
+Bir özelliği "tahmin anında elinde olur muydu?" diye test et. Eğer hesabı yapmak için **henüz gerçekleşmemiş** bir değer gerekiyorsa, o özellik sızıntılıdır ve modelin sahte başarı gösterir.
+</Callout>
+
+### Timezone: localize vs convert
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+t = pd.Timestamp("2024-06-01 12:00")   # naif (dilimsiz)
+
+# localize: "bu saat Istanbul'daydi" etiketi (saat DEGISMEZ)
+ist = t.tz_localize("Europe/Istanbul")
+print("localize:", ist)
+
+# convert: artik UTC'ye cevir (saat KAYAR)
+utc = ist.tz_convert("UTC")
+print("convert UTC:", utc)`} />
+
+`tz_localize` saati değiştirmez, etiketler; `tz_convert` saati gerçekten kaydırır. Karıştırmak saatleri yanlış kaydırır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Naif bir zamana `tz_convert` çağırma** — önce `tz_localize` ile dilim etiketlemen gerekir. Tersi de yanlış: zaten dilimli bir zamana `tz_localize` çağırmak hata verir. Kural: dilimsiz→`tz_localize`, dilimli→`tz_convert`.
+</Callout>
+
+<Callout type="uyari">
+`resample` yalnızca **DatetimeIndex** üzerinde çalışır. Tarih hâlâ normal bir sütundaysa önce `df.set_index("tarih")` (veya `df.set_index(pd.to_datetime(df["tarih"]))`) yapmadan resample çağırırsan hata alırsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/zaman-serisi/ex1"
+  prompt="DatetimeIndex'li df'in 'satis' sutunu icin 2 gunluk hareketli ortalamayi rolling ile hesaplayip 'ort2' sutununa ata."
+  starterCode={`import pandas as pd\n\nidx = pd.date_range("2024-01-01", periods=4, freq="D")\ndf = pd.DataFrame({"satis": [10, 20, 30, 40]}, index=idx)\n# df["ort2"] = ...`}
+  setup={`import pandas as pd`}
+  tests={`vals = df["ort2"].tolist()\nimport math\nassert math.isnan(vals[0])\nassert vals[1] == 15 and vals[2] == 25 and vals[3] == 35`}
+  packages={['pandas']}
+  hintOnFail={`df["ort2"] = df["satis"].rolling(window=2).mean()`}
+  solution={`import pandas as pd\n\nidx = pd.date_range("2024-01-01", periods=4, freq="D")\ndf = pd.DataFrame({"satis": [10, 20, 30, 40]}, index=idx)\ndf["ort2"] = df["satis"].rolling(window=2).mean()`}
+/>
+
+## 📝 Özet
+- `DatetimeIndex` (tarihi index yap) tüm zaman işlemlerinin ön koşuludur
+- `resample` → frekansı değiştirir (gün→ay, özet); `rolling` → sabit pencere, satır sayısını korur
+- `tz_localize` etiketler (saat sabit); `tz_convert` çevirir (saat kayar)
+- Pencereler **geçmişe** baksın; geleceği gören özellik = veri sızıntısı = sahte model başarısı

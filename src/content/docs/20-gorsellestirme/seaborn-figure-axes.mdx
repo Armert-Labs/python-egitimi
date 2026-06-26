@@ -1,0 +1,122 @@
+---
+title: "Seaborn Derinliği: Figure-level vs Axes-level"
+description: "relplot/displot/catplot ile scatterplot/histplot farkı, hue ve FacetGrid ile kırılım"
+sidebar:
+  order: 6.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+seaborn'un iki tür fonksiyonunu ayırt edeceksin: **axes-level** (tek bir eksene çizen: `scatterplot`, `histplot`) ve **figure-level** (kendi figürünü/ızgarasını yöneten: `relplot`, `displot`, `catplot`). `hue` ile renge göre kırılım ve `FacetGrid` ile veriyi alt panellere bölmeyi öğreneceksin. (seaborn tarayıcıda yüklü değil — kodları okuyacağız, Pro Mod'da çalıştıracaksın.)
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek pencere vs. pencereli duvar:** Axes-level fonksiyon, sana verilen **tek bir pencereye** resim çizer — çerçeveyi sen yönetirsin. Figure-level fonksiyon ise "bana veriyi ver, ben **gereken kadar pencereyi kendim açıp** dağıtayım" der. Veriyi şehirlere göre bölmek istiyorsan, figure-level her şehre bir pencere açar; sen tek tek uğraşmazsın.
+</Callout>
+
+## 📖 Kavram
+
+**Axes-level fonksiyonlar** tek bir matplotlib eksenine (`ax`) çizer:
+- `sns.scatterplot(...)`, `sns.histplot(...)`, `sns.boxplot(...)`, `sns.lineplot(...)`
+- `ax=` parametresiyle **istediğin panele** yerleştirebilirsin → matplotlib subplots ile harika uyum.
+
+**Figure-level fonksiyonlar** kendi figürünü ve panel ızgarasını (FacetGrid) yönetir:
+- `sns.relplot(...)` → ilişki grafikleri (scatter/line) ailesi
+- `sns.displot(...)` → dağılım grafikleri (hist/kde/ecdf) ailesi
+- `sns.catplot(...)` → kategorik grafikler (box/bar/violin/strip) ailesi
+- `kind=` ile alt türü seçersin: `sns.relplot(..., kind="line")`
+
+**Kırılım araçları (her ikisinde de):**
+- `hue="sutun"` → kategoriye göre **renk** ayırır (tek panelde)
+- `col="sutun"` / `row="sutun"` → her kategoriye **ayrı panel** (sadece figure-level; FacetGrid kurar)
+
+| | Axes-level | Figure-level |
+|---|---|---|
+| Örnek | `scatterplot` | `relplot` |
+| Hedefi | tek eksen | kendi figürü |
+| `ax=` alır mı? | **Evet** | Hayır |
+| `col=`/`row=` (panel böler) | Hayır | **Evet** |
+| subplots'a gömülür mü? | **Evet** | Hayır |
+
+<Callout type="ipucu">
+Kaba kural: **Tek bir grafik mi istiyorsun, üstelik onu kendi subplots düzenine mi koyacaksın?** → axes-level (`scatterplot`, `ax=`). **Veriyi otomatik panellere bölmek mi istiyorsun?** → figure-level (`relplot`, `col=`).
+</Callout>
+
+## 📄 Statik Örnek — Axes-level (`ax=` ile subplots'a gömme)
+
+Aşağıdaki kodu **çalıştırmıyoruz** (seaborn offline listemizde yok). Axes-level fonksiyonun `ax=` ile matplotlib subplots'a nasıl oturduğuna dikkat et:
+
+```python
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+tips = sns.load_dataset("tips")
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+
+# Her axes-level çağrı, hangi panele gideceğini ax= ile açıkça söyler
+sns.scatterplot(data=tips, x="total_bill", y="tip", ax=axes[0])
+axes[0].set_title("Hesap - Bahsis")
+
+sns.histplot(data=tips, x="total_bill", bins=20, ax=axes[1])
+axes[1].set_title("Hesap Dagilimi")
+
+fig.tight_layout()
+```
+
+## 📄 Statik Örnek — Figure-level (`hue` + `col` ile otomatik kırılım)
+
+```python
+import seaborn as sns
+
+tips = sns.load_dataset("tips")
+
+# relplot kendi figürünü kurar; col="time" -> Öğle/Akşam için AYRI panel
+# hue="smoker" -> her panelde sigara içen/içmeyen RENKLE ayrılır
+g = sns.relplot(
+    data=tips,
+    x="total_bill", y="tip",
+    hue="smoker",      # renge göre kırılım (tek panelde)
+    col="time",        # her "time" değeri ayrı panel (FacetGrid)
+    kind="scatter",
+)
+g.set_axis_labels("Hesap", "Bahsis")
+```
+
+Burada `relplot` tek satırda: veriyi `time`'a göre iki panele böler, her panelde `smoker`'ı renkle ayırır. Aynısını axes-level ile yapmak için subplots'u elle kurup döngü yazman gerekirdi.
+
+<Callout type="ipucu">
+Figure-level çağrı bir **FacetGrid** nesnesi (`g`) döndürür. Etiketleri `g.set_axis_labels(...)`, başlığı `g.figure.suptitle(...)` ile ayarlarsın — `plt.xlabel` ile değil. Çünkü ortada tek bir eksen değil, bir **panel ızgarası** vardır.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Soru:** Tek grafik mi, otomatik bölünmüş paneller mi istiyorum?
+2. Tek grafik + kendi subplots düzenim → **axes-level** + `ax=`
+3. Veriyi kategorilere göre panellere böl → **figure-level** + `col=`/`row=`
+4. Tek panelde kategoriyi renkle ayır → her ikisinde `hue=`
+5. Figure-level'de alt türü `kind=` ile seç (`relplot(kind="line")`)
+6. Figure-level dönen `g` (FacetGrid) üzerinden etiket/başlık ayarla
+
+## ⚠️ Sık Hatalar / Yanlış Anlamalar
+
+<Callout type="uyari">
+**Figure-level fonksiyona `ax=` vermeye çalışmak:** `sns.relplot(..., ax=axes[0])` **çalışmaz** — figure-level fonksiyonlar kendi figürünü yönetir, dışarıdan eksen kabul etmez. subplots'a gömmek istiyorsan axes-level (`scatterplot`) kullan.
+</Callout>
+
+<Callout type="uyari">
+**`relplot` ile `scatterplot`'u eş sanmak:** İkisi de scatter çizer ama `relplot` bir **figür yöneticisidir** (FacetGrid, `col=` destekler), `scatterplot` ise **tek eksene çizen** bir araçtır. Hangi katmanda olduğunu bilmezsen `col=`/`ax=` hatalarına düşersin.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod:** Bu kodları yerel makinende çalıştırmak için seaborn'u kur: `uv pip install seaborn`. `sns.load_dataset("tips")` interneti olan bir makinede örnek veriyi indirir. Burada amaç kavramı ve katman ayrımını oturtmaktı.
+</Callout>
+
+## 📝 Özet
+- **Axes-level** (`scatterplot`, `histplot`): tek eksene çizer, `ax=` alır, subplots'a gömülür
+- **Figure-level** (`relplot`, `displot`, `catplot`): kendi figürünü/FacetGrid'ini yönetir, `col=`/`row=` ile panel böler
+- `kind=` figure-level'de alt türü seçer
+- `hue=` renge göre kırılım (her ikisinde), `col=`/`row=` ayrı panel (sadece figure-level)
+- Figure-level çağrı bir **FacetGrid** döndürür; etiketleri onun üzerinden ayarla
+- seaborn tarayıcıda yok — Pro Mod'da `uv pip install seaborn` ile dene

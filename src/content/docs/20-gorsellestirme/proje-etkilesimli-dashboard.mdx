@@ -1,0 +1,145 @@
+---
+title: "Proje: Etkileşimli Zaman Serisi Dashboard'u"
+description: "Plotly + zaman serisi + yanıltmama ile zoom'lanabilir, hover'lı sunum grafiği"
+sidebar:
+  order: 7.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Zaman serisi bir veriyi (günlük ölçümler) **etkileşimli** bir dashboard'a dönüştüreceksin: fareyle yaklaşılabilen (zoom), üzerine gelince değer gösteren (hover), aralık seçtiren (range slider) bir HTML grafiği. Üç dersi birleştiriyorsun: Plotly, zaman serisi ve yanıltmama. Veri hazırlığını tarayıcıda pandas ile **gerçekten** yapacağız; Plotly kodlarını okuyup Pro Mod'da çalıştıracaksın.
+
+## 🗺️ Plan
+1. **Veriyi hazırla:** tarih sütununu gerçek tarihe çevir, hareketli ortalama (trend) ekle
+2. **Plotly Express** ile temel etkileşimli çizgi grafiği
+3. **graph_objects** ile ham veri + trend + **range slider** ekle
+4. **Yanıltmama:** anlamlı y aralığı, dürüst başlık, kaynak
+5. `write_html` ile sunulabilir dosya üret
+
+<Callout type="benzetme">
+**Kalp ritmi monitörü:** Hastane monitörü ekranda canlı bir çizgi gösterir; doktor parmağıyla bir bölgeye yaklaşıp "burada ne oldu?" diye bakar. Etkileşimli zaman serisi dashboard'u tam budur: durağan bir grafik değil, izleyicinin kendi sorularını sorabildiği canlı bir pano.
+</Callout>
+
+## 🧩 Parçalar
+
+### Parça 1 — Zaman Serisi Veriyi Hazırla (tarayıcıda gerçek)
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import numpy as np
+
+# 30 günlük günlük ziyaretçi sayısı (haftalık dalgalanma + gürültü)
+gunler = pd.date_range("2025-01-01", periods=30, freq="D")
+rng = np.random.default_rng(7)
+taban = 1000 + np.arange(30) * 15           # hafif yükselen trend
+haftalik = 120 * np.sin(np.arange(30) * 2 * np.pi / 7)
+ziyaret = (taban + haftalik + rng.normal(0, 40, 30)).round().astype(int)
+
+df = pd.DataFrame({"tarih": gunler, "ziyaret": ziyaret})
+# 7 günlük hareketli ortalama -> haftalık dalgayı yumuşatıp trendi gösterir
+df["trend"] = df["ziyaret"].rolling(7, min_periods=1).mean().round(1)
+
+print(df.head(8).to_string(index=False))
+print("...")
+print("Toplam gun:", len(df), "| Ort. ziyaret:", int(df["ziyaret"].mean()))`} />
+
+<Callout type="ipucu">
+`pd.date_range(...)` gerçek tarih sütunu üretir — zaman serilerinde tarihi metin değil **tarih tipi** tutmak şarttır (Plotly otomatik zaman ekseni çizer). `rolling(7).mean()` 7 günlük **hareketli ortalama**dır: günlük zıplamaları yumuşatıp altta yatan trendi gösterir. Dashboard'da ham çizgi + bu trend birlikte gösterilir.
+</Callout>
+
+### Parça 2 — Plotly Express (statik kod, Pro Mod'da çalışır)
+
+Aşağıdaki kodu **çalıştırmıyoruz** (Plotly offline yok). En basit etkileşimli zaman serisi:
+
+```python
+import plotly.express as px
+
+# df: yukarıdaki tarih/ziyaret/trend DataFrame'i
+fig = px.line(
+    df, x="tarih", y="ziyaret",
+    title="Gunluk Ziyaretci (etkilesimli)",
+    labels={"tarih": "Tarih", "ziyaret": "Ziyaretci"},
+)
+fig.update_traces(hovertemplate="%{x|%d %b}: %{y} ziyaretci")
+fig.write_html("ziyaret.html")   # hover + zoom hazır
+```
+
+Bu HTML'de zaman ekseninde fareyle bir aralık seçip yakınlaşır, her noktanın tarihini ve değerini hover ile görürsün.
+
+### Parça 3 — graph_objects: Ham + Trend + Range Slider
+
+```python
+import plotly.graph_objects as go
+
+fig = go.Figure()
+
+# İz 1: ham günlük veri (ince, soluk)
+fig.add_trace(go.Scatter(
+    x=df["tarih"], y=df["ziyaret"],
+    name="Gunluk", mode="lines",
+    line=dict(color="lightgray", width=1),
+))
+# İz 2: 7 günlük trend (kalın, belirgin)
+fig.add_trace(go.Scatter(
+    x=df["tarih"], y=df["trend"],
+    name="7-gun trend", mode="lines",
+    line=dict(color="#1f77b4", width=3),
+))
+
+fig.update_layout(
+    title="Ziyaretci: Gunluk + Trend",
+    yaxis=dict(title="Ziyaretci", rangemode="tozero"),   # y 0'dan -> dürüst
+    xaxis=dict(rangeslider=dict(visible=True)),           # alt aralık kaydırıcı
+    hovermode="x unified",                                # tek hover'da iki değer
+)
+fig.write_html("dashboard.html")
+```
+
+<Callout type="ipucu">
+İki iz (trace) üst üste: soluk ince çizgi ham veriyi, kalın mavi çizgi trendi gösterir — göz trende odaklanır ama ham veri de görünür. `rangeslider` altta küçük bir genel görünüm + sürüklenebilir pencere koyar. `hovermode="x unified"` aynı tarihte fareyle iki çizginin değerini **tek kutuda** gösterir. `rangemode="tozero"` y eksenini 0'dan başlatarak yanıltmadan korur.
+</Callout>
+
+## 🔬 Adım adım
+1. Tarihi `pd.date_range`/`pd.to_datetime` ile **tarih tipine** çevir
+2. `rolling(n).mean()` ile hareketli ortalama (trend) ekle
+3. Hızlı sürüm: `px.line(df, x="tarih", y="...")`
+4. Zengin sürüm: `go.Figure()` + iki `add_trace` (ham + trend)
+5. `update_layout` ile range slider, unified hover, `rangemode="tozero"`
+6. `fig.write_html("...")` → tarayıcıda aç, zoom/hover'ı dene
+
+## ✅ Kontrol Listesi
+- [ ] Tarih sütunu **tarih tipi** (metin değil)
+- [ ] Hareketli ortalama (trend) hesaplandı
+- [ ] Ham veri + trend **iki iz** olarak çizildi
+- [ ] **Range slider** veya zoom etkin
+- [ ] **Unified hover** ile tek kutuda değerler
+- [ ] y ekseni dürüst (`rangemode="tozero"`)
+- [ ] `write_html` ile dosya üretildi, tarayıcıda denendi
+
+<Callout type="uyari">
+**Tarihi metin olarak bırakmak:** `"2025-01-01"` bir **metindir**; Plotly onu zaman olarak değil sıradan kategori olarak çizer (ay/gün boşlukları yanlış olur). Mutlaka `pd.to_datetime`/`pd.date_range` ile gerçek tarihe çevir — zaman serisinin temel kuralı budur.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod:** Yerelde dene: `uv pip install plotly pandas`. Yukarıdaki üç parçayı birleştir, `dashboard.html`'i üret ve tarayıcıda aç. Range slider'ı sürükle, bir noktaya hover yap. Bu derste tarayıcı ortamımızda Plotly olmadığı için veriyi pandas ile hazırlayıp Plotly kodlarını okuduk.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/proje-etkilesimli-dashboard/ex1"
+  prompt="df['ziyaret'] sütununun 3 günlük hareketli ortalamasını (rolling(3).mean()) hesaplayıp df['trend']'e koy. Son satırdaki trend değerini 1 ondalığa yuvarlayıp print et. (Beklenen: 40.0)"
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({"ziyaret": [10, 20, 30, 40, 50, 30]})\n# df["trend"] = df["ziyaret"].rolling(3).mean()\n# print(round(df["trend"].iloc[-1], 1))`}
+  expectStdout={`40.0`}
+  hintOnFail={`df["trend"] = df["ziyaret"].rolling(3).mean(); print(round(df["trend"].iloc[-1], 1)) — son 3: (50+30+... bekle: (40+50+30)/3=40)`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({"ziyaret": [10, 20, 30, 40, 50, 30]})\ndf["trend"] = df["ziyaret"].rolling(3).mean()\nprint(round(df["trend"].iloc[-1], 1))`}
+/>
+
+## 📝 Özet
+- Zaman serisinde tarihi **tarih tipine** çevir (`pd.to_datetime`/`date_range`)
+- `rolling(n).mean()` ile trend (hareketli ortalama) ekle
+- **Plotly Express** hızlı sürüm, **graph_objects** ham + trend + range slider
+- `rangeslider`, `hovermode="x unified"`, `rangemode="tozero"` ile zengin + dürüst dashboard
+- `fig.write_html("...")` → zoom/hover'lı sunulabilir dosya
+- Veri hazırlığı tarayıcıda gerçek; Plotly'yi Pro Mod'da `uv pip install plotly` ile dene

@@ -1,0 +1,105 @@
+---
+title: "dtype, Bellek Modeli ve Tamsayı Taşması"
+description: "int8 sessiz taşması, NaN'in neden float zorunlu kıldığı ve nbytes ile bellek ayak izi"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir array'in her sayıyı bellekte kaç bayt yer kaplayarak tuttuğunu (`dtype`), küçük türlerin neden sessizce yanlış sonuç verebildiğini (taşma/overflow), `NaN`'in neden `float` zorunlu kıldığını ve `nbytes` ile bir dizinin bellek ayak izini nasıl hesaplayacağını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Araba sayacı (kilometre saati):** Eski arabalarda kilometre sayacı 6 haneliydi: 999999'a gelince bir sonraki kilometrede **000000'a** dönerdi — araba aslında 1 milyon km gitti ama sayaç "0" gösterir. NumPy'da `int8` türü de böyledir: sadece -128 ile 127 arası sayar. 127'ye 1 eklersen **-128'e** atlar, hata bile vermez. Sayaç haneleri ne kadar azsa o kadar erken döner — `dtype` işte sayacın hane sayısıdır.
+</Callout>
+
+## 📖 Kavram
+**dtype** (data type — "veri türü"), bir array'deki her sayının bellekte hangi formatta ve kaç **bayt** (byte — 8 bit, bilgisayarın temel hafıza birimi) ile saklandığını söyler.
+
+Tamsayı türleri ve sınırları:
+
+| dtype | Bayt | En küçük | En büyük |
+|---|---|---|---|
+| `int8` | 1 | -128 | 127 |
+| `int16` | 2 | -32 768 | 32 767 |
+| `int32` | 4 | ~ -2.1 milyar | ~ 2.1 milyar |
+| `int64` | 8 | çok büyük | çok büyük |
+
+**Taşma (overflow):** Bir sayı türün üst sınırını aşınca başa sarar — tıpkı kilometre sayacı gibi. NumPy bunu **sessizce** yapar, hata fırlatmaz. Bu yüzden tuhaf negatif sonuçların kaynağı çoğu zaman yanlış `dtype` seçimidir.
+
+**NaN** (Not a Number — "sayı değil"), eksik/tanımsız değeri temsil eden özel bir işarettir. `NaN` yalnızca **float** (ondalık) türlerde yaşar; tamsayı dizisine `NaN` koyamazsın. Bu yüzden eksik veri olabilecek her dizi otomatik `float64` olmak zorundadır.
+
+**nbytes**, dizinin toplam bellek ayak izidir: `eleman sayısı × her elemanın baytı`.
+
+## ▶️ Canlı Örnek
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Aynı sayılar, farklı dtype -> farklı bellek
+a = np.array([1, 2, 3, 4], dtype="int8")
+b = np.array([1, 2, 3, 4], dtype="int64")
+
+print("int8  itemsize:", a.itemsize, "bayt/eleman, toplam nbytes:", a.nbytes)
+print("int64 itemsize:", b.itemsize, "bayt/eleman, toplam nbytes:", b.nbytes)`} />
+
+### Sessiz taşmayı kendi gözünle gör
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+x = np.array([127], dtype="int8")   # int8'in tavanı 127
+print("Başlangıç:", x)
+print("127 + 1 =", x + 1)           # -128'e döner! Hata YOK
+
+# Çarpım da taşar
+y = np.array([100], dtype="int8")
+print("100 * 2 =", y * 2)           # 200 sığmaz -> -56`} />
+
+### NaN neden float zorunlu kılar
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# float dizide NaN sorunsuz yaşar
+olcumler = np.array([1.0, 2.0, np.nan, 4.0])
+print("float dizi:", olcumler, "-> dtype:", olcumler.dtype)
+
+# Tamsayı diziye NaN koymaya çalış -> NumPy hepsini float'a çevirir
+karisik = np.array([1, 2, np.nan])
+print("NaN içeren dizi dtype:", karisik.dtype)  # float64`} />
+
+## 🔬 Adım adım
+1. `dtype="int8"` → her sayı yalnızca 1 bayt yer kaplar; ama sadece -128…127 arası sayabilir.
+2. `itemsize` → tek bir elemanın kaç bayt olduğu; `nbytes` → tüm dizinin toplam baytı (`size × itemsize`).
+3. `127 + 1` int8'de **-128**'e sarar — sayaç başa döner, **hata yoktur**. Tuhaf negatif sonuç görürsen ilk şüphelin budur.
+4. `np.nan` ondalık bir işarettir; bir dizide tek bir `NaN` bile varsa NumPy tüm diziyi `float64` yapar — çünkü tamsayı kutusunda `NaN` saklanamaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bellek kazanayım derken yanlış sonuç almak:** Büyük bir diziyi `int8`/`int16`'ya düşürmek belleği azaltır ama toplama/çarpma sonucu sınırı aşarsa **sessizce** taşar. Sonuç negatif veya saçma çıkarsa önce `dizi.dtype` ve değer aralığını kontrol et.
+</Callout>
+
+<Callout type="uyari">
+**Tamsayı diziye `NaN` atamak:** `tam_dizi[0] = np.nan` çoğu zaman ya hata verir ya da `NaN`'i 0'a/çöp sayıya çevirir. Eksik değer ihtimali varsa diziyi en baştan `dtype="float64"` kur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/dtype-bellek-modeli/ex1"
+  prompt="dtype='int16' olan, [10, 20, 30, 40, 50] değerli 'veri' adlı bir array oluştur. Sonra dizinin toplam bellek ayak izini (bayt cinsinden) 'ayakIzi' değişkenine ata. (int16 = 2 bayt, 5 eleman)"
+  starterCode={`import numpy as np\n# veri = ...\n# ayakIzi = ...`}
+  tests={`import numpy as np\nassert veri.dtype == np.int16\nassert list(veri) == [10, 20, 30, 40, 50]\nassert ayakIzi == 10`}
+  hintOnFail={`np.array([...], dtype='int16') ile kur; bellek için veri.nbytes kullan (5 eleman * 2 bayt = 10).`}
+  solution={`import numpy as np\nveri = np.array([10, 20, 30, 40, 50], dtype="int16")\nayakIzi = veri.nbytes`}
+/>
+
+## 📝 Özet
+- **dtype** = her sayının bellekteki türü ve baytı; `int8` 1 bayt, `int64` 8 bayt.
+- Küçük türlerin dar bir sayma aralığı vardır; sınırı aşan değer **sessizce taşar** (başa sarar), hata vermez.
+- `itemsize` = eleman başı bayt, `nbytes` = tüm dizinin toplam baytı.
+- **NaN** sadece `float` dizilerde yaşar; eksik veri olabilecek diziyi `float64` kur.
+- Tuhaf negatif/saçma sayısal sonuçların ilk şüphelisi yanlış `dtype`'tır.

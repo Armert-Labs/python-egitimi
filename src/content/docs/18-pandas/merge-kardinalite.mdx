@@ -1,0 +1,109 @@
+---
+title: "Merge Kardinalitesi: validate= ve indicator="
+description: "Merge öncesi 1:1 / 1:çok / çok:çok düşün; validate ile doğrula, indicator ile eşleşmeyenleri gör, satır patlamasını önle"
+sidebar:
+  order: 6.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki tabloyu `merge` etmeden **önce** ilişki türünü (kardinalite) düşünmeyi öğreneceksin: anahtar her iki tabloda da tek mi (1:1), bir tarafta tekrar mı ediyor (1:çok), yoksa iki tarafta da mı tekrar ediyor (çok:çok). `validate=` ile bunu doğrulayacak, `indicator=` ile hangi satırların eşleşmediğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Düğün masa planı:** Davetlileri masalara oturtuyorsun. Eğer her davetlinin tek masası varsa (1:1), iş temizdir. Ama yanlışlıkla bir davetliyi **iki kez** listeye yazdıysan ve masa listesinde de o masa **iki kez** geçiyorsa, eşleştirme sırasında o kişi için 2×2 = **4 satır** üretilir. Kimse fark etmez, sonra "neden 100 davetli 400 satır oldu?" diye şaşırırsın. `validate=` bu kazayı baştan yakalar.
+</Callout>
+
+## 📖 Kavram
+**Kardinalite**, anahtar sütununun her tabloda kaç kez tekrar ettiğidir:
+
+- **1:1** (`"one_to_one"`): Anahtar her iki tabloda da **benzersiz**. (Kişi ↔ TC kimlik)
+- **1:çok** (`"one_to_many"`): Anahtar **sol** tabloda benzersiz, **sağ**da tekrar edebilir. (Müşteri ↔ siparişleri)
+- **çok:çok** (`"many_to_many"`): Anahtar **iki tarafta da** tekrar edebilir → satırlar **çarpılır**, patlama riski.
+
+`pd.merge(...)` iki güvenlik parametresi sunar:
+
+- **`validate=`**: Beklediğin ilişkiyi yaz (`"1:1"`, `"1:m"`, `"m:1"`, `"m:m"`). Gerçek veri buna uymuyorsa pandas **hata fırlatır** — yanlış birleştirme sessizce satır patlatmadan önce seni durdurur.
+- **`indicator=True`**: Sonuca `_merge` adında bir sütun ekler; her satırın yalnızca solda mı (`left_only`), yalnızca sağda mı (`right_only`), yoksa ikisinde de mi (`both`) olduğunu söyler.
+
+## ▶️ Canlı Örnek — validate Patlamayı Yakalıyor
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Sol tabloda 1 numarali musteri YANLISLIKLA iki kez var
+musteriler = pd.DataFrame({"id": [1, 1, 2], "isim": ["Ali", "Ali", "Veli"]})
+siparisler = pd.DataFrame({"id": [1, 2], "tutar": [100, 200]})
+
+# 1:1 bekliyoruz ama sol tarafta tekrar var -> validate HATA verir
+try:
+    pd.merge(musteriler, siparisler, on="id", validate="1:1")
+except Exception as e:
+    print("validate yakaladi:")
+    print(type(e).__name__, "-", str(e)[:60])`} />
+
+`validate="1:1"` sayesinde, sessizce yanlış birleştirme yapmak yerine **anında uyarı** aldın.
+
+## 🔬 Adım adım
+1. `musteriler` tablosunda `id=1` iki kez geçiyor (kirli veri).
+2. `validate="1:1"` → pandas "anahtar her iki tarafta da benzersiz olmalı" diye kontrol eder.
+3. Sol tarafta tekrar bulduğu için `MergeError` fırlatır. Sen daha satır patlaması olmadan sorunu öğrenirsin.
+
+### indicator ile eşleşmeyenleri görmek
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+sol = pd.DataFrame({"id": [1, 2, 3], "isim": ["Ali", "Veli", "Can"]})
+sag = pd.DataFrame({"id": [2, 3, 4], "puan": [80, 90, 70]})
+
+# how="outer" + indicator=True : tum satirlar + nereden geldigi
+sonuc = pd.merge(sol, sag, on="id", how="outer", indicator=True)
+print(sonuc)
+print("--- Sadece solda kalanlar (sagda eslesmeyen):")
+print(sonuc[sonuc["_merge"] == "left_only"])`} />
+
+`_merge` sütunu sayesinde "hangi müşterinin puanı yok" (left_only) veya "hangi puan sahibinin kaydı yok" (right_only) sorularını anında yanıtlarsın.
+
+### Doğru 1:çok birleştirme
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Bir musterinin BIRDEN COK siparisi olabilir: m:1 dogru
+musteriler = pd.DataFrame({"id": [1, 2], "isim": ["Ali", "Veli"]})
+siparisler = pd.DataFrame({"id": [1, 1, 2], "tutar": [100, 150, 200]})
+
+sonuc = pd.merge(siparisler, musteriler, on="id", validate="m:1")
+print(sonuc)`} />
+
+Burada `siparisler` (çok) ↔ `musteriler` (bir) ilişkisi `validate="m:1"` ile doğrulanır; bu beklenen ve güvenli bir patlamadır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Merge'i `validate=` olmadan yapma alışkanlığı en sinsi hatadır.** Veride beklenmedik tekrarlar varsa çok:çok birleştirme satırları çarpar; tablo şişer, ortalamalar/toplamlar yanlış çıkar ve kimse fark etmez. Her merge'den önce "bu ilişki ne?" diye sor ve `validate` ile yaz.
+</Callout>
+
+<Callout type="ipucu">
+Eşleşmeyen satırlardan şüpheleniyorsan `how="outer", indicator=True` ile birleştir, `_merge` sütununun değer sayımına bak: `sonuc["_merge"].value_counts()`. `left_only`/`right_only` sayıları beklediğinden fazlaysa anahtarın temizliğini sorgula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/merge-kardinalite/ex1"
+  prompt="urunler (id benzersiz) ile fiyatlar (id benzersiz) tablolarini 'id' uzerinden validate='1:1' ile merge edip 'sonuc'a ata."
+  starterCode={`import pandas as pd\n\nurunler = pd.DataFrame({"id": [1, 2], "ad": ["Kalem", "Defter"]})\nfiyatlar = pd.DataFrame({"id": [1, 2], "fiyat": [5, 15]})\n# sonuc = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert len(sonuc) == 2\nassert list(sonuc.columns) == ["id", "ad", "fiyat"]`}
+  packages={['pandas']}
+  hintOnFail={`sonuc = pd.merge(urunler, fiyatlar, on="id", validate="1:1")`}
+  solution={`import pandas as pd\n\nurunler = pd.DataFrame({"id": [1, 2], "ad": ["Kalem", "Defter"]})\nfiyatlar = pd.DataFrame({"id": [1, 2], "fiyat": [5, 15]})\nsonuc = pd.merge(urunler, fiyatlar, on="id", validate="1:1")`}
+/>
+
+## 📝 Özet
+- Merge'den önce **kardinaliteyi düşün**: 1:1, 1:çok (m:1 / 1:m), çok:çok (m:m)
+- `validate="1:1"|"1:m"|"m:1"|"m:m"` → beklenen ilişki tutmuyorsa pandas **hata verir** (satır patlamasını önler)
+- `indicator=True` → `_merge` sütunu (`left_only`/`right_only`/`both`) ile eşleşmeyenleri gör
+- çok:çok birleştirme satırları çarpar; bilerek yapmıyorsan tehlike işaretidir

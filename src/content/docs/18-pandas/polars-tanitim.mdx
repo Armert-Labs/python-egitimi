@@ -1,0 +1,95 @@
+---
+title: "Polars Tanıtımı: Lazy ve Expression API"
+description: "2026'da pandas tek seçenek değil; Polars'ın lazy evaluation ve sorgu optimizasyonuyla ne zaman üstün olduğunu öğren"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modern bir alternatif olan **Polars**'ı kavram düzeyinde tanıyacaksın: **lazy evaluation (tembel değerlendirme)**, **expression API** ve **sorgu optimizasyonu**. Polars'ın pandas'a göre ne zaman üstün olduğunu bilmek 2026'da modern bir yetkinliktir. (Bu derste Polars tarayıcıda **çalıştırılmaz**; kod örnekleri okuma amaçlıdır, çalıştırma Pro Mod'da.)
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Alışveriş listesi vs her seferinde markete koşmak:** pandas her komutu **hemen** çalıştırır — süt için markete gidersin, dönersin; ekmek için tekrar gidersin (her adım ayrı tur). Polars'ın lazy modu ise önce **tüm listeyi toplar**, sonra "madem hepsi aynı markette, tek seferde en kısa rotayla alayım" der. İşte sorgu optimizasyonu budur: tüm planı görüp gereksiz işleri eler, sıralamayı en verimli hale getirir.
+</Callout>
+
+## 📖 Kavram
+- **Eager vs Lazy**: pandas **eager**'dır (her satır anında çalışır). Polars hem eager hem **lazy** çalışabilir; lazy modda komutlar hemen koşmaz, bir **sorgu planı** olarak biriktirilir. `.collect()` çağırınca Polars planın tamamını **optimize edip** bir kerede yürütür.
+- **Sorgu optimizasyonu**: Lazy plan sayesinde Polars otomatik olarak; gereksiz sütunları okumaz (projection pushdown), filtreyi mümkün olduğunca erkene çeker (predicate pushdown), gereksiz adımları eler. Sen yazmasan da planı hızlandırır.
+- **Expression API**: Polars'ta sütun işlemleri `pl.col("x")` ifadeleriyle yazılır ve **paralel** çalışabilir: `df.select(pl.col("maas").mean())`. İfadeler bir araya gelip optimize edilebilen bir dil oluşturur.
+- **Ne zaman üstün?** Çok büyük veri (bellekten taşan), ağır gruplama/birleştirme, çok çekirdekli paralellik gerektiren işler. Küçük veride ve hazır pandas ekosisteminde ( scikit-learn vb. entegrasyonu) pandas hâlâ pratiktir.
+
+## ▶️ Örnek — Eager (anlık) Polars
+
+<Callout type="ipucu">
+Aşağıdaki kodlar **okuma amaçlıdır**; tarayıcı ortamında Polars kurulu değildir. Gerçekte çalıştırmak için Pro Mod'da `uv add polars` ile kurabilirsin.
+</Callout>
+
+```python
+import polars as pl
+
+df = pl.DataFrame({
+    "sehir": ["Ank", "Izm", "Ank", "Izm"],
+    "maas": [9000, 12000, 15000, 11000],
+})
+
+# Expression API: sehre gore ortalama maas
+ozet = df.group_by("sehir").agg(pl.col("maas").mean())
+print(ozet)
+```
+
+`pl.col("maas").mean()` bir **ifadedir**; Polars bunu optimize edip paralel yürütebilir.
+
+## 🔬 Adım adım (Lazy akış)
+
+```python
+import polars as pl
+
+# scan_csv: dosyayi HEMEN okumaz, lazy plan kurar
+plan = (
+    pl.scan_csv("buyuk_dosya.csv")     # tembel: henuz okunmadi
+    .filter(pl.col("yas") > 30)        # filtre plana eklenir
+    .group_by("sehir")
+    .agg(pl.col("maas").mean())
+)
+
+# .collect() ANINDA tum plan optimize edilip calistirilir
+sonuc = plan.collect()
+```
+
+1. `scan_csv` dosyayı okumaz, sadece "okuyacağım" planı kurar (lazy).
+2. `filter`, `group_by`, `agg` plana adım ekler; hâlâ hiçbir veri işlenmez.
+3. `.collect()` → Polars planı **optimize eder** (örn. yalnızca gereken sütunları okur, filtreyi okuma anına çeker) ve tek seferde çalıştırır.
+
+### pandas ↔ Polars karşılığı
+
+```python
+# pandas (eager)
+import pandas as pd
+ozet = df.groupby("sehir")["maas"].mean()
+
+# Polars (expression API)
+import polars as pl
+ozet = df.group_by("sehir").agg(pl.col("maas").mean())
+```
+
+Mantık aynı; Polars'ta sütunlar `pl.col(...)` ifadeleriyle anılır ve plan optimize edilebilir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+"Polars her zaman daha iyidir" demek yanlıştır. Küçük/orta veride fark önemsiz olabilir ve pandas'ın olgun ekosistemi (scikit-learn, matplotlib, sayısız tutorial) avantajdır. Polars'ı **büyük veri, ağır gruplama/birleştirme ve paralellik** gerektiğinde, ya da bellekten taşan dosyalarda düşün.
+</Callout>
+
+<Callout type="uyari">
+Lazy modda `.collect()` çağırmayı unutma. `scan_csv(...).filter(...)` tek başına bir **plandır**, sonuç değil. `.collect()` çağırana kadar hiçbir hesap yapılmaz ve veri elinde olmaz.
+</Callout>
+
+## 📝 Özet
+- **Polars** = Rust ile yazılmış modern DataFrame kütüphanesi; eager **ve** lazy çalışır
+- **Lazy + sorgu optimizasyonu**: planı biriktir, `.collect()` ile optimize edip tek seferde yürüt
+- **Expression API**: `pl.col(...)` ifadeleri paralel ve optimize edilebilir
+- Üstünlük alanı: büyük veri, ağır gruplama/birleştirme, paralellik; küçük veri + olgun ekosistem → pandas pratik

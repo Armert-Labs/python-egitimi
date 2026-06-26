@@ -1,0 +1,115 @@
+---
+title: "Matplotlib OO API: Figure/Axes ve pyplot Tuzağı"
+description: "fig, ax = plt.subplots() ile nesne tabanlı çizim ve pyplot'un gizli durum tuzağı"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+matplotlib'in iki yüzünü ayırt edeceksin: kısa ama **gizli durum** taşıyan `plt.plot(...)` yolu (pyplot arayüzü) ve uzun ama **net** olan `fig, ax = plt.subplots()` yolu (OO API — nesne tabanlı arayüz). Karmaşık, çok panelli ve yayın kalitesindeki grafikleri neden hep ikinci yolla yaptığını anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İşaret edip "şunu boya" demek vs. eline fırça almak:** `plt.title("...")` demek, bir odaya girip "şu **şu anki** tabloyu kırmızı yap" diye seslenmek gibidir — ama hangi tablo "şu anki"? Bilemezsin, matplotlib aklında tutar. OO API'de ise her tablonun adı vardır: `ax1`, `ax2`. "ax2'yi kırmızı yap" dersin — yanlış anlaşılma yok. Tek tablo varken seslenmek kolaydır; ama oda dolunca isimle konuşmak şart olur.
+</Callout>
+
+## 📖 Kavram
+matplotlib'de iki temel nesne vardır:
+
+- **Figure** (figür): Bütün resmi tutan dış çerçeve. Kısaca `fig`.
+- **Axes** (eksen takımı): Resmin içindeki **tek bir grafik alanı** (kendi x ve y ekseni, başlığı olan). Kısaca `ax`. (Dikkat: `axes` "eksen takımı" demek; tek bir `xaxis`/`yaxis` çizgisi değil.)
+
+İkisini birden tek satırda alırsın:
+```
+fig, ax = plt.subplots()
+```
+Artık `plt.plot` yerine `ax.plot`, `plt.title` yerine `ax.set_title` dersin.
+
+**pyplot'un gizli durumu (state):** `plt.plot(...)`, `plt.title(...)` aslında arka planda "şu anki eksen" (current axes) diye sakladığı gizli bir nesne üzerinde çalışır. Tek grafikte sorun çıkmaz. Ama bir döngüde, bir fonksiyon içinde ya da çok panelde "şu anki" hangisi belli olmayınca yanlış panele çizersin. OO API bu belirsizliği yok eder.
+
+| pyplot (gizli durum) | OO API (açık nesne) |
+|---|---|
+| `plt.plot(x, y)` | `ax.plot(x, y)` |
+| `plt.title("...")` | `ax.set_title("...")` |
+| `plt.xlabel("...")` | `ax.set_xlabel("...")` |
+| `plt.xlim(0, 10)` | `ax.set_xlim(0, 10)` |
+| `plt.legend()` | `ax.legend()` |
+
+## ▶️ Canlı Örnek — Aynı Grafik, OO Yolu
+
+<PyCell packages={['matplotlib','numpy']} code={`import matplotlib.pyplot as plt
+
+gunler = [1, 2, 3, 4, 5, 6, 7]
+sicaklik = [18, 21, 19, 23, 25, 22, 20]
+
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(gunler, sicaklik, color="orangered", marker="o", label="2025")
+ax.set_title("Haftalik Sicaklik")
+ax.set_xlabel("Gun")
+ax.set_ylabel("Sicaklik (C)")
+ax.legend()`} />
+
+<Callout type="ipucu">
+`set_` ön ekine dikkat et: pyplot'ta `plt.title("x")` ama OO API'de `ax.set_title("x")`. matplotlib bir özelliği **ayarlarken** `set_...`, **okurken** `get_...` kullanır (`ax.get_title()`). Bu ikili her yerde geçerlidir.
+</Callout>
+
+## ▶️ pyplot Tuzağı — Döngüde "Şu Anki" Belirsizliği
+
+<PyCell packages={['matplotlib','numpy']} code={`import matplotlib.pyplot as plt
+
+# OO API: her panel kendi adıyla, karışma yok
+veri = {"Ocak": [3, 5, 4], "Subat": [6, 5, 7], "Mart": [4, 8, 6]}
+
+fig, axes = plt.subplots(1, 3, figsize=(10, 3))
+for ax, (ay, degerler) in zip(axes, veri.items()):
+    ax.bar(["A", "B", "C"], degerler, color="steelblue")
+    ax.set_title(ay)
+    ax.set_ylim(0, 9)   # her panele net hedef: karışmaz
+
+fig.suptitle("Aylik Satislar")
+fig.tight_layout()`} />
+
+<Callout type="ipucu">
+`zip(axes, veri.items())` her panel nesnesini (`ax`) kendi verisiyle eşleştirir. Burada "şu anki eksen" diye bir muamma yok — döngünün her turunda hangi panele yazdığın **adıyla** bellidir. Aynısını `plt.bar` ile yapsaydın, hangi panele düştüğünü matplotlib'in gizli durumuna bırakırdın.
+</Callout>
+
+## 🔬 Adım adım
+1. `fig, ax = plt.subplots()` → bir figür ve bir eksen takımı al
+2. Çizimleri `ax.plot / ax.bar / ax.scatter / ax.hist` ile yap
+3. Başlık/etiket için `ax.set_title / ax.set_xlabel / ax.set_ylabel`
+4. Çok panel için `plt.subplots(1, 3)` → `axes` dizisini döngüyle gez
+5. Bütün figürü ilgilendiren şeyler `fig` üzerinde: `fig.suptitle(...)`, `fig.tight_layout()`
+6. Kuralı benimse: **tek hücrelik deneme dışında her zaman OO API**
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**OO API ile pyplot'u karıştırmak:** `fig, ax = plt.subplots()` dedikten sonra `plt.title("x")` yazarsan, başlık "şu anki" eksene gider — ki bu genelde **sonuncu** panel olur, istediğin değil. Bir kez `ax` aldıysan, o noktadan sonra hep `ax.set_title(...)` kullan.
+</Callout>
+
+<Callout type="uyari">
+**`set_` unutmak:** `ax.title("x")` diye bir şey **yoktur** (`ax.title` bir nesnedir, fonksiyon değil) ve hata verir. Doğrusu `ax.set_title("x")`. Aynı şekilde `ax.xlabel` değil `ax.set_xlabel`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/oo-api-figure-axes/ex1"
+  prompt="OO API kullan: fig, ax = plt.subplots() ile bir eksen al. ay=['Oca','Sub','Mar'] ve satis=[10, 14, 9] verisiyle bar çiz. Başlığı (set_title) 'Satislar', y etiketini (set_ylabel) 'Adet' yap. plt.title KULLANMA."
+  starterCode={`import matplotlib.pyplot as plt\nay = ['Oca', 'Sub', 'Mar']\nsatis = [10, 14, 9]\n# fig, ax = plt.subplots() ... ax.bar / ax.set_title / ax.set_ylabel`}
+  tests={`import matplotlib.pyplot as plt\nassert 'fig' in dir() and 'ax' in dir(), "fig, ax = plt.subplots() ile eksen almalısın"\nassert len(ax.patches) >= 3, "ax.bar ile 3 sütun çizmelisin"\nassert ax.get_title() == "Satislar", "ax.set_title('Satislar') olmalı"\nassert ax.get_ylabel() == "Adet", "ax.set_ylabel('Adet') olmalı"`}
+  hintOnFail={`fig, ax = plt.subplots(); ax.bar(ay, satis); ax.set_title("Satislar"); ax.set_ylabel("Adet")`}
+  solution={`import matplotlib.pyplot as plt\nay = ['Oca', 'Sub', 'Mar']\nsatis = [10, 14, 9]\nfig, ax = plt.subplots(figsize=(6, 4))\nax.bar(ay, satis, color="steelblue")\nax.set_title("Satislar")\nax.set_ylabel("Adet")`}
+/>
+
+## 📝 Özet
+- **Figure** (`fig`) bütün resim, **Axes** (`ax`) içindeki tek bir grafik alanıdır
+- `fig, ax = plt.subplots()` → ikisini birden, açık adlarıyla verir
+- pyplot (`plt.title`) **gizli "şu anki eksen" durumu** üzerinde çalışır; çok panelde karışır
+- OO API'de her şey nesne üzerinden: `ax.set_title`, `ax.set_xlabel`, `ax.set_xlim`
+- Ayarlarken `set_...`, okurken `get_...`
+- Kural: tek hücrelik denemeler dışında **her zaman OO API** kullan

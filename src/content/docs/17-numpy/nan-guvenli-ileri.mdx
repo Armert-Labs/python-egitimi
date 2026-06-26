@@ -1,0 +1,114 @@
+---
+title: "NaN-Güvenli Fonksiyonlar ve İleri İndirgemeler"
+description: "nanmean/nansum, where= ve out= ile bellek dostu çalışma, np.select, clip ve digitize"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eksik veri (`NaN`) içeren dizilerde doğru istatistik almayı (`nanmean`, `nansum`) öğreneceksin. Geçici dizi üretmeden bellek dostu çalışmak için `where=` ve `out=` parametrelerini; çok koşullu sınıflandırma için `np.select`, değer kırpma için `clip` ve bölmelere ayırma için `digitize` araçlarını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yoklama defteri:** Sınıfın not ortalamasını alırken **gelmeyen** (boş hücre = NaN) öğrencileri "0" saymak ortalamayı düşürür; doğrusu onları **atlamaktır**. `mean` boş hücreyi görünce tüm sonucu `NaN` yapar (bir tane eksik, hepsi bozuk); `nanmean` ise boşları görmezden gelip var olanların ortalamasını alır. `nan*` fonksiyonları "yok sayarak hesapla" demektir.
+</Callout>
+
+## 📖 Kavram
+**NaN bulaşıcıdır:** `NaN` içeren herhangi bir işlem `NaN` üretir. `np.array([1, np.nan, 3]).mean()` → `nan`. Çözüm **nan-güvenli** sürümlerdir:
+
+| Normal | NaN-güvenli (eksiği atlar) |
+|---|---|
+| `mean` | `np.nanmean` |
+| `sum` | `np.nansum` |
+| `max/min` | `np.nanmax/np.nanmin` |
+| `std` | `np.nanstd` |
+
+**Bellek dostu parametreler:**
+- **`out=`** → sonucu yeni dizi yaratmadan var olan diziye yaz (büyük veride bellek tasarrufu).
+- **`where=`** → işlemi sadece koşulun `True` olduğu yerlerde yap.
+
+**Sınıflandırma/dönüştürme araçları:**
+- **`np.clip(a, alt, ust)`** → sınırların dışındaki değerleri kırpar (alt/ust'a sabitler).
+- **`np.select(kosullar, secimler)`** → çok koşullu `if/elif/else` zincirinin vektörel hali.
+- **`np.digitize(a, kenarlar)`** → her değeri hangi aralığa (bin) düştüğüne göre numaralandırır.
+
+## ▶️ Canlı Örnek
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+olcum = np.array([10.0, np.nan, 30.0, np.nan, 50.0])
+
+print("Normal mean:", olcum.mean())        # nan (bulaştı)
+print("nanmean:", np.nanmean(olcum))        # 30.0 (eksikleri atladı)
+print("nansum:", np.nansum(olcum))          # 90.0
+print("nanmax:", np.nanmax(olcum))          # 50.0`} />
+
+### clip, select, digitize
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+notlar = np.array([45, 72, 95, 58, 88, 30])
+
+# clip: 0-100 dışını kırp (zaten içerideyse dokunmaz)
+print("clip 0..100:", np.clip(notlar, 0, 100))
+
+# select: harf notu (çok koşullu if/elif/else)
+kosullar = [notlar >= 85, notlar >= 60]
+secimler = ["A", "B"]
+harf = np.select(kosullar, secimler, default="F")
+print("Harf notları:", harf)
+
+# digitize: hangi aralığa düşüyor? kenarlar=[60, 85]
+print("Bölme no:", np.digitize(notlar, [60, 85]))`} />
+
+### where= ile geçici dizi üretmeden çalış
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+a = np.array([1.0, -2.0, 3.0, -4.0, 5.0])
+
+# Sadece pozitiflerin karekökü; negatifler 0 kalsın.
+# out + where: yeni ara dizi üretmeden tek hamlede.
+sonuc = np.zeros_like(a)
+np.sqrt(a, out=sonuc, where=a > 0)
+print(sonuc)   # negatif konumlar 0 kaldı`} />
+
+## 🔬 Adım adım
+1. `olcum.mean()` → tek bir `NaN` bile tüm sonucu `nan` yapar (bulaşma).
+2. `np.nanmean(olcum)` → `NaN` konumlarını atlayıp kalanların ortalamasını alır.
+3. `np.clip(notlar, 0, 100)` → 0'ın altını 0'a, 100'ün üstünü 100'e sabitler.
+4. `np.select([k1, k2], [s1, s2], default=...)` → ilk **True** koşulun seçimini uygular; hiçbiri tutmazsa `default`.
+5. `np.digitize(a, [60, 85])` → 60 altı→0, 60-85 arası→1, 85 üstü→2 etiketi verir.
+6. `np.sqrt(a, out=sonuc, where=a>0)` → yalnızca pozitif konumlara yazar, ara dizi üretmez → büyük veride bellek dostu.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Eksik veriyi 0 sanmak.** `NaN`'i `0` ile karıştırma: ortalamada `NaN` *yok sayılır* (`nanmean`), ama `0` *hesaba katılır* ve sonucu düşürür. Hangisini istediğine bilinçli karar ver.
+</Callout>
+
+<Callout type="uyari">
+**`out=` dizisinin şekli ve dtype'ı uymalı.** `out=sonuc` verirken `sonuc`'un şekli sonuçla aynı, dtype'ı uyumlu olmalı (örn. karekök için float). `where=` ile yazılmayan konumlar `out` dizisindeki **eski değerle** kalır — bu yüzden önce `zeros_like` ile sıfırlamak yaygındır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/nan-guvenli-ileri/ex1"
+  prompt="sicaklik = np.array([20.0, np.nan, 22.0, 24.0, np.nan]) dizisinde eksik (NaN) ölçümleri ATLAYARAK ortalamayı 'ort' değişkenine ata."
+  starterCode={`import numpy as np\nsicaklik = np.array([20.0, np.nan, 22.0, 24.0, np.nan])\n# ort = ...`}
+  tests={`import numpy as np\nassert abs(ort - 22.0) < 1e-9`}
+  hintOnFail={`Normal .mean() NaN verir. np.nanmean(sicaklik) eksikleri atlar -> (20+22+24)/3 = 22.0`}
+  solution={`import numpy as np\nsicaklik = np.array([20.0, np.nan, 22.0, 24.0, np.nan])\nort = np.nanmean(sicaklik)`}
+/>
+
+## 📝 Özet
+- `NaN` bulaşıcıdır; tek bir tanesi tüm `mean/sum`'ı `nan` yapar.
+- **`np.nanmean/nansum/nanmax`** eksikleri atlayarak hesaplar.
+- **`out=`** sonucu var olan diziye yazar, **`where=`** işlemi seçili konumlara sınırlar → geçici dizi üretmez, **bellek dostu**.
+- **`np.clip`** değer kırpar, **`np.select`** çok koşullu vektörel `if/elif`, **`np.digitize`** değerleri aralıklara etiketler.
+- `NaN`'i `0` ile karıştırma — yok saymak ile hesaba katmak farklı sonuç verir.

@@ -1,0 +1,106 @@
+---
+title: "Copy-on-Write (pandas 3.0 Varsayılanı)"
+description: "CoW ile pandas 3.0 view/copy belirsizliğini bitiriyor; zincirleme atama artık net hata verir ve performans korunur"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Copy-on-Write (CoW, "yazılırken kopyala")** paradigmasının ne olduğunu ve pandas 3.0'da varsayılan olmasıyla davranışın nasıl değiştiğini öğreneceksin. Bir önceki dersteki `SettingWithCopyWarning` kafa karışıklığının CoW ile nasıl ortadan kalktığını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak Google Doküman vs fotokopi:** Eskiden bir tablo seçtiğinde, sana ortak dokümana mı yoksa fotokopiye mi baktığın belli değildi — yazınca asıl belge değişir mi bilemezdin. CoW şöyle der: "Sana hep okuma izni veririm; **sen bir şey yazmaya kalkışırsan, tam o an** senin için ayrı bir fotokopi oluştururum." Böylece kimse yanlışlıkla asıl belgeyi bozamaz, ama gereksiz fotokopi de çekilmez.
+</Callout>
+
+## 📖 Kavram
+**Copy-on-Write** kuralı iki cümleyle özetlenir:
+
+1. Bir DataFrame'den türettiğin her şey (dilim, filtre, sütun seçimi) **mantıksal olarak bağımsızdır** — onu değiştirmek asla kaynağı (parent) etkilemez.
+2. Kopya **gerçekten ihtiyaç olduğunda** (yani bir yazma anında) yapılır. O ana kadar bellek paylaşılır, yani performans kaybı yoktur.
+
+Pratik sonuçları:
+
+- **Zincirleme atama artık sessizce kaybolmaz.** Eskiden bazen işe yarayıp bazen yaramayan `df[df.x>0]["y"] = 5` artık **net bir biçimde asıl tabloyu değiştirmez** (ve uyarır). Belirsizlik bitti.
+- Bir dilimi değiştirmek istiyorsan niyetini açıkça belirt: `.copy()` ile yeni bağımsız tablo al, ya da `df.loc[...]` ile asıl tabloya yaz.
+- `SettingWithCopyWarning` tarihe karışıyor; yerine net "bu değişiklik kaynağı etkilemez" semantiği geliyor.
+
+<Callout type="ipucu">
+pandas 2.x'te CoW'u erkenden açmak için: `pd.set_option("mode.copy_on_write", True)`. pandas 3.0'da bu **varsayılan** davranıştır, ayrı açmaya gerek kalmaz.
+</Callout>
+
+## ▶️ Canlı Örnek — CoW Açıkken Dilim Bağımsızdır
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+pd.set_option("mode.copy_on_write", True)
+
+df = pd.DataFrame({"a": [1, 2, 3], "b": [10, 20, 30]})
+
+# Bir dilim al
+parca = df.iloc[0:2]
+# Dilime yaz — CoW burada parca icin ayri kopya olusturur
+parca.loc[0, "a"] = 999
+
+print("parca degisti:")
+print(parca)
+print("--- Asil df ETKILENMEDI (CoW garantisi):")
+print(df)`} />
+
+## 🔬 Adım adım
+1. `pd.set_option("mode.copy_on_write", True)` → CoW davranışını açtık (3.0'da gerekmez, zaten açık).
+2. `parca = df.iloc[0:2]` → henüz kopya yok, bellek paylaşılıyor (ucuz).
+3. `parca.loc[0, "a"] = 999` → **yazma anı**; CoW tam burada `parca` için ayrı bir kopya oluşturur.
+4. Sonuç: `parca` değişir, asıl `df` **değişmez**. Eski pandas'ta bu sonuç belirsizdi.
+
+### Niyetini açık belirtmek
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+pd.set_option("mode.copy_on_write", True)
+
+df = pd.DataFrame({"a": [1, 2, 3]})
+
+# Asil tabloyu degistirmek istiyorsan: dogrudan loc ile yaz
+df.loc[df["a"] > 1, "a"] = 0
+print("Asil df guncellendi:")
+print(df)
+
+# Bagimsiz bir kopya uzerinde calismak istiyorsan: copy()
+df2 = df.copy()
+df2["a"] = 100
+print("--- df2 ayri, df sabit:")
+print(df["a"].tolist(), "vs", df2["a"].tolist())`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+CoW altında bir dilime/filtreye yazıp "asıl tablo da değişsin" beklemek artık **çalışmaz** — ve bu kasıtlıdır. Asıl tabloyu değiştireceksen `df.loc[...]` ile doğrudan asıl tabloya yaz; ara değişken üzerinden yapma.
+</Callout>
+
+<Callout type="uyari">
+Eski kodlarında zincirleme atamaya bel bağladıysan, CoW'a geçişte bu satırlar sessiz "çalışıyordu" halinden çıkıp "artık etki etmiyor" haline geçebilir. Geçişte filtre + atama yapan satırları gözden geçir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/copy-on-write/ex1"
+  prompt="CoW'u ac, df'in bir kopyasini 'yedek' degiskenine al, yedek'in 'a' sutununu 0 yap. df'in ETKILENMEDIGINI dogrulayacagiz."
+  starterCode={`import pandas as pd\n\npd.set_option("mode.copy_on_write", True)\ndf = pd.DataFrame({"a": [1, 2, 3]})\n# yedek = ...\n# yedek["a"] = 0`}
+  setup={`import pandas as pd`}
+  tests={`assert list(df["a"]) == [1, 2, 3]\nassert list(yedek["a"]) == [0, 0, 0]`}
+  packages={['pandas']}
+  hintOnFail={`yedek = df.copy()\nyedek["a"] = 0`}
+  solution={`import pandas as pd\n\npd.set_option("mode.copy_on_write", True)\ndf = pd.DataFrame({"a": [1, 2, 3]})\nyedek = df.copy()\nyedek["a"] = 0`}
+/>
+
+## 📝 Özet
+- **Copy-on-Write**: türetilen her parça mantıksal bağımsızdır; kopya yalnızca yazma anında yapılır
+- pandas 3.0'da **varsayılan**; 2.x'te `pd.set_option("mode.copy_on_write", True)` ile açılır
+- Zincirleme atamanın belirsizliği biter; `SettingWithCopyWarning` tarihe karışır
+- Asıl tabloyu değiştir → `df.loc[...]`; bağımsız çalış → `.copy()`

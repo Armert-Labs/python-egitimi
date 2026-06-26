@@ -1,0 +1,121 @@
+---
+title: "Tidy Data: pivot, melt, stack, crosstab"
+description: "Geniş↔uzun dönüşüm akıcılığı; pivot ve melt ile veriyi analiz/görselleştirmenin istediği biçime sok, pivot_table ile özetle"
+sidebar:
+  order: 6.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veriyi **geniş (wide)** ve **uzun (long/tidy)** biçimler arasında dönüştürmeyi öğreneceksin: `melt` (geniş→uzun), `pivot` (uzun→geniş), `stack`/`unstack` ve özet için `pivot_table` ile `crosstab`. Çoğu analiz ve grafik aracı **tidy (düzenli)** veri ister; bu dönüşümleri akıcı yapmak senior becerisidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Not defteri vs çetele:** Bir öğretmenin notları iki şekilde tutabilirsin. Ya **geniş tablo** gibi: satır = öğrenci, sütunlar = Matematik, Fizik, Kimya (insan gözüne hoş). Ya da **uzun/tidy** gibi: her satır tek bir ölçüm → "Ali, Matematik, 80". Geniş tablo okumak için iyidir; uzun tablo ise **bilgisayarla işlemek ve grafik çizmek** için idealdir. `melt` geniş→uzun, `pivot` uzun→geniş çevirir.
+</Callout>
+
+## 📖 Kavram
+**Tidy (düzenli) veri** kuralı: her **değişken bir sütun**, her **gözlem bir satır**. Araçlar:
+
+- **`melt`**: Geniş tabloyu uzuna çevirir. Sütun başlıklarını bir "değişken" sütununa, değerleri bir "value" sütununa toplar. (`id_vars` sabit kalanlar, kalanlar erir.)
+- **`pivot`**: Uzunu geniş tabloya çevirir (melt'in tersi). Bir sütunu **index**, birini **sütun başlıkları**, birini **değerler** yapar. Aynı hücreye birden fazla değer düşerse hata verir.
+- **`pivot_table`**: `pivot` gibi ama çakışan değerleri bir **özet fonksiyonuyla** (`aggfunc`, varsayılan ortalama) birleştirir — yani groupby + pivot bir arada.
+- **`stack`/`unstack`**: Sütunları index'e indirir (`stack`) veya index seviyesini sütuna çıkarır (`unstack`).
+- **`crosstab`**: İki kategorik değişkenin kesişim sayım (frekans) tablosunu üretir.
+
+## ▶️ Canlı Örnek — melt (geniş → uzun)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+genis = pd.DataFrame({
+    "ogrenci": ["Ali", "Veli"],
+    "Matematik": [80, 60],
+    "Fizik": [70, 90],
+})
+print("Genis:")
+print(genis)
+
+uzun = genis.melt(id_vars="ogrenci", var_name="ders", value_name="not_")
+print("--- Uzun (tidy):")
+print(uzun)`} />
+
+`id_vars="ogrenci"` sabit kaldı; `Matematik` ve `Fizik` sütunları **eriyip** tek bir `ders` sütununa, değerleri `not_` sütununa toplandı.
+
+## 🔬 Adım adım
+1. Geniş tabloda her ders ayrı bir sütundu (insan okuması kolay).
+2. `melt` her hücreyi tek satıra dönüştürdü: (öğrenci, ders, not) üçlüsü.
+3. Artık her satır tek bir gözlem — gruplama, filtreleme ve grafik araçları bu biçimi sever.
+
+### pivot (uzun → geniş, melt'in tersi)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+uzun = pd.DataFrame({
+    "ogrenci": ["Ali", "Ali", "Veli", "Veli"],
+    "ders": ["Mat", "Fiz", "Mat", "Fiz"],
+    "not_": [80, 70, 60, 90],
+})
+
+genis = uzun.pivot(index="ogrenci", columns="ders", values="not_")
+print(genis)`} />
+
+### pivot_table — özetli pivot
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Ank", "Izm", "Izm"],
+    "urun": ["A", "A", "A", "B"],
+    "satis": [10, 20, 30, 40],
+})
+
+# Ayni (sehir, urun) hucresine birden cok satir dusebilir -> aggfunc ortalar
+tablo = df.pivot_table(index="sehir", columns="urun", values="satis", aggfunc="sum")
+print(tablo)`} />
+
+`pivot` çakışan değerlerde hata verirken, `pivot_table` onları `aggfunc="sum"` ile toplar (groupby + pivot birleşik).
+
+### crosstab — frekans sayımı
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "cinsiyet": ["K", "E", "K", "K", "E"],
+    "tercih": ["A", "A", "B", "A", "B"],
+})
+
+print(pd.crosstab(df["cinsiyet"], df["tercih"]))`} />
+
+`crosstab` her (cinsiyet, tercih) ikilisinin kaç kez geçtiğini sayar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+`pivot` kullanırken aynı (index, columns) hücresine **birden fazla değer** düşerse hata alırsın: "Index contains duplicate entries". Bu durumda özet istiyorsan `pivot` değil **`pivot_table`** kullan (aggfunc ile çakışmayı çözer).
+</Callout>
+
+<Callout type="ipucu">
+`melt`'te sabit tutmak istediğin kimlik sütunlarını `id_vars`'a koymayı unutma; aksi halde onlar da "erir" ve veri anlamını kaybeder. `var_name`/`value_name` ile yeni sütunlara anlamlı isim ver.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/pivot-melt-tidy/ex1"
+  prompt="genis tabloyu melt ile uzuna cevir: id_vars='ad', var_name='ay', value_name='harcama'. Sonucu 'uzun'a ata."
+  starterCode={`import pandas as pd\n\ngenis = pd.DataFrame({\n    "ad": ["Ali", "Veli"],\n    "Ocak": [100, 200],\n    "Subat": [150, 250],\n})\n# uzun = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert len(uzun) == 4\nassert set(uzun.columns) == {"ad", "ay", "harcama"}\nassert set(uzun["ay"]) == {"Ocak", "Subat"}`}
+  packages={['pandas']}
+  hintOnFail={`uzun = genis.melt(id_vars="ad", var_name="ay", value_name="harcama")`}
+  solution={`import pandas as pd\n\ngenis = pd.DataFrame({\n    "ad": ["Ali", "Veli"],\n    "Ocak": [100, 200],\n    "Subat": [150, 250],\n})\nuzun = genis.melt(id_vars="ad", var_name="ay", value_name="harcama")`}
+/>
+
+## 📝 Özet
+- **Tidy veri**: her değişken bir sütun, her gözlem bir satır → analiz/grafik araçları bunu ister
+- `melt` → geniş'ten uzun'a (sütunları erit); `pivot` → uzun'dan geniş'e (tersi)
+- `pivot_table` → çakışan değerleri `aggfunc` ile özetler (groupby + pivot)
+- `stack`/`unstack` → sütun↔index taşır; `crosstab` → kategorik frekans tablosu

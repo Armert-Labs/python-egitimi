@@ -1,0 +1,160 @@
+---
+title: "Proje: Yayın Kalitesinde Çok Panelli Figür"
+description: "GridSpec, eksen kontrolü, annotate ve yanıltmama ilkeleriyle tek bakışta anlaşılır özet figür"
+sidebar:
+  order: 7.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir rapora/makaleye konacak, **tek bakışta anlaşılan** bir özet figür üreteceksin. Bu projede dört dersi birleştiriyorsun: OO API (Figure/Axes/GridSpec), eksen kontrolü (limit/ticks/log/annotate), yanıltmama ilkeleri (sıfır ekseni) ve temiz düzen. Hedef "çalışıyor" değil, **"başkası açıklamasız anlıyor"**.
+
+## 🗺️ Plan
+1. **GridSpec** ile asimetrik düzen kur (büyük ana panel + iki küçük yan panel)
+2. Ana panele anahtar ilişkiyi çiz, **annotate** ile önemli noktayı işaretle
+3. Yan panellere destekleyici grafikleri koy (dağılım, kategori)
+4. **Yanıltmama:** bar panelinde y'yi 0'dan başlat
+5. Temiz başlık, etiket, renk; gereksiz mürekkebi sil
+6. `fig.suptitle` + kaynak notu ile bitir
+
+<Callout type="benzetme">
+**Gazetenin manşet sayfası:** İyi bir manşet sayfasında bir büyük ana haber, kenarda birkaç destek haberi vardır — göz önce büyüğe gider, sonra detaylara. Yayın figürü de öyle kurulur: bir baskın ana panel hikâyeyi söyler, küçük paneller destekler. Her şeyi eşit boyda dizmek, manşeti olmayan gazete gibidir.
+</Callout>
+
+## 🧩 Parçalar
+
+### Parça 1 — GridSpec ile Asimetrik Düzen
+
+<PyCell packages={['matplotlib','numpy']} code={`import matplotlib.pyplot as plt
+
+fig = plt.figure(figsize=(11, 6))
+# 2 satır 3 sütunluk ızgara; ana panel sol bloğu kaplar
+gs = fig.add_gridspec(2, 3)
+
+ax_ana = fig.add_subplot(gs[:, 0:2])   # tüm satırlar, ilk 2 sütun -> büyük
+ax_ust = fig.add_subplot(gs[0, 2])     # sağ üst -> küçük
+ax_alt = fig.add_subplot(gs[1, 2])     # sağ alt -> küçük
+
+ax_ana.set_title("ANA PANEL")
+ax_ust.set_title("yan-ust")
+ax_alt.set_title("yan-alt")
+fig.tight_layout()`} />
+
+<Callout type="ipucu">
+`fig.add_gridspec(2, 3)` 2×3 bir hücre ızgarası kurar. `gs[:, 0:2]` "tüm satırlar, 0-1. sütunlar" demektir — birden çok hücreyi tek panel olarak birleştirir. Böylece `plt.subplots`'un veremediği **asimetrik** düzenleri (büyük + küçükler) kurarsın.
+</Callout>
+
+### Parça 2 — Annotate ile Önemli Noktayı İşaretle
+
+<PyCell packages={['matplotlib','numpy']} code={`import matplotlib.pyplot as plt
+import numpy as np
+
+ay = np.arange(1, 13)
+satis = np.array([20, 22, 25, 30, 38, 52, 70, 68, 50, 35, 26, 24])
+
+fig, ax = plt.subplots(figsize=(9, 4))
+ax.plot(ay, satis, color="#1f77b4", marker="o", linewidth=2)
+
+zirve = int(np.argmax(satis))
+ax.annotate(f"Zirve: {satis[zirve]}",
+            xy=(ay[zirve], satis[zirve]),
+            xytext=(ay[zirve] - 3, satis[zirve] + 6),
+            arrowprops={"arrowstyle": "->"})
+
+ax.set_xticks(ay)
+ax.set_ylim(0, satis.max() * 1.25)      # 0'dan başla (dürüst)
+ax.set_title("Aylik Satis (zirve isaretli)")
+ax.set_xlabel("Ay")
+ax.set_ylabel("Satis")`} />
+
+<Callout type="ipucu">
+`np.argmax` en yüksek değerin indeksini verir; onu annotate'in `xy`'sine koyarak okuyucunun gözünü zirveye yönlendiririz. `set_xticks(ay)` her ayın işaretini koyar (yoksa matplotlib bazılarını atlar). `set_ylim(0, ...)` ile çizgi grafiğinde bile sıfırı göstererek dürüst kalırız.
+</Callout>
+
+### Parça 3 — Tam Yayın Figürü
+
+<PyCell packages={['matplotlib','numpy']} code={`import matplotlib.pyplot as plt
+import numpy as np
+
+ay = np.arange(1, 13)
+satis = np.array([20, 22, 25, 30, 38, 52, 70, 68, 50, 35, 26, 24])
+kanal = ["Magaza", "Online", "Telefon"]
+kanal_pay = [55, 38, 7]
+rng = np.random.default_rng(1)
+fiyatlar = rng.normal(50, 8, 200)
+
+fig = plt.figure(figsize=(12, 6))
+gs = fig.add_gridspec(2, 3, hspace=0.45, wspace=0.35)
+
+# Ana panel: yıllık satış trendi + zirve
+ax1 = fig.add_subplot(gs[:, 0:2])
+ax1.plot(ay, satis, color="#1f77b4", marker="o", linewidth=2)
+z = int(np.argmax(satis))
+ax1.annotate("Yaz zirvesi", xy=(ay[z], satis[z]),
+             xytext=(ay[z] - 3.5, satis[z] + 5),
+             arrowprops={"arrowstyle": "->"})
+ax1.set_xticks(ay)
+ax1.set_ylim(0, satis.max() * 1.25)
+ax1.set_title("Aylik Satis Trendi")
+ax1.set_xlabel("Ay")
+ax1.set_ylabel("Satis (bin)")
+
+# Yan üst: kanal payı (bar, y 0'dan)
+ax2 = fig.add_subplot(gs[0, 2])
+ax2.bar(kanal, kanal_pay, color="#2ca02c")
+ax2.set_ylim(0, 100)
+ax2.set_title("Kanal Payi (%)")
+
+# Yan alt: fiyat dağılımı
+ax3 = fig.add_subplot(gs[1, 2])
+ax3.hist(fiyatlar, bins=20, color="#9467bd")
+ax3.set_title("Fiyat Dagilimi")
+
+fig.suptitle("2025 Satis Ozeti", fontsize=15, fontweight="bold")
+fig.text(0.01, 0.01, "Kaynak: ornek veri", fontsize=8, color="gray")`} />
+
+<Callout type="ipucu">
+`hspace`/`wspace` paneller arası boşluğu ayarlar (başlıklar çakışmasın). `fig.text(0.01, 0.01, ...)` figürün sol-alt köşesine **kaynak notu** koyar — yayın figürlerinde veri kaynağını belirtmek profesyonel bir alışkanlıktır. Tutarlı renk kodları (`#1f77b4` vb.) ve kalın ana başlık figüre "bitmiş" hissi verir.
+</Callout>
+
+## 🔬 Adım adım
+1. `fig.add_gridspec(2, 3)` ile ızgarayı kur, ana paneli `gs[:, 0:2]` ile büyüt
+2. Ana panele hikâyeyi çiz + `annotate` ile vurgu noktası
+3. Yan panellere destek grafikleri (kategori bar, dağılım)
+4. Bar panellerinde `set_ylim(0, ...)` ile dürüst kal
+5. `set_xticks`, renk, başlık, etiketle her paneli temizle
+6. `fig.suptitle` (kalın) + `fig.text` ile kaynak notu
+
+## ✅ Kontrol Listesi
+- [ ] GridSpec ile **asimetrik** düzen (büyük ana + küçük yan)
+- [ ] Ana panelde `annotate` ile vurgu
+- [ ] Bar/sütun panellerinde y ekseni **0'dan**
+- [ ] Her panelde başlık + eksen etiketi
+- [ ] `fig.suptitle` (kalın) ana başlık
+- [ ] Kaynak notu (`fig.text`)
+- [ ] **Test:** figürü birine açıklamadan göster — anlıyor mu?
+
+<Callout type="uyari">
+**Her şeyi eşit boyda dizmek:** Tüm panelleri aynı boyda yapmak figürün "manşetini" yok eder — göz nereye bakacağını bilemez. GridSpec'in tüm amacı **hiyerarşi** kurmaktır: ana hikâye büyük, destek küçük.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/proje-yayin-figuru/ex1"
+  prompt="fig = plt.figure() oluştur. fig.add_gridspec(2, 2) ile ızgara kur. Sol sütunun TAMAMINI kaplayan büyük bir panel ekle: fig.add_subplot(gs[:, 0]). Bu panele [1,2,3] ve [3,1,2] ile çizgi çiz, başlığını 'Ana' yap."
+  starterCode={`import matplotlib.pyplot as plt\nfig = plt.figure(figsize=(8, 5))\ngs = fig.add_gridspec(2, 2)\n# ax_ana = fig.add_subplot(gs[:, 0]) ... ax_ana.plot(...) ... set_title("Ana")`}
+  tests={`import matplotlib.pyplot as plt\nassert 'fig' in dir() and 'gs' in dir(), "fig ve gs (gridspec) oluşturmalısın"\nbig = [a for a in fig.axes if a.get_title() == "Ana"]\nassert big, "Başlığı 'Ana' olan bir panel olmalı"\nassert len(big[0].lines) >= 1, "Ana panele çizgi çizmelisin"`}
+  hintOnFail={`ax = fig.add_subplot(gs[:, 0]); ax.plot([1,2,3],[3,1,2]); ax.set_title("Ana")`}
+  solution={`import matplotlib.pyplot as plt\nfig = plt.figure(figsize=(8, 5))\ngs = fig.add_gridspec(2, 2)\nax_ana = fig.add_subplot(gs[:, 0])\nax_ana.plot([1, 2, 3], [3, 1, 2], marker="o")\nax_ana.set_title("Ana")`}
+/>
+
+## 📝 Özet
+- **GridSpec** ile asimetrik düzen kur: büyük ana panel + küçük destekler (hiyerarşi)
+- `gs[:, 0:2]` gibi dilimlerle hücreleri birleştir
+- Ana panelde **annotate** ile vurgu noktasını göster
+- Bar/sütunda **y'yi 0'dan** başlat (dürüstlük)
+- Kalın `suptitle` + `fig.text` kaynak notu → "bitmiş" figür
+- Son test: **açıklamasız anlaşılıyor mu?**

@@ -1,0 +1,107 @@
+---
+title: "Window Fonksiyonları (OVER)"
+description: "OVER, PARTITION BY, ROW_NUMBER/RANK, LAG/LEAD ile satır kaybetmeden hesap"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`GROUP BY` satırları **birleştirir**; window fonksiyonları ise her satırı **korur** ve yanına bir özet/sıra ekler. Bu dersin sonunda "her grupta en pahalı 3 ürün", "aylık birikimli toplam" (running total) ve "bir önceki satıra göre değişim" gibi senior-seviye sorguları yazabileceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıf listesine ek sütun yazmak:** Öğretmen sınıf listesini elinde tutar (her öğrenci ayrı satır). Yanına yeni bir sütun açıp her öğrencinin **sınıf içi sıralamasını** yazar — ama kimseyi listeden silmez. `GROUP BY` olsaydı "her sınıf tek satıra" inerdi; window fonksiyonu ise herkesi listede bırakır, sadece yanına "sen 3'üncüsün, sınıf ortalaması şu" notunu düşer.
+</Callout>
+
+## 📖 Kavram
+Bir window fonksiyonunun ardında her zaman `OVER (...)` gelir. `OVER` "bu hesabı **hangi pencerede** yap?" der.
+
+```
+ROW_NUMBER() OVER (PARTITION BY kategori ORDER BY fiyat DESC)
+```
+
+- `PARTITION BY kategori` → satırları kategori kategori **böl** (her kategori ayrı pencere). `GROUP BY`'a benzer ama satırlar kalır.
+- `ORDER BY fiyat DESC` → pencere içinde sıralamayı belirler.
+
+Sık kullanılan window fonksiyonları:
+
+| Fonksiyon | Ne yapar |
+|-----------|----------|
+| `ROW_NUMBER()` | 1, 2, 3... benzersiz sıra (eşitlikte bile farklı numara) |
+| `RANK()` | Eşitlere aynı sıra, sonra atlar: 1, 2, 2, 4 |
+| `DENSE_RANK()` | Eşitlere aynı sıra, atlamaz: 1, 2, 2, 3 |
+| `SUM(x) OVER (...)` | Pencere içinde birikimli/toplam |
+| `LAG(x)` / `LEAD(x)` | Bir önceki / bir sonraki satırın değeri |
+
+<Callout type="ipucu">
+**Running total (birikimli toplam)** için `SUM(tutar) OVER (ORDER BY tarih)` yazarsın. `ORDER BY` olan bir `OVER`'da toplam, "baştan bu satıra kadar" anlamına gelir — her satırda biraz daha büyür. `ORDER BY` koymazsan tüm pencerenin tek toplamı her satıra yazılır.
+</Callout>
+
+## ▶️ Canlı Örnek — Sıra, Top-N, Running Total, LAG
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE satislar (kategori TEXT, urun TEXT, fiyat INTEGER)")
+imlec.executemany("INSERT INTO satislar VALUES (?,?,?)", [
+    ('Telefon', 'A', 300), ('Telefon', 'B', 500), ('Telefon', 'C', 400),
+    ('Laptop', 'X', 1200), ('Laptop', 'Y', 900),
+])
+
+print("--- Her kategoride fiyata göre sıra ---")
+imlec.execute("""SELECT kategori, urun, fiyat,
+  ROW_NUMBER() OVER (PARTITION BY kategori ORDER BY fiyat DESC) AS sira
+FROM satislar ORDER BY kategori, sira""")
+for r in imlec.fetchall():
+    print(r)
+
+print("--- Her kategorinin EN PAHALI ürünü (sira=1) ---")
+imlec.execute("""SELECT kategori, urun, fiyat FROM (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY kategori ORDER BY fiyat DESC) AS sira
+  FROM satislar
+) WHERE sira = 1 ORDER BY kategori""")
+for r in imlec.fetchall():
+    print(r)`} />
+
+## 🔬 Adım adım
+1. `PARTITION BY kategori` → Telefon ve Laptop iki ayrı pencere olur.
+2. `ORDER BY fiyat DESC` → her pencerede pahalıdan ucuza dizilir.
+3. `ROW_NUMBER()` → her pencerede 1'den başlayan sıra verir. Telefon: B(500)=1, C(400)=2, A(300)=3. Laptop: X(1200)=1, Y(900)=2.
+4. **Top-N kalıbı:** Window fonksiyonunu doğrudan `WHERE`'de filtreleyemezsin (yürütme sırası: `SELECT` `WHERE`'den sonra). O yüzden sorguyu bir **alt sorguya** sarar, dış sorguda `WHERE sira = 1` (ya da `<= 3`) yazarsın. Bu, "her grupta top-N" probleminin standart çözümüdür.
+
+<Callout type="ipucu">
+**`LAG`/`LEAD` ile değişim:** `LAG(fiyat) OVER (ORDER BY tarih)` bir önceki satırın fiyatını getirir; `fiyat - LAG(fiyat) OVER (...)` ile "geçen aya göre artış" hesaplarsın. İlk satırda önceki olmadığından `LAG` `NULL` döner — `COALESCE` ile 0'a çevirebilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Window fonksiyonunu doğrudan `WHERE`'de kullanmak:** `WHERE ROW_NUMBER() OVER (...) = 1` hata verir. Window fonksiyonu `SELECT` aşamasında hesaplanır, `WHERE`'den sonradır. Alt sorguya/CTE'ye sar, sonra dışta filtrele.
+
+**`GROUP BY` ile window'u karıştırmak:** `GROUP BY` satır sayısını **azaltır**, window **azaltmaz**. "Her satır + grup özeti yan yana" istiyorsan window; "her grup tek satır" istiyorsan `GROUP BY`.
+
+**`OVER` içinde `ORDER BY` unutup running total beklemek:** `SUM(x) OVER ()` (boş) tüm pencerenin tek toplamını her satıra yazar. Birikimli toplam için `OVER (ORDER BY ...)` şarttır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/window-fonksiyonlari/ex1"
+  prompt="islemler(tarih, tutar) tablosu tarih sırasıyla verilmiş. Her satır için tarihe göre BİRİKİMLİ toplamı (running total) hesapla. 'TARIH: BIRIKIMLI' biçiminde tarih sırasıyla yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE islemler (tarih TEXT, tutar INTEGER)")\nimlec.executemany("INSERT INTO islemler VALUES (?,?)", [('2024-01',100),('2024-02',50),('2024-03',200),('2024-04',30)])`}
+  starterCode={`# SUM(tutar) OVER (ORDER BY tarih) birikimli toplam verir\n# imlec.execute("SELECT tarih, SUM(tutar) OVER (ORDER BY tarih) FROM islemler ORDER BY tarih")\n# for t, b in imlec.fetchall():\n#     print(f"{t}: {b}")\n`}
+  expectStdout={`2024-01: 100\n2024-02: 150\n2024-03: 350\n2024-04: 380`}
+  hintOnFail={`Running total icin OVER icinde ORDER BY sart: SELECT tarih, SUM(tutar) OVER (ORDER BY tarih) FROM islemler ORDER BY tarih. print(f"{t}: {b}").`}
+  solution={`imlec.execute("SELECT tarih, SUM(tutar) OVER (ORDER BY tarih) FROM islemler ORDER BY tarih")\nfor t, b in imlec.fetchall():\n    print(f"{t}: {b}")`}
+/>
+
+## 📝 Özet
+- Window fonksiyonu satırları **korur**, yanına özet/sıra ekler — `GROUP BY`'ın aksine satır kaybetmez.
+- `OVER (PARTITION BY ... ORDER BY ...)` pencereyi tanımlar: `PARTITION BY` böler, `ORDER BY` sıralar.
+- `ROW_NUMBER`/`RANK`/`DENSE_RANK` sıra, `SUM() OVER (ORDER BY...)` running total, `LAG`/`LEAD` komşu satır verir.
+- "Her grupta top-N" için sorguyu alt sorguya sarıp dışta `WHERE sira <= N` filtresi uygula — window doğrudan `WHERE`'de çalışmaz.

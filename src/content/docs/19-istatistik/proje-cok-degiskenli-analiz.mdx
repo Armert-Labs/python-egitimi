@@ -1,0 +1,127 @@
+---
+title: "Proje: Çok Değişkenli Korelasyon ve Çoklu Test"
+description: "Korelasyon matrisi, çoklu test düzeltmesi ve Simpson paradoksu avı"
+sidebar:
+  order: 7.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek bir veri setinde **sahte korelasyon avına** çıkacaksın. Birçok değişken arasındaki **korelasyon matrisini** çıkaracak, çok sayıda çiftin p-değerini **çoklu karşılaştırma** ile düzeltecek ve görünür bir ilişkinin aslında **Simpson paradoksu / confounder** olup olmadığını kontrol edeceksin. Korelasyon, çoklu-test ve nedensellik derslerini birleştirir.
+
+## 🗺️ Plan
+Dört parça:
+
+1. **Veri:** Birkaç sayısal değişkenli bir tablo (bazıları ilişkili, bazıları rastgele).
+2. **Korelasyon matrisi:** Tüm çiftlerin korelasyonunu çıkar.
+3. **Çoklu test:** Tüm çiftlerin p-değerini FDR ile düzelt.
+4. **Simpson avı:** Güçlü bir korelasyonu confounder'a göre alt gruplara böl, hâlâ duruyor mu?
+
+## 📦 Parça 1 — Veri Üret
+
+<PyCell packages={['numpy','pandas']} code={`import numpy as np
+import pandas as pd
+rng = np.random.default_rng(0)
+n = 300
+
+reklam = rng.normal(50, 10, n)
+satis = 2*reklam + rng.normal(0, 15, n)     # reklam ile gercek iliski
+rastgele1 = rng.normal(0, 1, n)             # iliskisiz
+rastgele2 = rng.normal(0, 1, n)             # iliskisiz
+
+df = pd.DataFrame({'reklam': reklam, 'satis': satis,
+                   'rast1': rastgele1, 'rast2': rastgele2})
+print(df.head(3).round(2))`} />
+
+## 📦 Parça 2 — Korelasyon Matrisi
+
+<PyCell packages={['numpy','pandas']} code={`import numpy as np
+import pandas as pd
+rng = np.random.default_rng(0)
+n = 300
+reklam = rng.normal(50, 10, n)
+satis = 2*reklam + rng.normal(0, 15, n)
+df = pd.DataFrame({'reklam': reklam, 'satis': satis,
+                   'rast1': rng.normal(0,1,n), 'rast2': rng.normal(0,1,n)})
+
+print(df.corr().round(2))
+print("--> reklam-satis yuksek; gerisi sifira yakin (beklenen).")`} />
+
+Korelasyon matrisi tüm çiftleri tek bakışta gösterir. reklam-satis güçlü, diğerleri zayıf.
+
+## 📦 Parça 3 — Çoklu Test Düzeltmesi
+
+<PyCell packages={['numpy','pandas','scipy','statsmodels']} code={`import numpy as np, pandas as pd
+from scipy.stats import pearsonr
+from statsmodels.stats.multitest import multipletests
+from itertools import combinations
+rng = np.random.default_rng(0)
+n = 300
+reklam = rng.normal(50,10,n); satis = 2*reklam + rng.normal(0,15,n)
+df = pd.DataFrame({'reklam':reklam,'satis':satis,
+                   'rast1':rng.normal(0,1,n),'rast2':rng.normal(0,1,n)})
+
+ciftler, ps = [], []
+for x, y in combinations(df.columns, 2):
+    r, p = pearsonr(df[x], df[y])
+    ciftler.append(f"{x}-{y}"); ps.append(p)
+
+red, duzel, _, _ = multipletests(ps, alpha=0.05, method='fdr_bh')
+for c, p, dp, r in zip(ciftler, ps, duzel, red):
+    print(f"{c:14s} ham p={p:.3f}  FDR p={dp:.3f}  anlamli={r}")`} />
+
+6 çift test ettik. Düzeltmesiz raporlama, rastgele çiftlerden birinin şans eseri "anlamlı" çıkmasına izin verirdi; FDR bunu engeller.
+
+## 📦 Parça 4 — Simpson Paradoksu Avı
+
+<PyCell packages={['numpy','pandas']} code={`import numpy as np, pandas as pd
+rng = np.random.default_rng(1)
+
+# Confounder: sehir buyuklugu hem fiyat hem talebi etkiliyor
+buyukluk = rng.choice([0,1], 600)   # 0=kucuk, 1=buyuk sehir
+fiyat = 10 + 5*buyukluk + rng.normal(0,1,600)
+talep = 50 + 20*buyukluk - 2*fiyat + rng.normal(0,3,600)
+df = pd.DataFrame({'fiyat':fiyat,'talep':talep,'buyukluk':buyukluk})
+
+print("GENEL fiyat-talep korelasyonu:",
+      round(df['fiyat'].corr(df['talep']), 2), "(pozitif?!)")
+for b in [0,1]:
+    alt = df[df.buyukluk==b]
+    print(f"  Sehir tipi {b}: ",
+          round(alt['fiyat'].corr(alt['talep']), 2), "(gercek: negatif)")`} />
+
+Genel veride fiyat-talep ilişkisi **pozitif** görünür (saçma!). Ama confounder'a (şehir büyüklüğü) göre ayırınca her alt grupta gerçek **negatif** ilişki ortaya çıkar — klasik Simpson paradoksu.
+
+<Callout type="uyari">
+Güçlü bir korelasyon gördüğünde dur ve sor: "Arka planda iki şeyi birden iten bir confounder var mı?" Veriyi ona göre bölmeden nedensellik iddia etme.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Korelasyon matrisi tüm çiftler için çıkarıldı mı?
+- [ ] Çok sayıda çift test edildiyse **çoklu karşılaştırma** düzeltildi mi?
+- [ ] Rastgele değişkenler düzeltme sonrası "anlamsız" kaldı mı?
+- [ ] Güçlü korelasyonlar **görselleştirildi** mi (scatter)?
+- [ ] Şüpheli ilişki bir **confounder'a** göre alt gruplara bölündü mü?
+- [ ] Simpson paradoksu (genel vs alt grup çelişkisi) kontrol edildi mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/proje-cok-degiskenli-analiz/ex1"
+  prompt="3 değişkenli df'in korelasyon matrisini çıkar; 'x' ile 'y' arasındaki korelasyonu 'r_xy' değişkenine ata (df.corr() kullan, .loc ile eriş)."
+  starterCode={`import numpy as np, pandas as pd\nrng = np.random.default_rng(0)\nx = rng.normal(0,1,200)\ndf = pd.DataFrame({'x': x, 'y': 3*x + rng.normal(0,1,200), 'z': rng.normal(0,1,200)})\nkor = df.corr()\n# r_xy = ...`}
+  tests={`assert r_xy > 0.9`}
+  hintOnFail={`r_xy = kor.loc['x', 'y']`}
+  solution={`import numpy as np, pandas as pd\nrng = np.random.default_rng(0)\nx = rng.normal(0,1,200)\ndf = pd.DataFrame({'x': x, 'y': 3*x + rng.normal(0,1,200), 'z': rng.normal(0,1,200)})\nkor = df.corr()\nr_xy = kor.loc['x', 'y']`}
+/>
+
+## 📝 Özet
+- **Korelasyon matrisi** (`df.corr()`) tüm çiftleri tek bakışta gösterir
+- Çok çift test edince **çoklu karşılaştırma** (FDR) ile sahte-pozitifi düzelt
+- Güçlü korelasyonu mutlaka **görselleştir** ve confounder ara
+- **Simpson paradoksu:** genel ilişki alt gruplarda **tersine** dönebilir
+- Korelasyon ≠ nedensellik — alt gruplara bölmeden neden iddia etme

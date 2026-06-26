@@ -1,0 +1,111 @@
+---
+title: "Nedensellik: Confounder, Simpson Paradoksu, DAG"
+description: "Korelasyon ötesi: confounding, Simpson paradoksu ve causal inference sezgisi"
+sidebar:
+  order: 6.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Korelasyon nedensellik değildir" klişesinin **ötesine** geçeceksin. Bir üçüncü değişkenin (**confounder**) iki şeyi nasıl sahte ilişkili gösterdiğini, **Simpson paradoksu**nun nasıl sonucu tersine çevirdiğini, ve nedensel düşünmeyi resmeden **DAG**'ı (yönlü çevrimsiz grafik) öğreneceksin. Bu, senior veri bilimcinin en ayırt edici becerisidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dondurma ve boğulma:** Yazın dondurma satışı artar, boğulmalar da artar. "Dondurma boğulmaya neden olur" mu? Hayır! Gizli bir suçlu var: **sıcak hava** (confounder). Sıcak hem dondurmayı hem yüzmeyi (dolayısıyla boğulmayı) artırır. İki şey birlikte hareket ediyorsa, arkada **ikisini birden iten** üçüncü bir el olabilir.
+</Callout>
+
+## 📖 Kavram
+**Confounder** (karıştırıcı): Hem "neden" sanılanı hem "sonucu" birlikte etkileyen gizli değişken. Sıcak hava, dondurma-boğulma örneğinin confounder'ıdır. Kontrol etmezsen sahte nedensellik görürsün.
+
+**Simpson paradoksu:** Bir eğilim her alt grupta bir yönde, ama **birleştirilmiş** veride **ters** yönde görünür. Veriyi confounder'a göre ayırmazsan tam tersi sonuca varırsın.
+
+**DAG** (directed acyclic graph): Değişkenler arası nedensel okları çizen şema. `Sıcak → Dondurma`, `Sıcak → Boğulma` çizersen, Dondurma ile Boğulma arasında **ok olmadığını** ama ortak bir nedenleri olduğunu görürsün. DAG, "neyi kontrol etmeliyim" sorusunu yanıtlar.
+
+**Treatment effect (tedavi etkisi):** Gerçek nedensel etki = "tedaviyi uygularsam ne değişir". En temiz ölçüm **randomize deney** (A/B). Deney yapamıyorsan, confounder'ları **kontrol ederek** (alt gruplar, regresyon) veya **diff-in-diff** gibi yöntemlerle yaklaşırsın.
+
+**Diff-in-diff sezgisi:** Bir grup tedavi alır, biri almaz. Her ikisinin **önce-sonra değişimini** karşılaştırırsın; aradaki fark, ortak zaman etkisini eler ve tedavinin **net** etkisini verir.
+
+## ▶️ Canlı Örnek — Confounder Sahte Korelasyon Yaratır
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+sicaklik = rng.uniform(10, 35, 500)         # confounder
+dondurma = 2*sicaklik + rng.normal(0, 5, 500)
+bogulma  = 1.5*sicaklik + rng.normal(0, 5, 500)
+# Dondurma ve bogulma BIRBIRINE neden olmuyor; ortak neden: sicaklik
+
+print("Dondurma-Bogulma korelasyonu:", round(np.corrcoef(dondurma, bogulma)[0,1], 2))
+print("--> Yuksek! Ama nedensel degil, ortak confounder yuzunden.")
+
+# Sicakligi sabit tutarsak (dar bir aralik) iliski kaybolur
+maske = (sicaklik > 22) & (sicaklik < 24)
+print("Sicaklik sabitken korelasyon:",
+      round(np.corrcoef(dondurma[maske], bogulma[maske])[0,1], 2))`} />
+
+Confounder'ı (sıcaklık) sabit tutunca sahte ilişki büyük ölçüde kaybolur — demek ki ilişki nedensel değildi.
+
+## ▶️ Simpson Paradoksu — Sonuç Tersine Döner
+
+<PyCell packages={['numpy','pandas']} code={`import pandas as pd
+
+# İki bölüm, iki yöntem. Genel oranlar yaniltici.
+df = pd.DataFrame({
+    'bolum':  ['Kolay','Kolay','Zor','Zor'],
+    'yontem': ['A','B','A','B'],
+    'basari': [80, 90, 20, 30],   # basari sayisi
+    'toplam': [100, 200, 200, 100]
+})
+df['oran'] = df['basari'] / df['toplam']
+print(df[['bolum','yontem','oran']])
+
+# Her bolumde B daha iyi (0.90>0.80, 0.30>0.20). Peki birlestirince?
+for y in ['A','B']:
+    alt = df[df.yontem==y]
+    print(f"Yontem {y} GENEL oran:",
+          round(alt.basari.sum()/alt.toplam.sum(), 3))`} />
+
+Her bölümde B daha iyi, ama birleştirilmiş genel oranda A öne geçebilir — çünkü gruplar dengesiz dağılmış. Confounder'a (bölüm) bakmadan karar vermek tam tersi sonuç verir.
+
+## 🔬 Adım adım
+Bir ilişkiyi nedensel yorumlamadan önce:
+
+1. **"Ortak neden var mı?"** diye sor. İki değişkeni birden etkileyen gizli bir confounder olabilir.
+2. **DAG çiz:** Okları koy; nedensel yol mu, ortak neden mi gör.
+3. **Confounder'ı kontrol et:** Alt gruplara böl veya regresyona ekle, ilişki hâlâ duruyor mu?
+4. **Simpson kontrolü:** Genel sonuç ile alt grup sonuçları çelişiyor mu?
+5. **Mümkünse randomize et:** A/B deney confounding'i otomatik eler. Yapamıyorsan diff-in-diff gibi yöntemler.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Korelasyonu nedensellik sanmak:** Yüksek korelasyon, arkada confounder olabilir — tek başına neden kanıtlamaz.
+- **Confounder'ı atlamak:** Kontrol edilmeyen ortak neden, sahte ilişkiyi gerçek gibi gösterir.
+- **Birleştirilmiş veriye körü körüne güvenmek:** Simpson paradoksu yüzünden alt gruplara da bak.
+- **"Collider" kontrolü:** Her değişkeni kontrol etmek de hata; ortak **sonucu** (collider) kontrol etmek sahte ilişki **yaratır**.
+- **Gözlemsel veriden kesin neden çıkarmak:** Randomize deney olmadan nedensellik iddiası temkinli olmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/nedensellik/ex1"
+  prompt="Diff-in-diff: tedavi grubu önce=20, sonra=35; kontrol grubu önce=18, sonra=25. Her grubun değişimini hesapla; tedavinin net etkisini (tedavi_degisim - kontrol_degisim) 'net_etki' değişkenine ata."
+  starterCode={`t_once, t_sonra = 20, 35\nk_once, k_sonra = 18, 25\n# t_degisim = ...\n# k_degisim = ...\n# net_etki = ...`}
+  tests={`assert t_degisim == 15\nassert k_degisim == 7\nassert net_etki == 8`}
+  hintOnFail={`t_degisim = t_sonra - t_once; k_degisim = k_sonra - k_once; net_etki = t_degisim - k_degisim`}
+  solution={`t_once, t_sonra = 20, 35\nk_once, k_sonra = 18, 25\nt_degisim = t_sonra - t_once\nk_degisim = k_sonra - k_once\nnet_etki = t_degisim - k_degisim`}
+/>
+
+## 📝 Özet
+- **Confounder:** hem nedeni hem sonucu etkileyen gizli değişken → sahte korelasyon
+- **Simpson paradoksu:** alt gruplarda bir yön, birleşince **ters** yön
+- **DAG:** nedensel okları çizerek neyi kontrol edeceğini gösterir
+- **Treatment effect:** en temizi **randomize deney**; yoksa kontrol/diff-in-diff
+- **Diff-in-diff:** tedavi ve kontrolün önce-sonra değişim farkı = net etki
+- Collider'ı kontrol etmek sahte ilişki **yaratır** — her şeyi kontrol etme

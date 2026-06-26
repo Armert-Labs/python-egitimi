@@ -1,0 +1,137 @@
+---
+title: "Proje: E-ticaret Analitik Rapor Motoru"
+description: "Window functions, CTE, JOIN fan-out farkındalığı ve GROUP BY ile gerçek raporlar"
+sidebar:
+  order: 7.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede öğrendiğin ileri SQL tekniklerini birleştirip küçük bir **analitik rapor motoru** yazacaksın. Üç gerçek soruyu yanıtlayacaksın:
+1. **Her müşterinin en çok harcadığı top-3 ürünü** (window function).
+2. **Aylık ciro ve birikimli (running total) toplam** (window + tarih gruplama).
+3. **Müşteri başına toplam ciro** — fan-out tuzağına düşmeden (CTE ile doğru sayım).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Rapor mutfağı:** Ham veriler (siparişler, kalemler) mutfaktaki malzemelerdir. Rapor motoru ise bu malzemeleri farklı tabaklara dönüştüren şeftir. Aynı malzemeden (siparişler) "top ürün listesi", "aylık ciro grafiği", "müşteri sıralaması" gibi farklı tabaklar çıkarırsın. Her tabağın tarifi (sorgu) farklıdır ama malzeme aynıdır.
+</Callout>
+
+## 📋 Plan
+Projeyi parçalara böleriz:
+
+1. **Veri modeli:** `musteriler`, `siparisler`, `kalemler` tabloları (sipariş bire-çok kalem → fan-out riski burada).
+2. **Rapor 1 — Top-N:** `ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC)` ile her müşteride sırala, dışta `<= 3` filtrele.
+3. **Rapor 2 — Running total:** Aylık ciroyu `GROUP BY` ile özetle, sonra `SUM() OVER (ORDER BY ay)` ile birikimli topla.
+4. **Rapor 3 — Fan-out'suz ciro:** Tutarı kalem JOIN'inden **önce** CTE'de hesapla, sonra müşteriyle birleştir.
+
+## 🧩 Parça 1 — Veri Modeli ve Örnek Veri
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE musteriler (id INTEGER, ad TEXT)")
+imlec.executemany("INSERT INTO musteriler VALUES (?,?)", [(1,'Ali'),(2,'Ela')])
+imlec.execute("CREATE TABLE siparisler (id INTEGER, musteri_id INTEGER, ay TEXT)")
+imlec.executemany("INSERT INTO siparisler VALUES (?,?,?)", [
+    (1,1,'2024-01'),(2,1,'2024-02'),(3,2,'2024-01'),(4,2,'2024-03')])
+# Bir siparişin BİRDEN ÇOK kalemi var -> fan-out kaynağı
+imlec.execute("CREATE TABLE kalemler (siparis_id INTEGER, urun TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO kalemler VALUES (?,?,?)", [
+    (1,'Kalem',50),(1,'Defter',30),
+    (2,'Çanta',200),
+    (3,'Kitap',120),(3,'Kalem',20),
+    (4,'Defter',40)])
+print("Veri hazır.")
+print("Toplam kalem sayısı:", imlec.execute("SELECT COUNT(*) FROM kalemler").fetchone()[0])`} />
+
+## 🧩 Parça 2 — Rapor 1: Her Müşteride Top Ürünler (Window)
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE musteriler (id INTEGER, ad TEXT)")
+imlec.executemany("INSERT INTO musteriler VALUES (?,?)", [(1,'Ali'),(2,'Ela')])
+imlec.execute("CREATE TABLE siparisler (id INTEGER, musteri_id INTEGER, ay TEXT)")
+imlec.executemany("INSERT INTO siparisler VALUES (?,?,?)", [(1,1,'2024-01'),(2,1,'2024-02'),(3,2,'2024-01'),(4,2,'2024-03')])
+imlec.execute("CREATE TABLE kalemler (siparis_id INTEGER, urun TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO kalemler VALUES (?,?,?)", [(1,'Kalem',50),(1,'Defter',30),(2,'Çanta',200),(3,'Kitap',120),(3,'Kalem',20),(4,'Defter',40)])
+
+# Her müşterinin ürün bazında toplam harcaması, sonra müşteri içinde sırala
+imlec.execute("""
+WITH urun_harcama AS (
+  SELECT m.ad AS musteri, k.urun, SUM(k.tutar) AS harcama
+  FROM musteriler m
+  JOIN siparisler s ON s.musteri_id = m.id
+  JOIN kalemler k ON k.siparis_id = s.id
+  GROUP BY m.ad, k.urun
+)
+SELECT musteri, urun, harcama,
+  ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) AS sira
+FROM urun_harcama
+""")
+print("Her müşterinin ürün sıralaması:")
+for r in imlec.fetchall():
+    print("  ", r)`} />
+
+## 🔬 Adım adım — Top-N Mantığı
+1. `WITH urun_harcama AS (...)` → önce müşteri+ürün bazında toplam harcamayı bir CTE'de hesaplarız (`GROUP BY m.ad, k.urun`).
+2. `ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC)` → her müşterinin pencereleri ayrılır, harcamaya göre 1'den numaralandırılır.
+3. **Top-3 için:** Bu sorguyu bir alt sorguya/CTE'ye sarıp dışta `WHERE sira <= 3` yazarsın (window doğrudan `WHERE`'de çalışmaz).
+
+## 🧩 Parça 3 — Rapor 2: Aylık Ciro + Running Total
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE siparisler (id INTEGER, ay TEXT)")
+imlec.executemany("INSERT INTO siparisler VALUES (?,?)", [(1,'2024-01'),(2,'2024-02'),(3,'2024-01'),(4,'2024-03')])
+imlec.execute("CREATE TABLE kalemler (siparis_id INTEGER, tutar INTEGER)")
+imlec.executemany("INSERT INTO kalemler VALUES (?,?)", [(1,80),(2,200),(3,140),(4,40)])
+
+imlec.execute("""
+WITH aylik AS (
+  SELECT s.ay, SUM(k.tutar) AS ciro
+  FROM siparisler s JOIN kalemler k ON k.siparis_id = s.id
+  GROUP BY s.ay
+)
+SELECT ay, ciro,
+  SUM(ciro) OVER (ORDER BY ay) AS birikimli
+FROM aylik ORDER BY ay
+""")
+print("Ay | Ciro | Birikimli")
+for ay, ciro, birikimli in imlec.fetchall():
+    print(f"{ay} | {ciro} | {birikimli}")`} />
+
+## ✅ Kontrol Listesi
+- [ ] Sipariş–kalem JOIN'inde fan-out farkındasın: tutar toplamını **doğru** seviyede yapıyorsun (kalem seviyesi).
+- [ ] Top-N için window'u alt sorguya sarıp dışta `WHERE sira <= N` uyguluyorsun.
+- [ ] Running total `SUM() OVER (ORDER BY ...)` ile, sıralama anahtarı doğru.
+- [ ] CTE'ler raporu okunaklı adımlara bölüyor.
+- [ ] Sonuçları gözle doğruladın (küçük veride elle hesapla, eşleşiyor mu).
+
+<Callout type="ipucu">
+Gerçek bir projede bu raporları her seferinde baştan hesaplamak yerine sonuçları bir **rapor tablosuna** (özet/materialized) yazıp periyodik yenileyebilirsin. Window + CTE ile "doğru" sorguyu kurmak ilk adımdır; "hızlı" yapmak (index, önbellekleme) ikinci adımdır.
+</Callout>
+
+## ✏️ Alıştırma — Top-1 Ürünü Çıkar
+
+<Exercise
+  id="16-sql/proje-analitik-rapor/ex1"
+  prompt="urun_harcama(musteri, urun, harcama) tablosu hazır. HER müşterinin EN ÇOK harcadığı (sira=1) ürünü bul. Window'u alt sorguya sarıp dışta sira=1 filtrele. 'MUSTERI -> URUN' biçiminde, müşteri adına göre alfabetik yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urun_harcama (musteri TEXT, urun TEXT, harcama INTEGER)")\nimlec.executemany("INSERT INTO urun_harcama VALUES (?,?,?)", [('Ali','Kalem',70),('Ali','Çanta',200),('Ela','Kitap',140),('Ela','Defter',40)])`}
+  starterCode={`# Window'u alt sorguda hesapla, dista WHERE sira=1\n# imlec.execute("""\n# SELECT musteri, urun FROM (\n#   SELECT musteri, urun,\n#     ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) AS sira\n#   FROM urun_harcama\n# ) WHERE sira=1 ORDER BY musteri""")\n# for m, u in imlec.fetchall():\n#     print(f"{m} -> {u}")\n`}
+  expectStdout={`Ali -> Çanta\nEla -> Kitap`}
+  hintOnFail={`ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) ile sira ver, sorguyu alt sorguya sar, dista WHERE sira=1. Ali'de Canta(200), Ela'da Kitap(140) sira 1.`}
+  solution={`imlec.execute("""\nSELECT musteri, urun FROM (\n  SELECT musteri, urun,\n    ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) AS sira\n  FROM urun_harcama\n) WHERE sira=1 ORDER BY musteri""")\nfor m, u in imlec.fetchall():\n    print(f"{m} -> {u}")`}
+/>
+
+## 📝 Özet
+- Analitik raporlar aynı ham veriden farklı "tabaklar" çıkarır: top-N, aylık trend, müşteri sıralaması.
+- **Window** (`ROW_NUMBER`, `SUM() OVER`) satır kaybetmeden sıra ve running total verir; top-N için alt sorguya sarılır.
+- **CTE** karmaşık raporu okunaklı adımlara böler; tutarı doğru seviyede toplayarak **fan-out** çift sayımını önler.
+- Önce doğru sorguyu kur (window + CTE + doğru gruplama), sonra performansı (index, özet tablo) düşün.

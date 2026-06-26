@@ -1,0 +1,119 @@
+---
+title: "GroupBy Derinliği: agg vs transform vs apply"
+description: "agg indirger, transform grup sonucunu aynı şekilde yayar, apply geneldir ama yavaş; doğru aracı seçmeyi öğren"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`groupby` sonrası üç farklı aracı ayırt etmeyi öğreneceksin: **`agg`** (her grubu tek değere indirger), **`transform`** (grup sonucunu her satıra geri yayar, şekil korunur), **`apply`** (en esnek ama en yavaş). Doğru aracı seçmek pandas'ta en sık yapılan hatayı ortadan kaldırır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıf ortalaması üç ayrı soru:** Bir öğretmen düşün.
+- "**Her sınıfın ortalaması kaç?**" → 3 sınıf, 3 sayı. Bu `agg` (indirgeme).
+- "**Her öğrencinin notu, kendi sınıf ortalamasından kaç fazla?**" → cevap için her öğrencinin yanına kendi sınıf ortalamasını yazman gerekir; satır sayısı değişmez. Bu `transform` (yayma).
+- "**Her sınıfta en yüksek 2 notu olan öğrencileri getir**" → karmaşık, kalıba sığmayan iş. Bu `apply` (esnek ama yavaş).
+</Callout>
+
+## 📖 Kavram
+| Araç | Ne yapar | Çıktının boyutu |
+|------|----------|-----------------|
+| `agg` | Her grubu **tek değere** indirir | Grup sayısı kadar satır |
+| `transform` | Grup hesabını **her satıra geri yayar** | Orijinalle **aynı** satır sayısı |
+| `apply` | Gruba istediğin fonksiyonu uygular | Fonksiyona göre değişir (esnek) |
+
+Anahtar sezgi: **şekil (satır sayısı)**.
+- Özet tablo istiyorsan → `agg`.
+- Sonucu **orijinal tabloya yeni sütun olarak eklemek** istiyorsan → `transform` (çünkü satır sayısı korunur, hizalama otomatik olur).
+- İkisine de sığmayan, grup başına serbest mantık gerekiyorsa → `apply` (ama vektörel `agg`/`transform` varsa onları tercih et; `apply` Python döngüsüne yakın çalıştığı için yavaştır).
+
+## ▶️ Canlı Örnek — Üçünü Yan Yana
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sinif": ["A", "A", "B", "B", "B"],
+    "not_": [50, 90, 60, 80, 70],
+})
+
+# agg: her sinif tek deger -> 2 satir
+print("agg (indirgeme):")
+print(df.groupby("sinif")["not_"].agg("mean"))
+print("--- transform (yayma, 5 satir):")
+print(df.groupby("sinif")["not_"].transform("mean"))`} />
+
+`agg` 2 satır (A, B) verir; `transform` ise 5 satır verir çünkü her öğrencinin yanına kendi sınıf ortalamasını yazar.
+
+## 🔬 Adım adım
+1. `agg("mean")` → her grubu ortalamasına **indirger**: A=70, B=70. Çıktı index'i grup isimleridir.
+2. `transform("mean")` → aynı ortalamayı hesaplar ama **orijinal satır düzeninde geri yayar**: A satırlarına 70, B satırlarına 70 yazar, 5 değer döner.
+3. `transform` sonucu orijinalle aynı uzunlukta olduğu için doğrudan yeni sütuna atanabilir.
+
+### transform ile yeni sütun: "ortalamadan sapma"
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sinif": ["A", "A", "B", "B", "B"],
+    "not_": [50, 90, 60, 80, 70],
+})
+
+# Her ogrencinin notu, kendi sinif ortalamasindan ne kadar farkli?
+df["sinif_ort"] = df.groupby("sinif")["not_"].transform("mean")
+df["sapma"] = df["not_"] - df["sinif_ort"]
+print(df)`} />
+
+Bunu `agg` ile yapmak için önce özet üretip sonra `merge` etmen gerekirdi — `transform` tek satırda halleder.
+
+### apply — esnek ama son çare
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sinif": ["A", "A", "B", "B", "B"],
+    "not_": [50, 90, 60, 80, 70],
+})
+
+# Her siniftan en yuksek 2 notu getir (agg/transform'a sigmayan is)
+en_iyiler = df.groupby("sinif", group_keys=False).apply(
+    lambda g: g.nlargest(2, "not_")
+)
+print(en_iyiler)`} />
+
+<Callout type="ipucu">
+`apply` her grubu ayrı bir Python fonksiyon çağrısına sokar; binlerce grupta yavaşlar. Aynı işi `agg` veya `transform` ile (yerleşik isimle `"mean"`, `"sum"` gibi) yapabiliyorsan onları seç — onlar C hızında çalışır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Grup ortalamasını yeni sütun yapacağım" derken `agg` kullanma.** `agg` grup sayısı kadar satır döndürür; orijinale eklemek için fazladan `merge` gerekir. Doğru araç `transform`'dur — satır sayısı korunduğu için doğrudan atanır.
+</Callout>
+
+<Callout type="uyari">
+Her şeyi `apply` ile yapmak cazip ama tuzak. `apply` esnek olduğu için "her zaman işe yarar" ama yavaştır. Önce "bu bir indirgeme mi (agg) yoksa yayma mı (transform)?" diye sor; `apply`'ı yalnızca ikisi de yetmezse kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/groupby-transform-apply/ex1"
+  prompt="Her 'kategori' icin 'fiyat' ortalamasini transform ile hesaplayip 'ort' sutununa ata (df ile ayni satir sayisinda olmali)."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({\n    "kategori": ["x", "x", "y", "y"],\n    "fiyat": [10, 20, 100, 200],\n})\n# df["ort"] = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert list(df["ort"]) == [15, 15, 150, 150]`}
+  packages={['pandas']}
+  hintOnFail={`df["ort"] = df.groupby("kategori")["fiyat"].transform("mean")`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "kategori": ["x", "x", "y", "y"],\n    "fiyat": [10, 20, 100, 200],\n})\ndf["ort"] = df.groupby("kategori")["fiyat"].transform("mean")`}
+/>
+
+## 📝 Özet
+- `agg` → her grubu **tek değere indirger** (özet tablo, grup sayısı kadar satır)
+- `transform` → grup sonucunu **her satıra geri yayar** (orijinalle aynı şekil; yeni sütun için ideal)
+- `apply` → en esnek ama en yavaş; yalnızca diğer ikisi yetmezse
+- Doğru araç sorusu: "indirgeme mi (agg), yayma mı (transform), serbest mi (apply)?"

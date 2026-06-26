@@ -1,0 +1,104 @@
+---
+title: "Kilitleme, MVCC ve Deadlock"
+description: "SELECT FOR UPDATE, optimistic vs pessimistic locking ve deadlock'tan kaçınma"
+sidebar:
+  order: 6.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Aynı veriye **aynı anda** iki kullanıcı yazmaya çalıştığında ne olduğunu öğreneceksin: kilitler (lock), `SELECT ... FOR UPDATE`, optimistic (iyimser) ve pessimistic (kötümser) kilitleme yaklaşımları, ve iki işlemin birbirini sonsuza dek beklediği **deadlock**'tan tutarlı kilit sırasıyla nasıl kaçınılacağı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Son bir koltuk, iki alıcı:** Sinemada tek koltuk kaldı, iki kişi aynı anda "satın al" dedi. İkisi de "koltuk boş" diye okuyup ikisi de satın alırsa koltuk **iki kez** satılır. **Pessimistic locking** "ben okurken bu koltuğu kilitliyorum, sen bekle" der (kötümser: çakışma olacağını varsayar). **Optimistic locking** ise "herkes okusun, ama yazarken 'okuduğumdan beri değişmiş mi?' diye kontrol ederim; değişmişse iptal edip baştan denerim" der (iyimser: çakışma nadir varsayar). Deadlock ise iki kişinin birbirinin tuttuğu kapıyı beklemesidir — ikisi de açmaz, ikisi de bekler.
+</Callout>
+
+## 📖 Kavram
+**Kilit (lock):** Bir işlem bir satırı değiştirirken o satıra kilit koyar; başka işlem o kilidi beklemek zorunda kalır. Böylece "ikisi de okudu, ikisi de yazdı" (lost update) önlenir.
+
+**`SELECT ... FOR UPDATE`** (pessimistic): Bir satırı okurken **kilitler** — "bunu güncelleyeceğim, kimse dokunmasın". Stok düşme, koltuk rezervasyonu gibi yerlerde kullanılır.
+
+**Optimistic locking:** Kilit koymaz; bir **versiyon** (ya da `updated_at`) sütunu tutar. Güncellerken `WHERE version = okudugum_version` koyar. Başkası araya girip versiyonu değiştirdiyse `UPDATE` 0 satır etkiler → çakışmayı anlar, baştan dener.
+
+**MVCC** (Multi-Version Concurrency Control — çok sürümlü eşzamanlılık): PostgreSQL gibi sistemlerin "okuyanlar yazanları, yazanlar okuyanları bloklamaz" hilesi. Her işlem verinin kendi **anlık görüntüsünü** (snapshot) görür; güncelleme eski sürümü silmez, yeni bir sürüm yazar.
+
+**Deadlock:** İşlem A satır 1'i kilitleyip satır 2'yi bekler; işlem B satır 2'yi kilitleyip satır 1'i bekler → ikisi de sonsuza dek bekler. Veritabanı bunu algılar ve birini iptal eder.
+
+<Callout type="ipucu">
+**Deadlock'tan kaçınmanın altın kuralı:** Birden çok satırı/tabloyu kilitleyen tüm işlemler bunu **aynı sırayla** yapsın (örn. her zaman küçük id'den büyüğe). O zaman "A önce 1 sonra 2", "B de önce 1 sonra 2" ister; biri 1'i alır, diğeri bekler ama döngü oluşmaz.
+</Callout>
+
+## ▶️ Örnek — Optimistic Locking (Versiyon Kontrolü)
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE urun (id INTEGER, adet INTEGER, version INTEGER)")
+imlec.execute("INSERT INTO urun VALUES (1, 10, 1)")
+
+def optimistik_dus(miktar):
+    # 1) Oku (versiyonla birlikte)
+    imlec.execute("SELECT adet, version FROM urun WHERE id=1")
+    adet, ver = imlec.fetchone()
+    yeni = adet - miktar
+    # 2) Yaz: SADECE versiyon hâlâ aynıysa; versiyonu da artır
+    imlec.execute(
+        "UPDATE urun SET adet=?, version=version+1 WHERE id=1 AND version=?",
+        (yeni, ver))
+    if imlec.rowcount == 1:
+        print(f"Başarılı: adet {adet} -> {yeni} (v{ver} -> v{ver+1})")
+    else:
+        print("Çakışma! Araya başkası girdi, baştan denenmeli")
+
+optimistik_dus(3)   # başarılı
+# Birisi araya girip versiyonu değiştirsin (simülasyon):
+imlec.execute("UPDATE urun SET version = version + 1 WHERE id=1")
+print("(başka biri kaydı değiştirdi)")
+# Eski versiyonla yazmaya çalışan ikinci işlem artık eşleşemez
+imlec.execute("SELECT adet, version FROM urun WHERE id=1")
+print("Güncel durum:", imlec.fetchone())`} />
+
+## 🔬 Adım adım
+1. Ürün `adet=10, version=1`. İşlem değeri ve versiyonu birlikte **okur**.
+2. `UPDATE ... WHERE id=1 AND version=1` → versiyon hâlâ 1 ise yazar ve versiyonu 2 yapar. `rowcount == 1` → başarı.
+3. Araya başka bir işlem girip versiyonu değiştirirse, ilk işlemin `WHERE version = (eski)` koşulu artık eşleşmez → `UPDATE` **0 satır** etkiler (`rowcount == 0`) → çakışma anlaşılır, işlem baştan denenir.
+4. Böylece kilit tutmadan, "lost update" (kaybolan güncelleme) engellenmiş olur.
+
+<Callout type="ipucu">
+**Hangisini seç?** Çakışma **nadirse** optimistic (kilit yok, hızlı, çakışınca tekrar dene) idealdir — örn. profil düzenleme. Çakışma **sıksa** ya da tekrar denemek pahalıysa pessimistic (`SELECT ... FOR UPDATE`) daha uygundur — örn. son bir bilet için yoğun talep.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Oku-değiştir-yaz arasında kilit/versiyon olmaması:** `SELECT adet` → Python'da `adet-1` → `UPDATE SET adet=9`. İki işlem aynı anda 10 okursa ikisi de 9 yazar; bir düşüş **kaybolur**. Ya `FOR UPDATE` ile kilitle, ya optimistic versiyon kullan, ya da atomik yaz: `UPDATE ... SET adet = adet - 1`.
+
+**Tutarsız kilit sırası → deadlock:** Bir yerde "önce hesap A sonra B", başka yerde "önce B sonra A" kilitlersen deadlock kaçınılmazdır. Tüm kod yollarında **aynı sırayı** uygula.
+
+**Uzun süreli kilit:** `FOR UPDATE` ile kilitleyip arada yavaş bir işlem (ağ çağrısı, kullanıcı beklemesi) yapmak başkalarını uzun süre bekletir. Kilidi al, hızlı bitir, commit et.
+
+**`rowcount`'u kontrol etmemek (optimistic):** `UPDATE`'ten sonra kaç satır etkilendiğine bakmazsan çakışmayı **fark etmezsin**; "başarılı sandın ama yazılmadı" durumu oluşur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/kilitleme-deadlock/ex1"
+  prompt="urun(id, adet, version) için optimistic update yaz: okunan versiyon 'beklenen_v' veriliyor. UPDATE ... WHERE id=1 AND version=beklenen_v ile adedi 2 düşür ve versiyonu artır. Etkilenen satır 1 ise 'OK' yoksa 'CAKISMA' yazdır. Burada beklenen_v=1 ve kayıt v1 olduğundan OK beklenir."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urun (id INTEGER, adet INTEGER, version INTEGER)")\nimlec.execute("INSERT INTO urun VALUES (1, 8, 1)")\nbeklenen_v = 1`}
+  starterCode={`# imlec.execute("UPDATE urun SET adet=adet-2, version=version+1 WHERE id=1 AND version=?", (beklenen_v,))\n# print("OK" if imlec.rowcount == 1 else "CAKISMA")\n`}
+  expectStdout={`OK`}
+  hintOnFail={`WHERE'e version=beklenen_v kosulunu ekle, version=version+1 ile artir. Sonra imlec.rowcount==1 ise OK. Kayit v1, beklenen_v=1 oldugu icin eslesir.`}
+  solution={`imlec.execute("UPDATE urun SET adet=adet-2, version=version+1 WHERE id=1 AND version=?", (beklenen_v,))\nprint("OK" if imlec.rowcount == 1 else "CAKISMA")`}
+/>
+
+## 📝 Özet
+- Kilit, aynı satıra eşzamanlı yazmada "kaybolan güncelleme"yi önler; `SELECT ... FOR UPDATE` satırı okurken kilitler (pessimistic).
+- **Optimistic locking**: kilit yok, `version`/`updated_at` ile `WHERE version=?`; `rowcount==0` ise çakışma anlaşılır ve baştan denenir.
+- **MVCC** okuyanlarla yazanları birbirinden bağımsız kılar (her işlem kendi snapshot'ını görür).
+- **Deadlock** karşılıklı beklemedir; tüm işlemlerde **aynı kilit sırasını** kullanarak kaçınılır.

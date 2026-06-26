@@ -1,0 +1,162 @@
+---
+title: Sistematik EDA Metodolojisi
+description: "Disiplinli EDA sırası: yapı, tek değişken, çift değişken, eksiklik, aykırı, leakage, Simpson"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+EDA'yı (Exploratory Data Analysis — keşifçi veri analizi) rastgele grafik çizmek olmaktan çıkarıp **disiplinli bir sıraya** oturtacaksın. İyi bir analist hep aynı kontrol listesini takip eder: yapı → tek değişken → çift değişken → eksiklik → aykırı → leakage → Simpson. Bu sıranın neden bu sırada olduğunu öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doktorun muayene sırası:** İyi bir doktor hastaya bakar bakmaz ilaç yazmaz. Önce genel hâline bakar (yapı), nabız-ateş ölçer (tek değişken), sonra "şu şikâyetle şu bulgu ilişkili mi?" diye düşünür (çift değişken), eksik tahlil var mı sorar (eksiklik), garip bir değer çıkarsa irdeler (aykırı). Sırayı atlarsa yanlış teşhis koyar. EDA da verinin muayenesidir; sıra önemlidir.
+</Callout>
+
+## 📖 Kavram
+Sistematik EDA'nın yedi adımı:
+
+1. **Yapı (structure):** Kaç satır, kaç sütun? Her sütunun tipi ne (sayı mı, kategori mi, tarih mi)? `df.shape`, `df.dtypes`, `df.info()`
+2. **Tek değişken (univariate):** Her sütuna **tek başına** bak. Sayısal → dağılım/histogram; kategorik → değer sayıları. `df.describe()`, `df["x"].value_counts()`
+3. **Çift değişken (bivariate):** Sütunları **ikişerli** ilişkilendir. İki sayı → korelasyon/scatter; sayı-kategori → grupça ortalama.
+4. **Eksiklik mekanizması (missingness):** Eksik değer var mı ve **neden** eksik? Rastgele mi, yoksa bir kurala göre mi? (Örn. "geliri yüksek olanlar gelirini gizlemiş" → eksiklik tesadüfi değil, bilgi taşıyor.)
+5. **Aykırı (outlier):** Diğerlerinden çok uzak değerler var mı? (Sonraki derste derinleşeceğiz.)
+6. **Leakage taraması (sızıntı):** Bir sütun, tahmin etmeye çalıştığın şeyin **cevabını sızdırıyor** mu? (Örn. "fatura ödendi mi?" sorusunu tahmin ederken "ödeme tarihi" sütunu cevabı ele verir.)
+7. **Simpson paradoksu:** Gruplara ayırınca **ters dönen** ilişki var mı? Bütünde "A daha iyi" görünürken her alt grupta "B daha iyi" çıkabilir.
+
+<Callout type="ipucu">
+Bu sıra rastgele değil: önce **veriyi tanırsın** (1-3), sonra **tuzakları ararsın** (4-7). Tuzakları görmeden model kurarsan, model o tuzakları öğrenir ve gerçek dünyada çöker.
+</Callout>
+
+## ▶️ Canlı Örnek — Adım 1-3: Yapı, Tek ve Çift Değişken
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import io
+
+veri = """sehir,sicaklik,dondurma_satis,gun_tipi
+Izmir,32,420,hafta_sonu
+Izmir,28,310,hafta_ici
+Bursa,24,180,hafta_ici
+Bursa,30,360,hafta_sonu
+Izmir,35,500,hafta_sonu
+Bursa,22,150,hafta_ici"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+print("== 1) YAPI ==")
+print("Boyut:", df.shape)
+print(df.dtypes.to_string())
+print()
+print("== 2) TEK DEGISKEN ==")
+print(df["sicaklik"].describe()[["mean", "min", "max"]].to_string())
+print("gun_tipi:", df["gun_tipi"].value_counts().to_dict())
+print()
+print("== 3) CIFT DEGISKEN (korelasyon) ==")
+print("sicaklik-satis:", round(df["sicaklik"].corr(df["dondurma_satis"]), 3))`} />
+
+<Callout type="ipucu">
+`df.dtypes` her sütunun tipini söyler — `object` genelde metin/kategori, `int64`/`float64` sayıdır. `.corr()` iki sayısal sütun arasındaki ilişkiyi -1 ile +1 arası bir sayıyla verir; +1'e yakınsa "biri artarken diğeri de artıyor". Sıcaklık ile dondurma satışı arasında güçlü pozitif ilişki bekleriz.
+</Callout>
+
+## ▶️ Adım 4: Eksiklik Mekanizması — "Neden" Eksik?
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import numpy as np
+import io
+
+veri = """isim,yas,gelir
+Ali,25,3000
+Ayse,45,
+Mehmet,30,4000
+Zeynep,52,
+Can,28,3500
+Elif,60,"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+print("Eksik sayisi:")
+print(df.isna().sum().to_string())
+print()
+# Eksiklik rastgele mi? Eksik olanların yaşı ile dolu olanların yaşı farklı mı?
+eksik_yas = df.loc[df["gelir"].isna(), "yas"].mean()
+dolu_yas = df.loc[df["gelir"].notna(), "yas"].mean()
+print("Geliri EKSIK olanlarin yas ortalamasi:", round(eksik_yas, 1))
+print("Geliri DOLU olanlarin yas ortalamasi: ", round(dolu_yas, 1))
+print()
+print("Ders: Yaslilar gelirini gizlemis -> eksiklik RASTGELE DEGIL, bilgi tasiyor.")`} />
+
+<Callout type="ipucu">
+`df.isna().sum()` her sütunda kaç eksik olduğunu sayar. Asıl önemli soru "kaç tane eksik?" değil, **"neden eksik?"**dir. Eksik olanlarla dolu olanları karşılaştırınca bir desen görürsen (burada: eksikler hep yaşlı), eksikliğin kendisi bir bilgidir — körlemesine ortalamayla doldurmak veriyi bozar.
+</Callout>
+
+## ▶️ Adım 7: Simpson Paradoksu — Ters Dönen İlişki
+
+<PyCell packages={['pandas','numpy']} code={`import pandas as pd
+import io
+
+# İki tedavi, iki hasta grubu (hafif/ağır)
+veri = """tedavi,siddet,sonuc
+A,hafif,1
+A,hafif,1
+A,hafif,0
+A,agir,0
+B,hafif,1
+B,agir,1
+B,agir,0
+B,agir,0"""
+
+df = pd.read_csv(io.StringIO(veri))
+
+print("== BUTUNDE basari orani ==")
+print(df.groupby("tedavi")["sonuc"].mean().round(2).to_string())
+print()
+print("== GRUPLARA AYIRINCA ==")
+print(df.groupby(["siddet", "tedavi"])["sonuc"].mean().round(2).to_string())
+print()
+print("Bütünde bir tedavi önde görünürken, alt gruplara bakınca tablo değişebilir.")`} />
+
+<Callout type="ipucu">
+`groupby` veriyi gruplara böler. Simpson paradoksu, bir gizli değişken (burada hastalığın şiddeti) grupları farklı doldurduğunda ortaya çıkar: bütüne bakınca "A daha iyi", ama hafif ve ağır hastaları ayrı ayrı bakınca tablo tersine dönebilir. **Bütündeki ilişkiye asla körü körüne güvenme** — kıracak bir gizli grup var mı diye sor.
+</Callout>
+
+## 🔬 Adım adım
+1. **Yapı:** `df.shape`, `df.dtypes`, `df.info()` — neye baktığını anla
+2. **Tek değişken:** her sütunu tek tek (`describe`, `value_counts`)
+3. **Çift değişken:** ikişerli ilişkiler (`corr`, gruplama)
+4. **Eksiklik:** `isna().sum()` ve "neden eksik?" sorusu
+5. **Aykırı:** uç değerleri ara (sonraki ders)
+6. **Leakage:** "bu sütun cevabı sızdırıyor mu?"
+7. **Simpson:** "gruplara ayırınca ilişki ters döner mi?"
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Doğrudan modele/grafiğe atlamak:** Adımları atlayıp "hadi tahmin modeli kuralım" demek en sık hatadır. Yapıyı, eksikliği, leakage'ı görmeden kurulan model, fark edilmeyen tuzakları ezberler ve gerçek veride çöker. EDA bir lükse değil, sigortadır.
+</Callout>
+
+<Callout type="uyari">
+**Eksikliği otomatik ortalamayla doldurmak:** "Eksik mi? Ortalamayı koy geç" kolaycılığı tehlikelidir. Önce eksikliğin **mekanizmasını** anla. Eksiklik rastgele değilse (örn. hep aynı grupta), körlemesine doldurma veriyi yanıltıcı hâle getirir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/eda-metodolojisi/ex1"
+  prompt="CSV'yi oku. EDA'nın ÇİFT DEĞİŞKEN adımı: 'reklam' ve 'satis' sütunları arasındaki korelasyonu df.corr ile hesapla, iki ondalığa yuvarlayıp print et. (reklam ile satis neredeyse tam doğrusal; beklenen: 1.0)"
+  starterCode={`import pandas as pd\nimport io\n\nveri = """reklam,satis\n10,120\n20,210\n30,330\n40,410\n50,520"""\n\ndf = pd.read_csv(io.StringIO(veri))\n# print(round(df["reklam"].corr(df["satis"]), 2))`}
+  expectStdout={`1.0`}
+  hintOnFail={`print(round(df["reklam"].corr(df["satis"]), 2)) — korelasyon 1'e çok yakın çıkmalı.`}
+  solution={`import pandas as pd\nimport io\n\nveri = """reklam,satis\n10,120\n20,210\n30,330\n40,410\n50,520"""\n\ndf = pd.read_csv(io.StringIO(veri))\nprint(round(df["reklam"].corr(df["satis"]), 2))`}
+/>
+
+## 📝 Özet
+- EDA bir grafik koleksiyonu değil, **disiplinli bir sıradır**
+- Sıra: **yapı → tek değişken → çift değişken → eksiklik → aykırı → leakage → Simpson**
+- Önce veriyi tanı (1-3), sonra tuzakları ara (4-7)
+- Eksiklikte "kaç tane?" değil **"neden eksik?"** sorulur
+- **Leakage:** bir sütun cevabı sızdırıyorsa modeli yalancı yapar
+- **Simpson:** bütündeki ilişki gruplara ayrılınca ters dönebilir

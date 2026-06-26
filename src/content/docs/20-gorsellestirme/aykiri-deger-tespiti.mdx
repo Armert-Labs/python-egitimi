@@ -1,0 +1,124 @@
+---
+title: "Aykırı Değer Tespiti: IQR Çitleri, Robust z-skor"
+description: "IQR çitleri ve medyan/MAD tabanlı robust z-skor ile aykırı değer bulma"
+sidebar:
+  order: 5.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Aykırı değerleri (outlier — kalabalıktan çok uzak duran tek tük değerler) **gözle değil, kuralla** bulmayı öğreneceksin: **IQR çitleri** (çeyrekler arası açıklık yöntemi) ve **robust z-skor** (medyan/MAD tabanlı standart z-skorun dayanıklı sürümü). En önemlisi: aykırı ≠ silinecek disiplinini kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıf gezisinde kafile:** Öğretmen kafileyi bir arada tutar. Çoğu öğrenci birbirine yakın yürür (kutu). Öğretmen "şu noktadan şu noktaya kadar normal" diye iki **çit** çizer. Çitin dışına taşan öğrenci "aykırı"dır — ama bu onu hemen geri göndermek demek değildir; belki yavaş yürüyen biridir, belki gerçekten kaybolmuştur. Önce **bakarsın**, sonra karar verirsin.
+</Callout>
+
+## 📖 Kavram
+
+**1) IQR çitleri yöntemi:**
+- **Q1** = %25'lik değer (alt çeyrek), **Q3** = %75'lik değer (üst çeyrek)
+- **IQR** (Interquartile Range — çeyrekler arası açıklık) = Q3 − Q1
+- **Alt çit** = Q1 − 1.5 × IQR, **Üst çit** = Q3 + 1.5 × IQR
+- Bu iki çitin **dışında** kalan her değer aykırı sayılır. (Box plot'un bıyıkları tam da bu çitlerdir.)
+
+**2) Robust z-skor (medyan/MAD):**
+- Klasik z-skor `(x − ortalama) / std` kullanır. Sorun: ortalama ve std'yi **aykırı değerin kendisi bozar** (aykırı değer ortalamayı kendine çeker).
+- Çözüm: **medyan** (aykırıdan etkilenmez) ve **MAD** (Median Absolute Deviation — medyandan sapmaların medyanı).
+- `robust_z = 0.6745 × (x − medyan) / MAD`. Genelde `|robust_z| > 3.5` aykırı sayılır.
+
+| Yöntem | Dayandığı | Aykırıdan etkilenir mi? |
+|---|---|---|
+| Klasik z-skor | ortalama, std | **Evet** (bozulur) |
+| Robust z-skor | medyan, MAD | Hayır (dayanıklı) |
+| IQR çitleri | Q1, Q3 | Hayır (dayanıklı) |
+
+<Callout type="ipucu">
+"Robust" (dayanıklı) demek: birkaç aşırı değer hesabı bozamaz demektir. Aykırı **ararken** aykırıdan etkilenmeyen ölçü kullanmak şarttır — yoksa kedi kendi kuyruğunu kovalar.
+</Callout>
+
+## ▶️ Canlı Örnek — IQR Çitleri
+
+<PyCell packages={['numpy','pandas']} code={`import numpy as np
+
+maaslar = np.array([30, 32, 33, 35, 36, 38, 40, 41, 42, 45, 120])
+
+q1 = np.percentile(maaslar, 25)
+q3 = np.percentile(maaslar, 75)
+iqr = q3 - q1
+
+alt_cit = q1 - 1.5 * iqr
+ust_cit = q3 + 1.5 * iqr
+
+print("Q1:", q1, " Q3:", q3, " IQR:", iqr)
+print("Cit araligi:", round(alt_cit, 1), "->", round(ust_cit, 1))
+
+aykiri = maaslar[(maaslar < alt_cit) | (maaslar > ust_cit)]
+print("Aykiri degerler:", aykiri.tolist())`} />
+
+<Callout type="ipucu">
+`np.percentile(x, 25)` Q1'i, `(75)` Q3'ü verir. Çitleri hesaplayıp `(maaslar < alt_cit) | (maaslar > ust_cit)` ile bir **maske** (True/False dizisi) üretiriz; `|` "veya" demektir. Maaş `120` üst çitin çok üstünde → aykırı olarak yakalanır. Bu, box plot'un sana gösterdiği şeyin tam olarak hesabıdır.
+</Callout>
+
+## ▶️ Robust z-skor — Klasik z'nin Bozulduğu Yer
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import median_abs_deviation
+
+x = np.array([30, 32, 33, 35, 36, 38, 40, 41, 42, 45, 120])
+
+# Klasik z-skor: aykırı değerin kendisi ortalama ve std'yi şişirir
+klasik_z = (x - x.mean()) / x.std()
+
+# Robust z-skor: medyan ve MAD aykırıdan etkilenmez
+mad = median_abs_deviation(x)
+robust_z = 0.6745 * (x - np.median(x)) / mad
+
+print("120 icin klasik z-skor :", round(klasik_z[-1], 2))
+print("120 icin robust z-skor :", round(robust_z[-1], 2))
+print()
+print("Robust z | >3.5 olanlar aykiri:")
+print(x[np.abs(robust_z) > 3.5].tolist())`} />
+
+<Callout type="ipucu">
+`scipy.stats.median_abs_deviation` MAD'i hesaplar. Dikkat: aynı `120` değeri için **klasik z** daha küçük çıkar — çünkü 120 ortalamayı ve std'yi kendine doğru çekip "normalleştirir". Robust z ise medyana dayandığı için 120'yi açıkça aykırı (büyük z) gösterir. Aykırı çoksa veya çok uçtaysa, klasik z onları **gizleyebilir**; robust z gizlemez.
+</Callout>
+
+## 🔬 Adım adım
+1. **IQR yolu:** Q1, Q3 hesapla → IQR = Q3 − Q1 → çitler = Q1 − 1.5·IQR ve Q3 + 1.5·IQR
+2. Çit dışındaki değerleri maskeyle seç
+3. **Robust z yolu:** medyan ve MAD hesapla → `0.6745·(x − medyan)/MAD`
+4. `|robust_z| > 3.5` olanları aykırı işaretle
+5. Aykırıları **bul** — ama hemen silme; her birinin "neden uzak?" sorusunu sor
+6. Karar: gerçek bir uç durum mu (tut), ölçüm/giriş hatası mı (düzelt/çıkar)?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aykırıyı otomatik silmek:** En tehlikeli alışkanlık. Aykırı değer çoğu zaman **en ilginç bilgidir** — dolandırıcılık, arıza, yeni bir müşteri tipi. Körlemesine silmek, tam da bulmak istediğin şeyi çöpe atmak olabilir. Önce anla, sonra karar ver.
+</Callout>
+
+<Callout type="uyari">
+**Aykırı ararken klasik z-skora güvenmek:** Klasik z, ortalama ve std'yi kullandığı için aykırı değerin kendisi tarafından bozulur (özellikle birden çok aykırı varsa). Aykırı **tespitinde** medyan/MAD tabanlı **robust** ölçü ya da IQR çitleri kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/aykiri-deger-tespiti/ex1"
+  prompt="x = [10, 11, 12, 12, 13, 13, 14, 15, 95] dizisinde IQR çitleri yöntemiyle aykırı değerleri bul. Üst çit = Q3 + 1.5*IQR. Aykırı değerlerin listesini print et. (Beklenen: [95])"
+  starterCode={`import numpy as np\nx = np.array([10, 11, 12, 12, 13, 13, 14, 15, 95])\nq1 = np.percentile(x, 25)\nq3 = np.percentile(x, 75)\niqr = q3 - q1\n# alt_cit, ust_cit hesapla; maske ile aykırıları seç; print(... .tolist())`}
+  expectStdout={`[95]`}
+  hintOnFail={`alt = q1 - 1.5*iqr; ust = q3 + 1.5*iqr; print(x[(x<alt)|(x>ust)].tolist())`}
+  solution={`import numpy as np\nx = np.array([10, 11, 12, 12, 13, 13, 14, 15, 95])\nq1 = np.percentile(x, 25)\nq3 = np.percentile(x, 75)\niqr = q3 - q1\nalt = q1 - 1.5 * iqr\nust = q3 + 1.5 * iqr\nprint(x[(x < alt) | (x > ust)].tolist())`}
+/>
+
+## 📝 Özet
+- Aykırı değer **gözle değil kuralla** tespit edilir
+- **IQR çitleri:** Q1 − 1.5·IQR ve Q3 + 1.5·IQR dışı (box plot bıyıklarının hesabı)
+- **Robust z-skor:** `0.6745·(x − medyan)/MAD`; `|z| > 3.5` → aykırı
+- Klasik z-skor aykırıdan **bozulur**; tespit için robust ölçü kullan
+- En önemli disiplin: **aykırı ≠ silinecek** — önce "neden?" diye sor

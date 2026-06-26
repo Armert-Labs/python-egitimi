@@ -1,0 +1,130 @@
+---
+title: "MultiIndex (Hiyerarşik İndeks)"
+description: "İç içe index seviyelerini xs, swaplevel, droplevel, sort_index ile korkmadan yönet; karmaşık özetlerin temeli"
+sidebar:
+  order: 6.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**MultiIndex (hiyerarşik index, iç içe etiket katmanları)** ile çalışmayı öğreneceksin. `xs` (kesit alma), `swaplevel` (seviye değiştirme), `droplevel` (seviye atma) ve `sort_index` ile çok katmanlı index'i korkmadan yönetmek karmaşık özetlerin temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dosya dolabı ve klasörler:** Tek index düz bir liste gibidir: her satırın tek etiketi var. MultiIndex ise **çekmece içinde klasör** gibidir: önce "Şehir" çekmecesini açarsın, içinde "Yıl" klasörleri vardır. "Ankara → 2023" diye iki kademeli adresle tek bir satıra ulaşırsın. `groupby(["sehir", "yil"])` yaptığında pandas sana tam böyle iki katmanlı bir index verir.
+</Callout>
+
+## 📖 Kavram
+**MultiIndex**, bir eksende birden fazla etiket seviyesi olmasıdır. En çok `groupby` ile birden fazla sütuna göre grupladığında karşına çıkar. Yönetim araçları:
+
+- **`xs(deger, level=...)`**: Belirli bir seviyeden **kesit (cross-section)** alır. "Sadece 2023 yılına ait tüm şehirler" gibi.
+- **`swaplevel(i, j)`**: İki seviyenin yerini değiştirir (örn. şehir↔yıl).
+- **`droplevel(level)`**: Bir seviyeyi tamamen atar (artık gerekmiyorsa).
+- **`sort_index()`**: Index'i seviyelere göre sıralar. **MultiIndex'te dilimleme yapmadan önce sıralamak şarttır** — sıralı değilse pandas performans uyarısı/hatası verebilir.
+- **`reset_index()`**: MultiIndex'i normal sütunlara geri döker (düz tabloya dönmek için).
+
+## ▶️ Canlı Örnek — groupby ile MultiIndex Oluşturmak
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Ank", "Izm", "Izm"],
+    "yil": [2022, 2023, 2022, 2023],
+    "satis": [100, 150, 200, 250],
+})
+
+ozet = df.groupby(["sehir", "yil"])["satis"].sum()
+print(ozet)
+print("--- Index tipi:")
+print(type(ozet.index).__name__)`} />
+
+İki sütuna göre gruplayınca çıktının index'i `MultiIndex` oldu: dış seviye şehir, iç seviye yıl.
+
+## 🔬 Adım adım
+1. `groupby(["sehir", "yil"])` → iki katmanlı gruplar oluşturur.
+2. `.sum()` → her (şehir, yıl) ikilisi için toplam.
+3. Sonuç Series'inin index'i iki seviyelidir; "Ank" altında 2022 ve 2023 satırları yuvalanır.
+
+### xs — seviyeden kesit almak
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Ank", "Izm", "Izm"],
+    "yil": [2022, 2023, 2022, 2023],
+    "satis": [100, 150, 200, 250],
+})
+ozet = df.groupby(["sehir", "yil"])["satis"].sum()
+
+# Sadece 2023 yilina ait tum sehirler
+print("xs ile 2023 kesiti:")
+print(ozet.xs(2023, level="yil"))`} />
+
+`xs(2023, level="yil")` dış index'i (şehir) korur, sadece iç seviyeden 2023'ü süzer.
+
+### swaplevel, droplevel, sort_index
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Ank", "Izm", "Izm"],
+    "yil": [2022, 2023, 2022, 2023],
+    "satis": [100, 150, 200, 250],
+})
+ozet = df.groupby(["sehir", "yil"])["satis"].sum()
+
+# Seviyeleri yer degistir (yil one gelsin) ve sirala
+takas = ozet.swaplevel().sort_index()
+print("swaplevel + sort_index (yil disarida):")
+print(takas)
+
+# Bir seviyeyi tamamen at (yil'i dusur)
+print("--- droplevel('yil'): (dikkat, etiketler tekrar edebilir)")
+print(ozet.droplevel("yil"))`} />
+
+### reset_index — düz tabloya geri dön
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Ank", "Izm"],
+    "yil": [2022, 2023, 2022],
+    "satis": [100, 150, 200],
+})
+ozet = df.groupby(["sehir", "yil"])["satis"].sum()
+
+# MultiIndex'i normal sutunlara cevir
+duz = ozet.reset_index()
+print(duz)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+MultiIndex'te dilimleme/seçim yapmadan önce **`sort_index()` çağır.** Sıralanmamış bir MultiIndex'te kademeli seçim `PerformanceWarning` verir veya hata fırlatabilir. "Önce sırala, sonra dilimle" kuralını alışkanlık yap.
+</Callout>
+
+<Callout type="ipucu">
+İç seviyeden değil de adıyla seçim yaparken `xs` en güvenlisidir: `xs(deger, level="ad")`. Hangi seviyenin hangi sırada olduğunu unutursan `ozet.index.names` ile seviye isimlerini görebilirsin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/multiindex/ex1"
+  prompt="ozet (MultiIndex Series) icinden 'Izm' sehrine ait kesiti xs ile al ve 'izmir' degiskenine ata."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({\n    "sehir": ["Ank", "Ank", "Izm", "Izm"],\n    "yil": [2022, 2023, 2022, 2023],\n    "satis": [100, 150, 200, 250],\n})\nozet = df.groupby(["sehir", "yil"])["satis"].sum()\n# izmir = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert izmir.loc[2022] == 200\nassert izmir.loc[2023] == 250`}
+  packages={['pandas']}
+  hintOnFail={`izmir = ozet.xs("Izm", level="sehir")`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "sehir": ["Ank", "Ank", "Izm", "Izm"],\n    "yil": [2022, 2023, 2022, 2023],\n    "satis": [100, 150, 200, 250],\n})\nozet = df.groupby(["sehir", "yil"])["satis"].sum()\nizmir = ozet.xs("Izm", level="sehir")`}
+/>
+
+## 📝 Özet
+- **MultiIndex** = iç içe etiket katmanları; çoğunlukla `groupby(["a", "b"])` ile doğar
+- `xs(deger, level=...)` → bir seviyeden kesit al
+- `swaplevel` → seviyeleri takasla; `droplevel` → seviye at; `sort_index` → dilimlemeden önce sırala
+- `reset_index()` → MultiIndex'i düz sütunlara geri çevir

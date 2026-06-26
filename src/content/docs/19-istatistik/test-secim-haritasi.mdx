@@ -1,0 +1,116 @@
+---
+title: "Test Seçim Haritası ve Varsayım Kontrolü"
+description: "Hangi test ne zaman: normallik, varyans ve parametrik-olmayan alternatifler"
+sidebar:
+  order: 5.1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Hangi testi kullanacağım?" sorusuna sistemli yanıt vermeyi öğreneceksin. **Veri türü + grup sayısı + varsayımlar** seni doğru teste götürür. **Normallik** (Shapiro-Wilk) ve **varyans eşitliği** (Levene) kontrolünü yapacak, varsayım tutmadığında **parametrik-olmayan** alternatifleri (Mann-Whitney, Wilcoxon) kullanacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doğru anahtar:** Her kilide her anahtar uymaz. Yanlış teste zorlamak, kapıyı kırmaktır — sonuç çıkar ama **güvenilmez**. Önce kilide (veriye) bak: kaç grup var? Veri çan biçiminde mi? Sonra **uyan anahtarı** seç. İstatistikte "her şeye t-test" yaklaşımı, her kilide aynı anahtarı denemek gibidir.
+</Callout>
+
+## 📖 Kavram — Karar Haritası
+İki bağımsız grubu karşılaştırırken:
+
+| Durum | Veri normal mi? | Varyanslar eşit mi? | Test |
+|-------|----------------|---------------------|------|
+| 2 bağımsız grup | Evet | Evet | **Student t-test** |
+| 2 bağımsız grup | Evet | Hayır | **Welch t-test** (`equal_var=False`) |
+| 2 bağımsız grup | Hayır | — | **Mann-Whitney U** |
+| 2 eşleşmiş grup (önce/sonra) | Evet | — | **Eşleşmiş t-test** |
+| 2 eşleşmiş grup | Hayır | — | **Wilcoxon signed-rank** |
+
+**Varsayımlar nasıl kontrol edilir:**
+
+- **Normallik → Shapiro-Wilk testi:** `shapiro(veri)`. **p &gt; 0.05** ise "normalden sapma yok" (varsayım tutuyor). Burada **büyük p iyidir** — H₀ "veri normaldir".
+- **Varyans eşitliği → Levene testi:** `levene(a, b)`. **p &gt; 0.05** ise varyanslar eşit sayılır.
+
+**Parametrik vs parametrik-olmayan:** Parametrik testler (t-test) veriyi normal varsayar ve ortalamayı karşılaştırır. **Parametrik-olmayan** testler (Mann-Whitney, Wilcoxon) dağılım varsaymaz, **sıralamalar** üzerinden çalışır; aykırı değerlere ve çarpık veriye dayanıklıdır.
+
+## ▶️ Canlı Örnek — Varsayım Kontrolü
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import shapiro, levene
+rng = np.random.default_rng(0)
+
+a = rng.normal(50, 5, 60)
+b = rng.normal(53, 5, 60)
+
+# 1) Normallik (her grup ayrı)
+p_a = shapiro(a).pvalue
+p_b = shapiro(b).pvalue
+print("Shapiro A p:", round(p_a,3), "-> normal" if p_a>0.05 else "-> degil")
+print("Shapiro B p:", round(p_b,3), "-> normal" if p_b>0.05 else "-> degil")
+
+# 2) Varyans eşitliği
+p_lev = levene(a, b).pvalue
+print("Levene p   :", round(p_lev,3), "-> esit varyans" if p_lev>0.05 else "-> farkli")`} />
+
+İkisi de normal ve varyanslar eşitse → klasik t-test. Birinde sapma varsa → harita seni başka teste yönlendirir.
+
+## ▶️ Varsayım Tutmazsa: Mann-Whitney
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import ttest_ind, mannwhitneyu, shapiro
+rng = np.random.default_rng(1)
+
+# Çarpık veri (üstel) + aykırı değer -> normallik bozuk
+a = rng.exponential(2, 40)
+b = rng.exponential(3, 40)
+
+print("Shapiro A p:", round(shapiro(a).pvalue, 4), "(<0.05 -> normal degil)")
+
+# Normal degil -> Mann-Whitney (parametrik-olmayan)
+u, p = mannwhitneyu(a, b)
+print("Mann-Whitney p:", round(p, 4))
+print("Karar:", "fark var" if p < 0.05 else "fark yok")`} />
+
+Veri normal olmadığında t-test yerine **Mann-Whitney** doğru seçimdir — sıralamalara dayandığı için çarpıklık ve aykırı değer onu bozmaz.
+
+## 🔬 Adım adım
+Bir karşılaştırma yaparken:
+
+1. **Kaç grup?** 2 grup mu, 3+ mı? (3+ ise ANOVA dersine git.)
+2. **Bağımsız mı eşleşmiş mi?** Aynı kişilerin önce/sonrası → eşleşmiş.
+3. **Normallik kontrolü:** Her grupta `shapiro`. p &gt; 0.05 ise normal.
+4. **Varyans kontrolü:** `levene`. p &gt; 0.05 ise eşit varyans.
+5. **Haritadan testi seç:** normal+eşit → t-test; normal+farklı → Welch; normal değil → Mann-Whitney/Wilcoxon.
+6. Testi çalıştır, p **ve** etki büyüklüğünü raporla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Her şeye t-test:** Varsayım kontrol etmeden t-test'e zorlamak yanlış p-değeri üretir.
+- **Shapiro p'sini ters okumak:** Burada H₀ "normal". p &lt; 0.05 → normal **değil** demektir (diğer testlerin tersi).
+- **Bağımsız/eşleşmiş karıştırmak:** Önce/sonra ölçümüne bağımsız test uygulamak bilgiyi heba eder; eşleşmiş test güçlüdür.
+- **Çok büyük n'de normallik testi:** Devasa örneklemde Shapiro minik sapmaları bile "anormal" işaretler; grafiğe de bak.
+- **Welch'i unutmak:** Varyanslar farklıysa Welch t-test (`equal_var=False`) varsayılan olmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/test-secim-haritasi/ex1"
+  prompt="a ve b iki normal-olmayan grup. Aralarındaki farkı Mann-Whitney U testiyle sına, p-değerini 'p' değişkenine ata (scipy.stats.mannwhitneyu)."
+  starterCode={`from scipy.stats import mannwhitneyu\na = [1, 2, 2, 3, 100]\nb = [5, 6, 7, 8, 200]\n# u, p = ...`}
+  tests={`assert 0 <= p <= 1\nassert 'u' in dir()`}
+  hintOnFail={`u, p = mannwhitneyu(a, b)`}
+  solution={`from scipy.stats import mannwhitneyu\na = [1, 2, 2, 3, 100]\nb = [5, 6, 7, 8, 200]\nu, p = mannwhitneyu(a, b)`}
+/>
+
+## 📝 Özet
+- Test seçimi = **grup sayısı + bağımlılık + varsayımlar**
+- **Shapiro-Wilk** normallik (p &gt; 0.05 → normal); **Levene** varyans eşitliği
+- Normal + eşit varyans → **t-test**; eşit değil → **Welch**
+- Normal değil → **Mann-Whitney** (bağımsız) / **Wilcoxon** (eşleşmiş)
+- Parametrik-olmayan testler dağılım varsaymaz, **sıralamalara** dayanır, dayanıklıdır

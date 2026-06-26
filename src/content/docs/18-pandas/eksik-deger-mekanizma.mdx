@@ -1,0 +1,105 @@
+---
+title: "Eksik Değer Mekanizması (MCAR/MAR/MNAR)"
+description: "Eksik değeri körlemesine doldurma; MCAR/MAR/MNAR mekanizmasını sorgula, doldurmanın önyargı (bias) riskini anla"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eksik değerleri **körlemesine doldurmadan önce** "bu değer neden eksik?" diye sormayı öğreneceksin. Üç mekanizmayı — **MCAR, MAR, MNAR** — ve doldurmanın getirebileceği **önyargı (bias)** riskini anlayacaksın. Bu, `fillna`/`dropna` dersinin atladığı kritik bir düşünme katmanıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Anket boşlukları:** Bir maaş anketinde bazı kişiler maaşını yazmamış. Üç ihtimal var:
+- **MCAR:** Kalem bitti, rastgele birkaç kişi yazamadı — eksiklik tamamen şans eseri.
+- **MAR:** Eksiklik başka **bilinen** bir şeye bağlı; örneğin "yaşlı katılımcılar formu eksik doldurmuş" — yaşı biliyorsun, açıklanabilir.
+- **MNAR:** Eksiklik **tam da gizlenen değerin kendisine** bağlı; "yüksek maaşlılar utanıp yazmamış". Eksikliğin sebebi göremediğin değerdir.
+
+Ortalamayla doldurursan MNAR'da maaşı **sistematik olarak düşük** tahmin edersin — işte önyargı budur.
+</Callout>
+
+## 📖 Kavram
+Eksik veri (missing data) üç mekanizmaya ayrılır:
+
+- **MCAR** (Missing Completely At Random — tamamen rastgele eksik): Eksiklik hiçbir şeye bağlı değil, saf şans. Bu durumda satırı atmak (`dropna`) veya basit doldurma görece güvenlidir, sadece veri kaybedersin.
+- **MAR** (Missing At Random — gözlemlenenlere bağlı eksik): Eksiklik, **elindeki diğer sütunlarla** açıklanabilir (yaş, şehir gibi). Doğru yöntem: o sütunları kullanarak grup-bazlı veya modelle doldurma.
+- **MNAR** (Missing Not At Random — eksik değerin kendisine bağlı): Eksiklik, **göremediğin** değerin kendisine bağlı. En tehlikelisi; basit doldurma **önyargı** yaratır ve elindeki veriyle düzeltemezsin — alan bilgisi ister.
+
+Senior refleksi: doldurmadan önce mekanizmayı sorgula. Yanlış doldurma "veriyi tamamladım" yanılsaması verirken sonuçları sessizce çarpıtır.
+
+## ▶️ Canlı Örnek — Ortalamayla Doldurmanın Önyargısı
+
+<PyCell packages={['pandas', 'numpy']} code={`import pandas as pd
+import numpy as np
+
+# Gercek maaslar (hicbiri eksik degil)
+gercek = pd.Series([5000, 6000, 7000, 20000, 25000])
+print("Gercek ortalama:", gercek.mean())
+
+# MNAR: YUKSEK maaslilar (>15000) maasini gizlemis (NaN)
+gozlemlenen = gercek.copy()
+gozlemlenen[gercek > 15000] = np.nan
+
+# Korlemesine ortalamayla dolduralim
+dolu = gozlemlenen.fillna(gozlemlenen.mean())
+print("Doldurma sonrasi ortalama:", round(dolu.mean(), 1))
+print("--> Gercek 12600 iken tahmin asagi kaydi: ONYARGI")`} />
+
+Yüksek maaşlar eksik olduğu için ortalama **düşük** hesaplandı ve eksikleri o düşük ortalamayla doldurmak gerçeği daha da aşağı çekti — sistematik önyargı.
+
+## 🔬 Adım adım
+1. Gerçek ortalama ~12600.
+2. MNAR mekanizması: yüksek değerler kasıtlı eksik (değerin kendisine bağlı).
+3. Kalan (düşük) değerlerin ortalaması zaten düşük; onunla doldurmak boşlukları da aşağı çeker.
+4. Sonuç: ortalama sistematik olarak yanlış. Hiçbir `fillna` numarası bunu düzeltemez çünkü bilgi veride yok.
+
+### Mekanizmayı sorgulamak: eksiklik başka sütuna bağlı mı?
+
+<PyCell packages={['pandas', 'numpy']} code={`import pandas as pd
+import numpy as np
+
+df = pd.DataFrame({
+    "yas": [22, 25, 60, 65, 30, 70],
+    "maas": [4000, 5000, np.nan, np.nan, 6000, np.nan],
+})
+
+# Eksiklik yas'a bagli mi? (MAR isareti)
+df["maas_eksik"] = df["maas"].isna()
+print("Eksik olanlarin yas ortalamasi:", df.loc[df["maas_eksik"], "yas"].mean())
+print("Dolu olanlarin yas ortalamasi: ", df.loc[~df["maas_eksik"], "yas"].mean())
+print("--> Eksikler yasli grupta yiginlasmis: MAR ihtimali, yasa gore doldurmayi dusun")`} />
+
+Eksiklik yaş gibi **bilinen** bir değişkene bağlıysa (MAR), global ortalama yerine **gruba göre** doldurmak daha az önyargılıdır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her eksik değeri global ortalamayla doldurmak varsayılan refleksin olmasın.** Bu yalnızca MCAR'a yakın durumlarda kabul edilebilir. MAR'da grup-bazlı doldur, MNAR'da basit doldurma **önyargı yaratır** ve alan bilgisi/özel modelleme gerekir.
+</Callout>
+
+<Callout type="uyari">
+Eksikliğin kendisi bazen **bilgidir.** Doldurmadan önce `df["x"].isna()` ile bir "eksiklik bayrağı" sütunu oluşturmayı düşün; modelin "bu değer eksikti" gerçeğini görmesi bazen değerin kendisinden daha açıklayıcıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/eksik-deger-mekanizma/ex1"
+  prompt="df'te 'maas' eksik olan satirlari isaretleyen boolean bir 'eksik_mi' sutunu olustur (True=eksik)."
+  starterCode={`import pandas as pd\nimport numpy as np\n\ndf = pd.DataFrame({"maas": [5000, np.nan, 7000, np.nan]})\n# df["eksik_mi"] = ...`}
+  setup={`import pandas as pd\nimport numpy as np`}
+  tests={`assert list(df["eksik_mi"]) == [False, True, False, True]`}
+  packages={['pandas', 'numpy']}
+  hintOnFail={`df["eksik_mi"] = df["maas"].isna()`}
+  solution={`import pandas as pd\nimport numpy as np\n\ndf = pd.DataFrame({"maas": [5000, np.nan, 7000, np.nan]})\ndf["eksik_mi"] = df["maas"].isna()`}
+/>
+
+## 📝 Özet
+- **MCAR** (saf rastgele) → dropna/basit doldurma görece güvenli, sadece veri kaybı
+- **MAR** (bilinen sütunlara bağlı) → grup-bazlı / modelle doldur
+- **MNAR** (eksik değerin kendisine bağlı) → basit doldurma **önyargı** yaratır; alan bilgisi gerekir
+- Doldurmadan önce "neden eksik?" diye sor; gerekirse `isna()` ile eksiklik bayrağı tut

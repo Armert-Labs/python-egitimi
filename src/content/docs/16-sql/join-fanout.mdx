@@ -1,0 +1,98 @@
+---
+title: "JOIN Fan-out Tuzağı ve LEFT/INNER Seçimi"
+description: "Yanlış JOIN'in sessizce yanlış sayı üretmesi; satır sayısı sezgisi ve LEFT/INNER farkı"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+JOIN'in sessizce **yanlış** sayı üretebileceğini göreceksin. "Fan-out" (satır çoğalması) tuzağını, neden `SUM`'ın iki katına çıkabileceğini, ve `INNER` ile `LEFT JOIN` arasındaki farkın hangi satırları yok ettiğini öğreneceksin. Bu, üretimdeki en pahalı sessiz hata türüdür.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Davetiyeleri çoğaltmak:** Bir öğrenciye **iki** velisi olduğunu varsay. "Her öğrenci için veli adını yaz" dersen öğrenci listende o öğrenci **iki kez** belirir (her veli için bir satır). Şimdi bu çoğalmış listede "öğrenci harçlığı toplamını" hesaplarsan, o öğrencinin harçlığı **iki kez** sayılır. Hiçbir hata mesajı çıkmaz — sadece toplam yanlış olur. Fan-out tam budur: bir tarafta "bire-çok" ilişki varken yapılan JOIN satırları sessizce çoğaltır.
+</Callout>
+
+## 📖 Kavram
+**Fan-out (satır çoğalması):** İki tabloyu birleştirirken sağ tarafta bir anahtara karşılık **birden fazla** satır varsa, sol taraftaki satır o kadar kez tekrarlanır. JOIN yanlış değildir — ama sonra üzerinde `SUM`/`COUNT` yaparsan değerler **çift sayılır**.
+
+**JOIN tipleri (hangi satırlar gelir?):**
+
+| JOIN | Davranış |
+|------|----------|
+| `INNER JOIN` | Sadece **iki tarafta da eşi olan** satırlar |
+| `LEFT JOIN` | Soldaki **tüm** satırlar; sağda eşi yoksa sağ sütunlar `NULL` |
+| `RIGHT JOIN` | Sağdaki tüm satırlar (LEFT'in aynası) |
+| `FULL OUTER JOIN` | İki taraftan da eşi olmayanlar dahil hepsi |
+
+<Callout type="ipucu">
+**Hızlı sezgi:** `INNER JOIN` satır **kaybettirebilir** (eşi olmayanlar düşer), bire-çok bir `JOIN` ise satır **kazandırır** (fan-out). Sorgudan önce "sonuçta kaç satır beklerim?" diye tahmin et; gelen sayı tahmininden çok farklıysa muhtemelen bu iki tuzaktan biri vardır.
+</Callout>
+
+## ▶️ Canlı Örnek — Fan-out SUM'ı Bozuyor
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE siparisler (id INTEGER, musteri TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO siparisler VALUES (?,?,?)", [
+    (1, 'Ali', 100), (2, 'Veli', 200),
+])
+# Bir siparişin BİRDEN FAZLA kalemi var -> bire-çok
+imlec.execute("CREATE TABLE kalemler (siparis_id INTEGER, urun TEXT)")
+imlec.executemany("INSERT INTO kalemler VALUES (?,?)", [
+    (1, 'Kalem'), (1, 'Defter'),   # 1 nolu siparişte 2 kalem
+    (2, 'Çanta'),
+])
+
+print("--- YANLIŞ: kalemlerle JOIN sonrası SUM(tutar) ---")
+imlec.execute("""SELECT SUM(s.tutar) FROM siparisler s
+JOIN kalemler k ON k.siparis_id = s.id""")
+print("Toplam ciro:", imlec.fetchone()[0], "(100 iki kez sayıldı -> 300 yerine 400!)")
+
+print("--- DOĞRU: tutarı kalemlerden ÖNCE, ayrı hesapla ---")
+imlec.execute("SELECT SUM(tutar) FROM siparisler")
+print("Gerçek ciro:", imlec.fetchone()[0])`} />
+
+## 🔬 Adım adım
+1. `siparisler` 2 satır (Ali 100, Veli 200). Gerçek ciro 300.
+2. `kalemler`de 1 nolu siparişin **2 kalemi** var. JOIN sonrası 1 nolu sipariş **2 satıra** çoğalır: (Ali, Kalem), (Ali, Defter).
+3. Artık `SUM(s.tutar)` Ali'nin 100'ünü **iki kez** ekler → 100+100+200 = 400. Hata mesajı yok, sadece yanlış sayı.
+4. **Çözümler:** (a) Toplamı fan-out'tan önce ayrı bir alt sorguda hesapla, (b) `SUM(DISTINCT ...)` yetmez çünkü iki gerçek 100'lük sipariş olsaydı yanlış olurdu — doğru yol kalem sayımını ayrı yapıp sonra birleştirmektir, (c) sadece kalem **sayısı** lazımsa `COUNT(k.urun)` zaten doğru çalışır.
+
+<Callout type="ipucu">
+**LEFT JOIN ne zaman?** "Hiç siparişi olmayan müşteriyi de listede istiyorum, yanına 0 yazsın" gibi durumlarda `LEFT JOIN` kullanırsın: soldaki müşteri kalır, sağ taraf `NULL` gelir, `COUNT(siparis.id)` o müşteri için 0 olur. `INNER JOIN` kullansaydın siparişsiz müşteri sonuçtan **tamamen kaybolurdu**.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Fan-out'tan sonra `SUM`/`AVG`:** Bire-çok bir JOIN'den sonra ana tablonun sayısal sütununu toplamak değerleri çoğaltır. Toplamı **JOIN'den önce** ayrı hesapla, sonra sonuçları birleştir.
+
+**`LEFT JOIN` sonra `WHERE` ile sağ tabloyu süzmek:** `LEFT JOIN ... WHERE k.durum = 'aktif'` aslında `INNER JOIN`'e döner! `NULL` olan (eşi olmayan) satırlar `WHERE`'de elenir. Koşulu `ON`'a taşı: `LEFT JOIN ... ON ... AND k.durum = 'aktif'`.
+
+**`COUNT(*)` ile `COUNT(sütun)` karışıklığı:** `LEFT JOIN`'de eşi olmayan satırda sağ sütunlar `NULL`'dır. `COUNT(*)` o satırı yine sayar (1 olur), `COUNT(sag.id)` ise `NULL`'ı saymaz (0 olur). "Kaç eşleşme" istiyorsan `COUNT(sag.id)` doğrudur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/join-fanout/ex1"
+  prompt="musteriler(id, ad) ve siparisler(musteri_id) tabloları var. HER müşteri için sipariş sayısını, HİÇ siparişi olmayanları da (0 ile) dahil ederek getir. Müşteri adına göre alfabetik, 'AD: SAYI' biçiminde yazdır. LEFT JOIN kullan."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE musteriler (id INTEGER, ad TEXT)")\nimlec.executemany("INSERT INTO musteriler VALUES (?,?)", [(1,'Ali'),(2,'Ela'),(3,'Mert')])\nimlec.execute("CREATE TABLE siparisler (id INTEGER, musteri_id INTEGER)")\nimlec.executemany("INSERT INTO siparisler VALUES (?,?)", [(1,1),(2,1),(3,3)])`}
+  starterCode={`# LEFT JOIN ile siparissizler de gelsin; COUNT(s.id) NULL saymaz -> 0\n# imlec.execute("SELECT m.ad, COUNT(s.id) FROM musteriler m LEFT JOIN siparisler s ON s.musteri_id=m.id GROUP BY m.id ORDER BY m.ad")\n# for ad, n in imlec.fetchall():\n#     print(f"{ad}: {n}")\n`}
+  expectStdout={`Ali: 2\nEla: 0\nMert: 1`}
+  hintOnFail={`LEFT JOIN sart (Ela'nin siparisi yok ama gelmeli). COUNT(s.id) NULL saymaz, Ela icin 0 olur. GROUP BY m.id, ORDER BY m.ad.`}
+  solution={`imlec.execute("SELECT m.ad, COUNT(s.id) FROM musteriler m LEFT JOIN siparisler s ON s.musteri_id=m.id GROUP BY m.id ORDER BY m.ad")\nfor ad, n in imlec.fetchall():\n    print(f"{ad}: {n}")`}
+/>
+
+## 📝 Özet
+- **Fan-out:** Bire-çok bir JOIN soldaki satırı çoğaltır; sonradan `SUM`/`AVG` yapmak değerleri çift sayar. Toplamı JOIN'den önce ayrı hesapla.
+- `INNER JOIN` satır kaybettirebilir (eşi olmayan düşer), bire-çok JOIN satır kazandırır — sorgudan önce satır sayısını tahmin et.
+- `LEFT JOIN` soldaki herkesi tutar; eşi olmayanı `NULL` ile getirir, `COUNT(sag.id)` onları 0 sayar.
+- `LEFT JOIN`'de sağ tablo koşulunu `WHERE` yerine `ON`'a yaz — yoksa farkında olmadan `INNER JOIN`'e döner.

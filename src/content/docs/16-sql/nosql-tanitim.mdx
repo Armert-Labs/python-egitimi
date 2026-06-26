@@ -1,0 +1,125 @@
+---
+title: "NoSQL: Redis, MongoDB ve CAP"
+description: "RDBMS dışı seçenekler: Redis cache/rate-limit, MongoDB embed-vs-reference, CAP teoremi"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Her şeye ilişkisel veritabanı" dogmasından uzaklaşıp **doğru aracı seçmeyi** öğreneceksin: Redis (bellek-içi anahtar-değer deposu) ile cache ve rate-limit, MongoDB (belge veritabanı) ile embed-vs-reference kararı, ve dağıtık sistemlerin temel ödünleşimi **CAP teoremi**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Alet çantası:** Her işi çekiçle yapamazsın. Bir vidaya tornavida, bir cıvataya anahtar gerekir. İlişkisel veritabanı güçlü bir çekiçtir ama her sorun çivi değildir. **Redis** çok hızlı ama unutkan bir not defteridir (RAM'de, anlık erişim — cache için ideal). **MongoDB** ise her sayfası serbest biçimli bir klasördür (belge — şeması esnek). Senior'lık, "elimde çekiç var" yerine "bu işe hangi alet?" diye sormaktır.
+</Callout>
+
+## 📖 Kavram
+**NoSQL** ("Not Only SQL"), ilişkisel olmayan veritabanlarının şemsiye adıdır. Başlıca türler:
+
+| Tür | Örnek | İyi olduğu iş |
+|-----|-------|---------------|
+| Anahtar-değer | Redis | Cache, oturum, sayaç, rate-limit |
+| Belge (document) | MongoDB | Esnek/iç içe yapı, hızlı geliştirme |
+| Sütun ailesi | Cassandra | Çok büyük yazma hacmi |
+| Graf | Neo4j | Yoğun ilişki/ağ sorguları |
+
+**Redis** — RAM'de çalışan anahtar-değer deposu, çok hızlı. Tipik desenler:
+- **Cache:** Pahalı bir sorgunun sonucunu bir süre (`TTL` — yaşam süresi) sakla; tekrar sorulunca DB'ye gitme.
+- **Rate-limit:** "Bu kullanıcı dakikada en çok 100 istek" → bir sayaç tut, `TTL` ile sıfırlat.
+
+**MongoDB** — veriyi tablo-satır yerine **belge** (JSON benzeri) olarak tutar. Temel karar **embed vs reference**:
+- **Embed (göm):** İlişkili veriyi belgenin **içine** koy. "Bir blog yazısı + yorumları" → yorumlar yazının içinde. Birlikte okunuyorsa, çok büyümüyorsa idealdir (tek okuma).
+- **Reference (işaret et):** İlişkili veriye `id` ile işaret et (RDBMS'teki yabancı anahtar gibi). Veri büyük, paylaşılan ya da bağımsız değişiyorsa.
+
+**CAP teoremi:** Dağıtık bir sistem, ağ bölünmesi (Partition) olduğunda **Consistency** (tutarlılık) ve **Availability** (erişilebilirlik) arasında **ikisini birden** garanti edemez, birini seçmek zorundadır:
+- **CP** seçimi: Bölünmede tutarlılığı korur, gerekirse yanıt vermez (banka bakiyesi).
+- **AP** seçimi: Bölünmede yanıt vermeye devam eder, geçici tutarsızlığı kabul eder (sosyal medya beğeni sayısı).
+
+<Callout type="ipucu">
+CAP, "P olunca C mi A mı?" sorusudur — ağ her zaman bölünebileceğinden P pratikte zorunludur. RDBMS'ler genelde tutarlılık (CP) tarafına yakınken, birçok NoSQL erişilebilirlik (AP) tarafını seçer. Doğru seçim **işin doğasına** bağlıdır: para tutarlılık ister, beğeni sayısı erişilebilirlik.
+</Callout>
+
+## ▶️ Örnek — Redis/MongoDB Desenleri (Statik Kod)
+
+<Callout type="ipucu">
+Redis ve MongoDB ayrı sunucular gerektirir, tarayıcıda çalışmaz. Aşağıdaki kod **kavramı göstermek** içindir. Pro Mod: yerelde `uv run --with redis python ...` / `uv run --with pymongo python ...` ile (sunucular kuruluyken) deneyebilirsin.
+</Callout>
+
+```python
+# --- Redis: cache deseni ---
+import redis
+r = redis.Redis()
+
+def kullanici_getir(uid):
+    anahtar = f"user:{uid}"
+    onbellek = r.get(anahtar)
+    if onbellek:                      # cache HIT -> DB'ye hiç gitme
+        return onbellek
+    veri = pahali_db_sorgusu(uid)     # cache MISS -> DB'den al
+    r.set(anahtar, veri, ex=60)       # 60 sn TTL ile sakla
+    return veri
+
+# --- Redis: rate-limit deseni ---
+def izin_var_mi(uid, limit=100):
+    anahtar = f"rate:{uid}"
+    sayi = r.incr(anahtar)            # sayacı artır (yoksa 1'den başlar)
+    if sayi == 1:
+        r.expire(anahtar, 60)         # ilk istekte 60 sn pencere aç
+    return sayi <= limit             # limiti aşmadıysa izin ver
+```
+
+```python
+# --- MongoDB: embed vs reference ---
+from pymongo import MongoClient
+db = MongoClient().blog
+
+# EMBED: yorumlar yazının içinde (birlikte okunuyor, tek sorgu)
+db.yazilar.insert_one({
+    "baslik": "Merhaba",
+    "yorumlar": [{"yazar": "Ali", "metin": "Güzel"}]
+})
+
+# REFERENCE: yazar ayrı koleksiyonda, yazıda sadece id
+yazar_id = db.yazarlar.insert_one({"ad": "Veli"}).inserted_id
+db.yazilar.insert_one({"baslik": "İkinci", "yazar_id": yazar_id})
+```
+
+## 🔬 Adım adım
+1. **Redis cache:** Önce Redis'e sor; varsa (HIT) doğrudan dön, DB'yi yorma. Yoksa (MISS) DB'den al, `TTL` ile Redis'e yaz. Pahalı sorguları tekrar tekrar çalıştırmaktan kurtulursun.
+2. **Redis rate-limit:** Her istekte sayacı `incr` ile artır; ilk istekte pencereye `expire` (TTL) koy. Sayaç limiti aşınca isteği reddet. Pencere dolunca sayaç otomatik silinir.
+3. **MongoDB embed:** Yorumlar yazının içinde → tek okumada her şey gelir, ama yorum sayısı çok büyürse belge şişer.
+4. **MongoDB reference:** Yazar ayrı koleksiyonda, yazıda `yazar_id` → yazar bağımsız güncellenir, paylaşılır; ama yazar bilgisi için ikinci bir sorgu gerekir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her şeyi NoSQL ile çözmeye çalışmak:** İlişkisel, tutarlı, çok-tablolu işler (sipariş, ödeme, muhasebe) için RDBMS hâlâ doğru araçtır. NoSQL "modern" diye varsayılan seçim olmamalı.
+
+**Redis'i kalıcı ana veritabanı sanmak:** Redis öncelikle bellek-içidir; ana kayıt deposu olarak kullanmak (uygun kalıcılık ayarı olmadan) veri kaybı riskidir. Onu cache/sayaç/kuyruk gibi rollerde düşün.
+
+**MongoDB'de her şeyi gömmek:** Sınırsız büyüyen diziler (örn. milyonlarca yorum tek yazıya embed) belge boyut sınırına çarpar ve yavaşlar. Büyüyen/paylaşılan veriyi reference ile ayır.
+
+**CAP'i "üçünü de alırım" sanmak:** Ağ bölünmesinde C ve A'dan **birini** seçmek zorundasın. İşin para mı (C) yoksa erişilebilirlik mi (A) gerektirdiğine göre bilinçli karar ver.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/nosql-tanitim/ex1"
+  prompt="Redis rate-limit mantığını saf Python sözlükle simüle et: istekler listesini sırayla işle, her kullanıcı için sayacı artır; sayaç 3'ü AŞARSA (4. ve sonrası) o isteği reddet. Her istek için 'kullanici:IZIN' ya da 'kullanici:RED' yazdır. istekler=['a','a','b','a','a'] verildi (limit=3)."
+  setup={`istekler = ['a','a','b','a','a']\nlimit = 3`}
+  starterCode={`# sayac = {}\n# for u in istekler:\n#     sayac[u] = sayac.get(u, 0) + 1\n#     print(f"{u}:" + ("IZIN" if sayac[u] <= limit else "RED"))\n`}
+  expectStdout={`a:IZIN\na:IZIN\nb:IZIN\na:IZIN\na:RED`}
+  hintOnFail={`Bir sozluk sayac tut; her u icin sayac[u] += 1; sayac[u] <= limit ise IZIN, degilse RED. a 4. kez gelince (sayac 4) RED olur.`}
+  solution={`sayac = {}\nfor u in istekler:\n    sayac[u] = sayac.get(u, 0) + 1\n    print(f"{u}:" + ("IZIN" if sayac[u] <= limit else "RED"))`}
+/>
+
+## 📝 Özet
+- **NoSQL** ilişkisel olmayan veritabanları şemsiyesidir: anahtar-değer (Redis), belge (MongoDB), sütun, graf.
+- **Redis** bellek-içi, çok hızlı; cache (TTL'li sonuç saklama) ve rate-limit (TTL'li sayaç) için idealdir, ana veritabanı için değil.
+- **MongoDB** belge tutar; **embed** (birlikte okunan, sınırlı veri) vs **reference** (büyük/paylaşılan/bağımsız veri) kararı kritiktir.
+- **CAP teoremi**: ağ bölünmesinde Consistency ile Availability'den birini seçmek zorunludur — işin doğası (para mı, erişim mi) kararı verir.

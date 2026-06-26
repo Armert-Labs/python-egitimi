@@ -1,0 +1,107 @@
+---
+title: "PyArrow Backend ve Nullable Dtypes"
+description: "dtype_backend='pyarrow', string[pyarrow] ve Int64/boolean nullable tipleri ile modern bellek ve null yönetimi"
+sidebar:
+  order: 10
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modern pandas'ın (2.x / 3.0) sunduğu **nullable (boş değer taşıyabilen) tipleri** ve **PyArrow backend**'ini öğreneceksin: `Int64`, `boolean`, `string` ve `dtype_backend="pyarrow"`. Bunlar hem belleği azaltır hem de eksik değer (null) yönetimini düzeltir — geleneksel NumPy tiplerinin tuzaklarını ortadan kaldırır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Eksiklik için ayrı bir kutu:** Eski NumPy `int64` tamsayı sütununa bir tane eksik değer (NaN) koyamazsın — pandas mecbur tüm sütunu `float`'a çevirir, tamsayıların 5 → 5.0 olur. Bu, "bir kutuda hem rakam hem 'boş' saklayamadığın için her şeyi ondalığa çevirmen" gibidir. Nullable `Int64` tipi ise her hücreye **ayrı bir 'boş mu?' bayrağı** ekler; böylece tamsayı tamsayı kalır, eksiklik de düzgün `<NA>` olarak durur.
+</Callout>
+
+## 📖 Kavram
+- **Geleneksel sorun**: NumPy `int64`/`bool` eksik değer taşıyamaz. Eksik girince sütun `float64`'e (veya `object`'e) terfi eder; tamsayılık ve hız kaybolur.
+- **Nullable dtypes** (büyük harfle yazılır, ayırt edici): `Int64`, `Int32`, `Float64`, `boolean`, `string`. Bunlar `pd.NA` adında **tip-bağımsız** bir eksik değer kullanır ve tamsayı sütunu eksik değerle birlikte tamsayı kalır.
+- **`string` dtype**: Metin için `object` yerine özel tip; daha temiz, `.str` ile uyumlu, niyet açık.
+- **PyArrow backend**: `dtype_backend="pyarrow"` ile sütunlar Apache Arrow bellek formatında tutulur. Avantajları: **daha az bellek** (özellikle metinde), hızlı I/O, tutarlı null yönetimi. `string[pyarrow]` Arrow destekli metin tipidir.
+- Okurken doğrudan iste: `pd.read_csv(..., dtype_backend="pyarrow")` ya da var olan tabloda `df.convert_dtypes(dtype_backend="pyarrow")`.
+
+## ▶️ Canlı Örnek — Nullable Int Tamsayı Kalır
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Geleneksel: eksik deger int'i float'a terfi ettirir
+eski = pd.Series([1, 2, None])
+print("Geleneksel dtype:", eski.dtype, "->", eski.tolist())
+
+# Nullable Int64: tamsayi tamsayi kalir, eksik <NA> olur
+yeni = pd.Series([1, 2, None], dtype="Int64")
+print("Nullable dtype  :", yeni.dtype, "->", yeni.tolist())`} />
+
+Geleneksel seri `1.0, 2.0, NaN` (float) olurken, `Int64` serisi `1, 2, <NA>` (tamsayı + temiz eksik) olarak kalır.
+
+## 🔬 Adım adım
+1. `pd.Series([1, 2, None])` → None yüzünden pandas tipi `float64`'e çeker; 1 ve 2 artık 1.0 ve 2.0.
+2. `dtype="Int64"` (büyük I) → nullable tamsayı; eksik değer `pd.NA` ile temsil edilir, sayılar tamsayı kalır.
+3. Bu, "yaş", "adet" gibi doğası gereği tamsayı olan ama bazen eksik olan sütunlar için doğru tiptir.
+
+### convert_dtypes ile toplu modernizasyon
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "adet": [1, 2, None],
+    "ad": ["x", None, "z"],
+    "aktif": [True, False, None],
+})
+print("Once:"); print(df.dtypes)
+
+modern = df.convert_dtypes()
+print("--- convert_dtypes sonrasi (nullable):")
+print(modern.dtypes)`} />
+
+`convert_dtypes()` her sütun için en uygun nullable tipi (`Int64`, `string`, `boolean`) otomatik seçer.
+
+### PyArrow backend ile okuma ve bellek
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = "id,sehir\\n1,Ankara\\n2,Izmir\\n3,Ankara"
+
+# Varsayilan (NumPy/object) backend
+v1 = pd.read_csv(io.StringIO(csv))
+# PyArrow backend
+v2 = pd.read_csv(io.StringIO(csv), dtype_backend="pyarrow")
+
+print("Varsayilan sehir dtype:", v1["sehir"].dtype)
+print("PyArrow   sehir dtype:", v2["sehir"].dtype)`} />
+
+PyArrow backend ile metin sütunu Arrow destekli tipe gelir; büyük metinlerde belleği önemli ölçüde azaltır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+Nullable tiplerde eksik değer `np.nan` değil **`pd.NA`**'dır. `seri == pd.NA` ile karşılaştırma yapmaya çalışma (sonuç yine `<NA>` olur); eksiklik kontrolünü her zaman `seri.isna()` ile yap.
+</Callout>
+
+<Callout type="ipucu">
+Tip ismindeki büyük/küçük harf önemlidir: `int64` (küçük) = eski NumPy, eksik taşıyamaz; `Int64` (büyük I) = yeni nullable, taşır. Karıştırırsan beklenmedik float terfileri yaşarsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/pyarrow-nullable/ex1"
+  prompt="[10, None, 30] degerlerinden nullable Int64 tipinde bir Series olusturup 's' degiskenine ata."
+  starterCode={`import pandas as pd\n\n# s = pd.Series(...)`}
+  setup={`import pandas as pd`}
+  tests={`assert str(s.dtype) == "Int64"\nassert s.isna().tolist() == [False, True, False]\nassert s[0] == 10 and s[2] == 30`}
+  packages={['pandas']}
+  hintOnFail={`s = pd.Series([10, None, 30], dtype="Int64")`}
+  solution={`import pandas as pd\n\ns = pd.Series([10, None, 30], dtype="Int64")`}
+/>
+
+## 📝 Özet
+- **Nullable dtypes** (`Int64`, `boolean`, `string`, büyük harfle) eksik değer taşır → tamsayı sütunu eksikle birlikte tamsayı kalır
+- Eksik değer `pd.NA`; kontrolü `seri.isna()` ile yap (`== pd.NA` çalışmaz)
+- **PyArrow backend** (`dtype_backend="pyarrow"`) → daha az bellek, hızlı I/O, tutarlı null
+- `convert_dtypes()` → var olan tabloyu nullable tiplere otomatik modernize eder

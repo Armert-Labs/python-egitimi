@@ -1,0 +1,107 @@
+---
+title: "Güven Aralığı, Standart Hata ve Bootstrap"
+description: "%95 güven aralığının gerçek anlamı ve bootstrap ile belirsizlik"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir tahminin **ne kadar belirsiz** olduğunu söylemeyi öğreneceksin. "%95 güven aralığı" (confidence interval, CI) ifadesinin **gerçek** anlamını (ve sık yapılan yanlış yorumu) kavrayacak, dağılım varsayımı gerektirmeyen modern bir araç olan **bootstrap** ile aynı aralığı yeniden örnekleme yoluyla bulacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Karanlıkta hedef atışı:** Tek bir tahmin ("ortalama 50") tek bir ok gibidir — nereye düştüğü şansa bağlı. Güven aralığı ise "**oklarımın %95'i bu çember içine düşer**" demektir. Çember dar ise nişancı iyidir (çok veri); geniş ise belirsizlik yüksektir (az veri). Önemli olan tek ok değil, **çemberin yarıçapı**.
+</Callout>
+
+## 📖 Kavram
+**Nokta tahmini** (point estimate) tek bir sayıdır: "ortalama = 50". Ama bu sayı örnekleme bağlıdır; başka örneklemde 48 ya da 53 çıkardı. **Güven aralığı** bu belirsizliği bir **aralık** olarak ifade eder.
+
+Normal dağılıma dayalı %95 CI formülü:
+
+```
+CI = ortalama ± 1.96 × SE
+```
+
+**1.96** sayısı, normal eğrinin ortadaki %95'ini kapsayan sınırdır; **SE = σ/√n** standart hatadır.
+
+### Doğru yorum (kritik!)
+"%95 güven aralığı" şu **DEĞİLDİR**: "gerçek ortalamanın bu aralıkta olma olasılığı %95". Gerçek ortalama sabittir; ya içindedir ya değildir. **Doğru yorum:** *"Bu yöntemle defalarca örneklem alıp aralık kursam, kurduğum aralıkların %95'i gerçek ortalamayı içerir."* Güven, **tek bir aralığa** değil, **yönteme** aittir.
+
+### Bootstrap
+**Bootstrap** (önyükleme), hiçbir dağılım varsayımı yapmadan belirsizliği ölçer. Fikir basit: Elindeki örneklemi tek gerçeklik kabul et, ondan **yerine koyarak** (aynı eleman birden çok kez seçilebilir) binlerce yeni örneklem üret, her birinin istatistiğini hesapla. Bu istatistiklerin %2.5 ve %97.5 yüzdelikleri **bootstrap güven aralığını** verir. Medyan, oran, korelasyon gibi formülü zor istatistikler için de çalışır.
+
+## ▶️ Canlı Örnek — Formülle %95 CI
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+veri = rng.normal(50, 10, size=200)
+ort = veri.mean()
+se = veri.std(ddof=1) / np.sqrt(len(veri))
+
+alt = ort - 1.96 * se
+ust = ort + 1.96 * se
+print("Ortalama   :", round(ort, 2))
+print("Standart hata:", round(se, 3))
+print(f"%95 CI: [{alt:.2f}, {ust:.2f}]")`} />
+
+## ▶️ Bootstrap ile Aynı Aralık
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+veri = rng.normal(50, 10, size=200)
+
+# 5000 kez yerine koyarak yeniden örnekle, ortalamayı kaydet
+boot = np.array([
+    rng.choice(veri, size=len(veri), replace=True).mean()
+    for _ in range(5000)
+])
+
+alt, ust = np.percentile(boot, [2.5, 97.5])
+print(f"Bootstrap %95 CI: [{alt:.2f}, {ust:.2f}]")
+print("--> Formul CI'sina cok yakin, ama HIC formul kullanmadik.")`} />
+
+İki yöntem neredeyse aynı aralığı verir — ama bootstrap normallik varsayımı yapmadı. Bu yüzden çarpık verilerde ve garip istatistiklerde (medyan, %90'lık dilim) bootstrap senior'ın tercih ettiği yöntemdir.
+
+## 🔬 Adım adım
+Bootstrap CI üretmek:
+
+1. Elindeki n boyutlu örneklemi al.
+2. Ondan **yerine koyarak** n eleman çek (aynı boyut, tekrarlı seçim).
+3. İlgilendiğin istatistiği hesapla (ortalama, medyan, ...).
+4. Bunu binlerce kez tekrarla, sonuçları biriktir.
+5. Biriken değerlerin **%2.5 ve %97.5** yüzdeliklerini al → %95 CI.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Yanlış yorum:** "Gerçek değer %95 olasılıkla bu aralıkta" demek hatalıdır. Güven **yönteme** aittir, tek aralığa değil.
+- **CI ile std karıştırmak:** CI **ortalama** tahmininin belirsizliği; std verinin yayılımı. n büyüyünce CI daralır, std değişmez.
+- **`replace=True` unutmak:** Bootstrap'ın kalbi **yerine koyarak** örneklemedir; `replace=False` aynı veriyi tekrar verir, hiçbir şey öğrenmezsin.
+- **Az tekrar:** 100 bootstrap yetmez; yüzdelikler gürültülü olur. En az 1000-5000 tekrar.
+- **CI ile noktayı karıştırmak:** "Ortalama 50" demek "kesin 50" demek değil; aralığa bakmadan karar verme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/guven-araligi-bootstrap/ex1"
+  prompt="ort=100, se=2 verildi. %95 güven aralığının alt sınırını 'alt', üst sınırını 'ust' değişkenine ata (z=1.96 kullan)."
+  starterCode={`ort = 100\nse = 2\nz = 1.96\n# alt = ...\n# ust = ...`}
+  tests={`assert abs(alt - 96.08) < 1e-6\nassert abs(ust - 103.92) < 1e-6`}
+  hintOnFail={`alt = ort - z*se; ust = ort + z*se`}
+  solution={`ort = 100\nse = 2\nz = 1.96\nalt = ort - z*se\nust = ort + z*se`}
+/>
+
+## 📝 Özet
+- **Nokta tahmini** tek sayı; **güven aralığı** belirsizliği ifade eder
+- **Formül CI:** `ortalama ± 1.96 × SE`
+- **Doğru yorum:** güven **yönteme** aittir ("aralıkların %95'i gerçek değeri içerir"), tek aralığa değil
+- **Bootstrap:** yerine koyarak yeniden örnekleme → varsayımsız CI
+- Bootstrap çarpık veride ve garip istatistiklerde (medyan vb.) üstündür

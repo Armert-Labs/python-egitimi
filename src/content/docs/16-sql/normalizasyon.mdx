@@ -1,0 +1,117 @@
+---
+title: "Normalizasyon ve Denormalizasyon"
+description: "1NF-3NF ile tekrarsız şema; OLTP vs OLAP ve bilinçli denormalizasyon"
+sidebar:
+  order: 6.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir tabloyu tekrar ve tutarsızlıktan arındıran **normalizasyon** kurallarını (1NF, 2NF, 3NF) sezgisel olarak öğreneceksin. Sonra ne zaman bilinçli olarak **denormalize** edileceğini (analitik/raporlama hızı için tekrar göze alınır) ve OLTP ile OLAP farkını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Her yere yazılan telefon numarası:** Bir defterde her sipariş satırına müşterinin adını, adresini, telefonunu **tekrar tekrar** yazdığını düşün. Müşteri taşınınca adresini **onlarca** satırda değiştirmen gerekir; birini unutursan veri tutarsız olur. Normalizasyon "her bilgiyi **tek bir yerde** tut, gerisinde sadece ona işaret et" der — müşteri bilgisini bir kez `musteriler` tablosuna yaz, siparişte sadece `musteri_id` tut. Adres değişince tek yerde değişir.
+</Callout>
+
+## 📖 Kavram
+**Normalizasyon**, veriyi tekrar (redundancy) ve anomaliden kurtarmak için tablolara bölme sürecidir. Üç temel adım:
+
+**1NF (Birinci Normal Form):** Her hücrede **tek** değer olur; "tekrar eden gruplar" ve virgülle ayrılmış listeler yasak.
+- Kötü: `telefonlar = "555-1111, 555-2222"` → İyi: ayrı `telefonlar` tablosu, her numara bir satır.
+
+**2NF:** 1NF + her sütun, anahtarın **tamamına** bağlı olmalı (bileşik anahtarın yalnız bir parçasına değil).
+- Sipariş kaleminde `(siparis_id, urun_id)` bileşik anahtarken `urun_adi` sadece `urun_id`'ye bağlıdır → ayrı `urunler` tablosuna taşı.
+
+**3NF:** 2NF + anahtar dışı bir sütun, başka bir anahtar dışı sütuna bağlı olmamalı (geçişli bağımlılık yok).
+- `calisanlar(id, departman_id, departman_adi)` → `departman_adi`, `departman_id`'ye bağlı (anahtara değil) → ayrı `departmanlar` tablosuna taşı.
+
+Kabaca **3NF**: "Her olgu tek bir yerde; bir sütun, kendi tablosunun anahtarından başka hiçbir şeye bağlı değil."
+
+<Callout type="ipucu">
+Pratik kural: Aynı bilgiyi (müşteri adı, kategori adı) **birden çok satırda kopyalıyorsan**, muhtemelen o bilgi ayrı bir tabloya gitmeli ve burada sadece id'siyle gösterilmeli. Tekrar gördüğün yerde bir ilişki gizlidir.
+</Callout>
+
+## 📖 OLTP vs OLAP ve Denormalizasyon
+İki farklı dünya, iki farklı şema tercihi vardır:
+
+| | OLTP (işlem) | OLAP (analitik) |
+|--|--------------|------------------|
+| Amaç | Günlük işlemler (sipariş ver, ödeme al) | Raporlama, analiz |
+| Tipik sorgu | "Bu siparişi ekle", "şu kaydı güncelle" | "Aylık ciroyu bölgeye göre topla" |
+| Şema | **Normalize** (3NF), tekrar yok | Sık **denormalize**, hız için tekrar var |
+| Yazma/Okuma | Çok yazma, küçük okuma | Çoğunlukla okuma, büyük tarama |
+
+**Denormalizasyon**, bilinçli olarak tekrar/önceden-hesaplanmış değer eklemektir. Normalize bir şemada her rapor onlarca `JOIN` ister; analitik sistemde bunu hızlandırmak için bazı değerleri kopyalarsın (örn. raporlama tablosunda müşteri bölgesini doğrudan tutmak). Karşılığında tutarlılığı **sen** garanti etmek zorundasın.
+
+<Callout type="ipucu">
+**Sıra önemli:** Önce normalize tasarla (doğruluk), sonra **ölçülen** bir performans sorunu için bilinçli denormalize et. "Baştan hız olsun" diye denormalize başlamak, ileride düzeltmesi en pahalı karardır.
+</Callout>
+
+## ▶️ Örnek — Tekrarlı Tabloyu Bölmek
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+
+# KÖTÜ: tek tabloda her satırda müşteri ve kategori adı tekrar ediyor
+imlec.execute("""CREATE TABLE siparis_duz (
+    id INTEGER, musteri_ad TEXT, musteri_sehir TEXT, urun TEXT, kategori TEXT)""")
+imlec.executemany("INSERT INTO siparis_duz VALUES (?,?,?,?,?)", [
+    (1,'Ali','Ankara','Kalem','Kırtasiye'),
+    (2,'Ali','Ankara','Defter','Kırtasiye'),   # Ali ve Kırtasiye tekrar!
+    (3,'Veli','İzmir','Çanta','Aksesuar'),
+])
+# Ali İstanbul'a taşınsa, BİRDEN ÇOK satır güncellenmeli -> anomali riski
+
+# İYİ (3NF): müşteri ve kategori ayrı tablolarda, tek kez
+imlec.execute("CREATE TABLE musteriler (id INTEGER, ad TEXT, sehir TEXT)")
+imlec.executemany("INSERT INTO musteriler VALUES (?,?,?)", [(1,'Ali','Ankara'),(2,'Veli','İzmir')])
+imlec.execute("CREATE TABLE siparisler (id INTEGER, musteri_id INTEGER, urun TEXT)")
+imlec.executemany("INSERT INTO siparisler VALUES (?,?,?)", [(1,1,'Kalem'),(2,1,'Defter'),(3,2,'Çanta')])
+
+# Ali tek satırda taşınır; tüm siparişleri otomatik güncel kalır
+imlec.execute("UPDATE musteriler SET sehir='İstanbul' WHERE id=1")
+imlec.execute("""SELECT s.urun, m.sehir FROM siparisler s
+JOIN musteriler m ON s.musteri_id=m.id ORDER BY s.id""")
+print(imlec.fetchall())`} />
+
+## 🔬 Adım adım
+1. **Düz tabloda** Ali iki siparişte göründüğü için adı/şehri iki kez yazılı. Taşınınca iki satırı da güncellemen gerekir; biri unutulursa tutarsızlık.
+2. **Normalize şemada** Ali bir kez `musteriler` tablosunda; siparişler ona `musteri_id` ile işaret eder.
+3. `UPDATE musteriler SET sehir='İstanbul'` **tek** satır günceller; tüm siparişler `JOIN` ile otomatik yeni şehri gösterir.
+4. Güncelleme/silme/ekleme anomalileri ortadan kalkar — her olgu tek yerde.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bir hücreye liste sıkıştırmak:** `etiketler = "spor,müzik,kitap"` → 1NF ihlali; filtrelemesi, sayması, güncellemesi zor. Çok değer için ayrı satır/tablo kullan.
+
+**Erken denormalizasyon:** Daha hiç performans sorunu yokken "JOIN yazmamak için" tekrar eklemek. Önce 3NF tasarla, denormalizasyonu **ölçülen** darboğaza saklayıp gerekçele.
+
+**Denormalize edip tutarlılığı unutmak:** Bilinçli kopyaladığın bir değeri (örn. raporda müşteri şehri) kaynak değişince güncellemezsen veri yalan söyler. Denormalizasyonda senkronizasyonu kim/nasıl yapacak baştan planlanmalı.
+
+**3NF'i dogma sanmak:** Bazı durumlarda (analitik, yüksek okuma) bilinçli denormalizasyon doğru karardır. Amaç "kurala uymak" değil, doğruluk ile performans arasında **bilinçli** seçim yapmaktır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/normalizasyon/ex1"
+  prompt="Normalize şema kuruldu: urunler(id, ad, kategori_id) ve kategoriler(id, ad). 'Kırtasiye' kategorisindeki ürünlerin adlarını alfabetik sırayla, her birini ayrı satıra yazdır. (Kategori adı TEK yerde tutuluyor; JOIN ile eriş.)"
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE kategoriler (id INTEGER, ad TEXT)")\nimlec.executemany("INSERT INTO kategoriler VALUES (?,?)", [(1,'Kırtasiye'),(2,'Aksesuar')])\nimlec.execute("CREATE TABLE urunler (id INTEGER, ad TEXT, kategori_id INTEGER)")\nimlec.executemany("INSERT INTO urunler VALUES (?,?,?)", [(1,'Kalem',1),(2,'Defter',1),(3,'Çanta',2),(4,'Silgi',1)])`}
+  starterCode={`# imlec.execute("SELECT u.ad FROM urunler u JOIN kategoriler k ON u.kategori_id=k.id WHERE k.ad='Kırtasiye' ORDER BY u.ad")\n# for r in imlec.fetchall():\n#     print(r[0])\n`}
+  expectStdout={`Defter\nKalem\nSilgi`}
+  hintOnFail={`Kategori adi kategoriler tablosunda; JOIN ile baglan, WHERE k.ad='Kırtasiye' ile filtrele, ORDER BY u.ad ile sirala.`}
+  solution={`imlec.execute("SELECT u.ad FROM urunler u JOIN kategoriler k ON u.kategori_id=k.id WHERE k.ad='Kırtasiye' ORDER BY u.ad")\nfor r in imlec.fetchall():\n    print(r[0])`}
+/>
+
+## 📝 Özet
+- **Normalizasyon** tekrarı ve anomaliyi önlemek için veriyi tablolara böler; her olgu tek yerde durur.
+- **1NF**: tek değerli hücreler; **2NF**: tüm anahtara bağımlılık; **3NF**: anahtar dışı sütunlar birbirine bağlı olmaz.
+- **OLTP** (işlem) normalize, **OLAP** (analitik) sık denormalize olur — yazma vs okuma ağırlığına göre.
+- Önce 3NF tasarla; denormalizasyonu **ölçülen** performans için bilinçli yap ve tutarlılığı kendin garanti et.

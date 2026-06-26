@@ -1,0 +1,98 @@
+---
+title: "Index, B-tree ve EXPLAIN"
+description: "Index ile sorgu hızlandırma, EXPLAIN ile plan okuma ve index'i bozan anti-pattern'ler"
+sidebar:
+  order: 6.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yavaş bir sorguyu neyin yavaşlattığını anlamayı, doğru **index** (dizin) koyarak hızlandırmayı, ve `EXPLAIN` ile veritabanının sorguyu **nasıl çalıştırdığını** okumayı öğreneceksin. "Her şeye index" ve `WHERE`'de fonksiyon/`LIKE '%x'` gibi index'i işe yaramaz hale getiren anti-pattern'leri tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kitabın dizini:** 500 sayfalık bir kitapta "fotosentez" kelimesini aramak için iki yol var. Birincisi: sayfa sayfa baştan sona okumak (full table scan — tam tablo taraması). İkincisi: kitabın sonundaki **dizine** bakıp "fotosentez → sayfa 213" deyip direkt gitmek. **Index** tam o dizindir: veritabanı her satırı taramak yerine, sıralı bir yapıdan aradığı değere saniyeler içinde ulaşır. Ama dizin de yer kaplar ve kitaba her yeni sayfa eklendiğinde dizini de güncellemek gerekir.
+</Callout>
+
+## 📖 Kavram
+**Index** bir sütunun (ya da sütunların) değerlerini **sıralı** tutan ek bir yapıdır; çoğu veritabanı bunu **B-tree** (dengeli ağaç) olarak saklar. Sıralı olduğu için "şuna eşit", "şundan büyük", "şununla başlayan" aramaları taramadan, dalları inerek bulur.
+
+```
+CREATE INDEX idx_musteri_sehir ON musteriler(sehir);
+```
+
+**EXPLAIN** sorguyu çalıştırmadan (ya da çalıştırıp) veritabanının **planını** gösterir: tablo taraması mı yapacak, yoksa index mi kullanacak.
+
+**Index'in maliyeti:** Bedava değildir. Her `INSERT`/`UPDATE`/`DELETE`'te index de güncellenir → yazma yavaşlar ve disk yeri tüketir. Bu yüzden "her sütuna index" yanlıştır; index'i **sık `WHERE`/`JOIN`/`ORDER BY`'da kullanılan** sütunlara koyarsın.
+
+<Callout type="ipucu">
+**Hangi sütuna index?** Genel kural: `WHERE`, `JOIN ... ON` ve `ORDER BY`'da sık geçen sütunlar. `PRIMARY KEY` zaten otomatik index'lidir. Çok az farklı değeri olan sütun (örn. `cinsiyet` — sadece 2 değer) için index genelde işe yaramaz; çok çeşitli değeri olan sütunlar (e-posta, tarih) iyi adaydır.
+</Callout>
+
+## ▶️ Canlı Örnek — EXPLAIN ile Plan Farkı
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE musteriler (id INTEGER, ad TEXT, sehir TEXT)")
+imlec.executemany("INSERT INTO musteriler VALUES (?,?,?)",
+    [(i, f"M{i}", ('Ankara','İzmir','Bursa')[i % 3]) for i in range(1000)])
+
+def plani_yazdir(baslik, sorgu):
+    imlec.execute("EXPLAIN QUERY PLAN " + sorgu)
+    print(baslik)
+    for satir in imlec.fetchall():
+        print("   ", satir[-1])  # son sütun: açıklama metni
+
+plani_yazdir("Index YOK -> tam tablo taraması:", "SELECT * FROM musteriler WHERE sehir='Ankara'")
+
+# Şimdi index ekle
+imlec.execute("CREATE INDEX idx_sehir ON musteriler(sehir)")
+plani_yazdir("Index VAR -> index kullanımı:", "SELECT * FROM musteriler WHERE sehir='Ankara'")
+
+# Anti-pattern: WHERE'de sütuna fonksiyon -> index kullanılamaz
+plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
+    "SELECT * FROM musteriler WHERE LOWER(sehir)='ankara'")`} />
+
+## 🔬 Adım adım
+1. **Index yokken:** Plan `SCAN musteriler` der → 1000 satırın **hepsini** tek tek kontrol eder (full table scan).
+2. **Index ekledikten sonra:** Plan `SEARCH musteriler USING INDEX idx_sehir` der → sıralı index'ten 'Ankara' satırlarına doğrudan gider, gerisini taramaz.
+3. **Anti-pattern (`LOWER(sehir)`):** Sütunu bir fonksiyona soktuğun an, index'teki sıralı **ham** değerler işe yaramaz hale gelir → tekrar `SCAN`. İndex `sehir`'in kendisi üzerinedir, `LOWER(sehir)` üzerinde değil.
+
+<Callout type="ipucu">
+`EXPLAIN QUERY PLAN`'da görmek istediğin kelime **`SEARCH ... USING INDEX`**'tir (index çalışıyor). **`SCAN`** görüyorsan ve tablo büyükse, ya index yok ya da bir anti-pattern index'i devre dışı bırakmış demektir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`WHERE`'de sütunu fonksiyona/işleme sokmak:** `WHERE LOWER(ad)='ali'`, `WHERE fiyat*1.2 > 100`, `WHERE date(olusturma) = '2024-01-01'` → index kullanılamaz. Sütunu olduğu gibi bırak, sabit tarafı işle: `WHERE olusturma >= '2024-01-01' AND olusturma < '2024-01-02'`.
+
+**`LIKE '%abc'` (başta joker):** Başta `%` olan `LIKE` index'i kullanamaz (sıralı yapıda "ile biten" aranamaz). `LIKE 'abc%'` (sonda joker) ise index kullanabilir.
+
+**Her sütuna index koymak:** Gereksiz index'ler yazmayı (`INSERT`/`UPDATE`) yavaşlatır ve disk şişirir. Önce `EXPLAIN` ile gerçekten taranan, yavaş sorguyu bul; index'i **ölçerek** ekle, tahminle değil.
+
+**`OR` ve birleşik index sırası:** Çok sütunlu index `(a, b)` sırayla çalışır: `WHERE a=...` ya da `WHERE a=... AND b=...` hızlanır ama tek başına `WHERE b=...` bu index'ten yararlanamaz. Sütun sırası önemlidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/index-explain/ex1"
+  prompt="loglar(id, kullanici, mesaj) tablosu (2000 satır) ve kullanici sütununda idx_kullanici index'i hazır. 'EXPLAIN QUERY PLAN SELECT * FROM loglar WHERE kullanici=?' planının index kullanıp kullanmadığını kontrol et: plan metninde 'USING INDEX' geçiyorsa 'INDEX KULLANILDI', yoksa 'TARAMA' yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE loglar (id INTEGER, kullanici TEXT, mesaj TEXT)")\nimlec.executemany("INSERT INTO loglar VALUES (?,?,?)", [(i, f"u{i%50}", "x") for i in range(2000)])\nimlec.execute("CREATE INDEX idx_kullanici ON loglar(kullanici)")`}
+  starterCode={`# imlec.execute("EXPLAIN QUERY PLAN SELECT * FROM loglar WHERE kullanici=?", ("u3",))\n# plan = " ".join(str(s[-1]) for s in imlec.fetchall())\n# print("INDEX KULLANILDI" if "USING INDEX" in plan else "TARAMA")\n`}
+  expectStdout={`INDEX KULLANILDI`}
+  hintOnFail={`EXPLAIN QUERY PLAN sonucunun son sutunlarini birlestir, icinde 'USING INDEX' var mi diye bak. kullanici sutununda index oldugu icin esitlik aramasi index kullanir.`}
+  solution={`imlec.execute("EXPLAIN QUERY PLAN SELECT * FROM loglar WHERE kullanici=?", ("u3",))\nplan = " ".join(str(s[-1]) for s in imlec.fetchall())\nprint("INDEX KULLANILDI" if "USING INDEX" in plan else "TARAMA")`}
+/>
+
+## 📝 Özet
+- **Index** sütunu sıralı tutan (genelde B-tree) ek yapıdır; aramayı tam tablo taramasından arama-ağacına indirir.
+- `EXPLAIN QUERY PLAN` planı gösterir: `SEARCH ... USING INDEX` iyi, büyük tabloda `SCAN` kötüdür.
+- Index bedava değildir: yazmayı yavaşlatır, yer kaplar — sık `WHERE`/`JOIN`/`ORDER BY` sütunlarına, ölçerek koy.
+- Index'i bozan anti-pattern'ler: `WHERE`'de sütuna fonksiyon, `LIKE '%x'` (baştaki joker), her şeye index.

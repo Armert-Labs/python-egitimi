@@ -1,0 +1,127 @@
+---
+title: "Performans ve Bellek Optimizasyonu"
+description: "iterrows/apply yerine vektörizasyon, kategorik dtype ve downcast ile belleği yarıya indir, chunksize ile akışlı oku"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Pandas kodunu hızlandırmayı ve belleği azaltmayı öğreneceksin: `iterrows`/`apply` yerine **vektörizasyon**, tekrar eden metinler için **kategorik (category) dtype**, sayılarda **downcast** ile belleği yarıya indirme, ve büyük dosyalarda `chunksize` ile **akışlı okuma**. Tarayıcı ortamının ~2GB bellek tavanında bu beceriler kritiktir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek tek vs toplu taşıma:** Bir sütundaki milyon sayıyı ikiyle çarpmak için `for` döngüsüyle tek tek gezmek, her yolcuyu ayrı taksiyle taşımak gibidir — yavaş ve pahalı. Vektörizasyon ise hepsini tek otobüse doldurup bir seferde taşır: pandas işlemi C seviyesinde, tüm sütuna **aynı anda** uygular. Aynı sonuç, onlarca/yüzlerce kat hızlı.
+</Callout>
+
+## 📖 Kavram
+Dört kaldıraç:
+
+- **Vektörizasyon**: Döngü (`for`, `iterrows`) ya da satır-satır `apply` yerine, işlemi **tüm sütuna** uygula: `df["a"] * 2`, `df["a"] + df["b"]`. pandas bunu C hızında yapar.
+- **`category` dtype**: Az sayıda **tekrar eden değer** içeren metin sütunlarını (şehir, cinsiyet, ülke) kategoriye çevir. pandas metni bir kez saklar, satırlarda küçük tamsayı kodları tutar → bellek ciddi düşer.
+- **Downcast**: `int64`/`float64` çoğu zaman israftır. `pd.to_numeric(s, downcast="integer")` veya `astype("int32")` ile değer aralığı yetiyorsa daha küçük tipe in — bellek yarıya (veya dörtte bire) düşer.
+- **`chunksize`**: Dev bir CSV'yi tek seferde belleğe sığdıramıyorsan, `pd.read_csv(..., chunksize=N)` ile **parça parça** oku, her parçayı işleyip topla — akışlı (streaming) işleme.
+
+## ▶️ Canlı Örnek — Vektörizasyon vs Döngü
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import time
+
+df = pd.DataFrame({"a": range(100_000)})
+
+# Yavas: satir satir apply
+t0 = time.perf_counter()
+_ = df["a"].apply(lambda x: x * 2)
+t1 = time.perf_counter()
+
+# Hizli: vektorel
+t2 = time.perf_counter()
+_ = df["a"] * 2
+t3 = time.perf_counter()
+
+print(f"apply  : {(t1-t0)*1000:.1f} ms")
+print(f"vektor : {(t3-t2)*1000:.1f} ms")
+print("Ayni sonuc, vektor cok daha hizli.")`} />
+
+`df["a"] * 2` aynı işi yapar ama döngü yerine tüm sütunu tek hamlede işler.
+
+## 🔬 Adım adım
+1. `apply(lambda x: x*2)` → her satır için ayrı bir Python fonksiyon çağrısı (yavaş).
+2. `df["a"] * 2` → işlem C katmanında tüm diziye uygulanır (hızlı).
+3. Sonuç aynı; fark yalnızca hız ve bellektir. "Önce vektörel bir yolu var mı?" diye sor.
+
+### category dtype ile bellek tasarrufu
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+# Az sayida tekrar eden sehir, 50 bin satir
+df = pd.DataFrame({"sehir": ["Ankara", "Izmir", "Istanbul"] * 20000})
+
+once = df["sehir"].memory_usage(deep=True)
+df["sehir"] = df["sehir"].astype("category")
+sonra = df["sehir"].memory_usage(deep=True)
+
+print(f"object : {once:>10} bayt")
+print(f"category: {sonra:>10} bayt")
+print(f"Kazanc  : ~{once/sonra:.0f}x daha kucuk")`} />
+
+### Downcast ile sayısal tipi küçültmek
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({"yas": range(0, 100)})
+print("Once dtype:", df["yas"].dtype, "->", df["yas"].memory_usage(deep=True), "bayt")
+
+df["yas"] = pd.to_numeric(df["yas"], downcast="integer")
+print("Sonra dtype:", df["yas"].dtype, "->", df["yas"].memory_usage(deep=True), "bayt")`} />
+
+Yaş 0-99 arasıysa `int64` israftır; `int8` yeter ve belleği sekizde bire indirir.
+
+### chunksize ile akışlı okuma
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+# Buyuk bir CSV'yi taklit edelim (bellekte string)
+csv = "deger\\n" + "\\n".join(str(i) for i in range(1000))
+veri = io.StringIO(csv)
+
+# Parca parca oku, her parcanin toplamini biriktir
+toplam = 0
+for parca in pd.read_csv(veri, chunksize=100):
+    toplam += parca["deger"].sum()
+
+print("Akisli toplam:", toplam)
+print("(Hicbir an 1000 satirin tamami bellekte degil; 100'er okundu)")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`iterrows` ile satır satır gezme refleksinden kurtul.** Neredeyse her satır-bazlı işlemin vektörel bir karşılığı vardır (`+`, `*`, `np.where`, `.str`, `groupby`). `iterrows` hem yavaş hem de her satırı kopyaladığı için belleği şişirir.
+</Callout>
+
+<Callout type="ipucu">
+Hangi sütunun belleği yediğini görmek için `df.info(memory_usage="deep")` çağır. Önce en büyük metin sütunlarını `category`'ye çevir, sonra sayısal sütunlarda downcast dene — en hızlı kazanç buralardadır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/performans-bellek/ex1"
+  prompt="df'teki 'sehir' sutununu 'category' dtype'ina cevir (ayni sutuna yaz). Bellek tasarrufu icin."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({"sehir": ["A", "B", "A", "B", "A"]})\n# df["sehir"] = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert str(df["sehir"].dtype) == "category"\nassert list(df["sehir"]) == ["A", "B", "A", "B", "A"]`}
+  packages={['pandas']}
+  hintOnFail={`df["sehir"] = df["sehir"].astype("category")`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({"sehir": ["A", "B", "A", "B", "A"]})\ndf["sehir"] = df["sehir"].astype("category")`}
+/>
+
+## 📝 Özet
+- **Vektörizasyon** → döngü/`iterrows`/satır-`apply` yerine tüm sütuna işlem (C hızı)
+- **`category` dtype** → tekrar eden metinleri çok daha az bellekte sakla
+- **Downcast** (`int8`/`int32`, `float32`) → değer aralığı yetiyorsa belleği yarıya/dörtte bire indir
+- **`chunksize`** → dev dosyaları parça parça (akışlı) oku, ~2GB tavanını aşma

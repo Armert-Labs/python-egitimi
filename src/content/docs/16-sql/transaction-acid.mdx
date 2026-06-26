@@ -1,0 +1,115 @@
+---
+title: "Transaction, ACID ve İzolasyon"
+description: "Transaction sınırı, ACID garantileri ve dirty/non-repeatable/phantom read"
+sidebar:
+  order: 6.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Para transferi, stok düşme, rezervasyon gibi işlemlerde birden çok adımın "ya hep ya hiç" çalışmasını sağlayan **transaction** (işlem) kavramını öğreneceksin. ACID garantilerini, `COMMIT`/`ROLLBACK`'i ve eşzamanlı erişimde ortaya çıkan dirty/non-repeatable/phantom read sorunlarını ve izolasyon seviyelerinin trade-off'unu kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Para transferi iki adımdır:** A hesabından 100 TL düş, B hesabına 100 TL ekle. Birinci adım olup ikinci adım olmadan elektrik kesilirse para **buharlaşır**. Transaction "bu iki adımı tek bir paket say; ikisi de olur ya da hiçbiri olmaz" der. `COMMIT` "paketi onayla, kalıcı yap", `ROLLBACK` ise "bir şey ters gitti, hepsini geri al, hiç olmamış gibi davran" demektir.
+</Callout>
+
+## 📖 Kavram
+**Transaction**, tek bir mantıksal iş olarak ele alınan bir grup SQL komutudur. Garantileri **ACID** kısaltmasıyla anılır:
+
+| Harf | Anlam | Açıklama |
+|------|-------|----------|
+| **A** | Atomicity (atomiklik) | Ya hep ya hiç — yarım kalmaz |
+| **C** | Consistency (tutarlılık) | Kurallar (kısıtlar) hep geçerli kalır |
+| **I** | Isolation (yalıtım) | Eşzamanlı işlemler birbirini bozmaz |
+| **D** | Durability (kalıcılık) | `COMMIT` sonrası veri kaybolmaz |
+
+`BEGIN` ile başlar, `COMMIT` ile kalıcılaşır, hata olursa `ROLLBACK` ile geri alınır.
+
+**İzolasyon (I) seviyeleri** ve önledikleri sorunlar:
+
+| Sorun | Ne demek |
+|-------|----------|
+| **Dirty read** | Başka işlemin **henüz commit etmediği** veriyi okumak |
+| **Non-repeatable read** | Aynı satırı iki kez okuyunca **farklı** değer görmek |
+| **Phantom read** | Aynı sorguyu iki kez çalıştırınca **yeni satırlar** belirmesi |
+
+İzolasyon seviyeleri (gevşekten sıkıya): `READ UNCOMMITTED` → `READ COMMITTED` → `REPEATABLE READ` → `SERIALIZABLE`. Daha sıkı = daha az anomali ama daha az eşzamanlılık (yavaşlık).
+
+<Callout type="ipucu">
+**Trade-off:** En sıkı `SERIALIZABLE` her anomaliyi önler ama işlemler birbirini bekler (yavaş). En gevşek `READ UNCOMMITTED` hızlıdır ama dirty read'e açıktır. Çoğu sistem dengeli bir noktayı (örn. PostgreSQL varsayılanı `READ COMMITTED`) seçer; para gibi kritik işlerde gerektiğinde sıkılaştırılır.
+</Callout>
+
+## ▶️ Canlı Örnek — Atomik Para Transferi
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+baglanti.isolation_level = None   # BEGIN/COMMIT/ROLLBACK'i tamamen elle yönet
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE hesaplar (ad TEXT, bakiye INTEGER)")
+imlec.executemany("INSERT INTO hesaplar VALUES (?,?)", [('Ali', 100), ('Veli', 0)])
+
+def transfer(gonderen, alan, miktar):
+    try:
+        imlec.execute("BEGIN")
+        imlec.execute("UPDATE hesaplar SET bakiye = bakiye - ? WHERE ad=?", (miktar, gonderen))
+        # Bakiye negatife düşerse kuralı çiğne ve geri al
+        imlec.execute("SELECT bakiye FROM hesaplar WHERE ad=?", (gonderen,))
+        if imlec.fetchone()[0] < 0:
+            raise ValueError("Yetersiz bakiye")
+        imlec.execute("UPDATE hesaplar SET bakiye = bakiye + ? WHERE ad=?", (miktar, alan))
+        baglanti.commit()
+        print(f"OK: {miktar} TL {gonderen} -> {alan}")
+    except Exception as e:
+        baglanti.rollback()
+        print(f"İPTAL ({e}); hiçbir değişiklik yapılmadı")
+
+transfer('Ali', 'Veli', 60)    # başarılı
+transfer('Ali', 'Veli', 1000)  # yetersiz -> rollback
+imlec.execute("SELECT ad, bakiye FROM hesaplar ORDER BY ad")
+print("Son durum:", imlec.fetchall())`} />
+
+## 🔬 Adım adım
+1. `BEGIN` → transaction başlar; bundan sonraki değişiklikler henüz kalıcı değildir.
+2. İlk `UPDATE` Ali'den düşer, kontrol bakiyeyi okur. 60'lık transferde bakiye 40 (≥0), kural sağlanır.
+3. İkinci `UPDATE` Veli'ye ekler. `commit()` → iki adım birlikte **kalıcı** olur.
+4. 1000'lik transferde Ali -900'e düşer → `ValueError` → `rollback()` ile **her iki** adım da geri alınır. Ali'nin parası eksilmez, Veli'ninki artmaz.
+5. Sonuç: yalnızca başarılı transfer kalıcıdır — atomiklik (A) ve tutarlılık (C) korunur.
+
+<Callout type="ipucu">
+Python `sqlite3` modülünde DML komutları (`INSERT`/`UPDATE`/`DELETE`) için bir transaction **otomatik** açılır; sen `commit()` veya `rollback()` çağırana kadar açık kalır. `connect(..., isolation_level=None)` ile bu otomatiği kapatıp `BEGIN`/`COMMIT`'i tamamen elle yönetebilirsin.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çok adımlı işlemi transaction'sız yapmak:** "Önce düş, sonra ekle" iki ayrı `commit` ile yapılırsa, arada hata olunca para yarı yolda kalır. Mantıksal olarak bölünmez işleri **tek** transaction içine al.
+
+**`COMMIT`'i unutmak:** Kalıcı bir veritabanında `commit()` çağırmazsan değişikliklerin diske yazılmaz; bağlantı kapanınca kaybolurlar (ya da geri alınırlar).
+
+**Transaction'ı çok uzun tutmak:** Bir transaction açıkken kullanıcı girdisi beklemek, ağ çağrısı yapmak gibi şeyler kilitleri uzun süre tutar ve başkalarını bekletir. Transaction'ı **kısa** tut: oku-hesapla-yaz, hemen commit.
+
+**İzolasyonu hep en sıkıya çekmek:** Her şeyi `SERIALIZABLE` yapmak doğruluğu artırır ama eşzamanlılığı öldürür. İhtiyaca göre seç; çoğu okuma için `READ COMMITTED` yeterlidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/transaction-acid/ex1"
+  prompt="stok(urun, adet) tablosunda 'Kalem' için 5 adet var. Bir transaction içinde adedi 10 düşürmeyi dene; sonuç negatife düşeceği için ROLLBACK yap. İşlem sonunda 'Kalem' adedini 'Kalem: SAYI' biçiminde yazdır (değişmemeli)."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nbaglanti.isolation_level = None\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE stok (urun TEXT, adet INTEGER)")\nimlec.execute("INSERT INTO stok VALUES ('Kalem', 5)")`}
+  starterCode={`# imlec.execute("BEGIN")\n# imlec.execute("UPDATE stok SET adet = adet - 10 WHERE urun='Kalem'")\n# imlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\n# if imlec.fetchone()[0] < 0:\n#     baglanti.rollback()\n# else:\n#     baglanti.commit()\n# imlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\n# print(f"Kalem: {imlec.fetchone()[0]}")\n`}
+  expectStdout={`Kalem: 5`}
+  hintOnFail={`BEGIN ile basla, UPDATE ile 10 dus, SELECT ile kontrol et; negatifse baglanti.rollback() cagir. Rollback sonrasi adet 5'e geri doner.`}
+  solution={`imlec.execute("BEGIN")\nimlec.execute("UPDATE stok SET adet = adet - 10 WHERE urun='Kalem'")\nimlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\nif imlec.fetchone()[0] < 0:\n    baglanti.rollback()\nelse:\n    baglanti.commit()\nimlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\nprint(f"Kalem: {imlec.fetchone()[0]}")`}
+/>
+
+## 📝 Özet
+- **Transaction** bir grup komutu "ya hep ya hiç" çalıştırır: `BEGIN` → `COMMIT` (kalıcı) veya `ROLLBACK` (geri al).
+- **ACID**: Atomicity (yarım kalmaz), Consistency (kurallar korunur), Isolation (eşzamanlı işlemler bozmaz), Durability (commit kalıcı).
+- Eşzamanlılık anomalileri: dirty read (commit edilmemiş okuma), non-repeatable read (değişen değer), phantom read (beliren satırlar).
+- İzolasyon seviyesi sıkılaştıkça anomali azalır ama eşzamanlılık düşer — ihtiyaca göre dengeyi seç.

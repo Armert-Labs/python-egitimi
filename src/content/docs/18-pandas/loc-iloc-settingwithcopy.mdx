@@ -1,0 +1,114 @@
+---
+title: "loc/iloc Ayrımı ve SettingWithCopy Tuzağı"
+description: "loc etiketle, iloc konumla seçer; zincirleme indeksleme yerine tek .loc atamasıyla SettingWithCopyWarning'den kurtul"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`loc` (etiketle seçim) ile `iloc` (konumla seçim) arasındaki farkı öğreneceksin. En önemlisi: `SettingWithCopyWarning`'in **neden** çıktığını anlayacak ve zincirleme indekslemeyi bırakıp **tek `.loc` ataması** yapmayı alışkanlık haline getireceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Apartman dairesi bulmak:** Bir daireyi iki şekilde bulabilirsin. Ya "Çiçek Sokak No 5" diye **adıyla** ararsın (`loc` = etiket), ya da "soldan üçüncü bina, ikinci kat" diye **sırasıyla** ararsın (`iloc` = konum). İkisi de doğru daireye götürür ama dil farklıdır: biri ismi, diğeri sıra numarasını kullanır.
+</Callout>
+
+## 📖 Kavram
+Pandas'ta satır/sütun seçmenin iki resmi yolu vardır:
+
+- **`loc`** (location by label): **Etiket** (index ismi, sütun ismi) ile seçer. `df.loc[3, "maas"]` → index'i 3 olan satırın `maas` değeri. `loc`'ta aralık **kapsayıcıdır** (son dahil): `df.loc[0:2]` → 0, 1 ve 2.
+- **`iloc`** (integer location): **Konum** (0'dan başlayan sıra numarası) ile seçer. `df.iloc[3, 1]` → 4. satırın 2. sütunu. `iloc`'ta aralık **dışlayıcıdır** (son hariç, tıpkı liste dilimleme gibi): `df.iloc[0:2]` → sadece 0 ve 1.
+
+**Zincirleme indeksleme (chained indexing):** `df[df["yas"] > 30]["maas"] = 0` gibi **iki ayrı köşeli parantez** kullanmaktır. Sorun şu: ilk parantez (`df[...]`) sana bir **view (görüntü, aynı belleğe bakan pencere)** mi yoksa **copy (kopya, ayrı bellek)** mi döndürür — pandas bunu garanti edemez. Eğer kopya döndürdüyse, atadığın değer kopyaya yazılır, asıl tablo **sessizce değişmeden kalır**. İşte `SettingWithCopyWarning` bu belirsizliği uyarır.
+
+Çözüm tek cümle: **seçimi ve atamayı tek bir `.loc` çağrısında yap.**
+
+## ▶️ Canlı Örnek — loc ve iloc Farkı
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "isim": ["Ayse", "Mehmet", "Zeynep", "Can"],
+    "maas": [9000, 12000, 8500, 15000],
+})
+
+# loc: etiketle (burada index 0,1,2,3 oldugu icin sayi gibi gorunur)
+print("loc[0:2] (son DAHIL):")
+print(df.loc[0:2, "isim"])
+print("---")
+# iloc: konumla (son HARIC)
+print("iloc[0:2] (son HARIC):")
+print(df.iloc[0:2, 0])`} />
+
+## 🔬 Adım adım
+1. `df.loc[0:2, "isim"]` → index etiketi 0, 1, **2 dahil** üç satırın `isim` sütunu.
+2. `df.iloc[0:2, 0]` → konum 0, 1 (**2 hariç**) iki satırın 0. sütunu.
+3. Aynı `0:2` yazımı iki araçta farklı sonuç verir — `loc` kapsayıcı, `iloc` dışlayıcıdır. Bu farkı karıştırmak en sık hatadır.
+
+### SettingWithCopy tuzağı — yanlış yol
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "isim": ["Ayse", "Mehmet", "Zeynep"],
+    "maas": [9000, 12000, 8500],
+})
+
+# ZINCIRLEME INDEKSLEME — iki ayri [] : riskli
+secim = df[df["maas"] < 10000]
+secim["maas"] = 0   # SettingWithCopyWarning cikabilir; df degismez!
+
+print("Asil df (bozulmadi ama niyet de gerceklesmedi):")
+print(df)`} />
+
+`secim` çoğu zaman bir **kopyadır**; ona yazmak asıl `df`'i etkilemez. Niyetin "maaşı 10000 altındakileri sıfırla" idiyse, bu kod sessizce **hiçbir şey yapmamış** olur.
+
+### Doğru yol — tek .loc ataması
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "isim": ["Ayse", "Mehmet", "Zeynep"],
+    "maas": [9000, 12000, 8500],
+})
+
+# Kosul ve hedef sutun TEK loc icinde
+df.loc[df["maas"] < 10000, "maas"] = 0
+
+print("Dogru sonuc:")
+print(df)`} />
+
+`df.loc[koşul, "sütun"] = değer` → pandas burada **kesinlikle asıl tabloya** yazar. Uyarı çıkmaz, niyet gerçekleşir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Zincirleme indekslemeyle atama yapma.** `df[df.x > 0]["y"] = 5` çalışıyor gibi görünüp asıl tabloyu değiştirmeyebilir. Her zaman tek satıra indir: `df.loc[df.x > 0, "y"] = 5`. Bu, sessiz veri bozulmasını önleyen senior refleksidir.
+</Callout>
+
+<Callout type="uyari">
+`loc` ile `iloc`'taki aralık farkını karıştırma: `loc[0:2]` üç satır (son dahil), `iloc[0:2]` iki satır (son hariç) döndürür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/loc-iloc-settingwithcopy/ex1"
+  prompt="df'te 'puan' sutunu 50'nin altinda olan satirlarin 'puan' degerini tek bir .loc atamasiyla 50 yap."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({\n    "isim": ["A", "B", "C"],\n    "puan": [40, 70, 30],\n})\n# df.loc[...] = ...`}
+  setup={`import pandas as pd`}
+  tests={`assert list(df["puan"]) == [50, 70, 50]`}
+  packages={['pandas']}
+  hintOnFail={`df.loc[df["puan"] < 50, "puan"] = 50`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "isim": ["A", "B", "C"],\n    "puan": [40, 70, 30],\n})\ndf.loc[df["puan"] < 50, "puan"] = 50`}
+/>
+
+## 📝 Özet
+- `loc` = etiketle seçim, aralık **kapsayıcı** (son dahil)
+- `iloc` = konumla seçim, aralık **dışlayıcı** (son hariç)
+- Zincirleme indeksleme (`df[...][...] = `) view/copy belirsizliği yüzünden `SettingWithCopyWarning` verir ve sessizce başarısız olabilir
+- Çözüm: **tek `.loc` ataması** → `df.loc[koşul, "sütun"] = değer`

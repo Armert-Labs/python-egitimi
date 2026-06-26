@@ -1,0 +1,158 @@
+---
+title: "Proje: Sıfırdan Şema Tasarımı ve Optimizasyon"
+description: "Rezervasyon sistemini normalize tasarla, constraint koy, index/EXPLAIN ile optimize et"
+sidebar:
+  order: 7.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bir **otel rezervasyon sistemini** sıfırdan tasarlayacaksın: normalize şema, doğru anahtarlar ve **constraint'ler** (kısıtlar), atomik rezervasyon (transaction), ve yavaş bir sorguyu **EXPLAIN + index** ile hızlandırma. Normalizasyon, veri modelleme, transaction ve index derslerini tek projede birleştireceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ev planı çizmek:** Bir evi inşa etmeden önce mimar plan çizer: odalar (tablolar), kapılar (ilişkiler), taşıyıcı duvarlar (constraint'ler). Plan iyiyse ev sağlam olur; kötüyse sonradan duvar yıkmak çok pahalıdır. Şema tasarımı tam budur — kod yazmadan önce "hangi tablolar, hangi anahtarlar, hangi kurallar" diye düşünmek, ileride en pahalı düzeltmeleri önler.
+</Callout>
+
+## 📋 Plan
+1. **Şema:** `oteller`, `odalar`, `misafirler`, `rezervasyonlar` (normalize, surrogate id'li).
+2. **Constraint'ler:** `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK` — geçersiz veriyi en baştan engelle.
+3. **Atomik rezervasyon:** Müsaitlik kontrolü + ekleme tek transaction içinde.
+4. **Optimizasyon:** "Belirli tarihte boş odalar" sorgusunu `EXPLAIN` ile incele, doğru index'i ekle.
+
+## 🧩 Parça 1 — Normalize Şema ve Constraint'ler
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+baglanti.execute("PRAGMA foreign_keys = ON")   # SQLite'ta FK'yi aç
+imlec = baglanti.cursor()
+
+imlec.execute("""CREATE TABLE oteller (
+    id INTEGER PRIMARY KEY,
+    ad TEXT NOT NULL,
+    sehir TEXT NOT NULL)""")
+
+imlec.execute("""CREATE TABLE odalar (
+    id INTEGER PRIMARY KEY,
+    otel_id INTEGER NOT NULL,
+    oda_no TEXT NOT NULL,
+    fiyat INTEGER NOT NULL CHECK (fiyat > 0),
+    FOREIGN KEY (otel_id) REFERENCES oteller(id),
+    UNIQUE (otel_id, oda_no))""")        -- aynı otelde aynı oda no iki kez olamaz
+
+imlec.execute("""CREATE TABLE misafirler (
+    id INTEGER PRIMARY KEY,
+    ad TEXT NOT NULL,
+    email TEXT UNIQUE)""")               -- email doğal anahtar -> UNIQUE, PK değil
+
+imlec.execute("""CREATE TABLE rezervasyonlar (
+    id INTEGER PRIMARY KEY,
+    oda_id INTEGER NOT NULL,
+    misafir_id INTEGER NOT NULL,
+    giris TEXT NOT NULL,
+    cikis TEXT NOT NULL,
+    FOREIGN KEY (oda_id) REFERENCES odalar(id),
+    FOREIGN KEY (misafir_id) REFERENCES misafirler(id),
+    CHECK (cikis > giris))""")           -- çıkış girişten sonra olmalı
+
+print("Şema kuruldu. Tablolar:")
+for r in imlec.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"):
+    print("  ", r[0])`} />
+
+## 🔬 Adım adım — Constraint'ler Neyi Korur?
+1. `PRIMARY KEY` → her satır benzersiz, surrogate `id` (yapay, değişmez anahtar).
+2. `FOREIGN KEY` → "olmayan otele oda", "olmayan odaya rezervasyon" eklenmesini **engeller** (referans bütünlüğü).
+3. `UNIQUE (otel_id, oda_no)` → aynı otelde iki "101" odası olamaz; `email UNIQUE` → iki misafir aynı e-postayı paylaşamaz.
+4. `CHECK (fiyat > 0)` ve `CHECK (cikis > giris)` → mantıksız veriyi (negatif fiyat, geçmişe rezervasyon) veritabanı seviyesinde reddeder.
+
+<Callout type="ipucu">
+Constraint'ler "savunma hattıdır": uygulama kodunda hata olsa bile geçersiz veri veritabanına **giremez**. Doğruluğu sadece uygulama koduna bırakmak risklidir; kritik kuralları şemaya da koy.
+</Callout>
+
+## 🧩 Parça 2 — Atomik Rezervasyon (Transaction)
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+baglanti.isolation_level = None   # BEGIN/COMMIT/ROLLBACK'i elle yönet
+baglanti.execute("PRAGMA foreign_keys = ON")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE odalar (id INTEGER PRIMARY KEY, fiyat INTEGER)")
+imlec.execute("INSERT INTO odalar VALUES (1, 500)")
+imlec.execute("""CREATE TABLE rezervasyonlar (
+    id INTEGER PRIMARY KEY, oda_id INTEGER, giris TEXT, cikis TEXT)""")
+
+def rezervasyon_yap(oda_id, giris, cikis):
+    try:
+        imlec.execute("BEGIN")
+        # Çakışan rezervasyon var mı? (tarih aralıkları kesişiyor mu)
+        imlec.execute("""SELECT COUNT(*) FROM rezervasyonlar
+            WHERE oda_id=? AND giris < ? AND cikis > ?""", (oda_id, cikis, giris))
+        if imlec.fetchone()[0] > 0:
+            raise ValueError("Oda bu tarihlerde dolu")
+        imlec.execute("INSERT INTO rezervasyonlar (oda_id, giris, cikis) VALUES (?,?,?)",
+                      (oda_id, giris, cikis))
+        baglanti.commit()
+        print(f"OK: oda {oda_id}, {giris} - {cikis}")
+    except Exception as e:
+        baglanti.rollback()
+        print(f"RED: {e}")
+
+rezervasyon_yap(1, '2024-06-01', '2024-06-05')   # boş -> OK
+rezervasyon_yap(1, '2024-06-03', '2024-06-07')   # çakışır -> RED
+print("Toplam rezervasyon:", imlec.execute("SELECT COUNT(*) FROM rezervasyonlar").fetchone()[0])`} />
+
+## 🧩 Parça 3 — EXPLAIN ile Optimizasyon
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE rezervasyonlar (id INTEGER, oda_id INTEGER, giris TEXT, cikis TEXT)")
+imlec.executemany("INSERT INTO rezervasyonlar VALUES (?,?,?,?)",
+    [(i, i % 100, '2024-06-01', '2024-06-05') for i in range(5000)])
+
+def plan(baslik):
+    imlec.execute("EXPLAIN QUERY PLAN SELECT * FROM rezervasyonlar WHERE oda_id = 42")
+    print(baslik, "->", imlec.fetchall()[0][-1])
+
+plan("Index YOK")
+imlec.execute("CREATE INDEX idx_oda ON rezervasyonlar(oda_id)")
+plan("Index VAR")`} />
+
+## 🔬 Adım adım — Optimizasyon Döngüsü
+1. **Ölç:** `EXPLAIN QUERY PLAN` ile sorgunun planını gör. `SCAN` (tam tarama) görüyorsan, büyük tabloda bu yavaştır.
+2. **Düzelt:** Sık filtrelenen sütuna (`oda_id`) index ekle.
+3. **Doğrula:** Tekrar `EXPLAIN` çalıştır; `SEARCH ... USING INDEX` görmelisin.
+4. Tarih aralığı sorguları için `(oda_id, giris)` gibi **birleşik** index daha da etkili olabilir — önce ölç, sonra ekle.
+
+<Callout type="ipucu">
+Optimizasyon **tahminle değil ölçümle** yapılır: önce `EXPLAIN` ile gerçek darboğazı bul, index'i ekle, tekrar ölç. "İhtimale karşı her sütuna index" yazmayı yavaşlatır ve disk şişirir.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Tablolar normalize (3NF), surrogate `id` PK; e-posta gibi doğal anahtar `UNIQUE`.
+- [ ] `FOREIGN KEY` ile referans bütünlüğü; `PRAGMA foreign_keys=ON` açık.
+- [ ] `UNIQUE` ve `CHECK` ile mantıksız veri engelleniyor.
+- [ ] Rezervasyon: müsaitlik kontrolü + ekleme **tek transaction**; çakışmada `ROLLBACK`.
+- [ ] Yavaş sorgu `EXPLAIN` ile teşhis edildi, doğru index eklendi, plan tekrar doğrulandı.
+
+## ✏️ Alıştırma — CHECK Constraint İhlali
+
+<Exercise
+  id="16-sql/proje-sema-tasarimi/ex1"
+  prompt="odalar tablosu CHECK (fiyat > 0) ile kuruldu. Geçersiz fiyatlı (-100) bir oda eklemeyi DENE; hata yakalanırsa 'RED' yazdır, sonra geçerli (250) bir oda ekleyip tablodaki oda SAYISINI yazdır. Beklenen çıktı: 'RED' ve '1'."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE odalar (id INTEGER PRIMARY KEY, fiyat INTEGER CHECK (fiyat > 0))")`}
+  starterCode={`# try ile -100 eklemeyi dene, IntegrityError yakala\n# try:\n#     imlec.execute("INSERT INTO odalar (id, fiyat) VALUES (1, -100)")\n# except sqlite3.IntegrityError:\n#     print("RED")\n# imlec.execute("INSERT INTO odalar (id, fiyat) VALUES (2, 250)")\n# print(imlec.execute("SELECT COUNT(*) FROM odalar").fetchone()[0])\n`}
+  expectStdout={`RED\n1`}
+  hintOnFail={`-100 ekleme CHECK(fiyat>0) ihlali -> sqlite3.IntegrityError firlatir; except ile yakalayip "RED" yazdir. Sonra 250 ekle; sadece 1 gecerli satir olur.`}
+  solution={`try:\n    imlec.execute("INSERT INTO odalar (id, fiyat) VALUES (1, -100)")\nexcept sqlite3.IntegrityError:\n    print("RED")\nimlec.execute("INSERT INTO odalar (id, fiyat) VALUES (2, 250)")\nprint(imlec.execute("SELECT COUNT(*) FROM odalar").fetchone()[0])`}
+/>
+
+## 📝 Özet
+- İyi şema kod yazmadan önce tasarlanır: normalize tablolar, surrogate PK, doğal anahtarlar `UNIQUE`.
+- **Constraint'ler** (`FOREIGN KEY`, `UNIQUE`, `CHECK`) geçersiz veriyi veritabanı seviyesinde engeller — savunma hattı.
+- Çok adımlı işlemler (müsaitlik kontrolü + ekleme) **tek transaction**'da atomik olur; çakışmada `ROLLBACK`.
+- Optimizasyon ölçümle yapılır: `EXPLAIN` ile darboğazı bul, index ekle, planı tekrar doğrula.

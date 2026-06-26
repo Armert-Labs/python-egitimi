@@ -1,0 +1,112 @@
+---
+title: "A/B Test ve Online Deney Metodolojisi"
+description: "Peeking, sequential testing, novelty effect, guardrail metrikleri"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek dünyada bir online deneyin (A/B testi) **neden yanlış sonuç verdiğini** öğreneceksin: erken bakma (peeking), yenilik etkisi (novelty effect), bozulmaması gereken metrikleri (guardrail) ve adil dağıtımın (randomizasyon) önemini kavrayacaksın. Bu konular ML/DS senior mülakatlarının çekirdeğidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yarış pişmeden bahis:** Bir maratonu izlerken her kilometrede öne geçeni "kazanan" ilan edip durursan, sürekli yanılırsın — yarış bitmeden karar verme. A/B testinde de sonuca her gün bakıp "anlamlı oldu!" diye erken durdurmak (peeking) aynı hatadır. Bitiş çizgisini (planlanan örneklem) **baştan** çiz, oraya gelmeden bakma.
+</Callout>
+
+## 📖 Kavram
+Bir A/B testi: kullanıcıları rastgele **A (kontrol)** ve **B (varyant)** gruplarına ayırıp bir metriği karşılaştırmaktır. Tuzaklar:
+
+- **Peeking problemi:** Sonuca tekrar tekrar bakıp ilk "p &lt; 0.05" anında durmak, yanlış-pozitif oranını **3-5 katına** çıkarır. Her bakış yeni bir test gibidir (çoklu karşılaştırma).
+- **Sequential testing:** Erken bakmak istiyorsan, bunu **planlı** yapmalısın — eşikleri düzelten yöntemler (always-valid p-değerleri, alpha-spending). Plansız bakma yasak.
+- **Novelty effect (yenilik etkisi):** Yeni özellik ilk günlerde merak yüzünden iyi görünür, sonra etki söner. Kısa testte aldanırsın.
+- **Guardrail metrikleri:** Asıl metriği iyileştirirken bozulmaması gereken "koruma" metrikleri (sayfa hızı, hata oranı, iptal). B daha çok satış getirse de sayfa hızını mahvettiyse kötüdür.
+- **Randomizasyon:** Grupları **rastgele** ayır. "Sabah gelenler A, akşam gelenler B" gibi sistematik ayrım, zaman etkisini tedaviyle karıştırır (confounding).
+
+## ▶️ Canlı Örnek — Peeking Yanlış-Pozitifi Şişirir
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import ttest_ind
+rng = np.random.default_rng(7)
+
+# Gerçekte HİÇ fark yok. 1000 deney simüle et.
+tek_bakis_hata = 0
+peeking_hata = 0
+for _ in range(1000):
+    a = rng.normal(0, 1, 500)
+    b = rng.normal(0, 1, 500)  # ayni evren
+    # 1) Sadece sonda bak
+    if ttest_ind(a, b).pvalue < 0.05:
+        tek_bakis_hata += 1
+    # 2) Her 50 gözlemde bir bak, ilk anlamliyi yakala
+    for n in range(50, 501, 50):
+        if ttest_ind(a[:n], b[:n]).pvalue < 0.05:
+            peeking_hata += 1
+            break
+
+print("Tek bakis yanlis-pozitif:", tek_bakis_hata/10, "% (beklenen ~5)")
+print("Peeking yanlis-pozitif  :", peeking_hata/10, "% (cok daha yuksek!)")`} />
+
+Gerçekte hiç fark olmamasına rağmen, tekrar tekrar bakmak hata oranını %5'ten çok yukarı çıkarır. Bu yüzden örneklem boyutunu **baştan** planla, sonra bak.
+
+## ▶️ Guardrail Kontrolü
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import ttest_ind
+rng = np.random.default_rng(3)
+
+# Asıl metrik: gelir (B daha iyi). Guardrail: sayfa yuklenme suresi.
+gelir_a = rng.normal(100, 20, 800); gelir_b = rng.normal(106, 20, 800)
+sure_a  = rng.normal(1.0, 0.2, 800); sure_b  = rng.normal(1.3, 0.2, 800)
+
+p_gelir = ttest_ind(gelir_a, gelir_b).pvalue
+p_sure  = ttest_ind(sure_a, sure_b).pvalue
+
+print("Gelir farki anlamli mi? ", p_gelir < 0.05, "(B daha iyi)")
+print("Sayfa suresi bozuldu mu?", p_sure  < 0.05, "(guardrail ihlali!)")
+print("Karar: gelir artsa da guardrail bozulduysa B'yi YAYINLAMA.")`} />
+
+B geliri artırsa bile sayfa hızını bozduysa, guardrail ihlali nedeniyle yayınlanmamalıdır.
+
+## 🔬 Adım adım
+Sağlam bir A/B testi:
+
+1. **Hipotez ve metrik seç:** Asıl metrik (primary) + guardrail metrikleri.
+2. **Örneklem boyutunu planla:** Power analizi ile gereken n'i baştan hesapla (etki-büyüklüğü dersi).
+3. **Randomize ata:** Kullanıcıları rastgele A/B'ye böl; sistematik ayrımdan kaçın.
+4. **Yeterince uzun çalıştır:** Novelty effect'in sönmesi için bir-iki hafta (haftalık döngüleri kapsa).
+5. **Plansız bakma:** Planlanan n'e ulaşmadan sonuca bakıp durma.
+6. **Karar:** Asıl metrik anlamlı **ve** guardrail'ler bozulmadıysa yayınla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Peeking:** Her gün bakıp ilk anlamlı anda durmak yanlış-pozitifi katlar. n'i baştan planla.
+- **Çok kısa test:** Novelty effect ve haftalık döngüler yüzünden kısa testler yanıltır.
+- **Guardrail görmezden gelmek:** Asıl metriği iyileştirip kullanıcı deneyimini bozmak gizli zarardır.
+- **Bozuk randomizasyon:** Zaman/coğrafya/cihaza göre ayırmak confounding yaratır; gerçek rastgele ata.
+- **SRM (sample ratio mismatch):** Gruplara beklenen oranda kullanıcı düşmediyse (ör. 50/50 değil 55/45) altyapı bozuktur, sonuç şüphelidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/ab-test-metodolojisi/ex1"
+  prompt="Bir A/B testinde gruplara beklenen 50/50 yerine na=5200, nb=4800 kullanıcı düştü. Toplam içinde A oranını 'oran_a' değişkenine ata; |oran_a - 0.5| > 0.01 ise SRM şüphesi olsun, 'srm_supheli' (bool) değişkenine ata."
+  starterCode={`na = 5200\nnb = 4800\n# oran_a = ...\n# srm_supheli = ...`}
+  tests={`assert abs(oran_a - 0.52) < 1e-9\nassert srm_supheli is True`}
+  hintOnFail={`oran_a = na/(na+nb); srm_supheli = abs(oran_a - 0.5) > 0.01`}
+  solution={`na = 5200\nnb = 4800\noran_a = na/(na+nb)\nsrm_supheli = abs(oran_a - 0.5) > 0.01`}
+/>
+
+## 📝 Özet
+- **A/B testi:** kullanıcıları **rastgele** A/B'ye ayırıp metrik karşılaştırma
+- **Peeking:** sonuca tekrar bakmak yanlış-pozitifi katlar → n'i baştan planla
+- **Sequential testing:** erken bakacaksan eşikleri düzelten yöntem kullan
+- **Novelty effect:** yeni özellik ilk günlerde aldatır → yeterince uzun çalıştır
+- **Guardrail metrikleri** bozulmamalı; **SRM** altyapı sağlığını gösterir

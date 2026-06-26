@@ -1,0 +1,117 @@
+---
+title: "Bayesçi Çıkarım: Prior, Posterior, Credible Interval"
+description: "Bayesçi yaklaşım, posterior dağılım ve credible interval"
+sidebar:
+  order: 5.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İstatistiğe bambaşka bir pencereden bakmayı öğreneceksin: **Bayesçi çıkarım** (Bayesian inference). Önceki inancın (**prior**) veriyle güncellenip yeni inanca (**posterior**) dönüşmesini, ve frequentist güven aralığının daha sezgisel kuzeni olan **credible interval**'i kavrayacaksın. 2026'da senior A/B testte bu yaklaşım standart.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hava durumu inancın:** Sabah "bugün %30 yağmur" diye düşünüyorsun (prior). Sonra gökyüzünün karardığını görüyorsun (veri). İnancını güncelliyorsun: "Artık %70 yağmur" (posterior). Bayes tam bu — **önceki inanç + yeni kanıt = güncellenmiş inanç**. İnsan beyni zaten böyle çalışır; Bayes bunu matematikleştirir.
+</Callout>
+
+## 📖 Kavram
+Frequentist yaklaşım parametreyi **sabit ama bilinmeyen** kabul eder. Bayesçi yaklaşım ise parametreyi bir **olasılık dağılımı** olarak görür ve veriyle günceller:
+
+```
+posterior ∝ olabilirlik (likelihood) × prior
+```
+
+- **Prior** (önsel): Veriyi görmeden önceki inancın. ("Dönüşüm oranı muhtemelen %2-10 arası.")
+- **Likelihood:** Verinin, belli bir parametre değerinde görülme olasılığı.
+- **Posterior** (sonsal): Veri sonrası güncellenmiş inancın — tüm cevap budur. Tek sayı değil, bir **dağılımdır**.
+
+**Credible interval** (güvenilirlik aralığı): Posterior'un %95'ini kapsayan aralık. **Sezgisel yorumu doğrudur:** "Gerçek değerin bu aralıkta olma olasılığı %95." (Frequentist CI'da bu yorum yanlıştı — fark burada!)
+
+**A/B testinde gücü:** Bayesçi yöntem doğrudan **"B'nin A'dan iyi olma olasılığı %93"** gibi bir iş cümlesi üretir — yöneticinin anladığı dil. Ayrıca peeking'e frequentist kadar duyarsız değildir.
+
+**Beta-Binom örneği:** Dönüşüm oranları için **Beta dağılımı** doğal bir prior'dur. Prior `Beta(a, b)` iken `s` başarı ve `f` başarısızlık görürsen, posterior basitçe `Beta(a+s, b+f)` olur (conjugate — kapalı form, simülasyon gerekmez).
+
+## ▶️ Canlı Örnek — Prior'dan Posterior'a
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import beta
+
+# Prior: hicbir bilgi yok -> Beta(1,1) (duz)
+a0, b0 = 1, 1
+
+# Veri: 200 ziyaretci, 24 donusum
+s, f = 24, 200 - 24
+
+# Posterior (conjugate): Beta(a0+s, b0+f)
+a1, b1 = a0 + s, b0 + f
+
+print("Posterior ortalama (tahmini oran):", round(a1/(a1+b1), 4))
+# %95 credible interval
+alt, ust = beta.ppf([0.025, 0.975], a1, b1)
+print(f"%95 credible interval: [{alt:.4f}, {ust:.4f}]")
+print("Yorum: gercek oranin bu aralikta olma olasiligi %95.")`} />
+
+Posterior bize hem nokta tahmini (ortalama) hem de sezgisel yorumlu bir aralık verir.
+
+## ▶️ Bayesçi A/B: B, A'dan İyi mi?
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.stats import beta
+rng = np.random.default_rng(0)
+
+# A: 1000 ziyaret, 100 donusum | B: 1000 ziyaret, 130 donusum
+postA = beta(1+100, 1+900)
+postB = beta(1+130, 1+870)
+
+# Posterior'lardan ornek cek, B>A oranini say
+ornekA = postA.rvs(50000, random_state=rng)
+ornekB = postB.rvs(50000, random_state=rng)
+prob_B_iyi = (ornekB > ornekA).mean()
+
+print("A tahmini oran:", round(postA.mean(), 3))
+print("B tahmini oran:", round(postB.mean(), 3))
+print("P(B > A):", round(prob_B_iyi, 3), "-> yonetici dilinde dogrudan karar")`} />
+
+Frequentist "p &lt; 0.05" yerine doğrudan **"B'nin daha iyi olma olasılığı %X"** elde ederiz — karar vermek için çok daha sezgisel.
+
+## 🔬 Adım adım
+Bayesçi çıkarım akışı:
+
+1. **Prior seç:** Önceki bilgini bir dağılımla ifade et (bilgi yoksa düz/zayıf prior).
+2. **Veriyi topla:** Likelihood'u tanımlar (kaç başarı/başarısızlık).
+3. **Posterior'u hesapla:** Conjugate ise kapalı form (Beta-Binom); değilse simülasyon (MCMC).
+4. **Özetle:** Posterior ortalaması (nokta) + **credible interval** (belirsizlik).
+5. **Karar:** A/B'de posterior'lardan örnek çekip `P(B > A)` hesapla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Credible ile confidence karıştırmak:** Credible interval'de "%95 olasılıkla içinde" **doğru**dur; frequentist CI'da değildi. Aynı şey değiller.
+- **Aşırı güçlü prior:** Çok keskin (önyargılı) prior, az veride sonucu domine eder; az veride zayıf prior kullan.
+- **Prior'u keyfî seçip saklamak:** Prior seçimini şeffaf raporla; "verilerle oynamak" için kullanma.
+- **"Bayes p-değeri yok" sanmak:** Bayes farklı bir çerçeve; p yerine olasılık ifadeleri (P(B&gt;A)) üretir.
+- **Conjugate'i her yerde beklemek:** Beta-Binom gibi kapalı formlar özeldir; karmaşık modellerde simülasyon (PyMC vb.) gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="19-istatistik/bayes-cikarim/ex1"
+  prompt="Prior Beta(1,1). 50 ziyaretçide 10 dönüşüm gözlendi. Posterior Beta(a,b) parametrelerini 'a' ve 'b' değişkenlerine, posterior ortalamasını 'ort' değişkenine ata."
+  starterCode={`# prior Beta(1,1), 10 basari, 40 basarisizlik\n# a = ...\n# b = ...\n# ort = ...`}
+  tests={`assert a == 11\nassert b == 41\nassert abs(ort - 11/52) < 1e-9`}
+  hintOnFail={`a = 1+10; b = 1+40; ort = a/(a+b)`}
+  solution={`a = 1 + 10\nb = 1 + 40\nort = a/(a+b)`}
+/>
+
+## 📝 Özet
+- **Bayes:** `posterior ∝ likelihood × prior` — önceki inanç + veri = güncel inanç
+- **Posterior** tek sayı değil, bir **dağılımdır** (tüm bilgi orada)
+- **Credible interval:** "%95 olasılıkla gerçek değer içinde" — yorumu **doğru** (frequentist CI'dan farkı bu)
+- **Beta-Binom** conjugate: prior `Beta(a,b)` + s/f veri → posterior `Beta(a+s, b+f)`
+- A/B'de doğrudan **P(B &gt; A)** üretir — yönetici dilinde karar

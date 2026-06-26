@@ -1,0 +1,107 @@
+---
+title: SQL Mantıksal Yürütme Sırası
+description: "FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY: SQL'in gerçek çalışma sırası"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+SQL'i yazdığın sıra ile veritabanının onu **çalıştırdığı** sıra farklıdır. Bu dersin sonunda neden bir takma adı (alias) `WHERE`'de kullanamadığını, `WHERE` ile `HAVING` farkını ve sorgunun her aşamada "elinde ne olduğunu" ezbersiz anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifi sırası:** Bir tarifi okurken üstte "Tabağı süsleyin" yazsa bile önce malzemeleri bulur, pişirir, tabağa koyar, **en son** süslersin. SQL de öyle: cümlenin başında `SELECT` yazsa da veritabanı işe `SELECT` ile **başlamaz**. Önce hangi masadan (`FROM`) veri alacağını bulur, eler (`WHERE`), gruplar (`GROUP BY`), grupları eler (`HAVING`), **sonra** ne göstereceğine karar verir (`SELECT`), en son sıralar (`ORDER BY`).
+</Callout>
+
+## 📖 Kavram
+Yazdığın sıra hep şudur:
+
+```
+SELECT ... FROM ... WHERE ... GROUP BY ... HAVING ... ORDER BY ...
+```
+
+Ama **mantıksal yürütme sırası** (logical execution order — motorun adımları zihinde hangi sırayla işlediği) şöyledir:
+
+| Sıra | Adım | Ne yapar |
+|------|------|----------|
+| 1 | `FROM` / `JOIN` | Kaynak tabloları getirir, birleştirir |
+| 2 | `WHERE` | Tek tek **satırları** eler (gruplama yok) |
+| 3 | `GROUP BY` | Kalan satırları gruplara böler |
+| 4 | `HAVING` | **Grupları** eler (özet sonucuna göre) |
+| 5 | `SELECT` | Sütunları/ifadeleri hesaplar, takma ad verir |
+| 6 | `ORDER BY` | Sonucu sıralar |
+| 7 | `LIMIT` | İlk N satırı kırpar |
+
+İki kritik sonuç çıkar:
+
+1. **`SELECT`'te tanımladığın takma adı `WHERE`'de kullanamazsın.** Çünkü `WHERE` (adım 2) çalışırken `SELECT` (adım 5) henüz olmamıştır, takma ad daha doğmamıştır.
+2. **`WHERE` satırları, `HAVING` grupları eler.** `WHERE` gruplamadan **önce** (özet fonksiyonu göremez), `HAVING` gruplamadan **sonra** (`COUNT(*)` gibi özetleri görebilir) çalışır.
+
+<Callout type="ipucu">
+`ORDER BY` (adım 6), `SELECT`'ten **sonra** çalışır. Bu yüzden `ORDER BY` içinde `SELECT`'te verdiğin takma adı **kullanabilirsin** — orada artık o ad mevcuttur. Tek istisna budur.
+</Callout>
+
+## ▶️ Canlı Örnek — Aynı Sorgu, Sıranın Etkisi
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE satislar (sehir TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO satislar VALUES (?,?)", [
+    ('Ankara', 100), ('Ankara', 50), ('Ankara', 30),
+    ('İzmir', 200), ('İzmir', 80),
+    ('Bursa', 40),
+])
+
+# WHERE satirlari eler (tutar>=50), GROUP gruplar, HAVING gruplari eler
+imlec.execute("""
+SELECT sehir, SUM(tutar) AS toplam
+FROM satislar
+WHERE tutar >= 50
+GROUP BY sehir
+HAVING SUM(tutar) > 100
+ORDER BY toplam DESC
+""")
+for sehir, toplam in imlec.fetchall():
+    print(sehir, "->", toplam)`} />
+
+## 🔬 Adım adım
+1. **FROM** → `satislar` tablosunun 6 satırı masaya gelir.
+2. **WHERE `tutar >= 50`** → tutarı 50'nin altındaki satırlar atılır. Bursa (40) ve Ankara (30) **gider**. Kalan: Ankara 100, Ankara 50, İzmir 200, İzmir 80.
+3. **GROUP BY sehir** → Ankara grubu (100+50), İzmir grubu (200+80) oluşur.
+4. **HAVING `SUM(tutar) > 100`** → Ankara toplamı 150, İzmir toplamı 280. İkisi de 100'den büyük, ikisi de kalır. (Eğer Bursa elenmeseydi tek başına 40 olurdu ve burada da elenirdi.)
+5. **SELECT** → `sehir` ve `SUM(tutar)` hesaplanır, ikincisine `toplam` takma adı verilir.
+6. **ORDER BY `toplam` DESC** → takma adı burada kullanabiliriz. İzmir (280) önce, Ankara (150) sonra.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`SELECT` takma adını `WHERE`'de kullanmak:** `SELECT fiyat*adet AS ciro FROM ... WHERE ciro > 100` çoğu motorda hata verir, çünkü `WHERE` çalışırken `ciro` henüz yoktur. Ya ifadeyi tekrar yaz (`WHERE fiyat*adet > 100`) ya da alt sorgu/CTE ile sar.
+
+**Grup koşulunu `WHERE`'e yazmak:** `WHERE SUM(tutar) > 100` hatalıdır — `WHERE` gruplamadan önce çalışır, henüz `SUM` yoktur. Grup koşulu **`HAVING`**'e gider.
+
+**Tek satır filtresini `HAVING`'e koymak:** `HAVING tutar >= 50` mantıken yanlıştır (gruplanmamış satır filtresi). Performans için de kötüdür: önce gereksiz satırları gruplar, sonra eler. Tek satır koşulu **`WHERE`**'e konur ki erkenden elensin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/mantiksal-yurutme-sirasi/ex1"
+  prompt="urunler(kategori, fiyat) tablosu var. SADECE fiyatı 10 ve üstü olan ürünleri dikkate al, kategoriye göre grupla, sadece o kategoride 2'den FAZLA ürün olan kategorileri getir. 'KATEGORI: ADET' biçiminde, kategori adına göre alfabetik yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE urunler (kategori TEXT, fiyat INTEGER)")\nimlec.executemany("INSERT INTO urunler VALUES (?,?)", [('Meyve',12),('Meyve',8),('Meyve',15),('Meyve',20),('Sebze',5),('Sebze',11),('Sebze',13),('Sut',30),('Sut',40)])`}
+  starterCode={`# WHERE fiyat>=10 -> GROUP BY kategori -> HAVING COUNT(*)>2 -> ORDER BY kategori\n# imlec.execute("SELECT kategori, COUNT(*) FROM urunler WHERE ... GROUP BY ... HAVING ... ORDER BY ...")\n# for k, n in imlec.fetchall():\n#     print(f"{k}: {n}")\n`}
+  expectStdout={`Meyve: 3`}
+  hintOnFail={`Tek satir filtresi WHERE fiyat>=10; grup filtresi HAVING COUNT(*)>2. imlec.execute("SELECT kategori, COUNT(*) FROM urunler WHERE fiyat>=10 GROUP BY kategori HAVING COUNT(*)>2 ORDER BY kategori").`}
+  solution={`imlec.execute("SELECT kategori, COUNT(*) FROM urunler WHERE fiyat>=10 GROUP BY kategori HAVING COUNT(*)>2 ORDER BY kategori")\nfor k, n in imlec.fetchall():\n    print(f"{k}: {n}")`}
+/>
+
+## 📝 Özet
+- Yazma sırası `SELECT...FROM...WHERE...GROUP BY...HAVING...ORDER BY`, ama **yürütme sırası** `FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`.
+- `SELECT` takma adı `WHERE`/`GROUP BY`/`HAVING`'de **yoktur**, sadece `ORDER BY`'da kullanılabilir.
+- `WHERE` **satırları** (gruplamadan önce, özet göremez), `HAVING` **grupları** (gruplamadan sonra, `COUNT`/`SUM` görebilir) eler.
+- Tek satır koşulunu `WHERE`'e koy ki veri erkenden elensin; bu hem doğru hem hızlıdır.

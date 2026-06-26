@@ -1,0 +1,149 @@
+---
+title: "Proje: RFM Müşteri Segmentasyon Analizi"
+description: "Satış verisinden groupby + merge kardinalitesi + zaman serisiyle müşteri-bazlı Recency/Frequency/Monetary metrikleri üret"
+sidebar:
+  order: 13
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ham satış verisinden her müşteri için **RFM** metriklerini üreteceksin:
+- **Recency (R)**: Müşteri en son **kaç gün önce** alışveriş yaptı? (küçük = iyi)
+- **Frequency (F)**: Kaç **farklı** alışveriş yaptı? (büyük = iyi)
+- **Monetary (M)**: Toplam ne kadar **harcadı**? (büyük = iyi)
+
+Bu projede `groupby` (agg/transform), zaman farkı hesabı ve `merge` kardinalitesini bir arada kullanacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sadık müşteri kartı:** Bir kafe sahibi düşün. "En değerli müşterilerim kim?" diye sorar. Üç şeye bakar: **Ne zaman** son geldi (yakınsa hâlâ aktif), **kaç kez** geldi (sık geliyorsa sadık), **toplam ne kadar** bıraktı (çok harcıyorsa değerli). RFM bu üç sezgiyi sayıya döken klasik pazarlama yöntemidir.
+</Callout>
+
+## 🗺️ Plan
+1. Satış verisini hazırla (`tarih`, `musteri`, `siparis_id`, `tutar`).
+2. Tarihi `datetime`'a çevir, bir **referans tarih** belirle (analiz günü).
+3. Müşteri bazında `groupby` ile R, F, M hesapla.
+4. RFM tablosunu doğrula ve segment etiketle.
+5. Üst müşterileri raporla.
+
+## 🧩 Parça 1 — Veri ve Tip Hazırlığı
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """tarih,musteri,siparis_id,tutar
+2024-01-05,Ali,1001,150
+2024-01-20,Ali,1002,200
+2024-03-10,Ali,1003,100
+2024-01-08,Veli,2001,500
+2024-02-15,Can,3001,80
+2024-03-01,Can,3002,120
+2024-03-20,Can,3003,300"""
+
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"])
+print(df)
+print("--- tarih dtype:", df["tarih"].dtype)`} />
+
+`parse_dates=["tarih"]` ile tarih sütunu okurken doğrudan `datetime`'a çevrildi.
+
+## 🧩 Parça 2 — Referans Tarih ve Recency
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """tarih,musteri,siparis_id,tutar
+2024-01-05,Ali,1001,150
+2024-01-20,Ali,1002,200
+2024-03-10,Ali,1003,100
+2024-01-08,Veli,2001,500
+2024-02-15,Can,3001,80
+2024-03-01,Can,3002,120
+2024-03-20,Can,3003,300"""
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"])
+
+# Referans: son alisveristen 1 gun sonrasi (analiz gunu)
+referans = df["tarih"].max() + pd.Timedelta(days=1)
+print("Referans tarih:", referans.date())
+
+# Her musterinin son alisveris tarihi
+son_alisveris = df.groupby("musteri")["tarih"].max()
+recency = (referans - son_alisveris).dt.days
+print("--- Recency (gun):")
+print(recency)`} />
+
+`(referans - son_alisveris).dt.days` → zaman farkını gün sayısına çevirir. Recency küçükse müşteri yakın zamanda aktif demektir.
+
+## 🧩 Parça 3 — Frequency, Monetary ve agg ile Birleştirme
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """tarih,musteri,siparis_id,tutar
+2024-01-05,Ali,1001,150
+2024-01-20,Ali,1002,200
+2024-03-10,Ali,1003,100
+2024-01-08,Veli,2001,500
+2024-02-15,Can,3001,80
+2024-03-01,Can,3002,120
+2024-03-20,Can,3003,300"""
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"])
+referans = df["tarih"].max() + pd.Timedelta(days=1)
+
+# Tek agg cagrisinda R, F, M
+rfm = df.groupby("musteri").agg(
+    recency=("tarih", lambda s: (referans - s.max()).days),
+    frequency=("siparis_id", "nunique"),
+    monetary=("tutar", "sum"),
+)
+print(rfm)`} />
+
+Tek `agg` çağrısında adlandırılmış üç metrik ürettik: `nunique` farklı sipariş sayısını, `sum` toplam harcamayı verir.
+
+## 🧩 Parça 4 — Segment Etiketleme (qcut ile skorlama)
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+csv = """tarih,musteri,siparis_id,tutar
+2024-01-05,Ali,1001,150
+2024-01-20,Ali,1002,200
+2024-03-10,Ali,1003,100
+2024-01-08,Veli,2001,500
+2024-02-15,Can,3001,80
+2024-03-01,Can,3002,120
+2024-03-20,Can,3003,300"""
+df = pd.read_csv(io.StringIO(csv), parse_dates=["tarih"])
+referans = df["tarih"].max() + pd.Timedelta(days=1)
+rfm = df.groupby("musteri").agg(
+    recency=("tarih", lambda s: (referans - s.max()).days),
+    frequency=("siparis_id", "nunique"),
+    monetary=("tutar", "sum"),
+)
+
+# Recency'de KUCUK iyidir -> ters skor; F ve M'de buyuk iyidir
+rfm["R_skor"] = pd.qcut(rfm["recency"], q=3, labels=[3, 2, 1]).astype(int)
+rfm["F_skor"] = pd.qcut(rfm["frequency"].rank(method="first"), q=3, labels=[1, 2, 3]).astype(int)
+rfm["M_skor"] = pd.qcut(rfm["monetary"], q=3, labels=[1, 2, 3]).astype(int)
+rfm["RFM_toplam"] = rfm[["R_skor", "F_skor", "M_skor"]].sum(axis=1)
+print(rfm.sort_values("RFM_toplam", ascending=False))`} />
+
+`qcut` değerleri eşit büyüklükte dilimlere böler. Recency'de küçük değer "iyi" olduğu için skor etiketlerini ters verdik (`[3, 2, 1]`).
+
+<Callout type="uyari">
+RFM tablosunu başka bir müşteri tablosuyla `merge` edeceksen kardinaliteyi doğrula: RFM her müşteri için **tek satırdır**, müşteri tablosu da öyleyse `validate="1:1"` kullan. Müşteri verisi tekrar içeriyorsa satırlar çarpılır ve metrikler bozulur.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Tarih sütunu `datetime` tipinde mi? (`parse_dates` veya `to_datetime`)
+- [ ] Referans tarih sabit ve makul mü? (genelde son tarih + 1 gün)
+- [ ] Frequency için `nunique` (sipariş sayısı) mı kullandın, yoksa yanlışlıkla satır sayısı (`count`) mı?
+- [ ] R skorunda küçük recency'ye **yüksek** skor verdin mi?
+- [ ] RFM'i başka tabloyla birleştirirken `validate=` ile kardinaliteyi doğruladın mı?
+
+## 📝 Özet
+- RFM = **Recency** (son alışverişten geçen gün), **Frequency** (sipariş sayısı), **Monetary** (toplam harcama)
+- `groupby(...).agg(adlandirilmis=(...))` ile üç metriği tek çağrıda ürettik
+- Recency için zaman farkı (`(referans - tarih).dt.days`); F için `nunique`, M için `sum`
+- `qcut` ile skorlama; merge öncesi `validate="1:1"` ile kardinalite güvenliği

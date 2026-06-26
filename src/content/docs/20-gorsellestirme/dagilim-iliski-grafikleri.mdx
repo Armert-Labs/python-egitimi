@@ -1,0 +1,158 @@
+---
+title: "Dağılım ve İlişki Grafikleri: kde, ecdf, regplot, pairplot, heatmap"
+description: "kdeplot/ecdfplot, regplot güven bandı, pairplot scatter matrisi ve korelasyon heatmap'i"
+sidebar:
+  order: 6.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İstatistiksel görselleştirmenin senior araç setini tanıyacaksın: **kde** (yumuşatılmış dağılım), **ecdf** (birikimli dağılım), **regplot** (güven bantlı regresyon doğrusu), **pairplot** (her ikili için scatter matrisi) ve **korelasyon heatmap'i**. seaborn kodlarını okuyacağız; bazı kavramları (kde, ecdf, korelasyon matrisi) tarayıcıda matplotlib + numpy/scipy ile **gerçekten** çizeceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kalabalığı anlatmanın farklı yolları:** Histogram, insanları kutulara koyup saymaktır. **KDE** bu kutuları yumuşak bir tepeye çevirir — "yoğunluk burada artıyor" der. **ECDF** ise "şu boydan kısa olanlar kalabalığın yüzde kaçı?" sorusuna basamak basamak cevap verir. **Heatmap** bir ısı haritasıdır: hangi iki şey birlikte hareket ediyor, sıcak (koyu) renklerden anlarsın.
+</Callout>
+
+## 📖 Kavram
+
+- **kdeplot** (Kernel Density Estimate — çekirdek yoğunluk tahmini): histogramı yumuşatıp pürüzsüz bir yoğunluk eğrisine çevirir. Dağılımın **şeklini** (tek tepe mi, çift tepe mi) net gösterir.
+- **ecdfplot** (Empirical Cumulative Distribution Function — ampirik birikimli dağılım): x'ten küçük değerlerin **oranını** verir; 0'dan 1'e çıkan basamaklı eğri. "Verinin %90'ı hangi değerin altında?" sorusunu doğrudan cevaplar; bin seçimine bağlı değildir.
+- **regplot:** scatter + en iyi uyan **regresyon doğrusu** + etrafında **güven bandı** (belirsizlik gölgesi).
+- **pairplot:** birden çok sayısal sütun için **her ikiliyi** scatter, köşegende her sütunun dağılımını çizen matris.
+- **heatmap:** bir sayı matrisini renkle gösterir; en sık kullanımı **korelasyon matrisi** (`df.corr()`) — hangi sütunlar birlikte hareket ediyor.
+
+<Callout type="ipucu">
+KDE "şekli yumuşatarak" gösterir ama bin yerine bir **bant genişliği** (bandwidth) seçimi yapar — fazla yumuşatırsan gerçek tepeleri kaybedersin. ECDF ise hiçbir yumuşatma yapmaz, ham gerçeği basamaklarla verir. İkisi birbirini tamamlar.
+</Callout>
+
+## ▶️ Canlı Örnek — KDE ve ECDF'i matplotlib + scipy ile Çizmek
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+from scipy.stats import gaussian_kde
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+# çift tepeli (bimodal) veri: iki grup
+veri = np.concatenate([rng.normal(160, 5, 200), rng.normal(180, 4, 150)])
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+
+# KDE: scipy.gaussian_kde seaborn'un kdeplot'unun yaptığı işin çekirdeğidir
+kde = gaussian_kde(veri)
+xs = np.linspace(veri.min(), veri.max(), 200)
+axes[0].hist(veri, bins=30, density=True, color="lightgray")
+axes[0].plot(xs, kde(xs), color="crimson", linewidth=2)
+axes[0].set_title("KDE (cift tepe gorunur)")
+
+# ECDF: sıralı veri vs. 0->1 oranı
+sirali = np.sort(veri)
+oran = np.arange(1, len(sirali) + 1) / len(sirali)
+axes[1].plot(sirali, oran, color="teal")
+axes[1].set_title("ECDF (birikimli oran)")
+axes[1].set_ylabel("<= x olanlarin orani")
+
+fig.tight_layout()`} />
+
+<Callout type="ipucu">
+`scipy.stats.gaussian_kde` tam olarak seaborn'un `kdeplot`'unun arkasında çalışan şeydir — kırmızı eğride **iki tepe** görürsün, çünkü veri iki gruptan oluşuyor. ECDF'de eğri 0.5'i hangi x'te geçiyorsa orası medyandır. İkisi de tek bir `density=True` histogramından daha çok şey anlatır.
+</Callout>
+
+## ▶️ Korelasyon Matrisi + Heatmap (matplotlib `imshow` ile)
+
+<PyCell packages={['pandas','numpy','matplotlib']} code={`import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import io
+
+veri = """boy,kilo,yas,gelir
+150,42,12,0
+160,50,14,0
+170,68,30,4000
+180,82,45,7000
+175,75,38,6000
+155,48,16,500"""
+
+df = pd.read_csv(io.StringIO(veri))
+corr = df.corr()   # seaborn heatmap'in beslendiği matris
+
+fig, ax = plt.subplots(figsize=(5.5, 5))
+im = ax.imshow(corr, cmap="coolwarm", vmin=-1, vmax=1)
+ax.set_xticks(range(len(corr)))
+ax.set_xticklabels(corr.columns, rotation=45, ha="right")
+ax.set_yticks(range(len(corr)))
+ax.set_yticklabels(corr.columns)
+
+# her hücreye sayıyı yaz
+for i in range(len(corr)):
+    for j in range(len(corr)):
+        ax.text(j, i, f"{corr.iloc[i, j]:.2f}", ha="center", va="center")
+
+fig.colorbar(im, ax=ax, shrink=0.8)
+ax.set_title("Korelasyon Heatmap")
+fig.tight_layout()`} />
+
+<Callout type="ipucu">
+`df.corr()` her sütun ikilisi için korelasyonu hesaplar; bu matristir, `sns.heatmap(df.corr())`'in beslendiği şeydir. Koyu kırmızı (+1'e yakın) "birlikte artıyor", koyu mavi (−1) "biri artarken diğeri azalıyor" demektir. Köşegen hep 1'dir (her sütun kendisiyle tam ilişkili). `vmin=-1, vmax=1` renk ölçeğini sabitler ki karşılaştırma adil olsun.
+</Callout>
+
+## 📄 Statik Örnek — seaborn ile Aynı İşler Tek Satırda
+
+Aşağıdakileri **çalıştırmıyoruz** (seaborn offline yok). Yukarıda elle yaptıklarımızın seaborn karşılığı ne kadar kısa, gör:
+
+```python
+import seaborn as sns
+import pandas as pd
+
+df = sns.load_dataset("penguins").dropna()
+
+sns.kdeplot(data=df, x="flipper_length_mm", hue="species")     # yumuşak yoğunluk
+sns.ecdfplot(data=df, x="flipper_length_mm", hue="species")    # birikimli oran
+sns.regplot(data=df, x="bill_length_mm", y="body_mass_g")      # doğru + güven bandı
+sns.pairplot(df, hue="species")                                # scatter matrisi
+sns.heatmap(df.corr(numeric_only=True), annot=True, cmap="coolwarm")  # korelasyon
+```
+
+<Callout type="ipucu">
+**regplot** sadece doğruyu değil etrafındaki **güven bandını** (gölge) da çizer — bu gölge "doğrunun yeri hakkında ne kadar eminiz" demektir; az veride geniş, çok veride dardır. **pairplot** ise N sütun için N×N panel üretir: köşegende dağılım, dışında her ikili scatter. Çok değişkenli ilk bakış için en hızlı araçtır.
+</Callout>
+
+## 🔬 Adım adım
+1. Tek değişkenin **şekli** → `kdeplot` (yumuşak) veya histogram
+2. "Yüzde kaçı şu değerin altında?" → `ecdfplot`
+3. İki değişken + eğilim doğrusu + belirsizlik → `regplot`
+4. Çok değişkende tüm ikilileri birden → `pairplot`
+5. "Hangi sütunlar birlikte hareket ediyor?" → `df.corr()` + `heatmap`
+6. Kategoriye göre kırmak için her birinde `hue=`
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Korelasyonu nedensellik sanmak:** Heatmap'te iki sütun güçlü ilişkili çıkabilir ama bu "biri diğerine sebep oluyor" demek **değildir**. Dondurma satışı ile boğulma ikisi de yazın artar — sebep biri değil, üçüncü değişken (sıcaklık). Heatmap ilişki gösterir, sebep göstermez.
+</Callout>
+
+<Callout type="uyari">
+**KDE'yi az veride kullanmak:** KDE pürüzsüz bir eğri çizer ve bu, az veride **olduğundan çok güvenilir** görünür. 10-15 noktayla çizilen KDE uydurma tepeler gösterebilir. Az veride ham histogram veya ECDF daha dürüsttür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="20-gorsellestirme/dagilim-iliski-grafikleri/ex1"
+  prompt="DataFrame'in df.corr() korelasyon matrisini hesapla. 'reklam' ile 'satis' arasındaki korelasyonu corr.loc ile al, 2 ondalığa yuvarlayıp print et. (Beklenen: 1.0)"
+  starterCode={`import pandas as pd\nimport io\n\nveri = """reklam,satis,nem\n1,10,40\n2,20,55\n3,30,30\n4,40,60\n5,50,20"""\n\ndf = pd.read_csv(io.StringIO(veri))\ncorr = df.corr()\n# print(round(corr.loc["reklam", "satis"], 2))`}
+  expectStdout={`1.0`}
+  hintOnFail={`corr = df.corr(); print(round(corr.loc["reklam", "satis"], 2))`}
+  solution={`import pandas as pd\nimport io\n\nveri = """reklam,satis,nem\n1,10,40\n2,20,55\n3,30,30\n4,40,60\n5,50,20"""\n\ndf = pd.read_csv(io.StringIO(veri))\ncorr = df.corr()\nprint(round(corr.loc["reklam", "satis"], 2))`}
+/>
+
+## 📝 Özet
+- **kdeplot** dağılımı yumuşatır (şekli gösterir); **ecdfplot** birikimli oranı verir (bin'siz)
+- **regplot** = scatter + regresyon doğrusu + **güven bandı**
+- **pairplot** = tüm sütun ikilileri için scatter matrisi (köşegende dağılım)
+- **heatmap** = en çok `df.corr()` korelasyon matrisini renkle gösterir
+- `df.corr()`, `gaussian_kde`, ECDF hesabı tarayıcıda gerçekten çalışır; seaborn'un tek satırlık karşılıklarını Pro Mod'da dene
+- **Korelasyon ≠ nedensellik**; KDe'yi az veride dikkatli kullan

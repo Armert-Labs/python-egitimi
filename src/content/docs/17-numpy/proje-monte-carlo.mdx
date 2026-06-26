@@ -1,0 +1,121 @@
+---
+title: "Proje: Monte Carlo Simülasyonu"
+description: "default_rng + seed, vektörizasyon ve agregasyon ile pi tahmini ve tekrarlanabilir olasılık simülasyonu"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Rastgelelikle hesap yapmayı** öğreneceksin: milyonlarca rastgele nokta atıp π sayısını tahmin etmek (Monte Carlo yöntemi) ve bir olasılık sorusunu simülasyonla çözmek. `default_rng` + **seed** ile tekrarlanabilirlik, **vektörizasyon** ile döngüsüzlük ve **agregasyon** ile sonuç çıkarmayı birleştireceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dart tahtası ile pi:** Kare bir tahtaya, içine tam sığan bir daire çizip gözü kapalı **binlerce dart** atsan, dartların kaçının daire içine düştüğü oranı, dairenin alanının karenin alanına oranını verir. Bu oran tam olarak π/4'tür. Yani sadece "kaç tanesi içeride?" sayarak π'yi tahmin edebilirsin — ne kadar çok dart, o kadar isabetli. Monte Carlo budur: **rastgelelikle ölçmek**.
+</Callout>
+
+## 📖 Plan
+1. **Tekrarlanabilir** rastgele üreteç kur: `np.random.default_rng(seed)`.
+2. Kare içine (0–1 arası) milyon nokta at — vektörel, döngüsüz.
+3. **Birim çember** içinde kalanları boolean maske ile say.
+4. π ≈ 4 × (içerideki oran) hesapla.
+5. **Yakınsama**: nokta sayısı arttıkça tahmin nasıl düzeliyor, gör.
+6. Bonus: Bir olasılık sorusunu (iki zar toplamı) simülasyonla çöz.
+
+<Callout type="ipucu">
+**Seed (tohum) neden şart?** `default_rng(42)` aynı tohumla **her zaman aynı** rastgele sayıları üretir. Bu, sonuçlarının başkası (ve gelecekteki sen) tarafından **aynen tekrarlanabilmesi** demektir — bilimsel/üretim kodunda olmazsa olmaz. Eski `np.random.seed`+`np.random.rand` yerine modern `default_rng` tercih edilir.
+</Callout>
+
+## 🧩 Parçalar ve Kod
+
+### 1) Pi tahmini (vektörel Monte Carlo)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(42)   # tekrarlanabilir
+n = 1_000_000
+
+# [0,1)x[0,1) karesinde n nokta -> shape (n, 2)
+noktalar = rng.random((n, 2))
+x = noktalar[:, 0]
+y = noktalar[:, 1]
+
+# Merkez (0,0)'a uzaklık^2 < 1 -> birim çember içinde
+iceride = (x ** 2 + y ** 2) < 1.0    # boolean maske
+oran = iceride.mean()                 # True oranı = çeyrek dairenin alanı
+
+pi_tahmin = 4 * oran
+print("Pi tahmini:", pi_tahmin)
+print("Gerçek pi  :", np.pi)
+print("Hata       :", abs(pi_tahmin - np.pi))`} />
+
+### 2) Tekrarlanabilirliği kanıtla
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def pi_hesapla(seed, n=200_000):
+    rng = np.random.default_rng(seed)
+    p = rng.random((n, 2))
+    return 4 * ((p[:, 0] ** 2 + p[:, 1] ** 2) < 1).mean()
+
+# Aynı seed -> AYNI sonuç (bit bit)
+print("seed=7 #1:", pi_hesapla(7))
+print("seed=7 #2:", pi_hesapla(7))   # birebir aynı
+print("seed=8   :", pi_hesapla(8))   # farklı`} />
+
+### 3) Yakınsama: çok nokta = az hata
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+boyutlar = [100, 1_000, 10_000, 100_000, 1_000_000]
+
+for n in boyutlar:
+    p = rng.random((n, 2))
+    tahmin = 4 * ((p[:, 0] ** 2 + p[:, 1] ** 2) < 1).mean()
+    print(f"n={n:>9}  pi~{tahmin:.5f}  hata={abs(tahmin - np.pi):.5f}")`} />
+
+### 4) Bonus: iki zar toplamı 7 gelme olasılığı
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(123)
+n = 500_000
+
+z1 = rng.integers(1, 7, size=n)   # 1..6
+z2 = rng.integers(1, 7, size=n)
+toplam = z1 + z2
+
+# Simülasyon: toplam == 7 oranı
+sim = (toplam == 7).mean()
+print("Simülasyon P(toplam=7):", round(sim, 4))
+print("Teorik     P(toplam=7):", round(6/36, 4))   # 6/36 = 0.1667`} />
+
+## ✅ Kontrol Listesi
+- [ ] `np.random.default_rng(seed)` ile **tohumlu** üreteç kurdun mu?
+- [ ] Noktaları `(n, 2)` şeklinde **tek hamlede** ürettin mi (döngüsüz)?
+- [ ] "İçeride" testini boolean maskeyle (`x**2 + y**2 < 1`) yaptın mı?
+- [ ] Oranı `.mean()` ile aldın, π ≈ `4 × oran` mı?
+- [ ] Aynı seed iki kez **aynı** sonucu verdi mi? (tekrarlanabilirlik)
+- [ ] Nokta sayısı arttıkça hata **küçüldü** mü (yakınsama)?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/proje-monte-carlo/ex1"
+  prompt="np.random.default_rng(0) ile 100000 nokta atıp (n,2 şeklinde, [0,1) aralığında) birim çember içinde kalanların ORANINI 'oran' değişkenine, 4*oran ile pi tahminini 'piTahmin' değişkenine ata. Döngü yok."
+  starterCode={`import numpy as np\nrng = np.random.default_rng(0)\nn = 100000\n# p = ...\n# oran = ...\n# piTahmin = ...`}
+  tests={`import numpy as np\nrng2 = np.random.default_rng(0)\np2 = rng2.random((100000, 2))\nbek = ((p2[:,0]**2 + p2[:,1]**2) < 1).mean()\nassert abs(oran - bek) < 1e-12\nassert abs(piTahmin - 4*bek) < 1e-12\nassert abs(piTahmin - np.pi) < 0.05`}
+  hintOnFail={`p = rng.random((n,2)); oran = ((p[:,0]**2 + p[:,1]**2) < 1).mean(); piTahmin = 4*oran. Aynı seed -> aynı sonuç.`}
+  solution={`import numpy as np\nrng = np.random.default_rng(0)\nn = 100000\np = rng.random((n, 2))\noran = ((p[:,0]**2 + p[:,1]**2) < 1).mean()\npiTahmin = 4 * oran`}
+/>
+
+## 📝 Özet
+- **Monte Carlo**: rastgele örneklerle bir niceliği (π, olasılık) tahmin etme yöntemi.
+- `np.random.default_rng(seed)` → **tekrarlanabilir** modern üreteç; aynı seed her zaman aynı sayılar.
+- Noktaları `(n, 2)` ile **tek hamlede** üret; "içeride" testi boolean maske, oran `.mean()` ile.
+- **π ≈ 4 × (çember içi oran)**; nokta sayısı arttıkça hata küçülür (**yakınsama**).
+- Aynı mantıkla zar/olasılık soruları simülasyonla çözülür; sonuç teorik değere yakınsar.

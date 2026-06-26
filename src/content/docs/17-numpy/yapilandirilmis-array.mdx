@@ -1,0 +1,112 @@
+---
+title: "Structured Arrays ve Kayıt Dizileri"
+description: "Heterojen sütunlu binary veriyi verimli tutmak ve dosya/protokol parse etmek için record array"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek bir array içinde **farklı türden sütunları** (ad: yazı, yaş: tam sayı, boy: ondalık) bir arada tutmayı öğreneceksin. Bu **structured array** (yapılandırılmış dizi), pandas'a geçmeden binary veri/dosya/protokol parse etmek için stdlib ile NumPy arasındaki köprüdür. Alanlara isimle erişmeyi ve record array kolaylığını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Okul künyesi (kimlik kartı):** Normal bir array, hepsi aynı türden bir sıra rozet gibidir. Structured array ise her satırın bir **kimlik kartı** olduğu bir kutudur: kartta "Ad" (yazı), "Yaş" (sayı), "Not ortalaması" (ondalık) alanları var. Hepsi tek kutuda, düzenli ve isimle erişilebilir — `kisiler["Ad"]` dersen tüm kartlardaki adları tek hamlede alırsın. Bir Excel tablosunun NumPy'daki en sade hali gibidir.
+</Callout>
+
+## 📖 Kavram
+**Structured array:** Her elemanı birden çok **isimli alandan** (farklı dtype) oluşan bir array. `dtype`'ı `[(isim, tür, [boyut]), ...]` listesiyle tanımlarsın.
+
+Tür kodları:
+- `"U10"` → en fazla 10 karakterlik Unicode yazı
+- `"i4"` → 4 baytlık tam sayı (int32)
+- `"f8"` → 8 baytlık ondalık (float64)
+
+**Alana erişim:** `dizi["alan_adi"]` o alanın tüm değerlerini normal bir array olarak verir. Tüm vektörel işlemler bu alan üzerinde çalışır.
+
+**Record array** (`np.recarray`): Structured array'in noktayla erişim sağlayan biçimi — `dizi.Ad` yazabilirsin (`dizi["Ad"]` yerine). `np.rec.array(...)` ile kurulur.
+
+**Neden binary parse için iyi?** Sabit boyutlu kayıtlardan oluşan binary bir akışı (örn. bir dosya formatı), alan düzenini `dtype` ile tanımlayıp `np.frombuffer` ile **tek hamlede** çözebilirsin — döngüsüz, hızlı.
+
+## ▶️ Canlı Örnek
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Alanları tanımla: ad (yazı), yas (int), boy (float)
+tur = np.dtype([("ad", "U10"), ("yas", "i4"), ("boy", "f8")])
+
+kisiler = np.array([
+    ("Ada", 30, 1.65),
+    ("Bora", 25, 1.80),
+    ("Cem", 41, 1.72),
+], dtype=tur)
+
+print("Tüm adlar:", kisiler["ad"])
+print("Yaş ortalaması:", kisiler["yas"].mean())
+print("İlk kayıt:", kisiler[0])
+print("İlk kişinin boyu:", kisiler[0]["boy"])`} />
+
+### Filtreleme ve sıralama alan üzerinden
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+tur = np.dtype([("ad", "U10"), ("yas", "i4"), ("boy", "f8")])
+kisiler = np.array([("Ada", 30, 1.65), ("Bora", 25, 1.80), ("Cem", 41, 1.72)], dtype=tur)
+
+# 28 yaşından büyükler (boolean maske alan üzerinde)
+buyukler = kisiler[kisiler["yas"] > 28]
+print("28+ adlar:", buyukler["ad"])
+
+# Yaşa göre sırala
+sirali = np.sort(kisiler, order="yas")
+print("Yaşa göre:", sirali["ad"])`} />
+
+### Record array: noktayla erişim
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+tur = np.dtype([("ad", "U10"), ("yas", "i4")])
+kayit = np.rec.array([("Ada", 30), ("Bora", 25)], dtype=tur)
+
+# Köşeli parantez yerine nokta
+print("Adlar:", kayit.ad)
+print("Yaşlar:", kayit.yas)`} />
+
+## 🔬 Adım adım
+1. `np.dtype([(...), ...])` → her alanın **adı + türü** tanımlanır; bu, satırın iskeletidir.
+2. Veriyi **tuple listesi** olarak verirsin: her tuple bir satır (kayıt).
+3. `kisiler["yas"]` → sadece o sütunu normal array olarak çeker; `.mean()` gibi işlemler doğrudan çalışır.
+4. `kisiler[0]` → ilk **kaydı** (tüm alanlarıyla) verir; `kisiler[0]["boy"]` ile tek alana inilir.
+5. `np.sort(..., order="yas")` → belirtilen alana göre satırları sıralar.
+6. `np.rec.array(...)` → `kayit.ad` gibi **noktayla** erişim sağlar (record array).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`"U10"` boyutunu küçük tutmak veriyi keser.** Alanı `"U5"` tanımlayıp "Mehmet" yazarsan sessizce "Mehme"ye kırpılır. Metin alanlarında en uzun olası değere göre boyut seç.
+</Callout>
+
+<Callout type="uyari">
+**Satırı tuple, alan listesini liste ver.** Veri satırları **tuple** olmalı (`("Ada", 30)`), liste değil; aksi halde NumPy yapıyı yanlış yorumlar. Karışık tür içeren satırlarda bu özellikle önemlidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="17-numpy/yapilandirilmis-array/ex1"
+  prompt="Alanları ('urun' U8, 'fiyat' f8) olan bir structured array kur: [('Kalem', 5.0), ('Defter', 12.5), ('Silgi', 3.0)]. Bunu 'stok' değişkenine ata, sonra fiyat alanının ortalamasını 'ortFiyat' değişkenine yaz."
+  starterCode={`import numpy as np\ntur = np.dtype([("urun", "U8"), ("fiyat", "f8")])\n# stok = ...\n# ortFiyat = ...`}
+  tests={`import numpy as np\nassert stok["urun"][0] == "Kalem"\nassert abs(ortFiyat - (5.0 + 12.5 + 3.0) / 3) < 1e-9`}
+  hintOnFail={`np.array([("Kalem",5.0),...], dtype=tur). Ortalama: stok["fiyat"].mean(). Satırlar tuple olmalı.`}
+  solution={`import numpy as np\ntur = np.dtype([("urun", "U8"), ("fiyat", "f8")])\nstok = np.array([("Kalem", 5.0), ("Defter", 12.5), ("Silgi", 3.0)], dtype=tur)\nortFiyat = stok["fiyat"].mean()`}
+/>
+
+## 📝 Özet
+- **Structured array** tek dizide **farklı türden isimli alanları** tutar (mini Excel tablosu).
+- `dtype`'ı `[(isim, tür), ...]` ile tanımlarsın; tür kodları `"U10"` (yazı), `"i4"` (int), `"f8"` (float).
+- Satırlar **tuple** olarak verilir; `dizi["alan"]` ile sütuna, `dizi[i]` ile satıra erişilir.
+- `np.sort(..., order=...)` alana göre sıralar; boolean maske alan üzerinde filtreler.
+- **Record array** (`np.rec.array`) noktayla erişim (`kayit.ad`) sağlar; binary/dosya parse için stdlib–NumPy köprüsüdür.

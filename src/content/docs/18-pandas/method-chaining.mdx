@@ -1,0 +1,114 @@
+---
+title: "Method Chaining ve pipe"
+description: "Ara-değişkensiz okunur akış: assign, query, pipe ile zincirleme; eval/query ile bellek-verimli ifade"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ara değişkenler (`df1`, `df2`, `df_temp`...) yaratmadan, işlemleri tek bir **okunur akış** halinde zincirlemeyi öğreneceksin: `assign` (yeni sütun), `query` (filtre), `pipe` (kendi fonksiyonunu zincire sok). Ayrıca `eval`/`query` ile bellek-verimli ifade kurmayı göreceksin. Bu, senior'ın pandas yazma stilidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Montaj hattı:** Bir arabayı üretirken her aşamada parçayı yere bırakıp ayrı masaya taşımazsın; parça **bantta akar**, her istasyon üzerine bir işlem ekler ve sona tamamlanmış çıkar. Method chaining tam böyledir: `df` bandın başında girer, `.filtre().yeni_sutun().sırala()` istasyonlarından geçer, sona hazır tablo çıkar. Yarım yamalak `df_temp1`, `df_temp2` masaları olmaz.
+</Callout>
+
+## 📖 Kavram
+- **Method chaining**: Her metot bir DataFrame döndürdüğü için arka arkaya `.metot()` çağırabilirsin. Akışı parantez içine alıp her adımı yeni satıra yazmak okunabilirliği artırır.
+- **`assign(yeni=...)`**: Yeni sütun(lar) ekler ve **yeni bir DataFrame döndürür** (zincire uygun). `df["x"] = ...` zinciri kırarken `assign` kırmaz.
+- **`query("ifade")`**: Filtreyi **metin ifadesiyle** yazar: `df.query("yas > 30 and sehir == 'Ankara'")`. `df[df["yas"]>30]`'dan daha okunur ve büyük veride daha bellek-verimli olabilir.
+- **`eval("ifade")`**: Sütun aritmetiğini ifade olarak hesaplar; ara dizi oluşturmadığı için büyük veride bellek tasarrufu sağlar.
+- **`pipe(fonksiyon)`**: Kendi fonksiyonunu zincire sokar: `df.pipe(benim_temizleyicim)`. Zinciri kırmadan özel adım eklemenin yoludur.
+
+## ▶️ Canlı Örnek — Zincirleme Akış
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Izm", "Ank", "Izm"],
+    "maas": [9000, 12000, 15000, 11000],
+})
+
+sonuc = (
+    df
+    .query("maas > 10000")
+    .assign(maas_bin=lambda d: d["maas"] / 1000)
+    .sort_values("maas_bin", ascending=False)
+)
+print(sonuc)`} />
+
+Tek bir akışta filtreledik, yeni sütun ekledik ve sıraladık — hiç ara değişken yok.
+
+## 🔬 Adım adım
+1. `df` parantez içinde akışa girer.
+2. `.query("maas > 10000")` → 10000 üstü satırları süzer.
+3. `.assign(maas_bin=lambda d: d["maas"]/1000)` → akış içindeki güncel tabloya (`d`) bakarak yeni sütun ekler.
+4. `.sort_values(...)` → sonucu sıralar. `assign`'daki `lambda d:` her adımda **güncel** tabloyu gördüğü için zincir tutarlı kalır.
+
+### pipe ile kendi fonksiyonunu zincire sokmak
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({"ad": ["  Ali ", "VELI"], "yas": [25, 40]})
+
+def adlari_temizle(d):
+    d = d.copy()
+    d["ad"] = d["ad"].str.strip().str.capitalize()
+    return d
+
+sonuc = (
+    df
+    .pipe(adlari_temizle)
+    .query("yas >= 30")
+)
+print(sonuc)`} />
+
+`pipe(adlari_temizle)` kendi temizleme fonksiyonunu, zinciri kırmadan akışa dahil etti.
+
+### query vs köşeli parantez — okunabilirlik
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+
+df = pd.DataFrame({
+    "sehir": ["Ank", "Izm", "Ank"],
+    "yas": [22, 35, 40],
+})
+
+esik = 30
+# query string'inde dis degiskene @ ile eris
+print(df.query("yas > @esik and sehir == 'Ank'"))`} />
+
+`@esik` ile fonksiyon dışındaki Python değişkenini sorgu metnine bağladık. Bu yazım, uzun boolean maskelerden daha okunur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+Zincir içinde `df["yeni"] = ...` ile sütun ekleme; bu **akışı kırar** ve zincirin ortasında kullanılamaz. Bunun yerine `.assign(yeni=lambda d: ...)` kullan — yeni bir DataFrame döndürdüğü için zincir devam eder.
+</Callout>
+
+<Callout type="ipucu">
+Çok uzun zincirleri **parantez içine** alıp her metodu ayrı satıra yaz. Hem okunur olur hem de bir adımı geçici yorum satırına almak (debug) kolaylaşır. Akış hata verirse adımları teker teker açıp nerede kırıldığını bul.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="18-pandas/method-chaining/ex1"
+  prompt="df'i zincirle: once query ile 'puan' 50'den buyuk satirlari sec, sonra assign ile 'gecti' adinda hep True olan sutun ekle. Sonucu 'sonuc'a ata."
+  starterCode={`import pandas as pd\n\ndf = pd.DataFrame({"ad": ["A", "B", "C"], "puan": [40, 80, 90]})\n# sonuc = (\n#     df\n#     ...\n# )`}
+  setup={`import pandas as pd`}
+  tests={`assert list(sonuc["ad"]) == ["B", "C"]\nassert list(sonuc["gecti"]) == [True, True]`}
+  packages={['pandas']}
+  hintOnFail={`sonuc = df.query("puan > 50").assign(gecti=True)`}
+  solution={`import pandas as pd\n\ndf = pd.DataFrame({"ad": ["A", "B", "C"], "puan": [40, 80, 90]})\nsonuc = (\n    df\n    .query("puan > 50")\n    .assign(gecti=True)\n)`}
+/>
+
+## 📝 Özet
+- **Method chaining**: ara değişkensiz, okunur tek akış; her metot DataFrame döndürür
+- `assign(yeni=lambda d: ...)` → zinciri kırmadan sütun ekle (`df["x"]=...` zinciri kırar)
+- `query("ifade")` → okunur filtre; dış değişkene `@degisken` ile eriş
+- `eval` → ara dizi yaratmadan bellek-verimli aritmetik; `pipe(fonk)` → kendi adımını zincire sok

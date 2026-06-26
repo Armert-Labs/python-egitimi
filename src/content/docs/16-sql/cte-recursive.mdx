@@ -1,0 +1,118 @@
+---
+title: "CTE ve Recursive CTE (WITH)"
+description: "WITH ile okunaklı sorgular ve recursive CTE ile hiyerarşik veri (ağaç) sorgulama"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Karmaşık bir sorguyu iç içe alt sorgularla okunmaz hale getirmek yerine, `WITH` ile **adı olan ara adımlara** bölmeyi öğreneceksin (CTE — Common Table Expression, "ortak tablo ifadesi"). Sonra **recursive CTE** ile organizasyon şeması veya kategori ağacı gibi hiyerarşik veriyi sorgulayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İşlemi ara adımlara yazmak:** Uzun bir matematik problemini tek satırda çözmeye çalışırsan kaybolursun. Bunun yerine "Önce A'yı hesapla, sonra A'yı kullanarak B'yi bul, sonra cevabı yaz" dersin. CTE tam budur: sorgunun başına `WITH adim1 AS (...)` yazıp ara sonuca **isim** verirsin, sonra onu sıradan bir tablo gibi kullanırsın. Recursive CTE ise "aynı işlemi tekrar tekrar uygula" diyen, kendini çağıran bir adımdır — bir ağacın dallarını tek tek inmek gibi.
+</Callout>
+
+## 📖 Kavram
+**Basit CTE:** Sorgunun başına yazılır, geçici bir adlandırılmış sonuçtur:
+
+```
+WITH pahalilar AS (
+  SELECT * FROM urunler WHERE fiyat > 100
+)
+SELECT kategori, COUNT(*) FROM pahalilar GROUP BY kategori
+```
+
+`pahalilar` artık aşağıda normal bir tablo gibi kullanılır. Aynı CTE'yi birden çok yerde kullanabilir, üst üste birden çok CTE tanımlayabilirsin (virgülle ayırarak).
+
+**Recursive (özyinelemeli) CTE** iki parçadan oluşur, `UNION ALL` ile birleşir:
+
+```
+WITH RECURSIVE altlar AS (
+  SELECT id, ad, ust_id FROM kategoriler WHERE id = 1   -- 1) çıpa (anchor): başlangıç
+  UNION ALL
+  SELECT k.id, k.ad, k.ust_id                            -- 2) özyineleme: bir alt seviye
+  FROM kategoriler k JOIN altlar a ON k.ust_id = a.id
+)
+SELECT * FROM altlar
+```
+
+- **Çıpa (anchor):** Başlangıç satır(lar)ı. Bir kez çalışır.
+- **Özyineleme (recursive):** CTE'nin kendisine (`altlar`) `JOIN` yapar; her turda bir alt seviyeyi daha bulur. Yeni satır gelmeyene kadar tekrarlar.
+
+<Callout type="ipucu">
+Recursive CTE'de `RECURSIVE` anahtar kelimesi ve `UNION ALL` ile birleştirilen iki parça (çıpa + özyineleme) şarttır. Özyineleme parçası CTE'nin kendi adını **içermek** zorundadır — yoksa "tekrar" olmaz.
+</Callout>
+
+## ▶️ Canlı Örnek — Kategori Ağacı (Recursive)
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE kategoriler (id INTEGER, ad TEXT, ust_id INTEGER)")
+imlec.executemany("INSERT INTO kategoriler VALUES (?,?,?)", [
+    (1, 'Elektronik', None),
+    (2, 'Bilgisayar', 1),
+    (3, 'Telefon', 1),
+    (4, 'Laptop', 2),
+    (5, 'Tablet', 2),
+    (6, 'Akıllı Telefon', 3),
+])
+
+# 'Elektronik' (id=1) altındaki TÜM kategorileri, derinlik bilgisiyle bul
+imlec.execute("""
+WITH RECURSIVE agac AS (
+  SELECT id, ad, ust_id, 0 AS derinlik
+  FROM kategoriler WHERE id = 1
+  UNION ALL
+  SELECT k.id, k.ad, k.ust_id, a.derinlik + 1
+  FROM kategoriler k JOIN agac a ON k.ust_id = a.id
+)
+SELECT derinlik, ad FROM agac ORDER BY derinlik, ad
+""")
+for derinlik, ad in imlec.fetchall():
+    print("  " * derinlik + ad)`} />
+
+## 🔬 Adım adım
+1. **Çıpa:** `WHERE id = 1` → kök "Elektronik", derinlik 0. Ağaç şu an: `[Elektronik]`.
+2. **1. tur:** Özyineleme, `ust_id`'si ağaçtaki bir id'ye (1) eşit olanları bulur → Bilgisayar (2), Telefon (3), derinlik 1.
+3. **2. tur:** Şimdi ağaçta 2 ve 3 var. `ust_id`'si bunlara eşit olanlar → Laptop (4), Tablet (5) (üstü 2), Akıllı Telefon (6) (üstü 3), derinlik 2.
+4. **3. tur:** Bu yeni id'lerin altında kimse yok → yeni satır gelmez → özyineleme **durur**.
+5. Sonuç tüm ağaç, derinliğe göre girintili yazdırılır.
+
+<Callout type="ipucu">
+Recursive CTE sadece ağaç için değildir: bir sayı dizisi (`1,2,3,...`) ya da tarih aralığı üretmek, yol (path) birleştirmek gibi işler de yapılır. "Bir önceki sonuçtan bir sonrakini türet" diyebildiğin her yerde işe yarar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`RECURSIVE` kelimesini unutmak:** Çoğu motor (SQLite, PostgreSQL) `WITH RECURSIVE` ister. Yazmazsan özyineleme parçası CTE'nin adını göremez ve hata alırsın.
+
+**Sonsuz döngü:** Veride bir döngü varsa (A'nın üstü B, B'nin üstü A) recursive CTE asla durmaz. Gerçek veride ağacın gerçekten ağaç olduğundan emin ol; gerekirse derinliğe sınır koy (`WHERE a.derinlik < 100`).
+
+**`UNION` yerine `UNION ALL`:** Özyinelemede genelde `UNION ALL` kullanılır (her tur yeni satır ekler). `UNION` her turda yinelenenleri ayıklamaya çalışır, hem yavaşlar hem bazı motorlarda recursive ile sınırlıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="16-sql/cte-recursive/ex1"
+  prompt="calisanlar(id, ad, yonetici_id) tablosu var; yonetici_id bir üst yöneticiyi gösterir. Recursive CTE ile id=1 (Genel Müdür) altındaki TÜM çalışanları (kendisi dahil) bul ve adlarını alfabetik sırayla, her birini ayrı satıra yazdır."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE calisanlar (id INTEGER, ad TEXT, yonetici_id INTEGER)")\nimlec.executemany("INSERT INTO calisanlar VALUES (?,?,?)", [(1,'Demir',None),(2,'Ela',1),(3,'Can',1),(4,'Bora',2),(5,'Ada',2)])`}
+  starterCode={`# WITH RECURSIVE ekip AS (\n#   SELECT id, ad FROM calisanlar WHERE id=1\n#   UNION ALL\n#   SELECT c.id, c.ad FROM calisanlar c JOIN ekip e ON c.yonetici_id = e.id\n# )\n# imlec.execute("... SELECT ad FROM ekip ORDER BY ad")\n# for r in imlec.fetchall(): print(r[0])\n`}
+  expectStdout={`Ada\nBora\nCan\nDemir\nEla`}
+  hintOnFail={`Cipa: WHERE id=1 (Demir). Ozyineleme: c.yonetici_id = e.id ile alt calisanlari getir. Son SELECT ad FROM ekip ORDER BY ad.`}
+  solution={`imlec.execute("""WITH RECURSIVE ekip AS (\n  SELECT id, ad FROM calisanlar WHERE id=1\n  UNION ALL\n  SELECT c.id, c.ad FROM calisanlar c JOIN ekip e ON c.yonetici_id = e.id\n) SELECT ad FROM ekip ORDER BY ad""")\nfor r in imlec.fetchall():\n    print(r[0])`}
+/>
+
+## 📝 Özet
+- CTE (`WITH ad AS (...)`) sorgunun başına yazılan, adı olan geçici sonuçtur; iç içe alt sorguları okunaklı adımlara böler.
+- Birden çok CTE virgülle zincirlenir; her biri sonraki adımda tablo gibi kullanılır.
+- Recursive CTE (`WITH RECURSIVE`) **çıpa + özyineleme** (`UNION ALL` ile) yapısıdır; ağaç/hiyerarşi ve dizi üretiminde kullanılır.
+- Sonsuz döngüye karşı veride gerçek ağaç yapısı ya da derinlik sınırı gerekir.

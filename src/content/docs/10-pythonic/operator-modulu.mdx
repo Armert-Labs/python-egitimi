@@ -1,0 +1,140 @@
+---
+title: operator Modülü ve Callable Çeşitleri
+description: "itemgetter, attrgetter, methodcaller ile lambda yerine geçen idiyomlar ve 9 çeşit callable'ı ayırt etme"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste iki şey öğreneceksin. Birincisi: `sorted(..., key=...)` gibi yerlerde **lambda** yerine geçen daha temiz araçlar — Python'un **operator** modülü (hazır "alıcı" fonksiyonlar çantası): `itemgetter`, `attrgetter`, `methodcaller`. İkincisi: Python'da "çağrılabilir" (callable: parantezle `()` çağrılabilen) şeyin tek çeşit olmadığını; tam **9 çeşidini** ayırt etmeyi. Bu ayrım, ileride kendi API'ni (uygulama programlama arayüzü: bir kütüphanenin dışarıya açtığı fonksiyon/sınıf kümesi) tasarlarken işine yarayacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Standart anahtar takımı vs. elde eğme tel:** Bir kapıyı açmak için her seferinde telden anahtar bükebilirsin (`lambda x: x[1]`), ama bu hem çirkin hem hataya açıktır. **operator** modülü ise fabrikadan çıkma standart anahtar takımıdır: "ikinci elemanı al" (`itemgetter(1)`), ".yas özelliğini al" (`attrgetter('yas')`), ".upper() metodunu çağır" (`methodcaller('upper')`). Hem daha okunur, hem genelde biraz daha hızlıdır.
+</Callout>
+
+## 📖 Kavram
+Önce modülü içeri alırız:
+
+```
+from operator import itemgetter, attrgetter, methodcaller
+```
+
+**itemgetter(i):** Köşeli parantezle erişimi (`x[i]`) yapan bir fonksiyon üretir. Liste, tuple, sözlük indeksi/anahtarı için.
+
+```
+itemgetter(1)            # f(x) = x[1]
+itemgetter("yas")        # f(d) = d["yas"]
+itemgetter(0, 2)         # f(x) = (x[0], x[2])  -> tuple döner
+```
+
+**attrgetter("ad"):** Nokta ile özellik erişimini (`x.ad`) yapan fonksiyon üretir.
+
+```
+attrgetter("yas")        # f(x) = x.yas
+attrgetter("adres.il")   # f(x) = x.adres.il  (iç içe!)
+```
+
+**methodcaller("ad", ...):** Bir metodu çağıran fonksiyon üretir; argüman da verebilirsin.
+
+```
+methodcaller("upper")          # f(s) = s.upper()
+methodcaller("replace", "a", "b")  # f(s) = s.replace("a", "b")
+```
+
+**9 çeşit callable (parantezle çağrılabilen):** Python'da `()` ile çağrılabilen tek şey "def ile yazılan fonksiyon" değildir. İşte hepsi:
+
+1. **Kullanıcı fonksiyonu** — `def topla(a, b): ...`
+2. **Lambda** — `lambda x: x + 1`
+3. **Yerleşik (built-in) fonksiyon** — `len`, `print`
+4. **Yerleşik metot** — `[].append`
+5. **Sınıfın kendisi** — `int`, `MyClass` (çağrılınca nesne üretir)
+6. **Sınıf örneği metodu** — `nesne.calistir`
+7. **Generator/coroutine fonksiyonu** — içinde `yield` olan `def`
+8. **`__call__` tanımlı nesne** — sınıfına `__call__` yazarsan örnek de çağrılabilir
+9. **operator/functools üretimi** — `itemgetter(1)`, `partial(...)` gibi üretilenler
+
+<Callout type="ipucu">
+Bir şeyin çağrılabilir olup olmadığını `callable(x)` ile test edersin. `callable(len)` → `True`, `callable(42)` → `False`. API yazarken "bana bir fonksiyon ver" derken aslında "bana bir callable ver" demek istersin — lambda da, `itemgetter` da, `__call__`'lu nesne de kabul olur.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from operator import itemgetter, attrgetter, methodcaller
+
+# 1) itemgetter ile sözlük listesini yaşa göre sırala (lambda yerine)
+kisiler = [
+    {"ad": "Ali", "yas": 30},
+    {"ad": "Ayse", "yas": 25},
+    {"ad": "Veli", "yas": 40},
+]
+yasa_gore = sorted(kisiler, key=itemgetter("yas"))
+print("itemgetter ->", [k["ad"] for k in yasa_gore])
+
+# 2) attrgetter ile nesne özelliğine göre sırala
+class Urun:
+    def __init__(self, ad, fiyat):
+        self.ad = ad
+        self.fiyat = fiyat
+
+urunler = [Urun("kalem", 5), Urun("defter", 12), Urun("silgi", 3)]
+ucuzdan = sorted(urunler, key=attrgetter("fiyat"))
+print("attrgetter ->", [u.ad for u in ucuzdan])
+
+# 3) methodcaller ile her elemanda metot çalıstir
+kelimeler = ["python", "kodlama", "ders"]
+buyuk = list(map(methodcaller("upper"), kelimeler))
+print("methodcaller ->", buyuk)
+
+# 4) 9. cesit: __call__ tanimli nesne callable olur
+class Carpan:
+    def __init__(self, k): self.k = k
+    def __call__(self, x): return x * self.k
+
+iki_kat = Carpan(2)
+print("__call__ ->", iki_kat(10), "callable mi?", callable(iki_kat))`} />
+
+## 🔬 Adım Adım
+1. `itemgetter("yas")` → "bana verdiğin sözlüğün `['yas']` değerini söyle" diyen bir fonksiyon üretir. `sorted(..., key=...)` her elemana bu fonksiyonu uygular ve dönen sayıya göre sıralar.
+2. `attrgetter("fiyat")` → aynı şey ama köşeli parantez (`[]`) yerine nokta (`.`) ile, yani nesnenin özelliği için. `lambda u: u.fiyat` ile aynı işi yapar, daha temizdir.
+3. `methodcaller("upper")` → her elemanın `.upper()` metodunu çağırır. `map` ile birleşince tüm listeyi büyük harfe çevirir.
+4. `Carpan(2)` bir **nesne**dir ama sınıfında `__call__` tanımlı olduğu için `iki_kat(10)` diye **çağrılabilir** — işte 9. çeşit callable budur. `callable(iki_kat)` `True` döner.
+5. Hepsinin ortak noktası: bunların tamamı `key=` veya `map(...)` gibi "bana bir fonksiyon ver" diyen yerlere takılabilen birer **callable**'dır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`itemgetter("yas")(kisi)` çift parantezdir, karıştırma.** `itemgetter` önce bir **fonksiyon üretir**, sonra o fonksiyonu çağırırsın. `sorted(key=itemgetter("yas"))` yazarken sen çağırmazsın — `sorted` senin için çağırır. Yanlışlıkla `key=itemgetter("yas")(kisi)` yazarsan tek bir değeri key yaparsın, hata alırsın.
+</Callout>
+
+<Callout type="uyari">
+**`attrgetter` özellik (`.x`) içindir, `itemgetter` indeks/anahtar (`[x]`) içindir.** Sözlükte `attrgetter("yas")` kullanırsan `AttributeError` alırsın, çünkü sözlüğün `.yas` özelliği yok — `["yas"]` anahtarı var. Veri tipine bak: nokta mı, köşeli parantez mi?
+</Callout>
+
+<Callout type="uyari">
+**Her callable fonksiyon değildir.** `int` bir sınıftır ama `int("5")` ile çağrılır; `[].append` bir metottur. "Fonksiyon bekliyorum" yerine "callable bekliyorum" diye düşün — yoksa `__call__`'lu nesneleri veya `itemgetter` çıktısını yanlışlıkla reddeden katı bir API yazarsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/operator-modulu/ex1"
+  prompt="kayitlar = [('Ali', 90), ('Veli', 75), ('Ayse', 88)] verilmiş. operator.itemgetter kullanarak bu listeyi PUANA göre (ikinci eleman) BÜYÜKTEN KÜÇÜĞE sırala ve 'sirali' değişkenine ata. (İpucu: sorted'a key=itemgetter(1) ve reverse=True ver.)"
+  starterCode={`from operator import itemgetter\nkayitlar = [('Ali', 90), ('Veli', 75), ('Ayse', 88)]\n# sirali = ...`}
+  tests={`assert sirali == [('Ali', 90), ('Ayse', 88), ('Veli', 75)]`}
+  hintOnFail={`sirali = sorted(kayitlar, key=itemgetter(1), reverse=True). itemgetter(1) her tuple'ın 1. (puan) elemanını alır; reverse=True büyükten küçüğe sıralar.`}
+  solution={`from operator import itemgetter\nkayitlar = [('Ali', 90), ('Veli', 75), ('Ayse', 88)]\nsirali = sorted(kayitlar, key=itemgetter(1), reverse=True)`}
+/>
+
+## 📝 Özet
+- **operator** modülü lambda yerine geçen hazır "alıcı" fonksiyonlar verir: daha okunur, genelde daha hızlı.
+- **itemgetter(i):** `x[i]` (indeks/anahtar). **attrgetter("ad"):** `x.ad` (özellik). **methodcaller("ad"):** `x.ad()` (metot çağrısı).
+- En çok `sorted/min/max/map` gibi `key=` veya fonksiyon bekleyen yerlerde kullanılır.
+- Python'da **9 çeşit callable** var; "fonksiyon" değil "callable" diye düşün — lambda, sınıf, `__call__`'lu nesne, `itemgetter` çıktısı hepsi çağrılabilir.
+- Çağrılabilir mi diye `callable(x)` ile bakarsın.

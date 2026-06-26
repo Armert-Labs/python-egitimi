@@ -1,0 +1,124 @@
+---
+title: First-Class Fonksiyonlar ve Strateji Deseni
+description: "Fonksiyonları değişken gibi taşıma, higher-order tasarım, strategy pattern ve partial vs lambda seçimi"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'da fonksiyonların **birinci sınıf (first-class)** olduğunu, yani sayı veya metin gibi davrandığını öğreneceksin: değişkene atanır, listeye konur, başka fonksiyona argüman olarak verilir, fonksiyondan döndürülür. Bunun üstüne **strateji deseni (strategy pattern)** — davranışı bir fonksiyonla "dışarıdan takmak" — ve `functools.partial` ile `lambda` arasında ne zaman hangisini seçeceğini göreceksin. Sonuç: sınıf kalabalığı olmadan esnek, takılabilir tasarım.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Matkabın uçları:** Matkabın gövdesi hep aynıdır; işi değiştiren taktığın **uç**tur — vidalama ucu, delme ucu, zımpara ucu. **Strateji deseni** de budur: ana iş akışı (gövde) sabit kalır, davranışı (uç) bir fonksiyon olarak dışarıdan takarsın. Python'da fonksiyon birinci sınıf olduğu için bu uçları değişkene koyup taşıyabilir, parametre olarak geçebilirsin — koca bir sınıf hiyerarşisi kurmadan.
+</Callout>
+
+## 📖 Kavram
+**Birinci sınıf (first-class) ne demek?** Bir şey first-class ise ona bir değer gibi davranabilirsin:
+
+```
+def selamla(ad): return f"Merhaba {ad}"
+
+f = selamla            # değişkene atandı (parantez YOK)
+print(f("Ali"))        # değişken üzerinden çağrıldı
+liste = [selamla, str.upper]   # listeye kondu
+```
+
+**Higher-order (üst düzey) fonksiyon:** Argüman olarak fonksiyon alan **veya** fonksiyon döndüren fonksiyon. `map`, `filter`, `sorted` hep böyledir.
+
+**Strateji deseni:** Sabit bir iş akışına davranışı dışarıdan fonksiyonla veririz.
+
+```
+def islem_yap(veri, strateji):   # strateji bir fonksiyon
+    return strateji(veri)
+```
+
+**partial vs lambda:** İkisi de "bir fonksiyonun bazı argümanlarını önceden sabitleme" işi yapar.
+
+```
+from functools import partial
+def us_al(taban, kuvvet): return taban ** kuvvet
+
+kare = partial(us_al, kuvvet=2)   # kuvvet=2 sabitlendi
+kare2 = lambda taban: us_al(taban, 2)
+```
+
+<Callout type="ipucu">
+**partial mı lambda mı?** Sadece argüman sabitliyorsan **partial** tercih et: niyetin nettir, repr'i (yazılı temsili) okunur, picklelanabilir (kaydedilebilir). Sabitlemenin yanında küçük bir mantık/dönüşüm de varsa (`lambda x: us_al(x, 2) + 1`) **lambda** kullan.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import partial
+
+# 1) Fonksiyon birinci sinif: degiskene, listeye, sözlüge konur
+def buyut(s): return s.upper()
+def tersle(s): return s[::-1]
+
+stratejiler = {"buyuk": buyut, "ters": tersle}
+
+# 2) Strateji deseni: davranisi disaridan fonksiyonla tak
+def metni_isle(metin, strateji):
+    return strateji(metin)
+
+print("buyuk ->", metni_isle("python", stratejiler["buyuk"]))
+print("ters  ->", metni_isle("python", stratejiler["ters"]))
+
+# 3) Higher-order: fonksiyon DÖNDÜREN fonksiyon
+def carpan_uret(k):
+    def carp(x): return x * k
+    return carp
+
+uc_kat = carpan_uret(3)
+print("higher-order ->", uc_kat(10))
+
+# 4) partial vs lambda: ayni isi iki yolla
+def us_al(taban, kuvvet): return taban ** kuvvet
+kare_partial = partial(us_al, kuvvet=2)
+kare_lambda = lambda t: us_al(t, 2)
+print("partial ->", kare_partial(5), "| lambda ->", kare_lambda(5))`} />
+
+## 🔬 Adım Adım
+1. `buyut` ve `tersle` birer fonksiyon; bunları `stratejiler` **sözlüğüne** koyduk. Parantez yazmadığımıza dikkat — `buyut` fonksiyonun kendisi, `buyut("x")` çağrı sonucudur.
+2. `metni_isle(metin, strateji)` higher-order'dır: ikinci argüman bir **fonksiyon**dur. İçeride `strateji(metin)` diyerek o uçu takıp çalıştırır. Aynı gövde, farklı uçlar.
+3. `carpan_uret(3)` ise fonksiyon **döndürür**: içerideki `carp`, `k=3`'ü hatırlar (closure: kapanım — dış fonksiyonun değişkenini içeride saklama). `uc_kat(10)` → 30.
+4. `partial(us_al, kuvvet=2)` `us_al`'in `kuvvet` argümanını 2'ye sabitler; geriye sadece `taban` ister. Çıktısı `lambda t: us_al(t, 2)` ile birebir aynı.
+5. İkisi de aynı sonucu verir; ama `partial` versiyonu kendini tanıtırken (`repr`) ne yaptığını söyler ve dosyaya kaydedilebilir; lambda anonimdir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Fonksiyonu geçerken parantez koyma.** `metni_isle("x", buyut)` doğru; `metni_isle("x", buyut())` yanlış — ikincisi `buyut`'u **hemen çağırır**, sonucu (ya da hatayı) parametre yapar. Fonksiyonun kendisini geçmek istiyorsan parantezi bırak.
+</Callout>
+
+<Callout type="uyari">
+**Döngüde lambda kurarken geç-bağlanma (late binding) tuzağı.** `[lambda: i for i in range(3)]` üç lambda üretir ama hepsi `i`'yi çağrıldığı anda okur — hepsi `2` döner! Çözüm: `lambda i=i: i` ile değeri varsayılan argümana sabitle, ya da `partial` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Her esneklik için sınıf kurma.** Tek bir davranışı değiştireceksen koca bir `class Strateji(ABC)` hiyerarşisi gereksizdir — bir fonksiyon yeter. Python'da first-class fonksiyonlar, başka dillerde sınıfla çözülen birçok deseni tek satıra indirir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/strateji-fonksiyonel/ex1"
+  prompt="Bir indirim hesaplayıcısı yaz. uygula(fiyat, strateji) fonksiyonu, strateji adlı fonksiyonu fiyata uygulayıp sonucu döndürsün. Sonra functools.partial ile 'yuzde20' adında, fiyatı 0.8 ile çarpan bir strateji üret ve uygula(100, yuzde20) sonucunu 'sonuc' değişkenine ata. (Beklenen: 80.0)"
+  starterCode={`from functools import partial\n\ndef indirim(fiyat, oran):\n    return fiyat * (1 - oran)\n\ndef uygula(fiyat, strateji):\n    # strateji'yi fiyata uygula\n    ...\n\n# yuzde20 = partial(...)\n# sonuc = uygula(100, yuzde20)`}
+  tests={`assert sonuc == 80.0`}
+  hintOnFail={`uygula içinde 'return strateji(fiyat)' yaz. yuzde20 = partial(indirim, oran=0.2). Sonra sonuc = uygula(100, yuzde20). 100*(1-0.2)=80.0.`}
+  solution={`from functools import partial\n\ndef indirim(fiyat, oran):\n    return fiyat * (1 - oran)\n\ndef uygula(fiyat, strateji):\n    return strateji(fiyat)\n\nyuzde20 = partial(indirim, oran=0.2)\nsonuc = uygula(100, yuzde20)`}
+/>
+
+## 📝 Özet
+- Python'da fonksiyonlar **first-class**'tır: değişkene atanır, listeye/sözlüğe konur, argüman geçilir, döndürülür.
+- **Higher-order fonksiyon:** fonksiyon alan veya döndüren fonksiyon (`map`, `sorted`, `carpan_uret`).
+- **Strateji deseni:** sabit iş akışına davranışı bir fonksiyonla dışarıdan takmak — sınıf hiyerarşisine gerek kalmadan.
+- **partial:** sadece argüman sabitleme (okunur, kaydedilebilir). **lambda:** sabitleme + küçük mantık.
+- Tuzaklar: fonksiyonu geçerken parantez koymamak, döngüde late-binding'e `i=i` ile karşı önlem almak.

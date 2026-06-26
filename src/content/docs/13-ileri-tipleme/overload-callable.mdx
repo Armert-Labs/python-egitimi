@@ -1,0 +1,140 @@
+---
+title: "@overload, Callable ve ParamSpec"
+description: "@overload ile çoklu imza; Callable/ParamSpec/Concatenate ile decorator tipleme (farkındalık)"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste bir fonksiyonun **farklı girdilerle farklı dönüş tipleri** olduğunu denetleyiciye anlatmayı (`@overload`: aynı fonksiyon için birden çok imza) ve **fonksiyonları tip olarak** tanımlamayı öğreneceksin: `Callable` (çağrılabilir tip), `ParamSpec` (bir fonksiyonun tüm parametre imzasını yakalayan değişken) ve `Concatenate` (imzanın başına parametre ekleme). Bunlar **decorator** (bir fonksiyonu sarıp davranışını değiştiren fonksiyon) tiplemek için gerekir. Bu uzman seviye bir konu — amaç ustalık değil, **farkındalık**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çok dilli resepsiyonist:** Otelde bir resepsiyonist düşün. Türkçe konuşan gelirse Türkçe, İngilizce konuşan gelirse İngilizce cevap verir — **aynı kişi**, ama girdiye göre farklı çıktı. `@overload` budur: tek fonksiyon, "int verirsen int alırsın, str verirsen str alırsın" diye önceden ilan edilmiş kurallar. **ParamSpec** ise bir kapıcının "içeri kim girdiyse, çıkışta **aynı** kişiyi geçireyim" demesidir — decorator, sardığı fonksiyonun imzasını birebir korumalıdır.
+</Callout>
+
+## 📖 Kavram
+
+### @overload — girdiye göre dönüş
+Bir fonksiyon `int` verince `int`, `str` verince `str` döndürüyorsa, düz `-> int | str` yazmak **bilgiyi kaybettirir**. `@overload` ile her durumu ayrı ilan ederiz:
+
+```
+from typing import overload
+
+@overload
+def iki_kat(x: int) -> int: ...
+@overload
+def iki_kat(x: str) -> str: ...
+
+def iki_kat(x):              # gercek govde (anotasyonsuz)
+    return x * 2
+```
+
+`iki_kat(3)` → denetleyici `int` bilir; `iki_kat("ab")` → `str` bilir. `@overload` satırları sadece **imza ilanıdır**, gövdeleri `...`'tır; gerçek iş en alttaki anotasyonsuz fonksiyondadır.
+
+### Callable — fonksiyonun tipi
+Bir fonksiyonu parametre olarak alıyorsan, tipi `Callable[[girdi tipleri], dönüş tipi]`:
+
+```
+from typing import Callable
+
+def uygula(f: Callable[[int], int], deger: int) -> int:
+    return f(deger)
+```
+
+`f` "bir `int` alıp `int` döndüren herhangi bir fonksiyon" demektir.
+
+### ParamSpec ve Concatenate — decorator'ın kalbi
+Bir decorator, sardığı fonksiyonun imzasını **korumalıdır**. `Callable[..., T]` derken `...` her şeyi kabul eder ama imzayı **unutur**. `ParamSpec` (genelde `P`) imzayı yakalar ve geri verir:
+
+```
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def kayit(fn: Callable[P, R]) -> Callable[P, R]:
+    def sarmal(*args: P.args, **kwargs: P.kwargs) -> R:
+        print("cagriliyor:", fn.__name__)
+        return fn(*args, **kwargs)
+    return sarmal
+```
+
+`P.args`/`P.kwargs` → "fn ne alıyorsa sarmal da aynısını alsın". `Concatenate[int, P]` ise imzanın **başına** ek parametre ekler (örn. ilk argümanı enjekte eden decorator'lar için).
+
+## ▶️ Örnek
+
+<PyCell code={`from typing import overload, Callable, ParamSpec, TypeVar
+
+# --- @overload: girdiye gore donus ---
+@overload
+def iki_kat(x: int) -> int: ...
+@overload
+def iki_kat(x: str) -> str: ...
+def iki_kat(x):
+    return x * 2
+
+print(iki_kat(5))      # 10  (int)
+print(iki_kat("ab"))   # abab (str)
+
+# --- ParamSpec ile imza koruyan decorator ---
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def kayit(fn: Callable[P, R]) -> Callable[P, R]:
+    def sarmal(*args: P.args, **kwargs: P.kwargs) -> R:
+        print(f"-> {fn.__name__} cagriliyor")
+        return fn(*args, **kwargs)
+    return sarmal
+
+@kayit
+def topla(a: int, b: int) -> int:
+    return a + b
+
+# imza korundu: topla hala (int, int) -> int gibi cagrilir
+print(topla(3, 4))     # once log, sonra 7`} />
+
+## 🔬 Adım Adım
+1. İki `@overload` satırı → denetleyiciye "int→int" ve "str→str" kurallarını ilan eder; gövdeleri `...`.
+2. Anotasyonsuz `def iki_kat(x):` → gerçek çalışan gövde. `x * 2` hem sayıyı katlar hem metni tekrarlar.
+3. `kayit` decorator'ı `Callable[P, R]` alır → `P` çağrı imzasını, `R` dönüşü yakalar.
+4. `sarmal(*args: P.args, **kwargs: P.kwargs)` → sarılan fonksiyonun imzasını **birebir** geçirir; `topla` (int, int)→int kalır.
+5. `topla(3, 4)` → önce log basılır, sonra `7` döner. `ParamSpec` sayesinde editör hâlâ iki int beklediğini bilir; `topla(3)` uyarı verirdi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`@overload` gövdelerine kod yazma.** Overload satırlarının gövdesi `...` olmalı ve **çalışma anında çağrılmaz**. Gerçek iş, en altta `@overload` olmayan tek fonksiyonda yapılır. Onu unutursan çalışmada `NotImplementedError` benzeri sorun çıkar.
+</Callout>
+
+<Callout type="uyari">
+**Decorator'da `Callable[..., R]` ile imzayı kaybetme.** `...` "herhangi bir imza" demek; sardığın fonksiyonun parametrelerini editör artık bilmez, yanlış çağrılar yakalanmaz. İmzayı korumak için **`ParamSpec`** kullan.
+</Callout>
+
+<Callout type="uyari">
+**`@functools.wraps` eklemeyi unutma (pratikte).** Tip tarafı `ParamSpec` ile korunur ama çalışma anında `fn.__name__`/docstring'in sarmala taşınması için `functools.wraps` gerekir; aksi halde introspection bozulur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/overload-callable/ex1"
+  prompt="uygula adında bir fonksiyon yaz: ilk parametresi Callable[[int], int] tipinde bir fonksiyon, ikincisi bir int olsun. Fonksiyonu int'e uygulayıp sonucu döndür. Örn: uygula(lambda x: x + 1, 5) -> 6."
+  starterCode={`from typing import Callable\n\n# def uygula(f: Callable[[int], int], deger: int) -> int:\n#     ...`}
+  tests={`assert uygula(lambda x: x + 1, 5) == 6\nassert uygula(lambda x: x * 3, 4) == 12`}
+  hintOnFail={`return f(deger) — f bir int alip int donduren fonksiyon, deger ona verilir`}
+  solution={`from typing import Callable\n\ndef uygula(f: Callable[[int], int], deger: int) -> int:\n    return f(deger)`}
+/>
+
+## 📝 Özet
+- **`@overload`** tek fonksiyona girdiye göre farklı dönüş imzaları verir; overload satırları `...` gövdelidir, gerçek iş en alttaki anotasyonsuz fonksiyondadır.
+- **`Callable[[girdiler], dönüş]`** bir fonksiyonu tip olarak tanımlar.
+- **`ParamSpec`** (`P.args`/`P.kwargs`) bir fonksiyonun tüm imzasını yakalar — imza koruyan decorator'ların anahtarı.
+- **`Concatenate`** imzanın başına parametre ekler (argüman enjekte eden decorator'lar için).
+- Bu uzman seviye konuda hedef ustalık değil **farkındalık**: kütüphane API sözleşmesini kodda taşımanın araçları bunlardır.

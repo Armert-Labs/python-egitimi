@@ -1,0 +1,150 @@
+---
+title: Bellek ve Çöp Toplama
+description: "Referans sayımı, generational GC, referans döngüleri, weakref ile cache sızıntısı çözümü ve __slots__ ile bellek tasarrufu"
+sidebar:
+  order: 6.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'un belleği nasıl temizlediğini öğreneceksin: **referans sayımı** (reference counting), **kuşaklı çöp toplayıcı** (generational GC), **referans döngüleri** (reference cycles) sorunu, **`weakref`** (zayıf referans) ile cache sızıntısını çözme ve **`__slots__`** ile bellek tasarrufu. Bellek sızıntısı ve döngü teşhisi senior'ın sorumluluğudur; refcount + GC ikili modelini bilmek kritiktir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane ödünç sistemi:** Bir kitabın (nesne) kaç kişide ödünç olduğunu kütüphane **bir sayaçla** tutar (referans sayımı). Sayaç sıfıra inince kitap **anında** rafa/çöpe gider. Ama iki arkadaş kitapları **birbirine** ödünç verirse (A, B'yi tutuyor; B, A'yı tutuyor) ve ikisi de kütüphaneyi terk etse — sayaçlar asla sıfıra inmez, kitaplar sonsuza dek "ödünçte" kalır. İşte **referans döngüsü**. Bunları yakalamak için ara sıra dolaşan bir **denetçi** (GC) gelir; "bunları gerçekten kimse kullanmıyor" deyip toplar. **Zayıf referans** ise "ben bu kitabı *biliyorum* ama ödünç saymıyorum" demektir — sayacı artırmaz.
+</Callout>
+
+## 📖 Kavram
+**Referans sayımı:** Her nesne, kendisine kaç ad/yapı işaret ettiğini sayar. Bir referans eklenince sayaç +1, silinince -1. **Sıfıra inince nesne anında** yok edilir. Bu CPython'un birincil ve en hızlı mekanizmasıdır.
+
+**Sorun — referans döngüsü:** İki nesne birbirini tutarsa (`a.es = b; b.es = a`), dış dünyadan erişim kesilse bile sayaçları sıfıra inmez. Refcount tek başına bunları temizleyemez.
+
+**Generational GC:** Bu döngüleri yakalamak için CPython ek bir **kuşaklı çöp toplayıcı** çalıştırır. Nesneleri 3 kuşağa (genç → orta → yaşlı) ayırır. Mantık: "Çoğu nesne genç ölür." Genç kuşak sık taranır (ucuz), yaşlı kuşak nadiren (pahalı). Döngüye girmiş ama erişilemeyen nesneleri tespit edip toplar.
+
+**`weakref` (zayıf referans):** Sayacı **artırmayan** referans. Nesne başka güçlü referansla tutulmuyorsa, zayıf referans onu canlı **tutmaz** ve nesne ölünce zayıf referans `None` verir. Cache/observer kalıplarında sızıntıyı önler.
+
+**`__slots__`:** Bir sınıfta hangi attribute'ların olacağını sabitlersen, Python her örnek için esnek bir `__dict__` ayırmaz; yer sabitlenir → **belirgin bellek tasarrufu** (milyonlarca örnekte kritik).
+
+## ▶️ Canlı Örnek: referans sayımı ve döngü
+
+<PyCell code={`import sys, gc
+
+a = []
+print("ref sayisi:", sys.getrefcount(a) - 1)   # getrefcount kendi de +1 sayar
+b = a
+print("b=a sonrasi:", sys.getrefcount(a) - 1)   # bir arttu
+
+# --- Referans dongusu olusturalim ---
+class Dugum:
+    def __init__(self, ad):
+        self.ad = ad
+        self.es = None
+
+x = Dugum("X")
+y = Dugum("Y")
+x.es = y          # X, Y'yi tutuyor
+y.es = x          # Y, X'i tutuyor  -> DONGU
+
+del x, y          # disaridan erisim kesildi AMA sayaclar 0 degil
+toplanan = gc.collect()   # GC donguyu yakalar ve toplar
+print("GC tarafindan toplanan dongu nesnesi:", toplanan)`} />
+
+`del x, y` ile dışarıdan erişimi kestik ama `x` ve `y` birbirini tuttuğu için refcount sıfıra inmedi. `gc.collect()` denetçiyi elle çağırır; döngüyü tespit edip toplar ve toplanan nesne sayısını döndürür.
+
+## ▶️ Canlı Örnek: weakref ile cache sızıntısı çözümü
+
+<PyCell code={`import weakref, gc
+
+class Buyuk:
+    def __init__(self, ad):
+        self.ad = ad
+
+# 1) NORMAL dict ile cache: nesneyi CANLI TUTAR -> sizinti
+normal_cache = {}
+n = Buyuk("nesne-1")
+normal_cache["n"] = n
+del n
+gc.collect()
+print("normal cache hala tutuyor mu:", "n" in normal_cache)   # True -> sizdi
+
+# 2) WeakValueDictionary: deger zayif tutulur -> sizinti yok
+zayif_cache = weakref.WeakValueDictionary()
+m = Buyuk("nesne-2")
+zayif_cache["m"] = m
+print("ekledikten sonra var mi:", "m" in zayif_cache)         # True
+del m
+gc.collect()
+print("del + gc sonrasi var mi:", "m" in zayif_cache)         # False -> otomatik temizlendi`} />
+
+Normal `dict` cache, değeri **güçlü** tuttuğu için `del n` sonrası bile nesneyi canlı tutar — klasik cache sızıntısı. `WeakValueDictionary` değeri **zayıf** tutar; başka referans kalmayınca girdi otomatik düşer. Sızıntı çözülür.
+
+## ▶️ Canlı Örnek: __slots__ ile bellek
+
+<PyCell code={`class Normal:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+class Slotlu:
+    __slots__ = ("x", "y")        # __dict__ yok, yer sabit
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+n = Normal(1, 2)
+s = Slotlu(1, 2)
+
+print("Normal'da __dict__ var mi:", hasattr(n, "__dict__"))   # True
+print("Slotlu'da __dict__ var mi:", hasattr(s, "__dict__"))   # False -> tasarruf
+
+# __slots__ disinda yeni attribute eklenemez
+try:
+    s.z = 99
+except AttributeError as e:
+    print("Eklenemez:", e)`} />
+
+`Slotlu` örneklerinin `__dict__`'i yoktur; attribute'lar sabit bir yapıda tutulur. Milyonlarca örnek üretildiğinde bu ciddi bellek tasarrufu sağlar. Karşılığında: yeni attribute ekleyemezsin (`s.z = 99` hata verir) — bu çoğu zaman istenen disiplindir.
+
+## 🔬 Adım Adım Zihinsel Model
+1. Bir nesneye yeni ad bağladıkça **refcount +1**, `del`/scope çıkışıyla **-1**.
+2. Refcount **0** → nesne **anında** yok edilir (deterministik, hızlı).
+3. Refcount sıfıra inmiyor ama erişim yoksa → muhtemelen **döngü**. Onu **GC** toplar (zamanı belirsiz).
+4. Cache/observer'da nesneyi canlı tutmak istemiyorsan **`weakref`** kullan.
+5. Çok sayıda küçük nesne → **`__slots__`** ile `__dict__` yükünü kaldır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`__del__` ile döngüye girmek.** Eski Python'larda döngüdeki nesnelerde `__del__` varsa GC onları toplamakta zorlanırdı. Genel kural: temizlik için `__del__`'e güvenme; kaynak yönetimini **context manager** (`with`) ile yap.
+</Callout>
+
+<Callout type="uyari">
+**`weakref` her nesneye konmaz.** `int`, `str`, `tuple`, `list`, `dict` gibi yerleşik tipler genelde zayıf referans **desteklemez**. Zayıf referanslanabilir olması için genellikle kendi sınıfını yazman gerekir.
+</Callout>
+
+<Callout type="uyari">
+**`__slots__` koyup kalıtımı/`__dict__`'i unutmak.** Bir alt sınıf `__slots__` tanımlamazsa `__dict__` geri gelir ve tasarruf kaybolur. Ayrıca `weakref` kullanacaksan `__slots__`'a `"__weakref__"` eklemen gerekebilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/bellek-gc/ex1"
+  prompt="weakref modulunu kullan. zayif_cache_yap() adinda bir fonksiyon yaz: bos bir weakref.WeakValueDictionary nesnesi olusturup dondursun. Boylece icine konan degerler baska referans kalmayinca otomatik dusebilsin."
+  starterCode={`import weakref\n\ndef zayif_cache_yap():\n    # WeakValueDictionary dondur\n    pass`}
+  tests={`import weakref, gc\nc = zayif_cache_yap()\nassert isinstance(c, weakref.WeakValueDictionary)\nclass O: pass\no = O()\nc['k'] = o\nassert 'k' in c\ndel o\ngc.collect()\nassert 'k' not in c, "zayif referans -> del+gc sonrasi girdi dusmeli"`}
+  hintOnFail={`def zayif_cache_yap(): return weakref.WeakValueDictionary(). Sadece bos bir WeakValueDictionary olusturup dondur.`}
+  solution={`import weakref\n\ndef zayif_cache_yap():\n    return weakref.WeakValueDictionary()`}
+/>
+
+## 📝 Özet
+- **Referans sayımı**: sayaç sıfıra inince nesne **anında** temizlenir (hızlı, deterministik). CPython'un birincil mekanizması.
+- **Referans döngüsü** (`a` ↔ `b`): refcount tek başına temizleyemez; **generational GC** kuşaklı tarama ile yakalar (`gc.collect()` elle çağrılabilir).
+- **`weakref`**: sayacı artırmayan referans; cache/observer'da nesneyi canlı tutmadan izler. `WeakValueDictionary` cache sızıntısını çözer.
+- **`__slots__`**: `__dict__`'i kaldırır → çok sayıda örnekte belirgin bellek tasarrufu; karşılığında yeni attribute eklenemez.
+- Temizlik için `__del__`'e güvenme; kaynak yönetimini `with` (context manager) ile yap.

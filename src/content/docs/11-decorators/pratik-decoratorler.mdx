@@ -1,0 +1,160 @@
+---
+title: Pratik Production Decorator'ları
+description: "retry-with-backoff, rate-limit, timing, deprecation ve validate decorator'ları"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste gerçek projelerde her gün karşına çıkan **production decorator'larını** öğreneceksin: yeniden deneyen **retry** (gecikmeyi artırarak — backoff), hızı sınırlayan **rate-limit**, süre ölçen **timing**, eski kullanımı uyaran **deprecation**, ve girdiyi denetleyen **validate**. Bunlar **cross-cutting concern** (kesişen ilgi — birçok fonksiyonda tekrar eden, ana mantığa ait olmayan iş) örnekleridir: loglama, yeniden deneme, doğrulama gibi.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoranın mutfak kuralları:** Aşçı sadece yemek yapar (ana mantık). Ama her tabağa giderken aynı **ortak kurallar** uygulanır: tabak kirliyse geri çevir (validate), sıcak gelmezse tekrar gönder (retry), saatte en fazla şu kadar tabak çıkar (rate-limit), her tabağın çıkış süresini kaydet (timing), eski menüyse "bu kalkıyor" uyarısı bas (deprecation).
+
+Aşçıya bu kuralları tek tek öğretmek yerine, mutfağın **çıkış kapısına** asarsın. Decorator işte bu çıkış kapısıdır: ana mantığı kirletmeden, ortak kuralları tek yerde tutar.
+</Callout>
+
+## 📖 Kavram
+
+### 1) retry-with-backoff
+Geçici hatalarda (ağ kopması gibi) fonksiyonu birkaç kez tekrar dener; her denemede bekleme süresini artırır (exponential backoff — üstel geri çekilme), sunucuyu boğmamak için:
+
+```
+def retry(kez=3, baslangic=0.1, kat=2):
+    def dekorator(fonk):
+        @wraps(fonk)
+        def sarmal(*a, **k):
+            bekleme = baslangic
+            for deneme in range(1, kez + 1):
+                try:
+                    return fonk(*a, **k)
+                except Exception:
+                    if deneme == kez:
+                        raise
+                    bekleme *= kat        # gecikmeyi büyüt
+        return sarmal
+    return dekorator
+```
+
+### 2) validate
+Fonksiyona girmeden önce argümanları denetler, geçersizse net bir hata fırlatır — ana mantık "girdi temiz" varsayabilir.
+
+### 3) timing & deprecation
+**timing** fonksiyonun çalışma süresini ölçer/loglar. **deprecation** çağrıldığında "bu fonksiyon kaldırılacak" uyarısı basar ama yine de çalıştırır.
+
+> **Not (rate-limit):** Gerçek rate-limit zamana yayılır ve genelde `time.sleep`/saat gerektirir. Aşağıda tarayıcıda güvenli çalışsın diye **çağrı-sayısı tabanlı** (pencere başına en fazla N çağrı) sade bir sürümü gösteriyoruz.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import wraps
+
+# 1) retry: hata verirse tekrar dene (backoff'u sadece hesaplıyoruz, uyumamak için)
+def retry(kez=3):
+    def dekorator(fonk):
+        @wraps(fonk)
+        def sarmal(*a, **k):
+            son_hata = None
+            for deneme in range(1, kez + 1):
+                try:
+                    return fonk(*a, **k)
+                except Exception as e:
+                    son_hata = e
+                    print(f"  deneme {deneme} başarısız: {e}")
+            raise son_hata
+        return sarmal
+    return dekorator
+
+# 2) validate: argümanları denetle
+def pozitif_olmali(fonk):
+    @wraps(fonk)
+    def sarmal(sayi):
+        if sayi <= 0:
+            raise ValueError(f"pozitif olmalı, geldi: {sayi}")
+        return fonk(sayi)
+    return sarmal
+
+# 3) deprecation: kullanımı uyar ama çalıştır
+def kullanim_disi(yeni_ad):
+    def dekorator(fonk):
+        @wraps(fonk)
+        def sarmal(*a, **k):
+            print(f"  UYARI: {fonk.__name__} kalkıyor, '{yeni_ad}' kullan")
+            return fonk(*a, **k)
+        return sarmal
+    return dekorator
+
+# Bir sayaçla 2. denemede başarılı olan fonksiyon
+sayac = {"n": 0}
+
+@retry(kez=3)
+def kararsiz_islem():
+    sayac["n"] += 1
+    if sayac["n"] < 2:
+        raise RuntimeError("geçici hata")
+    return "başarılı!"
+
+@pozitif_olmali
+def karekok_tam(n):
+    return int(n ** 0.5)
+
+@kullanim_disi("yeni_topla")
+def eski_topla(a, b):
+    return a + b
+
+print("retry:", kararsiz_islem())
+print("validate:", karekok_tam(16))
+print("deprecation:", eski_topla(2, 3))
+
+try:
+    karekok_tam(-4)
+except ValueError as e:
+    print("validate yakaladı:", e)`} />
+
+## 🔬 Adım Adım
+1. **retry:** `kararsiz_islem` ilk çağrıda `RuntimeError` fırlatır; `retry` yakalar, 2. denemeye geçer. 2. denemede `sayac["n"]` 2 olur, fonksiyon "başarılı!" döndürür. Gerçek dünyada denemeler arasında `time.sleep(bekleme)` ile beklenir ve `bekleme` her turda `kat` ile çarpılır (backoff).
+2. **validate:** `karekok_tam(16)` → `pozitif_olmali` 16'yı kontrol eder, geçer, gerçek fonksiyon 4 döndürür. `karekok_tam(-4)` → kontrol başarısız, `ValueError` fırlar, ana mantık hiç çalışmaz.
+3. **deprecation:** `eski_topla(2, 3)` çağrıldığında önce uyarı basılır, sonra fonksiyon normal çalışıp 5 döndürür. Kullanıcıyı kırmadan göç yolu gösterir.
+4. Hepsinde `@wraps(fonk)` var — fonksiyonun adı/docstring'i korunur. Production decorator'ında bu standarttır.
+
+<Callout type="ipucu">
+Gerçek retry için hazır kütüphaneler vardır: `tenacity` (`@retry(stop=stop_after_attempt(3), wait=wait_exponential())`). Production'da tekerleği yeniden icat etmek yerine bunları kullan; ama mantığını bilmek hata ayıklarken kritiktir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**retry ile her hatayı yakalamak tehlikelidir.** `except Exception` ile `ValueError` gibi **mantık hatalarını** da yeniden denersin — oysa onlar tekrar denemekle düzelmez, sadece zamanı boşa harcar. Yalnızca **geçici** hataları (ağ, zaman aşımı) yakala: `except (ConnectionError, TimeoutError)`. Ayrıca son deneme de başarısızsa hatayı **yut ma**, `raise` ile yukarı ilet.
+</Callout>
+
+<Callout type="uyari">
+**Gerçek rate-limit ve gerçek backoff tarayıcıda `time.sleep` ile çalışmaz** (Pyodide ortamında uyku/saat sınırlıdır). Burada mantığı öğreniyorsun; production'da bunları gerçek bir Python çalışma zamanında, `time`/`asyncio` ile uygula. Üretim için aşağıdaki Pro Mod komutunu kullan.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (gerçek ortamda dene):** `uv run python retry_test.py` — `tenacity` ile gerçek backoff için önce `uv add tenacity`, sonra `from tenacity import retry, stop_after_attempt, wait_exponential` kullan. Rate-limit için `slowapi`/`ratelimit` paketlerine bak.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/pratik-decoratorler/ex1"
+  prompt="en_fazla(sinir) adında parametreli bir validate decorator yaz. Süslediği fonksiyonun tek argümanı 'sinir'den BÜYÜKSE ValueError fırlatsın, değilse fonksiyonu normal çalıştırsın. @wraps kullan. Örnek: @en_fazla(100) ile süslenen fonksiyon 150 ile çağrılırsa ValueError vermeli."
+  starterCode={`from functools import wraps\n\ndef en_fazla(sinir):\n    def dekorator(fonk):\n        @wraps(fonk)\n        def sarmal(deger):\n            # deger > sinir ise ValueError, değilse fonk(deger) döndür\n            pass\n        return sarmal\n    return dekorator\n\n@en_fazla(100)\ndef iki_kat(x):\n    return x * 2`}
+  tests={`assert iki_kat(40) == 80\nassert iki_kat(100) == 200\ntry:\n    iki_kat(101)\n    assert False, "ValueError beklendi"\nexcept ValueError:\n    pass\nassert iki_kat.__name__ == "iki_kat"`}
+  hintOnFail={`sarmal içinde: if deger > sinir: raise ValueError("sinir asildi"). Sonra return fonk(deger). @wraps(fonk) sayesinde __name__ korunur.`}
+  solution={`from functools import wraps\n\ndef en_fazla(sinir):\n    def dekorator(fonk):\n        @wraps(fonk)\n        def sarmal(deger):\n            if deger > sinir:\n                raise ValueError(f"sinir asildi: {deger}")\n            return fonk(deger)\n        return sarmal\n    return dekorator\n\n@en_fazla(100)\ndef iki_kat(x):\n    return x * 2`}
+/>
+
+## 📝 Özet
+- Production decorator'ları **cross-cutting concern**'leri (retry, validate, timing, loglama) ana mantıktan ayırır.
+- **retry:** Geçici hatalarda tekrar dener; gerçek hayatta her turda beklemeyi artırır (exponential backoff). Yalnızca geçici hataları yakala.
+- **validate:** Fonksiyona girmeden argümanları denetler; ana mantık temiz girdi varsayar.
+- **timing / deprecation:** Süre ölçer / eski kullanımı uyarır ama çalıştırır.
+- Hepsinde `@wraps` standarttır. Gerçek backoff/rate-limit `time`/`asyncio` gerektirir — production'da `tenacity` gibi kütüphaneleri tercih et.

@@ -1,0 +1,122 @@
+---
+title: "Proje: Tipli Event Dispatcher"
+description: "Generic + Protocol + overload + narrowing ile event tiplerini exhaustive işleyen tip-güvenli dispatcher"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bir **event/komut dispatcher** (olay dağıtıcısı: gelen farklı türdeki olayları doğru işleyiciye yönlendiren yapı) kuracağız. Farklı event tiplerini (`KullaniciKatildi`, `MesajGonderildi`, `KullaniciAyrildi`) **tip-güvenli** biçimde, narrowing ile ayırt edip işleyeceğiz ve `assert_never` ile **exhaustive** (her event tipi mutlaka ele alınmış) olduğunu derleme zamanında garanti edeceğiz. Böylece "yeni bir event ekledim ama işlemeyi unuttum" hatası imkânsız hale gelir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otel resepsiyonundaki çağrı paneli:** Panelde her odadan farklı renkte ışık yanar: kırmızı = acil, mavi = temizlik, yeşil = oda servisi. Resepsiyonist her ışığı **görür ve doğru ekibe yönlendirir**. Panele yeni bir renk (yeni event türü) eklendiğinde, eğer onu yönlendirme listesine yazmazsan sistem "bu renk ele alınmadı!" diye seni uyarmalı. Dispatcher + `assert_never` budur: her olay türü mutlaka bir cevaba bağlanır; unutulan tür derhal yakalanır.
+</Callout>
+
+## 📖 Plan
+1. **Event tiplerini tanımla** — her biri ayrı `dataclass`, ortak bir birleşim (`Event`) altında.
+2. **Tek tip ayırıcı** — `isinstance` narrowing ile her event'in türünü kesinleştir.
+3. **Exhaustive dispatch** — tüm türleri ele al, sonda `assert_never` ile "kalan tür yok" garantisi.
+4. **Generic handler kaydı (farkındalık)** — `Protocol` ile "handle() metodu olan herhangi bir işleyici".
+
+### Parçalar
+- `KullaniciKatildi`, `MesajGonderildi`, `KullaniciAyrildi` → dataclass'lar.
+- `Event = KullaniciKatildi | MesajGonderildi | KullaniciAyrildi` → birleşim.
+- `dispatch(olay: Event) -> str` → narrowing + `assert_never` ile işleyen çekirdek.
+
+## ▶️ Kod
+
+<PyCell code={`from dataclasses import dataclass
+from typing import assert_never
+
+@dataclass
+class KullaniciKatildi:
+    ad: str
+
+@dataclass
+class MesajGonderildi:
+    gonderen: str
+    metin: str
+
+@dataclass
+class KullaniciAyrildi:
+    ad: str
+
+Event = KullaniciKatildi | MesajGonderildi | KullaniciAyrildi
+
+def dispatch(olay: Event) -> str:
+    if isinstance(olay, KullaniciKatildi):
+        return f"[+] {olay.ad} katildi"          # olay: KullaniciKatildi
+    if isinstance(olay, MesajGonderildi):
+        return f"[>] {olay.gonderen}: {olay.metin}"  # olay: MesajGonderildi
+    if isinstance(olay, KullaniciAyrildi):
+        return f"[-] {olay.ad} ayrildi"          # olay: KullaniciAyrildi
+    assert_never(olay)   # tum event tipleri ele alindi; yeni tip eklenirse mypy HATA verir
+
+# --- Bir akimi isle ---
+akim: list[Event] = [
+    KullaniciKatildi("Ela"),
+    MesajGonderildi("Ela", "Merhaba!"),
+    KullaniciKatildi("Can"),
+    KullaniciAyrildi("Ela"),
+]
+
+for e in akim:
+    print(dispatch(e))`} />
+
+## 🔬 Adım Adım
+1. Her event bir `dataclass` → kendi alanlarıyla net bir veri taşıyıcısı (`ad`, `gonderen`, `metin`).
+2. `Event = A | B | C` → "geçerli her olay bu üçünden biridir" diyen **birleşim tipi**. Dispatcher'ın sözleşmesi budur.
+3. `isinstance(olay, KullaniciKatildi)` → o dalda `olay` kesinlikle `KullaniciKatildi`; `olay.ad` güvenle okunur, denetleyici onaylar.
+4. Her tür için bir dal → `MesajGonderildi` dalında `olay.gonderen`/`olay.metin`, başka türde olmayan alanlara erişim olmaz.
+5. `assert_never(olay)` → üç türün hepsi elendikten sonra `olay`'ın tipi `Never` (hiçbir şey) olur. Yeni bir event türü eklersen ama dalını yazmazsan, o tür buraya "ulaşabilir" ve mypy **derleme hatası** verir — unutmayı imkânsız kılar.
+
+## ✅ Kontrol Listesi
+- [ ] Her event ayrı `dataclass`, anlamlı alanlarla.
+- [ ] `Event` birleşimi tüm event türlerini içeriyor.
+- [ ] Her tür için `isinstance` dalı var, doğru alanlara erişiyor.
+- [ ] Sonda `assert_never(olay)` duruyor.
+- [ ] Yeni bir event türü eklenip dalı yazılmazsa `mypy` uyarıyor (zihinsel kontrol).
+- [ ] Akım baştan sona doğru mesajları üretiyor.
+
+<Callout type="ipucu">
+**Pro Mod — gerçek bir kuyrukla.** Tarayıcıda thread/async çalışmaz; gerçek projede event'leri bir kuyruktan (`queue.Queue`, Redis, Kafka) çekip `dispatch` ile işlersin. Exhaustiveness garantisini yerelde doğrula:
+```
+uv run mypy --strict dispatcher.py
+```
+Bir event türü ekleyip dalını yazmadan dene — mypy `assert_never` satırında hata vermeli.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`assert_never`'ı en sona koymayı unutma.** Onsuz, bir event türünü ele almayı unuttuğunda mypy sessiz kalır ve fonksiyon `None` döndürür (dönüş tipini ihlal eder). Exhaustiveness garantisini veren tek şey o son satırdır.
+</Callout>
+
+<Callout type="uyari">
+**`else: assert_never` yerine düz `else` ile sonlandırma.** Sona genel bir `else: return "?"` koyarsan eksik türü asla fark etmezsin — hata sessizce yutulur. Bilinmeyeni yakalamak için `assert_never` şarttır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/proje-tipli-event/ex1"
+  prompt="İki dataclass tanımla: Topla(a:int,b:int) ve Cikar(a:int,b:int). Komut = Topla | Cikar birleşimi yap. hesapla(k: Komut) -> int fonksiyonu yaz: isinstance narrowing ile Topla'da a+b, Cikar'da a-b döndürsün, sonda assert_never(k) olsun."
+  starterCode={`from dataclasses import dataclass\nfrom typing import assert_never\n\n@dataclass\nclass Topla:\n    a: int\n    b: int\n\n@dataclass\nclass Cikar:\n    a: int\n    b: int\n\nKomut = Topla | Cikar\n\n# def hesapla(k: Komut) -> int:\n#     ...`}
+  tests={`assert hesapla(Topla(2, 3)) == 5\nassert hesapla(Cikar(7, 4)) == 3\nassert hesapla(Topla(10, 0)) == 10`}
+  hintOnFail={`if isinstance(k, Topla): return k.a + k.b ; if isinstance(k, Cikar): return k.a - k.b ; assert_never(k)`}
+  solution={`from dataclasses import dataclass\nfrom typing import assert_never\n\n@dataclass\nclass Topla:\n    a: int\n    b: int\n\n@dataclass\nclass Cikar:\n    a: int\n    b: int\n\nKomut = Topla | Cikar\n\ndef hesapla(k: Komut) -> int:\n    if isinstance(k, Topla):\n        return k.a + k.b\n    if isinstance(k, Cikar):\n        return k.a - k.b\n    assert_never(k)`}
+/>
+
+## 📝 Özet
+- **Dispatcher**, farklı event türlerini doğru işleyiciye yönlendiren tip-güvenli bir yapıdır.
+- Her event bir **`dataclass`**, hepsi bir **birleşim** (`Event = A | B | C`) altında toplanır.
+- **`isinstance` narrowing** her dalda event türünü kesinleştirir; yanlış alanlara erişim denetleyicide yakalanır.
+- **`assert_never`** tüm türlerin ele alındığını derleme zamanında garanti eder; yeni tür ekleyip işlemeyi unutmayı **imkânsız** kılar.
+- Genel `else` ile sonlandırmak eksik türü saklar; exhaustiveness için `assert_never` şarttır.

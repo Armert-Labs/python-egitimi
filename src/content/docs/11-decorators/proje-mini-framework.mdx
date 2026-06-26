@@ -1,0 +1,133 @@
+---
+title: "Proje: Mini Route/Komut Framework'ü"
+description: "Registration + class + parametreli decorator ve wraps ile @route('/path') tarzı mini dispatch sistemi"
+sidebar:
+  order: 4.85
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede Flask'ın `@app.route("/")` mantığını taklit eden **mini bir framework** kuracaksın. Tek bir `App` nesnesi olacak; fonksiyonları `@app.route("/yol")` ile kaydedeceksin; bir "istek" geldiğinde framework doğru fonksiyonu bulup çağıracak. Bu derste öğrendiğin **registration decorator**, **parametreli decorator**, **class-based yapı** ve **`wraps`** birlikte çalışacak.
+
+## 🗺️ Plan
+Sistemi dört parçada kuracağız:
+
+1. **`App` sınıfı** — kayıt defterini (route → fonksiyon sözlüğü) taşıyan merkezi nesne.
+2. **`route(yol)` decorator metodu** — fonksiyonu kayıt defterine ekler, `wraps` ile kimliğini korur.
+3. **`middleware` (ara katman)** — her isteğin önünde çalışan ortak bir kural (loglama gibi), stacking örneği.
+4. **`dispatch(yol)` / `handle(yol)`** — gelen yolu doğru fonksiyona yönlendiren dağıtıcı; bulunamazsa 404 üretir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir otelin resepsiyonu:** Her odanın (fonksiyon) bir numarası (yol) var. Resepsiyon (App nesnesi) bir **oda defteri** tutar. Misafir "204'e gitmek istiyorum" (istek) dediğinde resepsiyon deftere bakar, doğru odaya yönlendirir. Olmayan oda istenirse "böyle oda yok" (404) der. Odaları işletmeye sen `@route("/204")` ile eklersin; resepsiyon hangi odaların olduğunu önceden bilmek zorunda değildir.
+</Callout>
+
+## 🧩 Parçalar
+
+### Parça 1 — App ve route
+`App.__init__` boş bir `self.rotalar = {}` defteri kurar. `route(yol)` parametreli bir decorator döndürür: içteki `dekorator(fonk)`, fonksiyonu `self.rotalar[yol]`'a ekler ve `@wraps` ile sarılı hâlini döndürür.
+
+### Parça 2 — middleware (stacking)
+`log_middleware`, her çağrının önünde "istek geldi" basan bir decorator'dır. `@app.route(...)` ile birlikte üst üste konunca (stacking) sıralama önemlidir.
+
+### Parça 3 — dispatch
+`handle(yol)`, `self.rotalar`'da yolu arar; bulursa çağırır, bulamazsa `"404: ..."` döndürür.
+
+## ▶️ Tam Kod
+
+<PyCell code={`from functools import wraps
+
+class App:
+    def __init__(self):
+        self.rotalar = {}                 # yol -> fonksiyon kayıt defteri
+
+    def route(self, yol):
+        """Parametreli registration decorator."""
+        def dekorator(fonk):
+            @wraps(fonk)
+            def sarmal(*a, **k):
+                return fonk(*a, **k)
+            self.rotalar[yol] = sarmal     # kaydet
+            return sarmal                  # fonksiyonu da geri ver
+        return dekorator
+
+    def handle(self, yol):
+        """Dispatcher: doğru fonksiyonu bul ve çağır."""
+        fonk = self.rotalar.get(yol)
+        if fonk is None:
+            return f"404: '{yol}' bulunamadı"
+        return fonk()
+
+
+# Bir middleware: çağrı öncesi loglar (stacking örneği)
+def log_middleware(fonk):
+    @wraps(fonk)
+    def sarmal(*a, **k):
+        sonuc = fonk(*a, **k)
+        return f"[LOG] {fonk.__name__} -> " + str(sonuc)
+    return sarmal
+
+
+app = App()
+
+@app.route("/")
+def anasayfa():
+    return "Hoş geldin!"
+
+@app.route("/hakkinda")
+def hakkinda():
+    return "Bu bir mini framework."
+
+@app.route("/sayac")
+@log_middleware            # stacking: önce log sarar, sonra route kaydeder
+def sayac():
+    return sum(range(1, 6))
+
+# "İstekleri" çalıştıralım
+print(app.handle("/"))
+print(app.handle("/hakkinda"))
+print(app.handle("/sayac"))
+print(app.handle("/yok"))            # 404
+print("Kayıtlı yollar:", list(app.rotalar.keys()))
+print("Ad korundu mu?:", app.rotalar["/"].__name__)`} />
+
+## 🔬 Nasıl Çalışıyor
+1. `app = App()` boş `rotalar` defteriyle başlar.
+2. `@app.route("/")` → `app.route("/")` çağrılır, bir `dekorator` döner. `dekorator(anasayfa)` çalışır: `anasayfa`'yı `wraps` ile sarar, `self.rotalar["/"]`'a koyar, sarılı hâli döndürür.
+3. `/sayac` üzerinde **iki** decorator var: `@app.route("/sayac")` üstte, `@log_middleware` altta. Önce `log_middleware(sayac)` uygulanır (loglu sürüm üretir), sonra `app.route` bu loglu sürümü kaydeder. Çağrıda `[LOG] sayac -> 15` görürsün.
+4. `app.handle("/")` defterde `/` anahtarını bulur, fonksiyonu çağırır. `app.handle("/yok")` bulamaz → `404` döndürür.
+5. `wraps` sayesinde `app.rotalar["/"].__name__` hâlâ `"anasayfa"`.
+
+## ✅ Kontrol Listesi
+- [ ] `App.__init__` boş bir `rotalar` sözlüğü kuruyor.
+- [ ] `route(yol)` parametreli bir decorator döndürüyor (üç katmanlı: `route` → `dekorator` → `sarmal`).
+- [ ] Sarmal fonksiyon `@wraps(fonk)` ile sarılı; ad/docstring korunuyor.
+- [ ] Decorator fonksiyonu hem kaydediyor hem geri döndürüyor.
+- [ ] `handle` bilinen yolu çağırıyor, bilinmeyen yolda `404` üretiyor.
+- [ ] Stacking ile bir middleware eklenince sıra doğru çalışıyor.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek framework):** Aynı mantık Flask'ta `pip`siz, `uv add flask` ile gelir. `from flask import Flask; app = Flask(__name__); @app.route("/")`. Web sunucusu tarayıcıda çalışmaz; gerçek denemek için `uv run flask --app uygulama run` komutunu kendi makinende kullan. Senin yazdığın mini sürüm, oradaki route tablosunun **birebir küçük modelidir**.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`route` içinde fonksiyonu kaydedip geri döndürmeyi unutmak.** `self.rotalar[yol] = sarmal` yapıp `return sarmal` demezsen, süslenen ad `None` olur ve fonksiyonu doğrudan çağıramazsın. Hem kaydet hem döndür.
+</Callout>
+
+<Callout type="uyari">
+**Stacking sırasını karıştırmak.** `@app.route` ve bir middleware'i üst üste koyarken hangisinin dışta olduğuna dikkat et. `route` en üstteyse, **zaten sarılmış** (middleware'li) fonksiyonu kaydeder — istenen budur. Sırayı değiştirirsen middleware route'un dışına çıkar ve dispatch sırasında çalışmayabilir.
+</Callout>
+
+## 📝 Özet
+- Mini framework = **App nesnesi (kayıt defteri)** + **`@app.route(yol)` registration decorator** + **`dispatch/handle`**.
+- `route` üç katmanlı parametreli bir decorator'dır; fonksiyonu hem kaydeder hem `wraps` ile sarıp geri döndürür.
+- **Dispatcher** gelen yolu defterde arar, bulamazsa 404 üretir — merkezi kod hangi fonksiyonların olduğunu bilmez.
+- **Stacking** ile middleware (loglama gibi) ekleyebilirsin; sıra davranışı belirler.
+- Bu, Flask/pytest/Click gibi gerçek framework'lerin tam çekirdeğidir — sadece daha küçüğü.

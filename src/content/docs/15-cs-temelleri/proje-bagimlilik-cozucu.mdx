@@ -1,0 +1,147 @@
+---
+title: "Proje: Bağımlılık Çözücü"
+description: "Topolojik sıralama + döngü tespiti ile paket/görev bağımlılıklarını doğru sırada çözen mini build sistemi"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir **bağımlılık çözücü** (dependency resolver) yazacaksın: paketler/görevler arasındaki "önce şunu kur, sonra bunu" ilişkilerini alıp **doğru kurulum sırasını** üreten bir mini build sistemi. Bu, `pip`, `npm`, `make` ve CI sistemlerinin çekirdek mantığıdır. Graf + **topolojik sıralama** + **döngü tespiti** konularını tek bir çalışan araçta birleştireceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mobilya kurma kılavuzu:** "Adım 5'ten önce Adım 2 ve 3 bitmiş olmalı." Kılavuz aslında bir **bağımlılık grafıdır.** Doğru sırayı bulmak topolojik sıralamadır. Eğer kılavuzda "Adım 2 için Adım 5 gerekli, Adım 5 için de Adım 2 gerekli" gibi bir **döngü** varsa — hiç başlayamazsın. İyi bir çözücü bu döngüyü **kurmaya başlamadan** yakalayıp sana söyler.
+</Callout>
+
+## 📋 Plan
+Çözücüyü parçalara böleceğiz — her parça tek iş yapar:
+
+1. **Modelle:** Bağımlılıkları `{paket: [gereksinimleri]}` sözlüğüyle temsil et.
+2. **Hazırla:** Her paketin "kaç gereksinimi var" (gelen derece) ve "kimler ona bağlı" (çıkan kenarlar) tablolarını çıkar.
+3. **Çöz (Kahn):** Gereksinimi kalmayan paketleri sırayla al; aldıkça bağımlıların sayacını düşür.
+4. **Döngü kontrolü:** Sıraya giren paket sayısı toplamdan azsa → **döngü var**, anlamlı hata ver.
+5. **Sun:** Geçerli kurulum sırasını döndür.
+
+## 🧩 Parçalar
+
+### Parça 1 — Modelleme
+Bağımlılıkları yönlü graf olarak `{paket: [bağımlı_olduğu_paketler]}` ile tutarız. Örn. `web` paketi `requests` ve `db`'ye bağımlıysa: `{"web": ["requests", "db"]}`.
+
+### Parça 2 — Dereceleri çıkarma
+Her paket için **gelen derece** (kaç şeye bağımlı) ve **çıkan kenarlar** (kim ona bağımlı) hesaplanır. Kahn algoritması bu iki tabloyla yürür.
+```
+gelen = {p: 0 for p in graf}
+cikan = defaultdict(list)
+for paket, gereksinimler in graf.items():
+    for g in gereksinimler:
+        cikan[g].append(paket)   # g bitince paket'in sayaci dusecek
+        gelen[paket] += 1
+```
+
+### Parça 3 — Kahn döngüsü + döngü tespiti
+Gereksinimi 0 olanlar kuyruğa girer; biri çözülünce ona bağlı paketlerin sayacı azalır, 0'a düşen kuyruğa eklenir. Sonunda herkes sıraya girmediyse döngü vardır.
+
+## ▶️ Tam Çözüm
+
+<PyCell code={`from collections import deque, defaultdict
+
+def bagimlilik_coz(graf):
+    """graf[p] = p'nin BAGIMLI oldugu paketler. Kurulum sirasini dondurur.
+    Dongu varsa ValueError firlatir."""
+    # 1) Dereceler ve cikan kenarlar
+    gelen = {p: 0 for p in graf}
+    cikan = defaultdict(list)
+    for paket, gereksinimler in graf.items():
+        for g in gereksinimler:
+            if g not in graf:
+                raise ValueError(f"Bilinmeyen bagimlilik: {g} ({paket} istiyor)")
+            cikan[g].append(paket)
+            gelen[paket] += 1
+
+    # 2) Gereksinimsiz paketlerle basla (alfabetik -> kararli/tekrarlanabilir sira)
+    kuyruk = deque(sorted(p for p in graf if gelen[p] == 0))
+    sira = []
+
+    # 3) Kahn algoritmasi
+    while kuyruk:
+        paket = kuyruk.popleft()
+        sira.append(paket)
+        for bagimli in sorted(cikan[paket]):
+            gelen[bagimli] -= 1
+            if gelen[bagimli] == 0:
+                kuyruk.append(bagimli)
+
+    # 4) Dongu tespiti
+    if len(sira) != len(graf):
+        kalanlar = [p for p in graf if gelen[p] > 0]
+        raise ValueError(f"Bagimlilik dongusu! Cozulemeyenler: {kalanlar}")
+    return sira
+
+
+# --- Denemeler ---
+paketler = {
+    "uygulama": ["web", "db"],
+    "web":      ["requests"],
+    "db":       ["requests"],
+    "requests": [],
+}
+print("Kurulum sirasi:", bagimlilik_coz(paketler))
+
+# Donguluyu dene
+dongulu = {"a": ["b"], "b": ["c"], "c": ["a"]}
+try:
+    bagimlilik_coz(dongulu)
+except ValueError as hata:
+    print("Yakalandi:", hata)`} />
+
+## 🔬 Adım Adım
+1. **Dereceler:** `requests` kimseye bağımlı değil (gelen=0); `web` ve `db` birer şeye (`requests`) bağımlı; `uygulama` ikiye bağımlı.
+2. **Başlangıç:** Yalnızca `requests`'in gelen derecesi 0 → kuyruğa o girer.
+3. **Çözüm akışı:** `requests` çözülünce `web` ve `db`'nin sayacı 0'a düşer → kuyruğa girerler; ikisi de çözülünce `uygulama`'nın sayacı 0 olur. Sonuç: `requests → db → web → uygulama` (alfabetik kararlı sıra).
+4. **Döngü:** `a→b→c→a` grafında hiçbir paketin gelen derecesi hiç 0 olmaz → kuyruk baştan boş, sıraya kimse giremez → `ValueError` ile "Çözülemeyenler" raporlanır.
+5. **`sorted(...)`** kullanımı sırayı **kararlı/tekrarlanabilir** (deterministic) kılar; aynı girdi hep aynı çıktıyı verir — testler ve günlükler için önemli.
+
+## ✅ Kontrol Listesi
+- [ ] Bağımlılıkları `{paket: [gereksinimler]}` yönüyle doğru modelledin mi?
+- [ ] Her paket, bağımlı olduğu **her şeyden sonra** mı geliyor sırada?
+- [ ] Bilinmeyen bir bağımlılık (grafta olmayan paket) yakalanıyor mu?
+- [ ] **Döngü** varsa anlamlı bir hata fırlatıyor mu (sessizce yanlış sıra değil)?
+- [ ] Aynı girdi her çalıştırmada **aynı** sırayı veriyor mu (`sorted` ile kararlılık)?
+
+<Callout type="ipucu">
+**Yapı seçimi (neden ne?):** bağımlılık grafı → **dict** (paket→gereksinimler, O(1) erişim); "kimler ona bağımlı" → **defaultdict(list)** (kenar listesi); işlenecek sıradaki paketler → **deque** (önden al, `popleft` O(1)); gereksinim sayacı → **dict** (paket→sayı). Her yapı güçlü olduğu işte.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Döngüyü kontrol etmeden sırayı döndürmek.** Döngülü grafta Kahn döngüsü erken biter ve **eksik** bir sıra üretir. `len(sira) != len(graf)` kontrolünü atlama — bu, gerçek build sistemlerindeki "circular dependency" hatasının ta kendisidir.
+</Callout>
+
+<Callout type="uyari">
+**Bağımlılık yönünü ters kurmak.** "web, requests'e bağımlı" → `graf["web"] = ["requests"]`. Yönü ters yazarsan (requests'i web'e bağımlı yapmak) sıra tersine döner. Bir kural seç ve her yerde ona sadık kal.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/proje-bagimlilik-cozucu/ex1"
+  prompt="graf sözlüğündeki bağımlılıkları çöz. Her paket bağımlı olduğu paketlerden SONRA gelmeli. Kahn algoritmasıyla geçerli kurulum sırasını 'sira' değişkenine liste olarak ata. (Bu grafta tek geçerli sıra var.)"
+  starterCode={`from collections import deque, defaultdict\ngraf = {"app": ["lib"], "lib": ["core"], "core": []}\n# sira = ...`}
+  tests={`assert sira == ["core", "lib", "app"]`}
+  hintOnFail={`gelen dereceler: core=0, lib=1, app=1. Once core (gelen=0), sonra lib, sonra app. Kahn: gelen=0 olani al, bagimlilarin sayacini dusur.`}
+  solution={`from collections import deque, defaultdict\ngraf = {"app": ["lib"], "lib": ["core"], "core": []}\ngelen = {p: 0 for p in graf}\ncikan = defaultdict(list)\nfor paket, gers in graf.items():\n    for g in gers:\n        cikan[g].append(paket)\n        gelen[paket] += 1\nkuyruk = deque(p for p in graf if gelen[p] == 0)\nsira = []\nwhile kuyruk:\n    p = kuyruk.popleft()\n    sira.append(p)\n    for b in cikan[p]:\n        gelen[b] -= 1\n        if gelen[b] == 0:\n            kuyruk.append(b)`}
+/>
+
+## 📝 Özet
+- Gerçek bir araç yazdın: bağımlılıkları **topolojik sıralama** ile doğru kurulum sırasına çeviren mini build sistemi — `pip`/`npm`/`make` mantığı.
+- **Graf modeli (dict) → dereceler → Kahn döngüsü (deque) → döngü tespiti → sıra** standart iskelettir.
+- **Döngü tespiti** kritik: sıraya giremeyen paket kaldıysa graf çözülemez, anlamlı hata vermelisin.
+- `sorted` ile sırayı **kararlı/tekrarlanabilir** yaptın — testler ve günlükler için şart.
+- Her alt iş için doğru yapı: dict (graf/sayaç), defaultdict (kenarlar), deque (işlem kuyruğu).

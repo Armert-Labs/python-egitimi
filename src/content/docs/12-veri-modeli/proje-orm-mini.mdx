@@ -1,0 +1,191 @@
+---
+title: "Proje: Mini ORM / Validation Katmanı"
+description: "Descriptor + __set_name__ + __init_subclass__ + Protocol ile metaclass'sız alan doğrulama yapan mini model katmanı"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, Django ORM'in "sihir" gibi görünen alan tanımlama mekanizmasının **küçük, anlaşılır** bir versiyonunu yazacağız — ama **metaclass kullanmadan**. Parçalar: alan başına validasyon yapan **descriptor**, ismi otomatik öğrenen **`__set_name__`**, alanları otomatik toplayan **`__init_subclass__`**, ve doğrulanabilir nesne sözleşmesini tanımlayan **Protocol**. Bitirince `class Kullanici(Model): ad = Metin(); yas = Sayi(min=0)` yazıp doğrulama bedava gelecek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Form alanları:** Bir kayıt formu düşün. Her **kutu** (alan) kendi kurallarını bilir: "ad metin olmalı", "yaş 0'dan büyük olmalı". Formu doldururken yanlış girersen **o kutu** kırmızıya döner — kontrol her kutunun kendi içindedir (descriptor). Form (model), hangi kutuları içerdiğini bilir ve "tümü geçerli mi?" diye sorabilir. Bütün bu mantığı kurmak için fabrikayı (metaclass) yeniden inşa etmene gerek yok; her kutu kendi adını ve kuralını taşırsa yeter.
+</Callout>
+
+## 📖 Plan
+1. **`Alan`** temel descriptor: değeri saklar, `__set_name__` ile adını öğrenir.
+2. **`Metin`, `Sayi`** alt alanları: tip + kural validasyonu.
+3. **`Model`** taban sınıfı: **`__init_subclass__`** ile alt sınıfın alanlarını otomatik toplar; `__init__` ile kwargs'ı alanlara yazar (validasyon tetiklenir).
+4. **`Dogrulanabilir`** Protocol: "validate() metodu olan herkes" sözleşmesi.
+5. Kontrol listesi.
+
+## ▶️ Parça 1-2: Alan descriptor'ları
+
+<PyCell code={`class Alan:
+    """Temel data descriptor: deger saklar, adini __set_name__ ile ogrenir."""
+    def __set_name__(self, sahip, ad):
+        self.ad = ad
+        self.depo = "_" + ad
+    def __get__(self, nesne, sahip=None):
+        if nesne is None:
+            return self
+        return getattr(nesne, self.depo)
+    def __set__(self, nesne, deger):
+        self.dogrula(deger)               # alt sinifin kurali
+        setattr(nesne, self.depo, deger)
+    def dogrula(self, deger):
+        pass                              # alt sinif doldurur
+
+class Metin(Alan):
+    def dogrula(self, deger):
+        if not isinstance(deger, str):
+            raise TypeError(f"{self.ad} metin olmali")
+
+class Sayi(Alan):
+    def __init__(self, min=None):
+        self.min = min
+    def dogrula(self, deger):
+        if not isinstance(deger, (int, float)):
+            raise TypeError(f"{self.ad} sayi olmali")
+        if self.min is not None and deger < self.min:
+            raise ValueError(f"{self.ad} en az {self.min} olmali")
+
+print("Alan siniflari hazir.")`} />
+
+`Alan` bir **data descriptor**'dır: `__set__` validasyonu her atamada zorlar. `__set_name__` her alanın kendi adını (`ad`, `_ad` deposu) otomatik öğrenmesini sağlar — ismi elle yazmıyoruz.
+
+## ▶️ Parça 3: Model tabanı (__init_subclass__ ile alan toplama)
+
+<PyCell code={`# (Parca 1-2'deki Alan/Metin/Sayi'yi tekrar tanimliyoruz; PyCell'ler bagimsiz calisir)
+class Alan:
+    def __set_name__(self, sahip, ad): self.ad = ad; self.depo = "_" + ad
+    def __get__(self, n, s=None): return self if n is None else getattr(n, self.depo)
+    def __set__(self, n, d): self.dogrula(d); setattr(n, self.depo, d)
+    def dogrula(self, d): pass
+class Metin(Alan):
+    def dogrula(self, d):
+        if not isinstance(d, str): raise TypeError(f"{self.ad} metin olmali")
+class Sayi(Alan):
+    def __init__(self, min=None): self.min = min
+    def dogrula(self, d):
+        if not isinstance(d, (int, float)): raise TypeError(f"{self.ad} sayi olmali")
+        if self.min is not None and d < self.min: raise ValueError(f"{self.ad} >= {self.min}")
+
+class Model:
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        # alt sinif tanimlaninca, Alan tipindeki tum sinif niteliklerini topla
+        cls._alanlar = {
+            ad: deger for ad, deger in vars(cls).items()
+            if isinstance(deger, Alan)
+        }
+
+    def __init__(self, **kwargs):
+        for ad in self._alanlar:
+            if ad not in kwargs:
+                raise ValueError(f"eksik alan: {ad}")
+            setattr(self, ad, kwargs[ad])   # descriptor __set__ -> validasyon
+
+    def __repr__(self):
+        ic = ", ".join(f"{a}={getattr(self, a)!r}" for a in self._alanlar)
+        return f"{type(self).__name__}({ic})"
+
+# --- Kullanim ---
+class Kullanici(Model):
+    ad = Metin()
+    yas = Sayi(min=0)
+
+k = Kullanici(ad="Ali", yas=30)
+print(k)                              # Kullanici(ad='Ali', yas=30)
+print("alanlar:", list(Kullanici._alanlar))   # ['ad', 'yas']`} />
+
+`Model` metaclass kullanmadan, sadece **`__init_subclass__`** ile alt sınıfın `Alan` niteliklerini otomatik toplar. `__init__` kwargs'ı alanlara yazar; her yazma descriptor validasyonunu tetikler. Django ORM'in mantığının metaclass'sız özü budur.
+
+## ▶️ Parça 4: validasyonu görelim + Protocol
+
+<PyCell code={`from typing import Protocol, runtime_checkable
+
+# (Onceki Alan/Metin/Sayi/Model/Kullanici tanimli varsayalim — tekrar verelim)
+class Alan:
+    def __set_name__(self, s, ad): self.ad = ad; self.depo = "_" + ad
+    def __get__(self, n, s=None): return self if n is None else getattr(n, self.depo)
+    def __set__(self, n, d): self.dogrula(d); setattr(n, self.depo, d)
+    def dogrula(self, d): pass
+class Sayi(Alan):
+    def __init__(self, min=None): self.min = min
+    def dogrula(self, d):
+        if not isinstance(d, (int, float)): raise TypeError(f"{self.ad} sayi olmali")
+        if self.min is not None and d < self.min: raise ValueError(f"{self.ad} >= {self.min}")
+class Metin(Alan):
+    def dogrula(self, d):
+        if not isinstance(d, str): raise TypeError(f"{self.ad} metin olmali")
+class Model:
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        cls._alanlar = {a: v for a, v in vars(cls).items() if isinstance(v, Alan)}
+    def __init__(self, **kwargs):
+        for a in self._alanlar:
+            setattr(self, a, kwargs[a])
+    def validate(self):                 # Protocol sozlesmesini karsila
+        return True                     # __init__ gectiyse zaten gecerli
+
+class Kullanici(Model):
+    ad = Metin()
+    yas = Sayi(min=0)
+
+@runtime_checkable
+class Dogrulanabilir(Protocol):
+    def validate(self) -> bool: ...
+
+k = Kullanici(ad="Ada", yas=25)
+print("Dogrulanabilir mi:", isinstance(k, Dogrulanabilir))   # True (validate var)
+
+# Gecersiz veri -> validasyon devrede
+try:
+    Kullanici(ad="X", yas=-5)
+except ValueError as e:
+    print("Hata:", e)
+try:
+    Kullanici(ad=123, yas=10)
+except TypeError as e:
+    print("Hata:", e)`} />
+
+`Kullanici` nesnesi `Dogrulanabilir` Protocol'üne **türemeden** uyar (yapısal: `validate` var). Geçersiz yaş `ValueError`, yanlış tip `ad` `TypeError` veriyor — validasyon descriptor'da, kuruluş anında zorlanıyor.
+
+## ✅ Kontrol Listesi
+- [ ] `Kullanici(ad="Ali", yas=30)` sorunsuz oluşuyor mu?
+- [ ] `Kullanici._alanlar` `['ad', 'yas']` içeriyor mu? (`__init_subclass__` topladı)
+- [ ] `yas=-5` → `ValueError` (min kuralı)?
+- [ ] `ad=123` → `TypeError` (tip kuralı)?
+- [ ] `isinstance(k, Dogrulanabilir)` → `True` (Protocol)?
+- [ ] Kodda **hiç metaclass yok** (`type` türevi tanımlamadık), değil mi?
+- [ ] Her alan adını **`__set_name__`** ile kendi mi öğrendi (elle isim yazılmadı)?
+
+<Callout type="ipucu">
+Aynı işi metaclass ile de yazabilirdik ama gereksizdi. `__init_subclass__` + descriptor, framework yazmadan bu mekanizmayı kurmanın **doğru aracıdır**. "Yapabilirim ≠ yapmalıyım": metaclass'ı sakla, sade yolu seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/proje-orm-mini/ex1"
+  prompt="Sadece bir descriptor yaz: PozitifSayi. __set_name__ ile adini ogrensin (_ad deposuna sakla), __get__ depodan dondursun, __set__ ise deger sayi degilse TypeError, 0'dan kucukse ValueError firlatsin; degilse sakliyacak. Sonra Urun sinifinda fiyat = PozitifSayi() kullan; __init__(fiyat) self.fiyat = fiyat yapsin. u = Urun(10) uret."
+  starterCode={`class PozitifSayi:\n    def __set_name__(self, sahip, ad):\n        self.depo = "_" + ad\n    # __get__ ve __set__ yaz\n\nclass Urun:\n    fiyat = PozitifSayi()\n    def __init__(self, fiyat):\n        self.fiyat = fiyat\n\n# u = ...`}
+  tests={`u = Urun(10)\nassert u.fiyat == 10\nu.fiyat = 25\nassert u.fiyat == 25\nt = False\ntry:\n    Urun("on")\nexcept TypeError:\n    t = True\nassert t, "sayi olmayan -> TypeError"\nv = False\ntry:\n    Urun(-3)\nexcept ValueError:\n    v = True\nassert v, "negatif -> ValueError"`}
+  hintOnFail={`__get__(self, n, s=None): return self if n is None else getattr(n, self.depo). __set__(self, n, d): if not isinstance(d,(int,float)): raise TypeError(...); if d<0: raise ValueError(...); setattr(n, self.depo, d).`}
+  solution={`class PozitifSayi:\n    def __set_name__(self, sahip, ad):\n        self.depo = "_" + ad\n    def __get__(self, nesne, sahip=None):\n        if nesne is None:\n            return self\n        return getattr(nesne, self.depo)\n    def __set__(self, nesne, deger):\n        if not isinstance(deger, (int, float)):\n            raise TypeError("sayi olmali")\n        if deger < 0:\n            raise ValueError("negatif olamaz")\n        setattr(nesne, self.depo, deger)\n\nclass Urun:\n    fiyat = PozitifSayi()\n    def __init__(self, fiyat):\n        self.fiyat = fiyat\n\nu = Urun(10)`}
+/>
+
+## 📝 Özet
+- **Descriptor** her alanın validasyonunu kendi içinde tutar; `__set__` kontrolü her atamada zorlar (data descriptor → atlanamaz).
+- **`__set_name__`** her alanın adını ve depo yerini otomatik öğretir; isimleri elle yazmaya gerek kalmaz.
+- **`__init_subclass__`** alt sınıfın `Alan` niteliklerini otomatik toplar — Django ORM mantığının **metaclass'sız** özü.
+- **Protocol** (`Dogrulanabilir`) "validate() olan herkes" sözleşmesini yapısal olarak tanımlar; sınıf ondan türemese de uyar.
+- Sonuç: `class X(Model): a = Metin(); b = Sayi(min=0)` yazınca doğrulama bedava gelir — güçlü ama **sade** bir model katmanı.

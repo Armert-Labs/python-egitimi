@@ -1,0 +1,130 @@
+---
+title: Dinamik Attribute Erişimi
+description: "__getattr__ vs __getattribute__, __set_name__ ve data/non-data descriptor önceliği ile lazy loading ve proxy temelleri"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'un bir nesnede `nesne.alan` yazdığında **arka planda nasıl arama yaptığını** öğreneceksin. İki kanca metodu var: **`__getattr__`** (sadece bulunamayınca çağrılır) ve **`__getattribute__`** (her zaman çağrılır). Ayrıca **`__set_name__`** ile bir descriptor'ın kendi adını öğrenmesini ve **data/non-data descriptor** önceliğini göreceksin. Bunlar lazy loading (tembel yükleme), proxy (vekil nesne) ve ORM alan erişiminin temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Resepsiyon görevlisi:** Bir otelde bir misafir hakkında bilgi sorduğunda, görevli önce **kayıt defterine** bakar (nesnenin kendi sözlüğü). `__getattribute__` her soruda devreye giren ana görevlidir; **her** soruyu o karşılar. `__getattr__` ise yalnızca defterde **hiç kayıt yoksa** çağrılan yedek görevlidir: "Bizde böyle biri yok, ama dur bir bakayım, belki ayarlayabilirim." İşte tembel yükleme tam burada olur: kayıt yoksa, görevli arşivden getirip oluşturur.
+</Callout>
+
+## 📖 Kavram
+`nesne.x` yazdığında Python şu sırayı izler:
+
+1. Önce **`__getattribute__`** çağrılır. Bu, **her** attribute erişiminin ana kapısıdır.
+2. `__getattribute__` sırayla bakar: sınıfta **data descriptor** var mı → varsa o. Yoksa nesnenin `__dict__`'inde var mı → varsa o. Yoksa sınıfta **non-data descriptor / normal değer** var mı.
+3. Hiçbiri bulamazsa **`AttributeError`** olurdu; ama tam o anda Python yedek olarak **`__getattr__`** metodunu çağırır (eğer tanımladıysan).
+
+Yani **`__getattr__` sadece "bulunamadı" durumunda** çalışır; `__getattribute__` ise **her erişimde** çalışır. Bu ayrım kritiktir: lazy/proxy için neredeyse her zaman `__getattr__` yeterlidir ve güvenlidir.
+
+**Descriptor** (betimleyici): `__get__`/`__set__`/`__delete__` dunder metotlarından birini içeren ve bir sınıfa attribute olarak konan nesne.
+- **Data descriptor:** `__set__` (veya `__delete__`) **de** içerir. Önceliği en yüksektir; nesnenin `__dict__`'ini bile geçer.
+- **Non-data descriptor:** sadece `__get__` içerir. Önceliği düşüktür; nesnenin `__dict__`'i onu gölgeler.
+
+**`__set_name__`**: Bir descriptor bir sınıfa konduğunda Python otomatik olarak `descriptor.__set_name__(sahip_sinif, "alan_adi")` çağırır. Böylece descriptor **hangi isimle** kullanıldığını öğrenir — değeri nereye saklayacağını bilmek için şarttır.
+
+## ▶️ Canlı Örnek: __getattr__ ile tembel yükleme
+
+<PyCell code={`class TembelAyar:
+    def __init__(self):
+        self._yuklendi = {}
+
+    def __getattr__(self, ad):
+        # SADECE normal arama basarisiz olunca buraya gelinir
+        print(f"  (ilk kez hesaplaniyor: {ad})")
+        deger = f"{ad.upper()}_DEGERI"
+        # nesnenin __dict__'ine yaziyoruz -> bir daha buraya gelinmez
+        self.__dict__[ad] = deger
+        return deger
+
+a = TembelAyar()
+print("1. erisim:", a.host)   # bulunamaz -> __getattr__ calisir
+print("2. erisim:", a.host)   # artik __dict__'te -> __getattr__ CALISMAZ
+print("1. erisim:", a.port)   # yeni alan -> tekrar hesaplanir`} />
+
+## 🔬 Adım Adım
+1. `a.host` → Python önce `a.__dict__`'e ve sınıfa bakar, **bulamaz**. Tam başarısız olacakken `__getattr__("host")` devreye girer.
+2. `__getattr__` değeri hesaplar ve `self.__dict__["host"]`'a **yazar**. Artık gerçek bir attribute oldu.
+3. İkinci `a.host` erişiminde değer `__dict__`'te bulunur; `__getattr__` **hiç çağrılmaz**. İşte tembel yükleme: pahalı işi sadece bir kez yaparsın.
+4. `a.port` yeni bir isim olduğundan tekrar `__getattr__`'a düşer. Her isim ilk erişimde bir kez hesaplanır.
+
+## ▶️ Canlı Örnek: __set_name__ ve data descriptor önceliği
+
+<PyCell code={`class Pozitif:
+    # __set__ var -> DATA descriptor (en yuksek oncelik)
+    def __set_name__(self, sahip, ad):
+        self._ad = "_" + ad           # nereye saklayacagini ogrendi
+
+    def __get__(self, nesne, sahip=None):
+        if nesne is None:
+            return self
+        return nesne.__dict__[self._ad]
+
+    def __set__(self, nesne, deger):
+        if deger <= 0:
+            raise ValueError("pozitif olmali")
+        nesne.__dict__[self._ad] = deger
+
+class Urun:
+    fiyat = Pozitif()                  # descriptor sinifa konulur
+    def __init__(self, fiyat):
+        self.fiyat = fiyat             # __set__ tetiklenir
+
+u = Urun(50)
+print("fiyat:", u.fiyat)              # __get__ -> 50
+u.fiyat = 75
+print("fiyat:", u.fiyat)              # 75
+try:
+    u.fiyat = -1                      # data descriptor __dict__'i ezer
+except ValueError as e:
+    print("Hata:", e)`} />
+
+Burada `Pozitif` bir **data descriptor**'dır (`__set__` var). Bu yüzden `u.fiyat = -1` doğrudan `__dict__`'e yazmaz; **her zaman** descriptor'ın `__set__`'i devreye girer ve kontrol kaçırılamaz. `__set_name__` sayesinde descriptor değeri `_fiyat` adıyla saklamayı kendi öğrendi — ismi elle yazmadık.
+
+## 🔬 Önceliğin Kuralı (data > __dict__ > non-data)
+- `Pozitif` `__set__` içerdiği için **data descriptor**: nesnenin `__dict__["fiyat"]`'ından bile **önce** gelir. Kontrol asla atlanamaz.
+- Eğer sadece `__get__` olsaydı (**non-data**), nesne `self.__dict__["fiyat"] = 99` ile descriptor'ı **gölgeleyebilirdi**. İşte `property`'nin neden hep çalıştığının sırrı: `property` bir data descriptor'dır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`__getattr__` içinde `self.bir_alan` kullanıp sonsuz döngüye girmek.** Eğer o alan da yoksa, `__getattr__` kendini tekrar çağırır → `RecursionError`. İçeride hep `self.__dict__[...]` veya `object.__getattribute__(self, ...)` kullan; doğrudan `self.x` yazma.
+</Callout>
+
+<Callout type="uyari">
+**`__getattribute__`'u gerekmedikçe override etme.** Her erişimde çalıştığı için bir hata yaparsan nesnenin her şeyi kırılır ve döngü riski çok yüksektir. Lazy/proxy ihtiyacının %95'i `__getattr__` ile çözülür — onu tercih et.
+</Callout>
+
+<Callout type="uyari">
+**Non-data descriptor'ın `__dict__` ile gölgelendiğini unutma.** Validasyon/kontrol istiyorsan descriptor'a mutlaka `__set__` ekle (data descriptor yap); yoksa `nesne.__dict__["alan"] = ...` kontrolünü atlar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/dinamik-attribute/ex1"
+  prompt="Sozluk adinda bir sinif yaz. __init__ bir dict alip self._veri'ye koysun. __getattr__ tanimla: nesne.anahtar yazildiginda _veri sozlugunden o anahtarin degerini dondursun; anahtar yoksa AttributeError firlatsin. Boylece d.ad gibi nokta ile sozluge erisilebilsin. Sonra d = Sozluk({'ad': 'Ali', 'yas': 30}) uret."
+  starterCode={`class Sozluk:\n    def __init__(self, veri):\n        self._veri = veri\n    # __getattr__ yaz\n\n# d = ...`}
+  tests={`d = Sozluk({'ad': 'Ali', 'yas': 30})\nassert d.ad == 'Ali'\nassert d.yas == 30\nhata = False\ntry:\n    d.yok\nexcept AttributeError:\n    hata = True\nassert hata, "olmayan anahtar AttributeError vermeli"`}
+  hintOnFail={`def __getattr__(self, ad): try: return self._veri[ad] except KeyError: raise AttributeError(ad). _veri'ye self.__dict__ uzerinden degil, dogrudan eristigin icin guvenli (cunku _veri __init__'te tanimli).`}
+  solution={`class Sozluk:\n    def __init__(self, veri):\n        self._veri = veri\n    def __getattr__(self, ad):\n        try:\n            return self._veri[ad]\n        except KeyError:\n            raise AttributeError(ad)\n\nd = Sozluk({'ad': 'Ali', 'yas': 30})`}
+/>
+
+## 📝 Özet
+- `nesne.x` önce **`__getattribute__`** (her erişimde) çağırır; o bulamazsa yedek olarak **`__getattr__`** (sadece bulunamayınca) çağrılır.
+- Lazy loading / proxy için **`__getattr__`** kullan; değeri `__dict__`'e yazarsan bir daha çağrılmaz.
+- **Data descriptor** (`__set__` var) önceliği en yüksektir, `__dict__`'i bile geçer; **non-data** (`__get__` only) ise `__dict__` ile gölgelenir.
+- **`__set_name__`** sayesinde descriptor hangi isimle kullanıldığını öğrenir; değeri nereye saklayacağını bilir.
+- `property` aslında bir data descriptor'dır; bu yüzden kontrolü hiç atlanamaz.
+- `__getattr__` içinde `self.x` yazma — sonsuz döngü riski; `self.__dict__[...]` kullan.

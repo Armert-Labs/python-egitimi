@@ -1,0 +1,140 @@
+---
+title: cached_property vs lru_cache (Bellek Sızıntısı)
+description: "Instance metoduna lru_cache koymak neden self'i tutup bellek sızdırır; cached_property ve __slots__ etkileşimi"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste önbellekleme (cache) için iki aracı ayırt etmeyi öğreneceksin: **`functools.lru_cache`** (fonksiyon sonuçlarını saklar) ve **`functools.cached_property`** (bir nesnenin pahalı bir özelliğini ilk erişimde hesaplayıp saklar). Asıl önemli ders: **`lru_cache`'i bir instance metoduna (örnek metodu) koymak gizli bir bellek sızıntısı (memory leak) yaratır** — çünkü cache, nesnenin (`self`) hiç ölmemesine sebep olur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Vestiyer fişi:** `lru_cache` bir vestiyer gibidir: "Bu argümanlarla geleni şu rafa koydum" der. Eğer argümanlardan biri `self` (yani koca bir nesne) ise, vestiyer o nesneyi rafında **tutmaya devam eder** — sen nesneyi bıraktığını sansan bile, vestiyer onu salmaz. Salon (bellek) yavaş yavaş eski paltolarla dolar.
+
+`cached_property` ise farklı: sonucu **nesnenin kendi cebine** (örnek sözlüğüne) koyar. Nesne ölünce cebindekiler de onunla gider. Sızıntı olmaz, çünkü cache nesneye **dışarıdan tutunmaz**.
+</Callout>
+
+## 📖 Kavram
+
+### 1) `cached_property` — pahalı özelliği bir kez hesapla
+Bir sınıfta hesaplaması pahalı, ama nesne ömrü boyunca değişmeyen bir değer varsa `@cached_property` kullanırsın. İlk erişimde hesaplar, sonucu **örneğin `__dict__`'ine** yazar; sonraki erişimler doğrudan oradan okunur:
+
+```
+from functools import cached_property
+
+class Rapor:
+    def __init__(self, satirlar):
+        self.satirlar = satirlar
+    @cached_property
+    def ozet(self):
+        print("hesaplanıyor...")     # sadece ilk erişimde
+        return sum(self.satirlar)
+```
+
+`r.ozet` ilk çağrıda hesaplar; ikinci çağrıda hesaplamaz. Sonuç nesnenin içinde yaşar, nesneyle birlikte temizlenir.
+
+### 2) `lru_cache`'i metoda koymanın tehlikesi
+`@lru_cache` bir metodun üstüne konursa, `self` argümanı da cache anahtarının parçası olur. Cache sözlüğü `self`'e bir **referans tutar**. Çöp toplayıcı (garbage collector) bir nesneyi ancak referansı kalmayınca siler — ama cache referansı duruyor. Sonuç: o sınıfın **her örneği** sonsuza dek bellekte kalır.
+
+```
+class Hesap:
+    @lru_cache         # TEHLİKE: self cache'te takılı kalır
+    def agir(self, x):
+        return x * x
+```
+
+### 3) Doğru çözümler
+- Özellik (parametresiz) için: **`cached_property`**.
+- Argümanlı metot için: cache'i **örnek başına** tut (ör. `self._cache = {}`) veya `cached_property` + ayrı yardımcı kullan; modülün serbest fonksiyonuna `lru_cache` koy ve metottan onu çağır.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import cached_property
+import sys
+
+# 1) cached_property: ilk erişimde hesapla, sonra sakla
+class Rapor:
+    def __init__(self, satirlar):
+        self.satirlar = satirlar
+    @cached_property
+    def ozet(self):
+        print("  [ozet hesaplanıyor]")
+        return sum(self.satirlar)
+
+r = Rapor([10, 20, 30])
+print("1. erişim:", r.ozet)     # hesaplar
+print("2. erişim:", r.ozet)     # hesaplamaz, saklanandan okur
+print("__dict__ içinde mi?:", "ozet" in r.__dict__)
+
+# 2) lru_cache'in metotta self'i tutması — referans sayısıyla kanıt
+from functools import lru_cache
+
+class Sizan:
+    @lru_cache
+    def kare(self, x):
+        return x * x
+
+s = Sizan()
+ref_once = sys.getrefcount(s)
+s.kare(5)                        # cache artık s'i tutuyor
+ref_sonra = sys.getrefcount(s)
+print("kare(5) öncesi refcount:", ref_once)
+print("kare(5) sonrası refcount:", ref_sonra)   # ARTTI -> sızıntı işareti
+
+# 3) Doğru: örnek başına cache
+class Saglikli:
+    def __init__(self):
+        self._cache = {}
+    def kare(self, x):
+        if x not in self._cache:
+            self._cache[x] = x * x
+        return self._cache[x]
+
+h = Saglikli()
+print("saglikli kare(5):", h.kare(5))
+print("ikinci kez:", h.kare(5))   # cache'ten`} />
+
+## 🔬 Adım Adım
+1. **cached_property:** `r.ozet`'e ilk erişimde `[ozet hesaplanıyor]` basılır ve sonuç `r.__dict__["ozet"]`'e yazılır. İkinci erişimde Python önce `__dict__`'e bakar, değeri orada bulur, **metodu hiç çağırmaz** — bu yüzden mesaj tekrar basılmaz.
+2. Sonuç nesnenin **kendi içinde** yaşadığı için `r` çöpe gidince `ozet` de gider. Sızıntı yok.
+3. **lru_cache metotta:** `s.kare(5)` çağrılınca cache, `(s, 5)` anahtarını saklar. Bu `s`'e bir referanstır; `sys.getrefcount(s)` çağrıdan sonra **artar**. `s`'i silmeye çalışsan bile cache tuttuğu için bellekte kalır.
+4. **Doğru çözüm:** `self._cache` örnek içinde yaşar. Cache nesneye **dışarıdan** tutunmaz; nesne ölünce `_cache` de ölür. Sızıntı olmaz.
+
+<Callout type="ipucu">
+`cached_property` değeri `__dict__`'e yazdığı için, sınıfın `__slots__` (sabit alan listesi, RAM tasarrufu) tanımı varsa ve içinde `__dict__` yoksa **çalışmaz** — yazacak yer bulamaz. `__slots__` kullanıyorsan ya `__dict__`'i slots'a ekle ya da `cached_property` yerine elle cache yöntemini seç.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`@lru_cache`'i asla bir instance metodunun üstüne koyma.** `self` cache anahtarına girer, cache `self`'e referans tutar ve o sınıfın tüm örnekleri programın sonuna kadar bellekte kalır — uzun yaşayan servislerde sinsi bir bellek sızıntısıdır. Parametresiz özellik için `cached_property`, argümanlı metot için örnek-başına `self._cache = {}` kullan.
+</Callout>
+
+<Callout type="uyari">
+**`cached_property` ile `__slots__` çatışır.** `cached_property` sonucu `instance.__dict__`'e yazar; `__slots__` tanımlı ve `__dict__` içermeyen bir sınıfta `TypeError` ya da sessiz başarısızlık olur. Ayrıca `cached_property` değeri **bir kez** hesaplar — temel alınan veri (`self.satirlar`) sonradan değişirse cache **eskir**; değişebilen veriler için uygun değildir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/cached-property/ex1"
+  prompt="Veri sınıfı yaz: __init__(self, sayilar) listeyi saklasın. cached_property ile 'ortalama' özelliği ekle: sayıların ortalamasını döndürsün ve sadece İLK erişimde hesaplasın. İkinci erişimde tekrar hesaplamamalı (sonuç __dict__'te olmalı)."
+  starterCode={`from functools import cached_property\n\nclass Veri:\n    def __init__(self, sayilar):\n        self.sayilar = sayilar\n    # cached_property ile 'ortalama' tanımla\n`}
+  tests={`v = Veri([2, 4, 6])\nassert v.ortalama == 4\nassert "ortalama" in v.__dict__\nassert v.ortalama == 4\nv2 = Veri([10, 20])\nassert v2.ortalama == 15`}
+  hintOnFail={`@cached_property\\ndef ortalama(self):\\n    return sum(self.sayilar) / len(self.sayilar) yaz. İlk erişimde hesaplanıp __dict__'e yazılır.`}
+  solution={`from functools import cached_property\n\nclass Veri:\n    def __init__(self, sayilar):\n        self.sayilar = sayilar\n    @cached_property\n    def ortalama(self):\n        return sum(self.sayilar) / len(self.sayilar)`}
+/>
+
+## 📝 Özet
+- **`cached_property`:** Bir nesnenin pahalı, parametresiz özelliğini ilk erişimde hesaplar, sonucu `instance.__dict__`'e yazar; nesne ölünce cache de ölür — sızıntı yok.
+- **`lru_cache` metotta = bellek sızıntısı:** `self` cache anahtarına girer, cache `self`'e referans tutar, örnekler asla temizlenmez.
+- **Doğrusu:** Özellik için `cached_property`; argümanlı metot için örnek-başına `self._cache = {}` veya serbest fonksiyona `lru_cache`.
+- **`__slots__` etkileşimi:** `cached_property` `__dict__`'e yazdığı için `__dict__`'siz `__slots__` ile çalışmaz.
+- `cached_property` değeri bir kez hesaplar; alttaki veri değişirse cache eskir — değişmeyen değerler için kullan.

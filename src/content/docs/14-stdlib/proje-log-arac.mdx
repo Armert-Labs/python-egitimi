@@ -1,0 +1,158 @@
+---
+title: "Proje: Log/Config CLI Aracı"
+description: "argparse + dictConfig + pathlib + tomllib ile katmanlı config okuyan, structured log üreten iç araç"
+sidebar:
+  order: 6.95
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir **iç araç** (internal tool: ekibin kullandığı komut satırı yardımcı programı) yapacaksın. Bu araç:
+- **argparse** ile komut satırından çalışır,
+- **tomllib** ile bir config dosyası okur,
+- **katmanlı config** (varsayılan → dosya → CLI) birleştirir,
+- **dictConfig** ile **JSON (structured) log** üretir,
+- **pathlib + atomik yazma** ile sonucu güvenle diske yazar.
+
+Bu beş stdlib dersini tek bir senior-seviye akışta birleştirir.
+
+<Callout type="ipucu">
+Araç gerçek dosya/terminal gerektirdiği için aşağıda parçaları tarayıcıda **simüle ederek** (bellekte) çalıştırıyoruz. Gerçek makinede `uv run python arac.py --env canli` gibi çağırırsın.
+</Callout>
+
+## 🗺️ Plan
+Aracı şu parçalara böleceğiz:
+1. **Config yükleyici** — varsayılan + TOML dosyası + CLI'yi katmanlı birleştir.
+2. **Log kurucu** — `dictConfig` ile JSON formatında logger üret.
+3. **Atomik yazıcı** — sonucu geçici dosya + `os.replace` ile yaz.
+4. **Ana akış (`main`)** — argparse ile hepsini bağla.
+
+## 🧩 Parça 1 — Katmanlı config yükleyici
+
+<PyCell code={`import tomllib
+
+VARSAYILAN = {"env": "dev", "seviye": "INFO", "cikti": "rapor.json"}
+
+def config_yukle(toml_metni: str, cli_override: dict) -> dict:
+    config = dict(VARSAYILAN)              # 1) varsayilan
+    if toml_metni:
+        config.update(tomllib.loads(toml_metni))   # 2) dosya ezer
+    # 3) CLI: sadece None OLMAYAN degerler ezer
+    for anahtar, deger in cli_override.items():
+        if deger is not None:
+            config[anahtar] = deger
+    return config
+
+dosya = 'env = "canli"\\nseviye = "WARNING"'
+cli = {"seviye": "DEBUG", "cikti": None}   # kullanici sadece seviye verdi
+
+sonuc = config_yukle(dosya, cli)
+print(sonuc)   # env dosyadan, seviye CLI'den, cikti varsayilandan`} />
+
+## 🧩 Parça 2 — Structured (JSON) log kurucu
+
+<PyCell code={`import logging, logging.config, json
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        veri = {"seviye": record.levelname, "mesaj": record.getMessage()}
+        for alan in ("env", "olay"):
+            if hasattr(record, alan):
+                veri[alan] = getattr(record, alan)
+        return json.dumps(veri, ensure_ascii=False)
+
+def log_kur(seviye: str):
+    logging.config.dictConfig({
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {"json": {"()": JsonFormatter}},
+        "handlers": {"k": {"class": "logging.StreamHandler", "formatter": "json"}},
+        "loggers": {"arac": {"handlers": ["k"], "level": seviye, "propagate": False}},
+    })
+    return logging.getLogger("arac")
+
+log = log_kur("INFO")
+log.info("Arac basladi", extra={"env": "canli", "olay": "baslangic"})
+log.debug("bu gorunmez (seviye INFO)")
+log.warning("disk doluyor", extra={"olay": "uyari"})`} />
+
+## 🧩 Parça 3 — Atomik yazıcı (pathlib)
+
+<PyCell code={`import os, json, tempfile
+from pathlib import Path
+
+def atomik_json_yaz(yol: Path, veri: dict) -> None:
+    yol = Path(yol)
+    fd, gecici = tempfile.mkstemp(dir=yol.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(veri, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())       # diske gercekten yaz
+        os.replace(gecici, yol)        # tek hamlede yerine koy
+    except Exception:
+        os.unlink(gecici)
+        raise
+
+hedef = Path(tempfile.gettempdir()) / "rapor.json"
+atomik_json_yaz(hedef, {"durum": "ok", "islenen": 42})
+print("Yazildi:")
+print(hedef.read_text(encoding="utf-8"))`} />
+
+## 🧩 Parça 4 — Hepsini bağlayan ana akış (STATİK)
+
+```python
+import argparse, tomllib
+from pathlib import Path
+
+def main():
+    p = argparse.ArgumentParser(description="Log/Config ic araci")
+    p.add_argument("--config", type=Path, help="TOML config dosyasi")
+    p.add_argument("--env", help="ortam (CLI, dosyayi ezer)")
+    p.add_argument("--seviye", help="log seviyesi")
+    p.add_argument("--cikti", type=Path, help="cikti dosyasi")
+    args = p.parse_args()
+
+    # 1) Config dosyasini oku (varsa)
+    toml_metni = ""
+    if args.config and args.config.exists():
+        toml_metni = args.config.read_text(encoding="utf-8")
+
+    # 2) Katmanli birlestir
+    config = config_yukle(toml_metni, {
+        "env": args.env, "seviye": args.seviye,
+        "cikti": str(args.cikti) if args.cikti else None,
+    })
+
+    # 3) Log kur ve calis
+    log = log_kur(config["seviye"])
+    log.info("Islem basladi", extra={"env": config["env"], "olay": "start"})
+    rapor = {"env": config["env"], "durum": "tamam"}
+
+    # 4) Atomik yaz
+    atomik_json_yaz(Path(config["cikti"]), rapor)
+    log.info("Rapor yazildi", extra={"env": config["env"], "olay": "yazildi"})
+
+if __name__ == "__main__":
+    main()
+```
+
+Çalıştırma (gerçek makinede): `uv run python arac.py --config ayar.toml --seviye DEBUG`
+
+## ✅ Kontrol Listesi
+- [ ] Config **katmanlı** mı? (varsayılan → TOML → CLI; `None` olan CLI değeri ezmez)
+- [ ] Loglar **JSON** mı? Her satır makine tarafından ayrıştırılabilir mi?
+- [ ] Logger `propagate=False` mı? (çift-log yok)
+- [ ] Yazma **atomik** mi? (geçici dosya + `os.fsync` + `os.replace`)
+- [ ] Yollar **pathlib** ile mi? (string toplama yok)
+- [ ] Sırlar (parola/anahtar) **koda gömülü değil**, ortam değişkeninden mi geliyor?
+- [ ] `tomllib` için dosya `"rb"` veya `read_text` ile doğru okunuyor mu?
+
+## 📝 Özet
+- Bu araç beş dersi birleştirir: **argparse** (CLI), **tomllib** (config), **dictConfig** (JSON log), **pathlib + atomik yazma**.
+- **Katmanlı config**: varsayılan → dosya → CLI; `None` CLI değerleri ezmez.
+- **Structured log** (JSON) makine aranabilirdir; `propagate=False` çift-logu önler.
+- **Atomik yazma** (temp + `os.replace`) çökmede veri bozulmasını engeller.
+- Üretime hazır iç araçların iskeleti budur; sırları koda değil ortama koy.

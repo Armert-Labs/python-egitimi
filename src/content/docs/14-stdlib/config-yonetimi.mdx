@@ -1,0 +1,139 @@
+---
+title: Config Yönetimi (tomllib, env, katmanlı)
+description: "tomllib, configparser, os.environ ve katmanlı config (default → dosya → env → CLI), 12-factor"
+sidebar:
+  order: 6.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste programının **ayarlarını** (config: port, veritabanı adresi, API anahtarı gibi koda gömülmemesi gereken değerler) yönetmeyi öğreneceksin. Ayarları koddan ayırmak senior bir tasarım kararıdır. `tomllib` (Python 3.11+ ile gelen TOML okuyucu), `os.environ` (ortam değişkenleri) ve **katmanlı config** (varsayılan → dosya → ortam → komut satırı) yaklaşımını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Termostat ayarı, kazana gömülü değil:** Kötü tasarımda evin sıcaklığı kazanın içine **kaynak yapılmış** olsa, değiştirmek için kazanı sökmen gerekirdi. İyi tasarımda duvarda bir **termostat** vardır; ayarı dışarıdan değiştirirsin, kazana dokunmazsın.
+
+**Config** programının termostatıdır: port, şifre, adres gibi değerleri koda gömmezsin (kazana kaynak yapmazsın); dışarıdan — bir dosyadan veya ortam değişkeninden — verirsin. **Katmanlı config** ise şu sıradır: fabrika ayarı (varsayılan) → kullanıcının evdeki ayarı (dosya) → o anki manuel müdahale (ortam değişkeni / komut satırı). Sonraki katman öncekini ezer.
+</Callout>
+
+## 📖 Kavram
+
+### Neden config'i koddan ayırırız?
+- **Güvenlik**: Şifre/anahtarı koda gömersen git'e sızar. Asla hardcode etme.
+- **Esneklik**: Aynı kod, farklı ortamlarda (test/canlı) farklı ayarla çalışır.
+- **12-factor**: Modern uygulama prensiplerinden biri — "config'i ortamda tut, kodda değil".
+
+### Format seçenekleri
+| Format | Artı | Eksi |
+|---|---|---|
+| **TOML** (`tomllib`) | Okunaklı, tipli, stdlib (3.11+) | Çok derin yapı için ağır |
+| **JSON** | Her yerde var | Yorum yazılamaz, katı |
+| **env** (`os.environ`) | Sırlar için ideal, 12-factor | Sadece string, düz yapı |
+| YAML | İnsan dostu | Stdlib'de yok (pip gerekir) |
+
+### Katmanlı config (override sırası)
+En düşükten en yükseğe öncelik:
+
+1. **Varsayılan** (kod içinde sabit) — hiçbir şey verilmezse bu.
+2. **Config dosyası** (TOML) — proje ayarları.
+3. **Ortam değişkeni** (`os.environ`) — ortama özel, sırlar.
+4. **Komut satırı** (argparse) — o anki, en öncelikli.
+
+Sonraki katman, öncekinin aynı anahtarını **ezer** (override). Sözlük birleştirmenin güzel kullanım yeri.
+
+## ▶️ Canlı Örnek: TOML okuma + katmanlı birleştirme
+
+<PyCell code={`import tomllib, os, io
+
+# 1) VARSAYILAN (kodda sabit)
+config = {"port": 8000, "host": "localhost", "debug": False}
+
+# 2) DOSYA katmani: gercek dosya yerine bytes'tan okuyoruz
+toml_metni = b'''
+port = 9000
+host = "0.0.0.0"
+'''
+dosya_config = tomllib.loads(toml_metni.decode("utf-8"))
+config.update(dosya_config)          # dosya, varsayilani ezer
+
+# 3) ENV katmani: ortam degiskeni varsa onu kullan (string -> tip cevir)
+os.environ["APP_PORT"] = "9999"      # simulasyon
+if "APP_PORT" in os.environ:
+    config["port"] = int(os.environ["APP_PORT"])   # env her zaman string!
+
+# 4) CLI katmani (en oncelikli) burada elle simule:
+cli_debug = True
+config["debug"] = cli_debug
+
+print("Sonuc config:")
+for anahtar, deger in config.items():
+    print(f"  {anahtar} = {deger}  ({type(deger).__name__})")`} />
+
+## ▶️ Canlı Örnek: configparser (INI) ve env
+
+<PyCell code={`import configparser, io, os
+
+ini = io.StringIO("""
+[veritabani]
+host = db.local
+port = 5432
+""")
+
+cp = configparser.ConfigParser()
+cp.read_file(ini)
+
+# DIKKAT: configparser her degeri string dondurur
+print("host    :", cp["veritabani"]["host"])
+print("port str:", cp["veritabani"]["port"])
+print("port int:", cp.getint("veritabani", "port"))   # tip cevirme
+
+# Sir (parola) dosyada DEGIL, ortamda olmali:
+os.environ["DB_PASSWORD"] = "gizli123"
+print("parola  :", os.environ.get("DB_PASSWORD", "(yok)"))`} />
+
+## 🔬 Adım Adım
+1. **Varsayılan** sözlükle başla; kullanıcı hiçbir şey vermezse program yine de çalışsın.
+2. `tomllib.loads(...)` → TOML metnini sözlüğe çevirir. `config.update(dosya)` ile varsayılanı ezer. (Not: `tomllib` sadece **okur**, yazmaz; yazmak için `tomli_w`/üçüncü parti.)
+3. `os.environ["APP_PORT"]` → ortam değişkeni hep **string**'tir; `int(...)` ile tip çevir. Bu adım sırları taşımak için idealdir.
+4. CLI (argparse) en üstte: kullanıcı `--port` verirse her şeyi ezer. En spesifik niyet en öncelikli.
+5. `configparser.getint(...)` → INI dosyasından sayı okurken otomatik tip çevirir; düz `["port"]` string verir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sırrı (parola/anahtar) koda veya git'e gömme.** `API_KEY = "sk-123..."` koda yazılırsa herkes görür. Sırlar **ortam değişkeninde** (`os.environ`) veya gizli bir secret yöneticisinde durur, kodda değil.
+</Callout>
+
+<Callout type="uyari">
+**Ortam değişkeni hep string'tir.** `os.environ["PORT"]` sana `"8000"` verir, `8000` değil. Sayı/bool gerekiyorsa `int(...)`, karşılaştırma için `== "true"` gibi açık çevir.
+</Callout>
+
+<Callout type="uyari">
+**`tomllib` dosyayı `"rb"` (binary) modda açar.** `open(yol, "rb")` ile aç; `"r"` (text) verirsen `tomllib.load` hata verir. (`loads` ise string alır.)
+</Callout>
+
+<Callout type="ipucu">
+Katman sırasını hep sabit tut: **varsayılan → dosya → env → CLI**. Böylece "bu değer nereden geldi?" sorusunun cevabı her zaman tahmin edilebilir olur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/config-yonetimi/ex1"
+  prompt={`tomllib.loads ile 'port = 8080\\nhost = "web"' TOML metnini bir sözlüğe çevir. Sonra bu sözlüğü varsayılan {'port': 80, 'debug': False} üzerine update ile birleştirip 'config' değişkenine ata. config['port'] 8080 olmalı.`}
+  starterCode={`import tomllib\nvarsayilan = {"port": 80, "debug": False}\nmetin = 'port = 8080\\nhost = "web"'\n# config = ... (varsayilan kopyasini al, tomllib.loads sonucuyla update et)`}
+  tests={`assert config["port"] == 8080 and config["debug"] is False and config["host"] == "web"`}
+  hintOnFail={`config = dict(varsayilan) ile kopyala. Sonra config.update(tomllib.loads(metin)). Boylece dosya katmani varsayilani ezer ama 'debug' korunur.`}
+  solution={`import tomllib\nvarsayilan = {"port": 80, "debug": False}\nmetin = 'port = 8080\\nhost = "web"'\nconfig = dict(varsayilan)\nconfig.update(tomllib.loads(metin))`}
+/>
+
+## 📝 Özet
+- Config'i koddan ayır: port/adres/sır koda gömülmez (termostat, kazana kaynak değil) — **12-factor**.
+- **`tomllib`** (3.11+, sadece okur, `"rb"` modu), **`configparser`** (INI, hep string), **`os.environ`** (sırlar, hep string).
+- **Katmanlı config**: varsayılan → dosya → env → CLI; sonraki katman öncekini ezer (`dict.update`).
+- Sırları **ortam değişkeninde** tut, koda/git'e gömme; ortam değişkeni hep string, tip çevir.

@@ -1,0 +1,154 @@
+---
+title: Serileştirme ve Güvenlik (json, csv, pickle)
+description: "json custom encoder/decoder, csv newline tuzağı, pickle RCE riski ve güvenli veri değişimi"
+sidebar:
+  order: 6.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **serileştirme** (serialization: bir Python nesnesini diske yazılabilir/ağdan gönderilebilir metne çevirme) öğreneceksin. `json` ile veriyi taşınabilir hâle getireceksin (datetime/Decimal gibi zor tipler dâhil), `csv`'nin sessiz tuzaklarından (newline, encoding) kaçacaksın ve en önemlisi: `pickle` ile güvenilmeyen veri yüklemenin neden **uzaktan kod çalıştırma** (RCE) açığı olduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mektup, koli ve sihirli kutu:**
+
+- **json** bir mektup gibidir: düz metin, herkes okuyabilir, her dil anlayabilir. Güvenli ve evrensel; ama sadece basit şeyler taşır (sayı, metin, liste).
+- **csv** bir Excel tablosudur: satır/sütun. Pratik ama içinde virgül veya yeni satır olan bir hücre tüm tabloyu kaydırabilir.
+- **pickle** ise **sihirli bir kutudur**: içine herhangi bir Python nesnesini koyabilirsin. Ama kutuyu açtığında içindeki "talimatlar" **çalışır**. Tanımadığın birinden gelen pickle kutusunu açmak, "bunu çalıştır" yazan bir disketi körlemesine takmak gibidir.
+</Callout>
+
+## 📖 Kavram
+
+### json: evrensel ama "zor tip" sorunu
+`json` sadece şunları bilir: `dict, list, str, int, float, bool, None`. `datetime` veya `Decimal` verirsen hata alırsın. Çözüm: **custom encoder** (özel kodlayıcı) ile bu tipleri nasıl yazacağını öğretmek.
+
+```
+import json, datetime
+json.dumps({"t": datetime.datetime.now()})   # TypeError!
+```
+
+### csv: sessiz tuzaklar
+- **`newline=""`**: `open` çağrısında bunu unutursan Windows'ta her satır **çift** boşlukla yazılır. Kural: csv açarken hep `newline=""`.
+- **encoding**: Türkçe karakter için `encoding="utf-8"`. Yanlış encoding bozuk metin (mojibake) üretir.
+- **enjeksiyon**: `=`, `+`, `-`, `@` ile başlayan hücreler Excel'de **formül** olarak çalışabilir (CSV injection). Dışa aktarırken bu karakterleri kaçırmak gerekir.
+
+### pickle: güçlü ama tehlikeli
+`pickle`, **herhangi** bir Python nesnesini saklayabilir. Bedeli: `pickle.load`, veriyi çözerken içindeki talimatları **çalıştırır**. Saldırgan özel hazırlanmış bir pickle ile bilgisayarında komut çalıştırabilir. Kural net:
+
+> **Güvenilmeyen kaynaktan gelen pickle'ı asla `load` etme.** Dış veri için `json` kullan.
+
+## ▶️ Canlı Örnek: json custom encoder
+
+<PyCell code={`import json, datetime
+from decimal import Decimal
+
+veri = {
+    "ad": "Ali",
+    "tarih": datetime.date(2024, 5, 1),
+    "fiyat": Decimal("19.90"),
+}
+
+# datetime ve Decimal'i json BILMEZ -> default ile ogretiyoruz
+def kodla(o):
+    if isinstance(o, datetime.date):
+        return o.isoformat()        # '2024-05-01'
+    if isinstance(o, Decimal):
+        return str(o)               # '19.90' (float'a cevirme, hassasiyet kaybolur)
+    raise TypeError(f"Bilinmeyen tip: {type(o)}")
+
+metin = json.dumps(veri, default=kodla, ensure_ascii=False)
+print(metin)
+
+# Geri yuklerken zaten dict olarak gelir:
+geri = json.loads(metin)
+print("Geri:", geri["tarih"], geri["fiyat"])`} />
+
+## ▶️ Canlı Örnek: csv doğru kullanım
+
+<PyCell code={`import csv, io
+
+# Gercek dosya yerine bellekte StringIO kullaniyoruz
+tampon = io.StringIO(newline="")   # newline="" KURALI
+
+yazici = csv.writer(tampon)
+yazici.writerow(["ad", "not"])
+yazici.writerow(["Ayse", "satir1\\nsatir2"])   # icinde yeni satir VAR
+yazici.writerow(["Mehmet", "virgul, var"])      # icinde virgul VAR
+
+# csv bunlari otomatik tirnak icine alir, bozulmaz:
+print(repr(tampon.getvalue()))
+
+# Geri okuma:
+tampon.seek(0)
+for satir in csv.reader(tampon):
+    print(satir)`} />
+
+## ▶️ pickle riski (STATİK — çalıştırma!)
+
+<Callout type="uyari">
+Aşağıdaki kod **sadece gösterim**. Güvenilmeyen pickle yüklemenin nasıl komut çalıştırdığını anlatır. Asla bilmediğin bir kaynaktan pickle yükleme.
+</Callout>
+
+```python
+import pickle, os
+
+# Saldirgan boyle bir nesne hazirlar:
+class Kotu:
+    def __reduce__(self):
+        # load edilince BU CALISIR -> uzaktan kod calistirma (RCE)
+        return (os.system, ("echo BILGISAYARIN ELE GECTI",))
+
+# zararli = pickle.dumps(Kotu())
+# pickle.loads(zararli)   # <-- burada komut calisir! ASLA yapma.
+
+# Guvenli alternatif: dis veri icin json kullan
+# veri = json.loads(gelen_metin)
+```
+
+## 🔬 Adım Adım
+1. `json.dumps(..., default=kodla)` → json bilmediği bir tiple karşılaşınca `kodla` fonksiyonunu çağırır. Orada `date`'i `isoformat()` metnine, `Decimal`'i `str`'e çeviririz.
+2. `ensure_ascii=False` → Türkçe karakterleri `\uXXXX` yerine olduğu gibi yazar. Daha okunaklı.
+3. csv tarafında `newline=""` → satır sonlarının ikiye katlanmasını önler. Bu kural Windows'ta kritik.
+4. csv otomatik **tırnaklama** yapar: içinde virgül veya yeni satır olan hücreyi `"..."` içine alır; böylece sütunlar kaymaz.
+5. pickle örneğinde `__reduce__` → nesne "load edildiğinde şunu çalıştır" der. Saldırgan buraya komut koyar. Bu yüzden dış veri pickle'la **değil** json'la taşınır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Güvenilmeyen pickle yükleme = RCE açığı.** Ağdan, dosyadan, kullanıcıdan gelen veriyi `pickle.load` etmek bilgisayarında komut çalıştırabilir. Dış veri için **her zaman** `json` (veya imzalı/doğrulanmış format).
+</Callout>
+
+<Callout type="uyari">
+**csv'yi `newline=""` olmadan açma.** Windows'ta her satır arasında boş satır çıkar. Kural: `open(dosya, "w", newline="", encoding="utf-8")`.
+</Callout>
+
+<Callout type="uyari">
+**`Decimal`'i json'da `float`'a çevirme.** `float(Decimal("19.90"))` para hesabında hassasiyet kaybeder. `str(...)` olarak sakla, okurken tekrar `Decimal`'e çevir.
+</Callout>
+
+<Callout type="ipucu">
+**CSV injection:** Dışa aktardığın hücre `=`, `+`, `-`, `@` ile başlıyorsa, başına bir `'` (tek tırnak) ekleyerek Excel'in onu formül sanmasını engelle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/serilestime-guvenlik/ex1"
+  prompt="json.dumps kullan ve default ile datetime.date'i isoformat metnine çevir. {'g': datetime.date(2024,1,15)} sözlüğünü serileştirip 'metin' değişkenine ata. Sonuç '2024-01-15' içermeli."
+  starterCode={`import json, datetime\nveri = {"g": datetime.date(2024, 1, 15)}\n# def kodla(o): ...\n# metin = json.dumps(...)`}
+  tests={`import json\nassert json.loads(metin)["g"] == "2024-01-15"`}
+  hintOnFail={`def kodla(o): return o.isoformat() yaz. Sonra metin = json.dumps(veri, default=kodla). default, json'in bilmedigi tipte cagrilir.`}
+  solution={`import json, datetime\nveri = {"g": datetime.date(2024, 1, 15)}\ndef kodla(o):\n    return o.isoformat()\nmetin = json.dumps(veri, default=kodla)`}
+/>
+
+## 📝 Özet
+- **json** evrenseldir ama sadece basit tipleri bilir; `datetime`/`Decimal` için `default=` ile custom encoder yaz.
+- `ensure_ascii=False` Türkçe karakterleri okunaklı tutar; `Decimal`'i `str` olarak sakla (float'a çevirme).
+- **csv**: hep `newline=""` ve `encoding="utf-8"`; virgül/yeni satır içeren hücreleri csv otomatik tırnaklar. CSV injection'a dikkat.
+- **pickle güçlü ama tehlikeli**: `load` veriyi çözerken kod çalıştırır → güvenilmeyen pickle = RCE açığı. Dış veri için json kullan.

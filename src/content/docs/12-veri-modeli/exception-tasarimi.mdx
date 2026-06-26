@@ -1,0 +1,164 @@
+---
+title: Exception Tasarımı
+description: "Exception hiyerarşisi tasarımı, raise from (chaining), ExceptionGroup/except* (3.11+) ve EAFP vs LBYL"
+sidebar:
+  order: 6.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste exception'ı (istisna) bir **kontrol akışı hilesi** değil, bir **sözleşme ihlali sinyali** olarak tasarlamayı öğreneceksin: kendi **exception hiyerarşini** kurma, **`raise from`** ile zincirleme (chaining), Python 3.11'in **`ExceptionGroup`/`except*`** yapısı, ve iki felsefe **EAFP** ("affı izinden kolaydır") ile **LBYL** ("atlamadan önce bak"). Doğru granülarite (incelik) ve zincirleme, production dayanıklılığının temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane teşhis ağacı:** Bir hastaneye "rahatsızım" diye gelmek işe yaramaz — doktor ne yapacağını bilemez. İyi bir teşhis **ağacı** vardır: "Hastalık" → "Enfeksiyon" → "Bakteriyel enfeksiyon". Ne kadar **spesifik** teşhis, o kadar isabetli tedavi. Exception hiyerarşin de böyle bir ağaçtır: çağıran kod, genel bir `except Hata` ile "her şeyi" yakalayabilir ya da spesifik `except StokYok` ile sadece bir dalı tedavi edebilir. **`raise from`** ise sevk kağıdıdır: "Bu hasta bana şu klinikten geldi" — kök nedeni kaybetmezsin.
+</Callout>
+
+## 📖 Kavram
+**Hiyerarşi tasarımı:** Uygulaman için **tek bir kök** exception tanımla (ör. `UygulamaHatasi`), diğerlerini ondan türet. Böylece çağıran kod tek bir `except UygulamaHatasi` ile *senin* hatalarını yakalayıp, sistemin `ValueError`/`KeyError`'larından ayırabilir.
+
+```
+class UygulamaHatasi(Exception): ...          # kok
+class GirdiHatasi(UygulamaHatasi): ...         # bir dal
+class StokYok(UygulamaHatasi): ...             # baska dal
+```
+
+**`raise from` (chaining):** Bir exception'ı yakalayıp **yeni, daha anlamlı** bir exception fırlatırken, orijinal nedeni `from` ile bağla. Traceback'te "X yüzünden Y oldu" zinciri korunur; debug için altın değerinde.
+
+**`ExceptionGroup` / `except*` (3.11+):** Aynı anda **birden fazla** hata oluşabildiğinde (paralel görevler, toplu doğrulama) hepsini tek bir grupta taşır; `except*` ile gruptaki **belirli tipleri** seçip ele alırsın.
+
+**EAFP vs LBYL:**
+- **EAFP** (Easier to Ask Forgiveness than Permission): "Önce dene, hata olursa yakala." Pythonic olan budur (`try/except`).
+- **LBYL** (Look Before You Leap): "Önce koşulu kontrol et, sonra yap" (`if`'lerle). Yarış koşulu (race condition) riski taşır ve daha gürültülüdür.
+
+## ▶️ Canlı Örnek: hiyerarşi + spesifik yakalama
+
+<PyCell code={`class UygulamaHatasi(Exception):
+    """Tum uygulama hatalarinin koku."""
+
+class GirdiHatasi(UygulamaHatasi):
+    """Kullanici girdisi gecersiz."""
+
+class StokYok(UygulamaHatasi):
+    """Urun stokta yok."""
+
+def satin_al(stok, adet):
+    if adet <= 0:
+        raise GirdiHatasi("adet pozitif olmali")
+    if adet > stok:
+        raise StokYok(f"stok {stok}, istenen {adet}")
+    return stok - adet
+
+for stok, adet in [(5, 2), (5, 0), (5, 9)]:
+    try:
+        print("kalan:", satin_al(stok, adet))
+    except StokYok as e:
+        print("STOK sorunu:", e)          # sadece bu dali tedavi et
+    except UygulamaHatasi as e:
+        print("Uygulama hatasi:", e)      # kok -> geri kalan her seyi yakala`} />
+
+`except StokYok` spesifik dalı, `except UygulamaHatasi` ise kalan tüm uygulama hatalarını yakalar. Sıralama önemli: **spesifikten genele**. Tek kök sayesinde uygulama hatalarını sistem hatalarından net ayırabiliyoruz.
+
+## ▶️ Canlı Örnek: raise from ile zincirleme
+
+<PyCell code={`class VeriHatasi(Exception):
+    pass
+
+def yas_oku(metin):
+    try:
+        return int(metin)
+    except ValueError as e:
+        # dusuk seviye ValueError'i anlamli VeriHatasi'na cevir
+        raise VeriHatasi(f"gecersiz yas: {metin!r}") from e
+
+try:
+    yas_oku("otuz")
+except VeriHatasi as e:
+    print("Yakalanan:", e)
+    print("Kok neden  :", repr(e.__cause__))   # from ile baglanan orijinal`} />
+
+`raise VeriHatasi(...) from e` ile düşük seviye `ValueError`'i, çağırana anlamlı gelen `VeriHatasi`'na çevirdik ama **kök nedeni** (`__cause__`) kaybetmedik. `from None` yazsaydık zinciri bilerek gizlerdik. Bu, soyutlama sızıntısını önlerken debug bilgisini korur.
+
+## ▶️ Canlı Örnek: ExceptionGroup / except* (3.11+)
+
+<PyCell code={`# Birden fazla alanı topluca dogrula; hepsini tek grupta topla
+def dogrula(veri):
+    hatalar = []
+    if not veri.get("ad"):
+        hatalar.append(ValueError("ad bos"))
+    if veri.get("yas", 0) < 0:
+        hatalar.append(ValueError("yas negatif"))
+    if "@" not in veri.get("eposta", ""):
+        hatalar.append(TypeError("eposta gecersiz"))
+    if hatalar:
+        raise ExceptionGroup("dogrulama hatalari", hatalar)
+
+try:
+    dogrula({"ad": "", "yas": -1, "eposta": "x"})
+except* ValueError as eg:
+    print("ValueError'lar:", [str(e) for e in eg.exceptions])
+except* TypeError as eg:
+    print("TypeError'lar :", [str(e) for e in eg.exceptions])`} />
+
+`ExceptionGroup` birden çok hatayı **aynı anda** taşır; `except*` ise gruptaki belirli tipleri seçip ayrı ayrı ele alır. Toplu doğrulamada "ilk hatada dur" yerine **tüm** hataları bir kerede raporlayabilirsin.
+
+## 📖 EAFP vs LBYL karşılaştırması
+
+<PyCell code={`veri = {"ad": "Ali"}
+
+# LBYL: once bak, sonra atla (gurultulu, yaris kosulu riski)
+if "yas" in veri:
+    yas = veri["yas"]
+else:
+    yas = 0
+print("LBYL:", yas)
+
+# EAFP: once dene, hata olursa yakala (Pythonic)
+try:
+    yas = veri["yas"]
+except KeyError:
+    yas = 0
+print("EAFP:", yas)`} />
+
+İkisi de aynı sonucu verir. EAFP, Python topluluğunun tercihidir: "mutlu yol" hızlıdır, hata yolu istisnaidir ve yarış koşullarına karşı daha sağlamdır. (Tabii basit sözlük varsayılanı için en temizi `veri.get("yas", 0)`'tır.)
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çıplak `except:` yazma.** `except:` (tip belirtmeden) `KeyboardInterrupt`/`SystemExit` dahil **her şeyi** yutar; programı durdurulamaz kılar ve hatayı gizler. En azından `except Exception:` yaz, mümkünse spesifik tip.
+</Callout>
+
+<Callout type="uyari">
+**Exception'ı kontrol akışı (`for`/`if` yerine) gibi kullanmak.** "Döngüyü bitirmek için exception fırlat" gibi kalıplar yavaş ve okunması zordur. Exception **beklenmedik/sözleşme ihlali** içindir; normal akış için `if`/`return` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Hatayı yutup `pass` geçmek.** `except Exception: pass` en tehlikeli kalıplardan biridir — hata sessizce kaybolur, sistem yanlış veriyle devam eder. En azından **logla** ve gerekiyorsa yeniden fırlat (`raise`).
+</Callout>
+
+<Callout type="uyari">
+**Zincirlemeyi koparmak.** `except E: raise YeniHata(...)` yazıp `from e`'yi unutursan traceback "during handling another exception" der ama nedeni karışır. Bilerek gizleyeceksen `from None`, korumak istiyorsan `from e` yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/exception-tasarimi/ex1"
+  prompt="Once UygulamaHatasi(Exception) kokunu, sonra ondan tureyen NegatifBakiye(UygulamaHatasi) sinifini tanimla. para_cek(bakiye, miktar) fonksiyonu yaz: miktar bakiyeden buyukse NegatifBakiye firlatsin (mesaj onemli degil), degilse bakiye - miktar dondursun."
+  starterCode={`# UygulamaHatasi ve NegatifBakiye'yi tanimla\n\ndef para_cek(bakiye, miktar):\n    # miktar > bakiye ise NegatifBakiye firlat\n    pass`}
+  tests={`assert issubclass(NegatifBakiye, UygulamaHatasi)\nassert para_cek(100, 40) == 60\nyakalandi = False\ntry:\n    para_cek(50, 80)\nexcept NegatifBakiye:\n    yakalandi = True\nassert yakalandi, "yetersiz bakiyede NegatifBakiye firlamali"\n# kok ile de yakalanabilmeli\nyakalandi2 = False\ntry:\n    para_cek(50, 80)\nexcept UygulamaHatasi:\n    yakalandi2 = True\nassert yakalandi2, "NegatifBakiye, UygulamaHatasi olarak da yakalanmali"`}
+  hintOnFail={`class UygulamaHatasi(Exception): pass  ve  class NegatifBakiye(UygulamaHatasi): pass. Fonksiyonda: if miktar > bakiye: raise NegatifBakiye("yetersiz"); return bakiye - miktar.`}
+  solution={`class UygulamaHatasi(Exception):\n    pass\n\nclass NegatifBakiye(UygulamaHatasi):\n    pass\n\ndef para_cek(bakiye, miktar):\n    if miktar > bakiye:\n        raise NegatifBakiye("yetersiz bakiye")\n    return bakiye - miktar`}
+/>
+
+## 📝 Özet
+- Uygulaman için **tek kök** exception tanımla, diğerlerini ondan türet; çağıran spesifikten genele (`except StokYok` → `except UygulamaHatasi`) yakalar.
+- **`raise ... from e`** kök nedeni korur; düşük seviye hatayı anlamlı bir hataya çevirirken debug bilgisini kaybetmezsin (`from None` ile bilerek gizleyebilirsin).
+- **`ExceptionGroup`/`except*`** (3.11+) aynı anda oluşan **birden çok** hatayı taşır ve tip tip ayırır (toplu doğrulama, paralel görevler).
+- **EAFP** (try/except) Python'da tercih edilir; **LBYL** (önce if) gürültülü ve yarış koşuluna açık.
+- Yasaklar: çıplak `except:`, `except: pass` ile hata yutma, exception'ı normal kontrol akışı gibi kullanma.

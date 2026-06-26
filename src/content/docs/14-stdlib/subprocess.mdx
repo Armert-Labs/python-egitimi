@@ -1,0 +1,157 @@
+---
+title: subprocess (Dış Komut Çalıştırma)
+description: "subprocess.run (shell=True değil), shlex.quote, Popen pipe-deadlock, exit code ve graceful shutdown"
+sidebar:
+  order: 6.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'dan **başka bir programı** (örneğin `git`, `ls`, `ffmpeg`) çalıştırmayı öğreneceksin. `subprocess.run` ile bunu **güvenli** yapacaksın. En kritik ders: `shell=True` kullanmak bir **shell injection** (komut enjeksiyonu) açığıdır. Ayrıca **exit code** (programın başarı/başarısızlık kodu), pipe deadlock (boru tıkanması) ve programları nazikçe durdurmayı (SIGTERM) göreceksin.
+
+<Callout type="ipucu">
+`subprocess` tarayıcıda gerçek program çalıştıramaz (sandbox kısıtı). Bu derste komutları **statik kod** olarak göreceksin; mantığı ve güvenlik kurallarını kavramak amaç. Gerçek makinede `uv run python app.py` ile denersin.
+</Callout>
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Garsona sipariş vermek — iki yol:**
+
+1. **Liste olarak (güvenli):** Garsona ayrı ayrı söylersin: "bir kahve", "şekersiz", "Ali için". Garson her şeyi tam senin dediğin gibi alır. Müşteri "Ali; ayrıca mutfağı ateşe ver" dese bile, bu komik istek tek bir **isim** olarak alınır, ayrı bir emir sanılmaz.
+
+2. **Tek cümle olarak (tehlikeli = `shell=True`):** Garsona koca bir cümle verip "bunu mutfağa aynen oku" dersin. İçine biri gizli bir emir sıkıştırırsa (`; mutfağı ateşe ver`), mutfak onu da çalıştırır. İşte **shell injection** budur.
+
+Kural: garsona her zaman **liste** ver, asla "tek cümleyi shell'e oku" deme.
+</Callout>
+
+## 📖 Kavram
+
+### `subprocess.run` — temel ve güvenli
+Komutu **liste** olarak ver; `shell=True` **kullanma**.
+
+```
+import subprocess
+sonuc = subprocess.run(
+    ["git", "status", "--short"],   # liste: her parca ayri
+    capture_output=True,            # cikti yakala
+    text=True,                      # bytes degil str dondur
+    check=True,                     # exit code != 0 ise hata firlat
+)
+print(sonuc.stdout)
+```
+
+### Neden `shell=True` tehlikeli?
+`shell=True` ile komut **tek bir metin** olur ve shell tarafından yorumlanır. Kullanıcıdan gelen bir değer (`dosya_adi = "; rm -rf /"`) komuta karışırsa shell onu **ayrı bir komut** olarak çalıştırır. Liste verdiğinde bu imkânsızdır: her eleman tek bir argümandır.
+
+### `shlex.quote` — mecbur kalırsan
+Bir metni shell'e güvenli geçirmen gerekirse `shlex.quote(metin)` ile kaçırırsın. Ama en iyisi liste kullanıp shell'i hiç araya sokmamaktır.
+
+### Exit code
+Her program biter bitmez bir **çıkış kodu** döner: `0` = başarı, `0 dışı` = hata. `returncode` ile okursun; `check=True` verirsen `0 dışı`nda otomatik `CalledProcessError` fırlar.
+
+### Pipe deadlock
+İki programı boru ile bağlarken (`Popen` + `PIPE`), çıktıyı okumadan beklerseniz **tampon dolar** ve iki taraf da birbirini bekler — kilitlenme. Çözüm: `subprocess.run(..., capture_output=True)` veya `proc.communicate()` kullan; bunlar boruyu güvenle boşaltır.
+
+## ▶️ Güvenli vs Tehlikeli (STATİK)
+
+```python
+import subprocess, shlex
+
+dosya = input("Dosya adi: ")   # kullanici: "; rm -rf /"  yazabilir!
+
+# TEHLIKELI: shell=True -> enjeksiyon. ASLA YAPMA.
+# subprocess.run(f"cat {dosya}", shell=True)
+#   -> shell "cat ; rm -rf /" olarak yorumlar, IKINCI komut calisir!
+
+# GUVENLI: liste ver, shell yok. "dosya" tek argumandir, emir olamaz.
+subprocess.run(["cat", dosya])
+
+# Mecbur shell kullanacaksan kacir (yine de listeyi tercih et):
+guvenli = shlex.quote(dosya)
+# subprocess.run(f"cat {guvenli}", shell=True)
+```
+
+## ▶️ Exit code ve hata yakalama (STATİK)
+
+```python
+import subprocess
+
+try:
+    sonuc = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True, text=True, check=True, timeout=10,
+    )
+    print("Dal:", sonuc.stdout.strip())
+except subprocess.CalledProcessError as e:
+    print("Komut basarisiz, kod:", e.returncode)
+    print("Hata cikti:", e.stderr)
+except subprocess.TimeoutExpired:
+    print("Komut 10 saniyede bitmedi, durduruldu")
+except FileNotFoundError:
+    print("git bulunamadi (PATH'te yok)")
+```
+
+## 🔬 Adım Adım
+1. Komutu **liste** ver: `["git", "status"]`. Her eleman tek argüman olur; içine emir sızamaz.
+2. `capture_output=True, text=True` → çıktıyı `str` olarak yakalar (bytes değil).
+3. `check=True` → program `0 dışı` kodla biterse `CalledProcessError` fırlatır; sessiz başarısızlığı önler.
+4. `timeout=10` → komut takılırsa 10 saniyede durdurulur; `TimeoutExpired` yakalanır.
+5. `shell=True` **yok** → enjeksiyon imkânsız. Mecbur kalırsan `shlex.quote` ile kaçır.
+
+<Callout type="ipucu" title="Pro Mod: graceful shutdown">
+Uzun süren bir alt süreci nazikçe durdurmak için önce **SIGTERM** (kibarca "işini topla") gönder, biraz bekle, hâlâ bitmemişse **SIGKILL** (zorla):
+
+```python
+import subprocess, atexit
+
+proc = subprocess.Popen(["uzun_surec"])
+atexit.register(proc.terminate)   # program kapaninca temizle
+
+try:
+    proc.wait(timeout=30)
+except subprocess.TimeoutExpired:
+    proc.terminate()              # SIGTERM: kibarca dur
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()               # SIGKILL: zorla oldur
+```
+`atexit` program çıkışında temizlik yapar; SIGTERM verinin kaydedilmesine fırsat verir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`shell=True` = shell injection açığı.** Kullanıcı girdisi komuta karışırsa saldırgan istediği komutu çalıştırır. Her zaman **liste** ver; shell'i araya sokma.
+</Callout>
+
+<Callout type="uyari">
+**`Popen` + `PIPE` ile çıktıyı okumadan `wait()` etme.** Tampon dolunca **deadlock** olur. `run(capture_output=True)` veya `communicate()` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Exit code'u görmezden gelme.** `check=True` koymazsan başarısız komut sessizce geçer ve programın yanlış sonuçla devam eder. `check=True` ekle veya `returncode`'u kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/subprocess/ex1"
+  prompt={`shlex.split kullanarak 'git commit -m "ilk"' komutunu güvenli bir argüman listesine çevir ve 'parcalar' değişkenine ata. Sonuç ['git', 'commit', '-m', 'ilk'] olmalı.`}
+  starterCode={`import shlex\nkomut = 'git commit -m "ilk"'\n# parcalar = ...`}
+  tests={`assert parcalar == ["git", "commit", "-m", "ilk"]`}
+  hintOnFail={`parcalar = shlex.split(komut) yaz. shlex.split tirnaklari dogru yorumlayip guvenli liste uretir; bu listeyi subprocess.run'a verirsin.`}
+  solution={`import shlex\nkomut = 'git commit -m "ilk"'\nparcalar = shlex.split(komut)`}
+/>
+
+## 📝 Özet
+- Komutu **liste** olarak ver, `shell=True` **kullanma** — shell injection açığı budur.
+- `subprocess.run(..., capture_output=True, text=True, check=True, timeout=...)` güvenli temel kalıptır.
+- **Exit code**: `0` başarı, `0 dışı` hata; `check=True` otomatik `CalledProcessError` fırlatır.
+- `Popen`+`PIPE`'ta çıktıyı okumadan beklersen **deadlock**; `communicate()`/`capture_output` kullan.
+- **Graceful shutdown**: önce SIGTERM (`terminate`), olmazsa SIGKILL (`kill`); `atexit` ile temizlik.

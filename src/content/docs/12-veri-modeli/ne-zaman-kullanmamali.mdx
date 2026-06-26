@@ -1,0 +1,130 @@
+---
+title: Ne Zaman Kullanmamalı
+description: "Mühendislik yargısı: metaclass/descriptor/decorator aşırı-mühendisliği, Pythonic > clever ve composition over inheritance"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track boyunca güçlü araçlar öğrendin: dunder metotlar, descriptor, metaclass, decorator. Bu kapanış dersi farklı bir beceriyi öğretir: bunları **ne zaman KULLANMAMAK** gerektiğini. "Yapabilirim" ile "yapmalıyım" arasındaki fark, bir senior'ı staff'tan ayıran mühendislik yargısıdır. İlkeler: **Pythonic > clever** (sade okunur kod, gösterişten üstündür) ve **composition over inheritance** (kalıtım yerine bileşim).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Marangozun keskisi:** Usta bir marangozun çantasında her tür alet vardır — ama vidayı çakmak için balyozu çıkarmaz. Acemi, yeni öğrendiği fiyakalı aleti **her yerde** kullanmak ister; usta ise çoğu işi en sade aletle çözer ve özel aleti yalnızca gerçekten gerektiğinde çıkarır. Metaclass, balyozdur: vardır, güçlüdür, ama bir tornavidanın yeteceği yerde onu çıkarmak "ustalık" değil, ekibe yüktür. Gerçek ustalık, **en az gücü** kullanarak işi çözmektir.
+</Callout>
+
+## 📖 İlke 1: En Az Güç Kuralı
+Bir problemi çözmek için **yeten en basit** aracı seç. Aynı sonucu veren iki çözümden, sonradan kodu okuyacak kişinin daha kolay anlayacağı kazanır.
+
+Güç merdiveni (alttan üste, **önce alttakini dene**):
+1. Sıradan fonksiyon / sınıf
+2. `@property`
+3. `@dataclass`
+4. `__init_subclass__` / class decorator
+5. Descriptor (aynı validasyon birçok alanda tekrarlıyorsa)
+6. Metaclass (yalnızca framework yazıyorsan)
+
+Her basamak yukarı çıktıkça güç artar **ama okunabilirlik düşer**. Yukarı çıkmak için somut bir gerekçen olmalı.
+
+## ▶️ Örnek: aşırı-mühendislik vs sade
+
+<PyCell code={`# --- ASIRI MUHENDISLIK: tek bir sabit deger icin descriptor ---
+class SabitDescriptor:
+    def __init__(self, deger):
+        self._deger = deger
+    def __get__(self, nesne, sahip=None):
+        return self._deger
+
+class AyarKotu:
+    surum = SabitDescriptor("1.0")     # tek sabit icin koca makine
+
+# --- PYTHONIC: ayni sey, sade ---
+class AyarIyi:
+    surum = "1.0"                      # ...sadece bu yeter
+
+print(AyarKotu().surum, AyarIyi().surum)   # 1.0 1.0 -> ayni sonuc
+# Iyi olan: daha az kod, daha az kavram, herkes anlar.`} />
+
+İki kod **aynı** sonucu veriyor. Soldaki descriptor, basit bir sabit için gereksiz makine; sağdaki tek satır herkesin anladığı Pythonic çözümdür. Sade olan kazanır.
+
+## 📖 İlke 2: Composition over Inheritance
+Kalıtım (inheritance) "X bir Y'dir" ilişkisi içindir ve **sıkı bağ** kurar. Çoğu zaman ihtiyacın "X, bir Y'ye **sahiptir/onu kullanır**"dır — bu **composition**'dır (bileşim) ve daha esnektir.
+
+<PyCell code={`# --- KALITIM ile (kotu uyum): Bardak bir list MIDIR? Hayir. ---
+class BardakKalitim(list):
+    def doldur(self, ne):
+        self.append(ne)
+
+b1 = BardakKalitim()
+b1.doldur("su")
+# Sorun: list'in TUM metotlari sizdi -> b1.sort(), b1.pop(), b1[0]=...
+print("sizan metot ornegi:", hasattr(b1, "sort"))   # True -> istemezdik
+
+# --- COMPOSITION ile (iyi): Bardak bir liste KULLANIR ---
+class BardakBilesim:
+    def __init__(self):
+        self._ic = []                  # bir liste'ye SAHIP
+    def doldur(self, ne):
+        self._ic.append(ne)
+    def bosalt(self):
+        self._ic.clear()
+    def __repr__(self):
+        return f"Bardak({self._ic})"
+
+b2 = BardakBilesim()
+b2.doldur("su")
+print(b2)                              # Bardak(['su'])
+print("sort sizdi mi:", hasattr(b2, "sort"))   # False -> sadece istedigimiz arayuz`} />
+
+`list`'ten türeyince listenin tüm metotları (`sort`, `pop`, indexleme...) Bardak'a **sızar** — Bardak bir liste *değildir*. Composition'da sadece istediğin arayüzü (`doldur`, `bosalt`) açarsın; iç temsili gizlersin ve sonradan `list`'i `deque` ile değiştirebilirsin. Daha esnek, daha az sürpriz.
+
+## 🔬 "Bunu kullanmamalı mıyım?" — karar soruları
+Güçlü bir özelliği (metaclass/descriptor/karmaşık decorator) kullanmadan önce kendine sor:
+1. **Daha basit bir araç (property/dataclass/fonksiyon) yeter mi?** → Evetse onu kullan.
+2. **Bu kodu 6 ay sonra ekipteki junior anlar mı?** → Hayırsa sadeleştir.
+3. **Tek seferlik mi, tekrar eden bir kalıp mı?** → Tek seferlikse soyutlama yapma (YAGNI).
+4. **Bu "akıllılık" gerçek bir sorunu mu çözüyor, yoksa gösteriş mi?** → Gerekçen somut mu?
+5. **Kalıtım mı gerekiyor, yoksa sadece kullanım mı?** → Kullanımsa composition seç.
+
+## ⚠️ Sık Hatalar (anti-pattern'ler)
+
+<Callout type="uyari">
+**Erken soyutlama (premature abstraction).** "İleride lazım olur" diye tek kullanımlık kodu descriptor/metaclass/factory ile sarmak. YAGNI (You Aren't Gonna Need It): soyutlamayı **üçüncü tekrar** geldiğinde yap, önce değil. Erken soyutlama yanlış soyutlamadır.
+</Callout>
+
+<Callout type="uyari">
+**Clever > clear sanmak.** Tek satıra sığdırılmış, üç dunder zincirleyen "zekice" kod, üç satır sade koddan **kötüdür** — çünkü kod yazmaktan çok okunur. "Zeon Python" gösterişi değil, sonraki geliştiricinin hızını düşünmek ustalıktır.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi kalıtımla çözmek (derin hiyerarşi).** 4-5 katlı kalıtım ağaçları kırılgandır (MRO karmaşası, yan etki). "X bir Y'dir" gerçekten doğru değilse composition kullan. Çoğu "is-a" aslında "has-a"dır.
+</Callout>
+
+<Callout type="uyari">
+**Framework taklidi.** Kendi projende Django/SQLAlchemy gibi metaclass-ağırlıklı sihir kurmaya çalışmak. O kütüphaneler bunu binlerce kullanıcı için yapar; senin iç projende `__init_subclass__` + dataclass neredeyse her zaman yeter ve bakımı kolaydır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/ne-zaman-kullanmamali/ex1"
+  prompt="Composition kullan (kalitim DEGIL). Yigin (stack) sinifi yaz: ICTE bir liste tutsun (_ogeler). ekle(x) sona eklesin, cikar() son ogeyi cikarip dondursun, bos() True/False dondursun (liste bos mu). list'ten TUREME; ona SAHIP ol. y = Yigin() uret."
+  starterCode={`class Yigin:\n    def __init__(self):\n        self._ogeler = []   # bir liste'ye SAHIP (composition)\n    # ekle, cikar, bos yaz\n\n# y = ...`}
+  tests={`y = Yigin()\nassert y.bos() == True\ny.ekle(1)\ny.ekle(2)\nassert y.bos() == False\nassert y.cikar() == 2\nassert y.cikar() == 1\nassert y.bos() == True\nassert not isinstance(y, list), "list'ten TUREME (composition kullan)"\nassert not hasattr(y, 'sort'), "list metotlari sizmamali"`}
+  hintOnFail={`def ekle(self, x): self._ogeler.append(x). def cikar(self): return self._ogeler.pop(). def bos(self): return len(self._ogeler) == 0. list'ten tureme; sadece icte _ogeler listesi tut.`}
+  solution={`class Yigin:\n    def __init__(self):\n        self._ogeler = []\n    def ekle(self, x):\n        self._ogeler.append(x)\n    def cikar(self):\n        return self._ogeler.pop()\n    def bos(self):\n        return len(self._ogeler) == 0\n\ny = Yigin()`}
+/>
+
+## 📝 Özet
+- **En az güç kuralı**: yeten en basit aracı seç. Fonksiyon → property → dataclass → `__init_subclass__`/decorator → descriptor → metaclass. Yukarı çıkmak için somut gerekçe gerek.
+- **Pythonic > clever**: kod okunmak içindir; sade ve açık çözüm, zekice ama anlaşılmaz çözümden üstündür.
+- **Composition over inheritance**: çoğu "is-a" aslında "has-a"dır. Kalıtım sıkı bağ ve sızan metotlar getirir; bileşim esnek ve gizlidir.
+- Karar soruları: daha basiti yeter mi? junior anlar mı? tekrar eden kalıp mı? gerçek sorun mu? is-a mı has-a mı?
+- Anti-pattern'ler: erken soyutlama (YAGNI), clever>clear yanılgısı, derin kalıtım, gereksiz framework taklidi.
+- Senior'ı ayıran katman: **yapabilmek değil, yapmamayı bilmek.**

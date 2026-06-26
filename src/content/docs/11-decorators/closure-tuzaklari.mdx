@@ -1,0 +1,133 @@
+---
+title: Closure Tuzakları (Late-binding & Mutable Default)
+description: "Döngüde closure ile değişken yakalama (late-binding) ve mutable default argument tuzağı"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste closure'larla ilgili iki klasik tuzağı öğreneceksin: **late-binding** (geç bağlanma — döngü içinde üretilen fonksiyonların değişkeni "ne zaman" okuduğu) ve **mutable default argument** (değiştirilebilir varsayılan argüman — `def f(liste=[])` neden tehlikelidir). İkisi de yıllardır deneyimli geliştiricileri bile yakalayan, sessizce yanlış sonuç üreten hatalardır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Geç okunan not:** Diyelim üç arkadaşına birer zarf verdin ve her zarfın içine "tahtadaki sayıyı oku" yazdın. Zarfları yazarken tahtada sırayla 0, 1, 2 yazıyordu. Ama arkadaşların zarfı **akşam** açtığında tahtada artık sadece son sayı (2) yazıyor. Hepsi 2 okur!
+
+Closure değişkenin **değerini** değil, **değişkenin kendisini** (tahtayı) yakalar. Fonksiyon çağrıldığı an tahtaya bakar — döngü çoktan bitmiş, tahtada son değer kalmıştır. İşte **late-binding** budur.
+</Callout>
+
+## 📖 Kavram
+
+### 1) Late-binding: döngüde closure tuzağı
+Bir döngüde fonksiyon üretip listeye koyarsan, hepsi **aynı** döngü değişkenini paylaşır. Fonksiyonlar değişkeni **çağrıldıkları an** okur, üretildikleri an değil. Döngü bittiğinde değişkende son değer kaldığı için hepsi aynı sonucu verir:
+
+```
+fonksiyonlar = []
+for i in range(3):
+    fonksiyonlar.append(lambda: i)   # hepsi 'i'yi PAYLAŞIR
+
+print([f() for f in fonksiyonlar])   # beklenen [0,1,2] -> aslında [2,2,2]
+```
+
+**Çözüm:** Değeri üretim anında "dondurmak" için varsayılan argüman kullan. Varsayılan argümanlar fonksiyon **tanımlandığı an** değerlendirilir:
+
+```
+fonksiyonlar = []
+for i in range(3):
+    fonksiyonlar.append(lambda i=i: i)   # i, o anki değeriyle donduruldu
+```
+
+### 2) Mutable default argument
+Python'da varsayılan argüman **bir kez**, fonksiyon tanımlandığında değerlendirilir — her çağrıda değil. Eğer varsayılan değiştirilebilir (mutable: `list`, `dict`, `set`) bir nesneyse, **tüm çağrılar aynı nesneyi paylaşır** ve değişiklikler birikir:
+
+```
+def ekle(eleman, liste=[]):     # liste BİR KEZ üretilir, paylaşılır
+    liste.append(eleman)
+    return liste
+```
+
+**Çözüm:** Varsayılanı `None` yap, gövdede yeni nesne üret:
+
+```
+def ekle(eleman, liste=None):
+    if liste is None:
+        liste = []              # her çağrıda TAZE liste
+    liste.append(eleman)
+    return liste
+```
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Late-binding tuzağı ve düzeltmesi
+hatali = []
+for i in range(3):
+    hatali.append(lambda: i)        # i'yi paylaşırlar
+
+dogru = []
+for i in range(3):
+    dogru.append(lambda i=i: i)     # i'yi o anki değeriyle dondur
+
+print("Hatali:", [f() for f in hatali])   # [2, 2, 2]
+print("Dogru: ", [f() for f in dogru])    # [0, 1, 2]
+
+# 2) Mutable default tuzağı
+def ekle_hatali(eleman, liste=[]):
+    liste.append(eleman)
+    return liste
+
+print("Cagri 1:", ekle_hatali(1))   # [1]
+print("Cagri 2:", ekle_hatali(2))   # [1, 2]  -> birikiyor!
+print("Cagri 3:", ekle_hatali(3))   # [1, 2, 3]
+
+# Düzeltilmiş hâli
+def ekle_dogru(eleman, liste=None):
+    if liste is None:
+        liste = []
+    liste.append(eleman)
+    return liste
+
+print("Dogru 1:", ekle_dogru(1))    # [1]
+print("Dogru 2:", ekle_dogru(2))    # [2]  -> taze`} />
+
+## 🔬 Adım Adım
+1. **Late-binding:** `lambda: i` yazdığında lambda `i`'nin **değerini** kopyalamaz; `i` adlı değişkene bir bağ kurar. Döngü `i`'yi 0→1→2 yapar. Lambda'lar `f()` ile çağrıldığında döngü çoktan bitmiş, `i=2`'dir. Üçü de 2 okur.
+2. **Düzeltme:** `lambda i=i: i` — sağdaki `i` o anki döngü değeri, soldaki yeni bir parametre. Varsayılan argüman lambda **oluşturulurken** değerlendiği için değer "dondurulur". Artık her lambda kendi `i`'sini taşır.
+3. **Mutable default:** `def ekle_hatali(eleman, liste=[])` satırı çalışırken `[]` **bir kez** üretilir ve fonksiyon nesnesine yapıştırılır. `ekle_hatali(1)` bu listeye 1 ekler; `ekle_hatali(2)` **aynı** listeye 2 ekler. Sonuç birikir.
+4. **Düzeltme:** `liste=None` zararsız bir varsayılandır (immutable). Gövdede `if liste is None: liste = []` her çağrıda taze bir liste yaratır. Artık çağrılar birbirini etkilemez.
+
+<Callout type="ipucu">
+Varsayılan argümanların ne zaman değerlendiğini `fonksiyon.__defaults__` ile görebilirsin. `ekle_hatali.__defaults__` her çağrıdan sonra büyüyen aynı listeyi gösterir — tuzağın canlı kanıtı.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Döngüde fonksiyon üretiyorum, neden hepsi aynı?" — late-binding'i unutma.** Bu, decorator'ları döngüde üretirken, GUI buton callback'lerinde, async görev listelerinde sürekli karşına çıkar. Kural: döngü değişkenini fonksiyona taşımak istiyorsan ya `lambda x=x:` varsayılan argüman kalıbını kullan, ya da bir factory (üretici) fonksiyonla closure oluştur.
+</Callout>
+
+<Callout type="uyari">
+**Varsayılan argüman olarak asla boş `list`, `dict` ya da `set` yazma.** `def f(x=[])`, `def f(d={})` neredeyse her zaman gizli bir bug'dır. Doğrusu `=None` ile gelip gövdede üretmektir. Aynı durum `time.time()` gibi "her çağrıda değişmesini beklediğin" ifadeler için de geçerlidir — onlar da yalnızca bir kez değerlenir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/closure-tuzaklari/ex1"
+  prompt="kareler() fonksiyonu yaz: 0,1,2,3 için çağrıldığında SIRASIYLA 0,1,4,9 (yani i*i) döndüren dört fonksiyonluk bir liste üretsin. Late-binding tuzağına düşme — varsayılan argüman kalıbını kullan."
+  starterCode={`def kareler():\n    fonksiyonlar = []\n    for i in range(4):\n        # i'yi dondurarak i*i döndüren lambda ekle\n        pass\n    return fonksiyonlar`}
+  tests={`fns = kareler()\nassert [f() for f in fns] == [0, 1, 4, 9]\nassert fns[2]() == 4\nassert fns[3]() == 9`}
+  hintOnFail={`fonksiyonlar.append(lambda i=i: i * i) yaz. Soldaki i=i değeri o anki döngü değeriyle dondurur; lambda gövdesi i * i döndürür.`}
+  solution={`def kareler():\n    fonksiyonlar = []\n    for i in range(4):\n        fonksiyonlar.append(lambda i=i: i * i)\n    return fonksiyonlar`}
+/>
+
+## 📝 Özet
+- **Late-binding:** Closure değişkenin değerini değil, kendisini yakalar; fonksiyon çağrıldığı an okunur. Döngüde üretilen fonksiyonlar son değeri paylaşır.
+- **Çözüm:** `lambda x=x: ...` gibi varsayılan argümanla değeri üretim anında dondur.
+- **Mutable default:** Varsayılan argüman bir kez değerlenir. Boş `list`/`dict` varsayılanı tüm çağrılarda paylaşılır, değişiklikler birikir.
+- **Çözüm:** Varsayılanı `None` yap, gövdede taze nesne üret (`if x is None: x = []`).
+- İkisinin ortak dersi: Python "ne zaman değerlendirir?" sorusunu net bilmek senior farkıdır.

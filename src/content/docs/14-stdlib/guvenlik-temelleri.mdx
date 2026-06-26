@@ -1,0 +1,124 @@
+---
+title: Güvenlik Temelleri (secrets, hashlib, hmac)
+description: "Token için secrets, parola için hashlib salt'lı hash, hmac.compare_digest ile timing-attack savunması ve uuid"
+sidebar:
+  order: 6.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste güvenlikle ilgili dört temel aracı öğreneceksin: **token** (oturum/giriş anahtarı gibi rastgele gizli değer) üretmek için `secrets`, **parola** saklamak için `hashlib`, iki gizli değeri **güvenli** karşılaştırmak için `hmac.compare_digest`, ve benzersiz kimlik için `uuid`. Asıl mesele şu: "rastgele" sandığın `random` aslında **güvenli değildir** ve bu gerçek bir açıktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Zar vs. kasa kilidi:** `random` modülü oyuncak bir zardır — eğlence için harika ama saldırgan birkaç atışı görünce sonrakini **tahmin edebilir** (içindeki formül bilinir). `secrets` ise bankamatik kasasının kilidi gibidir: tahmin edilemez kaynaktan değer üretir.
+
+**Parola hash'i** ise kıyma makinesidir: eti (parolayı) kıymaya çevirebilirsin ama kıymadan eti geri yapamazsın. Üstelik **salt** (her parolaya eklenen rastgele tuz) sayesinde aynı parola bile herkeste farklı kıymaya dönüşür; saldırgan hazır listelerle eşleştiremez.
+
+**Timing attack** ise şuna benzer: bir kasayı açarken doğru rakama gelince tıklama sesi gelirse, hırsız sesi dinleyerek şifreyi tek tek bulur. `compare_digest` bu "tıklama sesini" keser — karşılaştırma her zaman aynı sürede biter.
+</Callout>
+
+## 📖 Kavram
+
+### 1. `secrets` vs `random`
+`random` **deterministiktir**: aynı tohumdan (seed) hep aynı diziyi üretir; saldırgan çıktıyı görerek sonrakini tahmin edebilir. Token, şifre sıfırlama anahtarı, API anahtarı gibi **güvenlik** gereken her yerde `secrets` kullan.
+
+```
+import secrets
+secrets.token_hex(16)      # 32 karakterlik hex token
+secrets.token_urlsafe(16)  # URL'de güvenli token
+secrets.choice(liste)      # güvenli rastgele seçim
+```
+
+### 2. `hashlib` ile parola
+**Parolayı asla düz metin saklama.** Ama düz `sha256(parola)` de yetmez: çok hızlıdır, saldırgan saniyede milyarlarca tahmin dener. Doğrusu **yavaş** ve **salt'lı** bir fonksiyon: `pbkdf2_hmac` veya `scrypt`.
+
+```
+import hashlib, secrets
+salt = secrets.token_bytes(16)
+hash_ = hashlib.pbkdf2_hmac("sha256", parola.encode(), salt, 200_000)
+```
+
+`salt` her kullanıcı için **farklı** ve rastgeledir; hash ile birlikte saklanır. Yavaşlık (yüksek iterasyon) saldırganı boğar ama tek girişte fark edilmez.
+
+### 3. `hmac.compare_digest` — sabit zaman
+İki gizli değeri `==` ile karşılaştırma! `==` ilk farklı karakterde **hemen** durur; saldırgan cevap süresini ölçerek doğru karakterleri tek tek bulabilir (timing attack). `hmac.compare_digest` her zaman **aynı süre** çalışır.
+
+### 4. `uuid` — benzersiz kimlik
+`uuid.uuid4()` rastgele, neredeyse asla çakışmayan bir kimlik üretir (kullanıcı id, dosya adı). **Not:** uuid4 benzersizdir ama güvenli token yerine geçmez; gizli anahtar için yine `secrets`.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import secrets, hashlib, hmac, uuid
+
+# 1) Guvenli token (random DEGIL)
+token = secrets.token_urlsafe(16)
+print("Token :", token)
+
+# 2) Parolayi salt'li ve yavas hashle
+def parola_hashle(parola: str):
+    salt = secrets.token_bytes(16)
+    h = hashlib.pbkdf2_hmac("sha256", parola.encode(), salt, 200_000)
+    return salt, h
+
+salt, kayitli = parola_hashle("kediKopek123")
+print("Salt uzunlugu :", len(salt))
+print("Hash uzunlugu :", len(kayitli))
+
+# 3) Giris dogrulama: ayni salt ile tekrar hashle, SABIT ZAMANLI karsilastir
+def dogrula(deneme: str, salt: bytes, kayitli: bytes) -> bool:
+    yeni = hashlib.pbkdf2_hmac("sha256", deneme.encode(), salt, 200_000)
+    return hmac.compare_digest(yeni, kayitli)   # == DEGIL!
+
+print("Dogru parola  :", dogrula("kediKopek123", salt, kayitli))
+print("Yanlis parola :", dogrula("yanlis", salt, kayitli))
+
+# 4) Benzersiz kimlik
+print("UUID :", uuid.uuid4())`} />
+
+## 🔬 Adım Adım
+1. `secrets.token_urlsafe(16)` → tahmin edilemez, URL'de kullanılabilir bir token üretir. `random` olsaydı çıktıdan sonrakiler tahmin edilebilirdi.
+2. `secrets.token_bytes(16)` → her parola için **yeni salt**. Aynı parola iki kullanıcıda farklı hash'e dönüşür; hazır "rainbow table" listeleri işe yaramaz.
+3. `pbkdf2_hmac("sha256", ..., 200_000)` → 200 bin tur döner; kasten yavaştır. Saldırgan saniyede çok az tahmin yapabilir.
+4. Doğrulamada **aynı salt** ile tekrar hashlersin; saklanan parola değil, parolanın hash'idir.
+5. `hmac.compare_digest(yeni, kayitli)` → ilk farkta durmaz, hep aynı sürede biter; timing attack'i engeller.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Token/şifre için `random` kullanma — bu gerçek bir güvenlik açığıdır.** `random.random()`, `random.choice()` tahmin edilebilir. Güvenlik gereken her değerde `secrets` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Parolayı düz `hashlib.sha256(parola)` ile saklama.** Çok hızlıdır ve salt yoktur; saldırgan hazır listelerle saniyede kırar. `pbkdf2_hmac` (yüksek iterasyon) veya `scrypt` + rastgele salt kullan.
+</Callout>
+
+<Callout type="uyari">
+**Gizli değerleri `==` ile karşılaştırma.** Token, hash, imza karşılaştırırken `if a == b` timing attack'e açıktır. `hmac.compare_digest(a, b)` kullan — sabit zamanlı.
+</Callout>
+
+<Callout type="uyari">
+**`uuid4`'ü güvenlik token'ı yerine kullanma.** Benzersizdir ama bazı sürümlerde tahmin edilebilirlik tartışması vardır; gizli anahtar gerektiğinde `secrets`'a güven.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/guvenlik-temelleri/ex1"
+  prompt="hmac.compare_digest kullanarak iki byte değerini SABIT ZAMANLI karşılaştır. a = b'gizli', b = b'gizli' için sonucu 'esit' değişkenine ata (True olmalı)."
+  starterCode={`import hmac\na = b"gizli"\nb = b"gizli"\n# esit = ... (compare_digest ile)`}
+  tests={`assert esit is True`}
+  hintOnFail={`esit = hmac.compare_digest(a, b) yaz. compare_digest sabit zamanli karsilastirir; == kullanma.`}
+  solution={`import hmac\na = b"gizli"\nb = b"gizli"\nesit = hmac.compare_digest(a, b)`}
+/>
+
+## 📝 Özet
+- **Token = `secrets`**, `random` değil. `random` tahmin edilebilir; güvenlik gereken her değer `secrets` ile.
+- **Parola = salt'lı + yavaş hash**: `pbkdf2_hmac` (veya `scrypt`) + her kullanıcıya rastgele salt. Düz `sha256` yetmez.
+- **Karşılaştırma = `hmac.compare_digest`**: gizli değerleri `==` ile karşılaştırmak timing attack açar.
+- **`uuid4`** benzersiz kimlik içindir; güvenli token yerine geçmez.

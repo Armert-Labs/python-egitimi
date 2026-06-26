@@ -1,0 +1,164 @@
+---
+title: "Proje: Bellek-Dostu CSV Dönüştürücü"
+description: "Generator pipeline + yield from + functools ile çok-büyük CSV'yi satır satır okuyup dönüştüren ve sayfalanmış veri üreten araç"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede çok büyük bir **CSV** (Comma-Separated Values: virgülle ayrılmış değerler) dosyasını belleğe sığdırmadan satır satır okuyup dönüştüren ve sonucu **sayfalar (sayfa = chunk)** halinde üreten bir araç yazacağız. Kullanacağımız senior teknikleri: **generator pipeline** (lazy akış), **yield from** (alt-akış delegasyonu) ve **functools** (`reduce` ile özet, `partial` ile yapılandırma). Sonuç: gigabaytlık bir CSV'yi sabit bellekle temizleyip dönüştürebilen, çıktısını 100'erlik sayfalara bölen pratik bir dönüştürücü.
+
+## 🗺️ Plan
+CSV akışını uçtan uca tembel tutacağız:
+
+1. **oku** — CSV satırlarını tek tek akıt
+2. **başlık ayır** — ilk satırı başlık olarak al, gerisini akıt
+3. **sözlüğe çevir** — her satırı `{sütun: değer}` sözlüğüne dönüştür
+4. **dönüştür** — alanları temizle/tipe çevir (örn. `fiyat` → float)
+5. **sayfala (paginate)** — akışı N'erli gruplara böl (`yield from` ile)
+6. **özetle** — `functools.reduce` ile toplam/ortalama gibi tek geçişli özet
+
+<Callout type="ipucu">
+Python'un yerleşik **csv** modülü de vardır ve tırnak/virgül kaçışlarını doğru işler. Bu projede mantığı net görmek için `split(",")` kullanıyoruz; gerçek/karmaşık CSV'lerde `import csv; csv.reader(dosya)` tercih et — o da satır satır (lazy) okur.
+</Callout>
+
+## 🧩 Parçalar
+Her parça bir generator. Sayfalama için `yield from` ile bir sayfayı (liste) tek tek değil, **bütün olarak** akıtırız:
+
+```
+from functools import reduce, partial
+
+def sozluge_cevir(satirlar, basliklar):
+    for s in satirlar:
+        degerler = s.strip().split(",")
+        yield dict(zip(basliklar, degerler))
+
+def sayfala(kayitlar, boyut):           # paginate: N'erli gruplar
+    sayfa = []
+    for kayit in kayitlar:
+        sayfa.append(kayit)
+        if len(sayfa) == boyut:
+            yield sayfa
+            sayfa = []
+    if sayfa:                           # son yarim sayfa
+        yield sayfa
+```
+
+## ▶️ Tam Proje Kodu
+
+<PyCell code={`import io
+from functools import reduce, partial
+
+ham_csv = """ad,sehir,fiyat
+Ali,Ankara,12.5
+Veli,Izmir,8.0
+Ayse,Ankara,20.0
+Can,Izmir,5.5
+Demir,Bursa,15.0"""
+
+def oku(kaynak):
+    for satir in kaynak:
+        yield satir
+
+def baslik_ayir(satirlar):
+    it = iter(satirlar)
+    basliklar = next(it).strip().split(",")   # ilk satir baslik
+    return basliklar, it                      # geri kalan akis
+
+def sozluge_cevir(satirlar, basliklar):
+    for s in satirlar:
+        s = s.strip()
+        if not s:
+            continue
+        yield dict(zip(basliklar, s.split(",")))
+
+def donustur(kayitlar):
+    for k in kayitlar:
+        k = dict(k)
+        k["fiyat"] = float(k["fiyat"])       # tip dönüsümü
+        k["ad"] = k["ad"].upper()
+        yield k
+
+def sayfala(kayitlar, boyut):
+    sayfa = []
+    for kayit in kayitlar:
+        sayfa.append(kayit)
+        if len(sayfa) == boyut:
+            yield sayfa
+            sayfa = []
+    if sayfa:
+        yield sayfa
+
+# --- Pipeline'i kur ---
+basliklar, geri_kalan = baslik_ayir(oku(io.StringIO(ham_csv)))
+kayitlar = sozluge_cevir(geri_kalan, basliklar)
+donmus = donustur(kayitlar)
+
+# 2'serli sayfalar halinde üret (lazy)
+print("=== Sayfalar (2'serli) ===")
+for i, sayfa in enumerate(sayfala(donmus, 2), 1):
+    adlar = [k["ad"] for k in sayfa]
+    print(f"Sayfa {i}: {adlar}")
+
+# --- functools.reduce ile tek geçiste toplam fiyat ---
+# (pipeline'i yeniden kuruyoruz çünkü öncekini tükettik)
+basliklar2, gk2 = baslik_ayir(oku(io.StringIO(ham_csv)))
+akis2 = donustur(sozluge_cevir(gk2, basliklar2))
+toplam = reduce(lambda acc, k: acc + k["fiyat"], akis2, 0.0)
+print("\\nToplam fiyat:", toplam)`} />
+
+## 🔬 Adım Adım
+1. **baslik_ayir:** Akıştan `next(it)` ile **sadece ilk satırı** çeker (başlık), geri kalan iterator'ı olduğu gibi döndürür. Tüm dosyayı okumaz — sadece bir satır tüketir.
+2. **sozluge_cevir:** Her satırı `zip(basliklar, degerler)` ile `{"ad": ..., "sehir": ..., "fiyat": ...}` sözlüğüne çevirir. `zip` başlık ve değerleri eşler.
+3. **donustur:** Her sözlükte `fiyat`'ı `float`'a çevirir, `ad`'ı büyütür. Sözlüğü kopyalar (`dict(k)`) ki kaynak bozulmasın. Hâlâ her an bellekte tek kayıt var.
+4. **sayfala:** Kayıtları biriktirip `boyut`'a ulaşınca **sayfayı (liste) yield eder**, sonra sıfırlar. Döngü sonunda yarım kalan sayfayı da verir. Böylece akış N'erli bloklara bölünür (API sayfalaması gibi).
+5. **reduce ile özet:** `functools.reduce` akışı **tek geçişte** dolaşıp toplam fiyatı hesaplar — listeye çevirmeden. `acc` biriken toplam, `k["fiyat"]` her adımda eklenen değer.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek dosya + csv modülü):** Gerçek projede `io.StringIO(ham_csv)` yerine `open("veri.csv", encoding="utf-8")` ve ayrıştırma için `csv.reader` kullan. Çalıştırmak için: `uv run python csv_donustur.py`. Bu yapı sabit bellekle çok büyük dosyaları işler.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Başlık satırını veri sanma.** İlk satırı `next()` ile ayırmazsan, başlık (`ad,sehir,fiyat`) de bir "kayıt" olarak akışa karışır ve `float("fiyat")` `ValueError` verir. Başlığı her zaman önce ayır.
+</Callout>
+
+<Callout type="uyari">
+**Pipeline'ı iki kez tüketme.** Sayfalamayı çalıştırınca akış tükenir; `reduce` için aynı akışı tekrar kullanamazsın (boş döner). Bu yüzden özet için pipeline'ı **yeniden kurduk**. Hem sayfalama hem özet tek geçişte gerekiyorsa, özeti sayfalama döngüsü **içinde** biriktir.
+</Callout>
+
+<Callout type="uyari">
+**`split(",")`'ın sınırını bil.** İçinde virgül veya tırnak olan alanlarda (`"Ankara, TR"`) basit `split` yanlış böler. Üretim CSV'lerinde **`csv` modülünü** kullan — bu kaçış kurallarını doğru işler ve yine lazy okur.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Başlık satırı `next()` ile ayrıldı, veriye karışmadı mı?
+- [ ] Her satır `zip(basliklar, ...)` ile sözlüğe çevriliyor mu?
+- [ ] Dönüşüm aşaması kaynak sözlüğü kopyalıyor, mutasyon yapmıyor mu?
+- [ ] `sayfala` son yarım sayfayı da `yield` ediyor mu?
+- [ ] Özet `reduce` ile tek geçişte mi alınıyor (listeye çevirmeden)?
+- [ ] Pipeline iki kez tüketilmiyor, gerekirse yeniden kuruluyor mu?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/proje-csv-akis/ex1"
+  prompt="Bir 'sayfala' generator'ı yaz: bir iterable'ı 'boyut' büyüklüğünde listelere böler, son yarım grubu da verir. sayfala(range(7), 3) çıktısını list() ile 'sonuc' değişkenine ata. (Beklenen: [[0, 1, 2], [3, 4, 5], [6]])"
+  starterCode={`def sayfala(veri, boyut):\n    sayfa = []\n    for eleman in veri:\n        sayfa.append(eleman)\n        if len(sayfa) == boyut:\n            # sayfayı ver ve sıfırla\n            ...\n    # son yarım sayfa kaldıysa onu da ver\n    ...\n\n# sonuc = list(sayfala(range(7), 3))`}
+  tests={`assert sonuc == [[0, 1, 2], [3, 4, 5], [6]]`}
+  hintOnFail={`Doluysa: yield sayfa; sayfa = []. Döngüden sonra: if sayfa: yield sayfa (son yarım grup için). sonuc = list(sayfala(range(7), 3)).`}
+  solution={`def sayfala(veri, boyut):\n    sayfa = []\n    for eleman in veri:\n        sayfa.append(eleman)\n        if len(sayfa) == boyut:\n            yield sayfa\n            sayfa = []\n    if sayfa:\n        yield sayfa\n\nsonuc = list(sayfala(range(7), 3))`}
+/>
+
+## 📝 Özet
+- Büyük CSV'yi **lazy generator pipeline** ile sabit bellekte işledik: oku → başlık ayır → sözlüğe çevir → dönüştür → sayfala.
+- **Başlık** `next()` ile ayrılır; her satır `zip` ile sözlüğe çevrilir.
+- **sayfala** akışı N'erli bloklara böler (API sayfalaması), son yarım sayfayı da verir.
+- **functools.reduce** ile akış tek geçişte özetlenir (toplam/ortalama) — listeye çevirmeden.
+- Tuzaklar: başlığı veri sanmak, pipeline'ı iki kez tüketmek, karmaşık CSV'de basit `split` kullanmak (yerine `csv` modülü).

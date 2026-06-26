@@ -1,0 +1,109 @@
+---
+title: Iterator Tuzakları — Tükenme, tee ve groupby
+description: "Iterator tek seferliktir; tee bellek tuzağı; groupby öncesi sıralama zorunluluğu — en sık yapılan hatalar"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Iterator ve generator güçlüdür ama üç klasik tuzakları vardır ve hemen herkes bir kez bunlara düşer. Bu derste senior'ların refleksle bildiği üç kuralı öğreneceksin: (1) **iterator tek seferliktir** — gezdikten sonra tükenir (exhaustion), (2) `itertools.tee` ile bir iterator'ı çoğaltmak gizli bir **bellek tuzağıdır**, (3) `itertools.groupby` doğru çalışsın diye **önce sıralama (sort)** gerekir. Bunları bilmek, "neden listem boş çıktı?" gibi saatlerce uğraştıran hataları en baştan önler.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sinema bileti vs. kitap:** Liste bir **kitaptır** — istediğin kadar açıp tekrar okursun. Iterator ise tek girişlik bir **sinema biletidir**: bir kez girersin, film biter, bilet geçersizdir. İkinci kez girmek istersen yeni bilet (yeni iterator) alman gerekir. `groupby` ise raftaki kitapları renge göre gruplamak gibidir: önce **renge göre dizmezsen**, aynı renk rafın farklı yerlerinde dağınık durur ve gruplar bölünür.
+</Callout>
+
+## 📖 Kavram
+**1) Tükenme (exhaustion):** Bir generator/iterator'ı bir kez gezince biter. İkinci `for` döngüsü hiç dönmez.
+
+```
+g = (x for x in range(3))
+list(g)   # [0, 1, 2]
+list(g)   # []  <- tükendi!
+```
+
+**2) tee bellek tuzağı:** `itertools.tee(it, n)` bir iterator'dan `n` bağımsız kopya verir. AMA biri çok ilerler, diğeri geride kalırsa Python aradaki tüm değerleri **bellekte tampona alır** — yani kopyalar arası mesafe büyürse bellek şişer.
+
+```
+from itertools import tee
+a, b = tee(kaynak)   # a çok ilerlerse b için her sey bellekte birikir
+```
+
+**3) groupby ön-koşulu:** `itertools.groupby` **sadece bitişik (ardışık) eşit elemanları** gruplar. Aynı anahtar listenin farklı yerlerinde dağınıksa ayrı gruplar oluşur. Bu yüzden **önce aynı anahtara göre sıralamak** gerekir.
+
+```
+from itertools import groupby
+# YANLIS: sirasiz veri -> bölük bölük gruplar
+# DOGRU: önce sorted(veri, key=...) sonra groupby(..., key=...)
+```
+
+<Callout type="ipucu">
+Bir nesnenin "tek seferlik iterator" mı yoksa "tekrar gezilebilir iterable" mı olduğunu anlamak için: `iter(x) is x` ise tek seferliktir (iterator'lar kendilerini döndürür). Listede `iter(liste) is liste` `False`'tur — yani liste tekrar gezilebilir.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from itertools import groupby
+from operator import itemgetter
+
+# 1) Tükenme: ayni generator'i iki kez gezmek
+g = (x * x for x in range(4))
+birinci = list(g)
+ikinci = list(g)      # tükendi
+print("tükenme -> birinci:", birinci, "| ikinci:", ikinci)
+
+# 2) groupby YANLIS: sirasiz veri
+veri = [("meyve", "elma"), ("sebze", "havuc"),
+        ("meyve", "muz"), ("sebze", "patates")]
+
+yanlis = {k: [x[1] for x in grup] for k, grup in groupby(veri, key=itemgetter(0))}
+print("groupby (sirasiz) ->", yanlis)   # gruplar bölünür!
+
+# 3) groupby DOGRU: önce sirala
+sirali = sorted(veri, key=itemgetter(0))
+dogru = {k: [x[1] for x in grup] for k, grup in groupby(sirali, key=itemgetter(0))}
+print("groupby (sirali)  ->", dogru)`} />
+
+## 🔬 Adım Adım
+1. `g = (x*x for x in range(4))` bir generator'dır (tek seferlik). `list(g)` onu baştan sona gezer ve `[0,1,4,9]` üretir — ama bu sırada **g tükenir**.
+2. İkinci `list(g)` çağrısı boş `[]` döner; çünkü gezilecek değer kalmadı. Hata vermez, sessizce boş döner — bu yüzden tehlikelidir.
+3. `groupby` sırasız `veri`'de çalışınca: `meyve, sebze, meyve, sebze` sırasını gördüğü için **dört ayrı grup** açar; sözlüğe yazarken aynı anahtar ezildiğinden eksik/yanlış sonuç çıkar.
+4. Doğru yolda önce `sorted(..., key=itemgetter(0))` ile aynı anahtarları **yan yana** getiririz: `meyve, meyve, sebze, sebze`.
+5. Artık `groupby` bitişik eşitleri tek grupta toplar; sonuç doğru: `{"meyve": ["elma","muz"], "sebze": ["havuc","patates"]}`.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Generator'ı iki yerde kullanma — sessizce boş döner.** Önce `if any(g): ...` deyip sonra `for x in g:` yazarsan ikinci döngü boştur, çünkü `any` onu tüketti. Birden çok kez gezeceksen başta `veri = list(g)` ile listeye çevir.
+</Callout>
+
+<Callout type="uyari">
+**groupby'dan ÖNCE aynı anahtara göre sort etmeyi unutma.** `groupby` global gruplama yapmaz, sadece **bitişik** eşitleri toplar. Sıralamazsan aynı grup parçalanır — üstelik hata da almazsın, sadece yanlış sonuç. `sorted` ve `groupby` aynı `key`'i kullanmalı.
+</Callout>
+
+<Callout type="uyari">
+**tee'den sonra orijinali kullanma ve kopyaları çok ayrı ilerletme.** `a, b = tee(it)` dedikten sonra `it`'i elle gezme. Ayrıca `a`'yı sonuna kadar tüketip sonra `b`'ye dönersen, Python tüm değerleri bellekte tutar — büyük veride bu bir bellek patlamasıdır. Böyle bir ihtiyaç varsa `list()` daha dürüsttür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/iterator-tuzaklari/ex1"
+  prompt="kayitlar = [('A', 5), ('B', 3), ('A', 2), ('B', 7), ('A', 1)] verilmiş. itertools.groupby ile harfe göre grupla ve her harfin TOPLAM değerini bir sözlüğe koy ('toplamlar'). DİKKAT: groupby öncesi sıralamayı unutma. (Beklenen: {'A': 8, 'B': 10})"
+  starterCode={`from itertools import groupby\nfrom operator import itemgetter\n\nkayitlar = [('A', 5), ('B', 3), ('A', 2), ('B', 7), ('A', 1)]\n# Önce sırala, sonra groupby ile grupla, her grubun değerlerini topla\n# toplamlar = ...`}
+  tests={`assert toplamlar == {'A': 8, 'B': 10}`}
+  hintOnFail={`sirali = sorted(kayitlar, key=itemgetter(0)). Sonra: toplamlar = {k: sum(x[1] for x in grup) for k, grup in groupby(sirali, key=itemgetter(0))}. Sıralamadan groupby yaparsan gruplar bölünür.`}
+  solution={`from itertools import groupby\nfrom operator import itemgetter\n\nkayitlar = [('A', 5), ('B', 3), ('A', 2), ('B', 7), ('A', 1)]\nsirali = sorted(kayitlar, key=itemgetter(0))\ntoplamlar = {k: sum(x[1] for x in grup) for k, grup in groupby(sirali, key=itemgetter(0))}`}
+/>
+
+## 📝 Özet
+- **Iterator/generator tek seferliktir:** bir kez gezince tükenir, ikinci geziş boş döner (hata da vermez). Tekrar gerekiyorsa `list()`'e çevir.
+- **`itertools.tee` bellek tuzağıdır:** kopyalar çok ayrı ilerlerse aradaki değerler bellekte birikir; orijinali tee'den sonra elle gezme.
+- **`groupby` sadece bitişik eşitleri gruplar:** önce aynı `key` ile `sorted` yapmazsan gruplar parçalanır — sessiz yanlış sonuç.
+- "Tek seferlik mi?" kontrolü: `iter(x) is x` ise iterator'dır, tükenir.

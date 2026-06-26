@@ -1,0 +1,161 @@
+---
+title: "Proje: Lazy Log-Analiz Pipeline'ı"
+description: "comprehension + generator + itertools (islice/groupby/chain) + operator ile büyük log dosyasını belleğe sığdırmadan analiz etme"
+sidebar:
+  order: 5.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir senaryoyu çözeceğiz: **büyük bir sunucu log dosyasını** belleğe sığdırmadan (lazy) okuyup filtreleyip seviyeye (INFO/WARN/ERROR) göre gruplayacağız. Tüm track'te öğrendiklerini tek bir akışta birleştireceksin: **generator** (lazy okuma), **comprehension** (dönüştürme), **itertools** (`islice`, `groupby`, `chain`), ve **operator** (`itemgetter`/`attrgetter` ile gruplama anahtarı). Sonuç: 10 milyon satırlık bir logu bile sabit bellekle özetleyebilen bir araç.
+
+## 🗺️ Plan
+Pipeline'ı küçük, tek işlik parçalara böleceğiz; her parça bir öncekinin çıktısını yer:
+
+1. **oku** — log satırlarını tek tek akıt (generator)
+2. **ayrıştır** — her satırı `(zaman, seviye, mesaj)` yapısına çevir
+3. **filtrele** — sadece ilgilendiğimiz seviyeleri geçir
+4. **özetle** — `groupby` ile seviyeye göre say (önce sırala!)
+5. **birleştir** — birden çok log kaynağını `chain` ile tek akışa bağla
+
+<Callout type="ipucu">
+Gerçek projede log satırları bir dosyadan (`open("app.log")`) gelir; bu derste belleğe gömülü örnek metni `io.StringIO` ile dosya gibi okuyacağız. Pipeline kodu **birebir aynı** kalır — kaynağı değiştirmen yeter. Bu, lazy tasarımın en güzel yanıdır.
+</Callout>
+
+## 🧩 Parçalar
+Her parça bir generator ve **tek bir iş** yapar (single responsibility):
+
+```
+def oku(kaynak):                 # Extract
+    for satir in kaynak:
+        yield satir
+
+def ayristir(satirlar):          # Transform: "ZAMAN LEVEL mesaj" -> tuple
+    for s in satirlar:
+        s = s.strip()
+        if not s:
+            continue
+        zaman, seviye, mesaj = s.split(" ", 2)
+        yield (zaman, seviye, mesaj)
+
+def filtrele(kayitlar, seviyeler):   # sadece istenen seviyeler
+    for kayit in kayitlar:
+        if kayit[1] in seviyeler:
+            yield kayit
+```
+
+`groupby` için **operator.itemgetter** ile seviye anahtarını alır, **önce sıralarız** (groupby ön-koşulu).
+
+## ▶️ Tam Proje Kodu
+
+<PyCell code={`import io
+from itertools import groupby, islice, chain
+from operator import itemgetter
+
+# --- Iki ayri log kaynagi (gerçekte iki ayri dosya olurdu) ---
+log_a = """2024-01-01T10:00 INFO sistem basladi
+2024-01-01T10:01 ERROR baglanti koptu
+2024-01-01T10:02 INFO istek alindi
+2024-01-01T10:03 WARN bellek yüksek
+
+2024-01-01T10:04 ERROR zaman asimi
+"""
+log_b = """2024-01-01T11:00 INFO yedek alindi
+2024-01-01T11:01 ERROR disk dolu
+2024-01-01T11:02 INFO temizlik bitti
+"""
+
+# --- Pipeline parçalari ---
+def oku(kaynak):
+    for satir in kaynak:
+        yield satir
+
+def ayristir(satirlar):
+    for s in satirlar:
+        s = s.strip()
+        if not s:
+            continue
+        zaman, seviye, mesaj = s.split(" ", 2)
+        yield (zaman, seviye, mesaj)
+
+def filtrele(kayitlar, seviyeler):
+    for kayit in kayitlar:
+        if kayit[1] in seviyeler:
+            yield kayit
+
+# --- Pipeline'i kur: iki kaynagi chain ile birlestir ---
+kaynaklar = chain(oku(io.StringIO(log_a)), oku(io.StringIO(log_b)))
+kayitlar = ayristir(kaynaklar)
+onemli = filtrele(kayitlar, {"ERROR", "WARN"})
+
+# --- groupby için ÖNCE seviyeye göre sirala (ön-kosul!) ---
+sirali = sorted(onemli, key=itemgetter(1))
+ozet = {
+    seviye: [k[2] for k in grup]
+    for seviye, grup in groupby(sirali, key=itemgetter(1))
+}
+
+print("=== Seviyeye göre özet ===")
+for seviye, mesajlar in ozet.items():
+    print(f"{seviye} ({len(mesajlar)}):")
+    for m in mesajlar:
+        print("   -", m)
+
+# --- Bonus: islice ile ilk 2 ERROR'u örnekle ---
+hata_akisi = filtrele(
+    ayristir(chain(oku(io.StringIO(log_a)), oku(io.StringIO(log_b)))),
+    {"ERROR"},
+)
+ilk_iki_hata = list(islice(hata_akisi, 2))
+print("\\nIlk 2 ERROR:", [h[2] for h in ilk_iki_hata])`} />
+
+## 🔬 Adım Adım
+1. **chain ile birleştirme:** `chain(oku(A), oku(B))` iki log kaynağını **tek bir akış** gibi gösterir — kopyalamadan, peş peşe. Üçüncü kaynak gelse `chain`'e eklersin.
+2. **ayrıştır:** Her satırı `split(" ", 2)` ile `(zaman, seviye, mesaj)` tuple'ına çevirir. `2` limiti, mesajdaki boşlukların mesajı bölmesini önler.
+3. **filtrele:** Sadece `{"ERROR", "WARN"}` seviyelerini geçirir; INFO satırları akıştan düşer. Hâlâ hiçbir şey bellekte birikmedi.
+4. **sırala + groupby:** `groupby` bitişik eşitleri grupladığı için, önce `itemgetter(1)` (seviye) ile `sorted` yaparız. Sonra dict comprehension ile her seviyenin mesajlarını toplarız.
+5. **islice ile örnekleme:** Bonus kısımda yeni bir pipeline kurup `islice(..., 2)` ile sadece **ilk 2 ERROR**'u alırız — milyonlarca satır olsa bile gerisi hiç okunmaz.
+
+<Callout type="ipucu">
+**Pro Mod (terminalde gerçek dosyayla):** `io.StringIO(log_a)` yerine `open("app.log", encoding="utf-8")` yazarsan kod aynen çalışır ve gigabaytlık logları sabit bellekle işler. Projeyi başlatmak için: `uv run python log_analiz.py`
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`groupby` öncesi sort'u unutma.** Filtreden çıkan kayıtlar karışık seviyededir; sıralamazsan aynı seviye birden çok gruba bölünür ve özetin yanlış çıkar — hata da almazsın. `sorted` ve `groupby` aynı `itemgetter(1)`'i kullanmalı.
+</Callout>
+
+<Callout type="uyari">
+**Aynı pipeline'ı iki kez tüketme.** `onemli` akışını `sorted` ile bir kez tükettin; aynı `onemli`'yi sonra tekrar gezemezsin (boş döner). Bonus ERROR örneklemesi için bu yüzden **yeni** bir pipeline kurduk.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Her parça tek iş yapan bir **generator** mı? (oku / ayrıştır / filtrele)
+- [ ] Kaynaklar `chain` ile birleştirildi mi, kopyalama yapılmadı mı?
+- [ ] `groupby` öncesi `sorted(..., key=itemgetter(1))` var mı?
+- [ ] Gruplama anahtarı **operator.itemgetter** ile mi alınıyor (lambda yerine)?
+- [ ] Ortada gereksiz `list()` çağrısı yok, tembellik korunuyor mu?
+- [ ] Örnekleme için `islice` kullanıldı, tüm akış tüketilmedi mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/proje-log-pipeline/ex1"
+  prompt="loglar = ['INFO a', 'ERROR b', 'INFO c', 'ERROR d', 'WARN e'] verilmiş. Generator ile her satırı (seviye, mesaj) tuple'ına ayır, itertools.groupby + operator.itemgetter ile seviyeye göre SAY ve sonucu 'sayim' sözlüğüne koy. (Sıralamayı unutma! Beklenen: {'ERROR': 2, 'INFO': 2, 'WARN': 1})"
+  starterCode={`from itertools import groupby\nfrom operator import itemgetter\n\nloglar = ['INFO a', 'ERROR b', 'INFO c', 'ERROR d', 'WARN e']\n# 1) Her satırı (seviye, mesaj) yap (split kullan)\n# 2) seviyeye göre sırala\n# 3) groupby ile say\n# sayim = ...`}
+  tests={`assert sayim == {'ERROR': 2, 'INFO': 2, 'WARN': 1}`}
+  hintOnFail={`kayitlar = (s.split(" ", 1) for s in loglar); sirali = sorted(kayitlar, key=itemgetter(0)); sayim = {k: sum(1 for _ in g) for k, g in groupby(sirali, key=itemgetter(0))}. groupby öncesi sort şart.`}
+  solution={`from itertools import groupby\nfrom operator import itemgetter\n\nloglar = ['INFO a', 'ERROR b', 'INFO c', 'ERROR d', 'WARN e']\nkayitlar = (s.split(" ", 1) for s in loglar)\nsirali = sorted(kayitlar, key=itemgetter(0))\nsayim = {k: sum(1 for _ in g) for k, g in groupby(sirali, key=itemgetter(0))}`}
+/>
+
+## 📝 Özet
+- Büyük logları **lazy pipeline** ile sabit bellekte analiz ettik: oku → ayrıştır → filtrele → grupla.
+- **chain** birden çok kaynağı tek akışta birleştirir; kaynağı `StringIO`'dan gerçek dosyaya çevirmek kodu bozmaz.
+- **groupby** öncesi **operator.itemgetter** anahtarıyla `sorted` zorunludur (ön-koşul).
+- **islice** ile akışı tüketmeden örnek (ilk N) alınır.
+- Her parça tek iş yapan bir generator; ortada `list()` yok, pipeline iki kez tüketilmez.

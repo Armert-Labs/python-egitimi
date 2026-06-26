@@ -1,0 +1,149 @@
+---
+title: "Proje: Dayanıklılık Decorator Kütüphanesi"
+description: "retry+backoff, timeout, rate-limit ve cache decorator'larını stacking ile birleştiren araç kutusu"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, kararsız işlemleri güvene alan yeniden kullanılabilir bir **dayanıklılık (resilience) araç kutusu** yazacaksın: yeniden deneyen **retry**, sonuçları saklayan **cache**, çağrı sayısını sınırlayan **rate-limit** ve süre ölçen **timing**. Sonra bunları **stacking** ile üst üste koyup tek bir fonksiyonu hem önbellekli hem dayanıklı hâle getireceksin. Buradaki her parça önceki derslerden tanıdığın kalıpların bir araya gelmesidir.
+
+## 🗺️ Plan
+Dört decorator + bir birleşik örnek:
+
+1. **`retry(kez)`** — hata fırlatırsa belirtilen kez kadar tekrar dener (gerçek hayatta her turda beklemeyi `kat` ile büyütür — backoff).
+2. **`cache`** — aynı argümanla gelen sonucu saklar (mini `lru_cache`).
+3. **`rate_limit(max_cagri)`** — fonksiyon en fazla `max_cagri` kez çağrılabilir; aşılırsa hata fırlatır.
+4. **`timing`** — çalışma süresini ölçer (tarayıcıda `time.perf_counter` güvenli).
+5. **Birleştirme** — hepsini doğru sırayla stack'leyip davranışı gözlemleme.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir kalenin savunma katmanları:** Düşman (hata) gelince kalenin tek bir duvarı yoktur; üst üste **katmanlar** vardır. En dışta hız sınırı (rate-limit: "saatte şu kadar saldırı"), sonra hafıza (cache: "bu saldırıyı zaten gördüm, cevabı hazır"), en içte yeniden deneme (retry: "ok geçmediyse tekrar at"). Her katman ayrı bir görev yapar; **stacking** ile bunları üst üste dizersin. Doğru sıralama, kalenin verimini belirler — cache'i retry'ın dışına koyarsan, başarılı sonuç bir kez bulunduktan sonra retry hiç tetiklenmez.
+</Callout>
+
+## 🧩 Parçalar
+
+### Parça 1 — retry
+Bir döngüde fonksiyonu çağırır; hata olursa son denemeye kadar tekrar dener, son denemede de olmazsa hatayı yukarı iletir.
+
+### Parça 2 — cache
+Argümanları bir sözlük anahtarı yapar (`args` tuple'ı); sonucu saklar, tekrar gelirse hesaplamadan verir.
+
+### Parça 3 — rate_limit
+Bir sayaç (closure ya da örnek durumu) tutar; her çağrıda artırır, sınırı aşınca `RuntimeError` fırlatır.
+
+### Parça 4 — timing
+`time.perf_counter()` ile başlangıç/bitiş alır, geçen süreyi (çok küçük olsa da) raporlar.
+
+## ▶️ Tam Kod
+
+<PyCell code={`from functools import wraps
+import time
+
+# 1) retry: hata verirse tekrar dene
+def retry(kez=3):
+    def dekorator(fonk):
+        @wraps(fonk)
+        def sarmal(*a, **k):
+            son = None
+            for deneme in range(1, kez + 1):
+                try:
+                    return fonk(*a, **k)
+                except Exception as e:
+                    son = e
+                    print(f"  [retry] deneme {deneme} başarısız: {e}")
+            raise son
+        return sarmal
+    return dekorator
+
+# 2) cache: aynı argümanla sonucu sakla
+def cache(fonk):
+    saklanan = {}
+    @wraps(fonk)
+    def sarmal(*a):
+        if a in saklanan:
+            print(f"  [cache] {a} -> defterden")
+            return saklanan[a]
+        sonuc = fonk(*a)
+        saklanan[a] = sonuc
+        return sonuc
+    return sarmal
+
+# 3) rate_limit: en fazla N çağrı
+def rate_limit(max_cagri):
+    def dekorator(fonk):
+        durum = {"n": 0}
+        @wraps(fonk)
+        def sarmal(*a, **k):
+            durum["n"] += 1
+            if durum["n"] > max_cagri:
+                raise RuntimeError(f"sınır aşıldı (max {max_cagri})")
+            return fonk(*a, **k)
+        return sarmal
+    return dekorator
+
+# 4) timing: süre ölç
+def timing(fonk):
+    @wraps(fonk)
+    def sarmal(*a, **k):
+        bas = time.perf_counter()
+        sonuc = fonk(*a, **k)
+        sure = (time.perf_counter() - bas) * 1000
+        print(f"  [timing] {fonk.__name__}: {sure:.3f} ms")
+        return sonuc
+    return sarmal
+
+
+# --- BİRLEŞTİRME: stacking ---
+sayac = {"n": 0}
+
+@timing                 # en dış: toplam süreyi ölçer
+@cache                  # sonra: aynı girdiyi hatırlar
+@retry(kez=3)           # en iç: hata olursa tekrar dener
+def agir_hesap(x):
+    sayac["n"] += 1
+    if sayac["n"] < 2:          # ilk çağrı bir kez patlasın
+        raise RuntimeError("geçici dalgalanma")
+    return x * x
+
+print("1. çağrı:", agir_hesap(5))    # retry devreye girer, sonra cache'lenir
+print("2. çağrı:", agir_hesap(5))    # cache'ten gelir, hesap yok
+print("3. çağrı:", agir_hesap(7))    # yeni argüman, taze hesap`} />
+
+## 🔬 Nasıl Çalışıyor
+1. **Stacking çözümü:** `@timing @cache @retry(3) def agir_hesap` = `timing(cache(retry(3)(agir_hesap)))`. Yani en içte retry, ortada cache, en dışta timing var.
+2. **1. çağrı `agir_hesap(5)`:** timing zamanı başlatır → cache'te 5 yok → retry'a gider. İlk deneme `RuntimeError` verir (`sayac=1`), retry 2. denemeye geçer (`sayac=2`), 25 döner. Cache 25'i `(5,)` anahtarıyla saklar. timing süreyi basar.
+3. **2. çağrı `agir_hesap(5)`:** timing başlar → cache'te `(5,)` **var** → `[cache] (5,) -> defterden` basılır, 25 döner. retry ve gerçek hesap **hiç çalışmaz**. Bu, cache'i retry'ın **dışına** koymanın faydasıdır.
+4. **3. çağrı `agir_hesap(7)`:** cache'te `(7,)` yok → retry'a iner. `sayac` artık 2'den büyük, ilk denemede başarılı, 49 döner ve cache'lenir.
+5. **Sıra neden önemli?** `retry` en içte olmalı ki yalnızca **gerçek hesap** tekrar denensin. `cache` retry'ı sarmalı ki başarılı sonuç bir daha hiç hesaplanmasın. `timing` en dışta ki **tüm zinciri** ölçsün.
+
+## ✅ Kontrol Listesi
+- [ ] Dört decorator da `@wraps(fonk)` kullanıyor.
+- [ ] `retry` son deneme de başarısızsa hatayı `raise` ile iletiyor (yutmuyor).
+- [ ] `cache` argümanları (`a` tuple) anahtar yapıyor ve tekrar eden çağrıda hesaplamıyor.
+- [ ] `rate_limit` durumu closure içinde (`durum` dict) tutuyor, sınır aşılınca `RuntimeError` fırlatıyor.
+- [ ] Stacking sırası: `retry` en iç, `cache` ortada, `timing` en dış.
+- [ ] Cache isabetinde retry ve gerçek fonksiyon hiç çalışmıyor.
+
+<Callout type="uyari">
+**Stacking sırası davranışı tümden değiştirir.** `@retry` `@cache`'in **dışına** çıkarsa, cache isabetlerinde bile retry döngüsü kurulur ve hatalı bir cache değeri varsa boşuna tekrar denenir. Genel kural: **en içte gerçek işi yapan/yeniden denenen** (retry), **dışında onu hatırlayan** (cache), **en dışta gözlemleyen** (timing/log). Sırayı her zaman bilinçli seç.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (gerçek dayanıklılık):** Tarayıcıda `time.sleep` ile gerçek backoff/rate-limit çalışmaz. Kendi makinende `uv add tenacity` ile `@retry(stop=stop_after_attempt(3), wait=wait_exponential())`, rate-limit için `uv add ratelimit` ile `@limits(calls=5, period=60)` kullan. Çalıştırmak: `uv run python dayaniklilik.py`.
+</Callout>
+
+## 📝 Özet
+- Dayanıklılık araç kutusu = **retry + cache + rate_limit + timing**, hepsi bağımsız, yeniden kullanılabilir decorator'lar.
+- Her biri tek bir cross-cutting concern'i (yeniden deneme, önbellek, sınır, ölçüm) ana mantıktan ayırır.
+- **Stacking** ile birleştirilir; sıra kritiktir: retry en iç, cache ortada, timing/log en dış.
+- Cache isabetinde alttaki katmanlar (retry, gerçek hesap) hiç çalışmaz — bu, sıralamanın bilinçli sonucudur.
+- `rate_limit` durumu closure içinde tutar; `retry` son denemede hatayı yutmaz, yukarı iletir.
+- Production'da gerçek backoff/rate-limit için `tenacity`/`ratelimit` gibi kütüphaneleri tercih et.

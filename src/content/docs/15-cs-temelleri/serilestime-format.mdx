@@ -1,0 +1,145 @@
+---
+title: "Serileştirme ve Dosya Formatları"
+description: "CSV/JSON/Parquet/binary seçimi, akışla (streaming) okuma, sıkıştırma, hash/checksum ve atomik yazma"
+sidebar:
+  order: 5.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste veriyi diske/ağa **güvenli ve verimli** yazıp okumayı öğreneceksin: **serileştirme** (serialization: bir nesneyi saklanabilir/iletilebilir baytlara çevirme) nedir, hangi **format** ne zaman doğru (CSV, JSON, Parquet, binary), büyük dosyayı belleğe sığdırmadan **akışla (streaming)** nasıl okursun, **sıkıştırma** ne kazandırır, **hash/checksum** ile bütünlüğü nasıl doğrularsın ve **atomik yazma** ile yarım kalmış bozuk dosyadan nasıl kaçınırsın. Bunlar veri taşımanın günlük gerçeğidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Eşya taşımak / paketlemek:**
+
+- **CSV:** Düz bir liste — kolay okunur, herkes açar, ama "kutu içinde kutu" (iç içe yapı) koyamazsın.
+- **JSON:** Etiketli, iç içe kutular — esnek ve okunur, ama hacimli (her kutuda etiket tekrar yazılı).
+- **Parquet:** Profesyonel nakliye konteyneri — sütun sütun düzenli, sıkıştırılmış; çok eşyada müthiş verimli ama düz gözle okunmaz.
+- **Atomik yazma:** Yeni eşyayı **önce yan odaya** dizip bitince **tek hamlede** asıl odayla değiştirmek. Taşıma yarıda kesilirse eski oda hâlâ sağlam durur.
+</Callout>
+
+## 📖 Kavram
+
+### Hangi format ne zaman?
+| Format | Güçlü yanı | Zayıf yanı | Ne zaman |
+|---|---|---|---|
+| **CSV** | Basit, evrensel, insan okur | Tip yok, iç içe veri yok | Düz tablo, paylaşım, Excel |
+| **JSON** | İç içe yapı, esnek, okunur | Hacimli, tip sınırlı | API, yapılandırma, küçük/orta veri |
+| **Parquet** | Sütunlu, sıkıştırılmış, hızlı | İkili (binary), araç gerekir | Büyük analitik veri, sütun sorguları |
+| **Binary (pickle vb.)** | Python nesnesini aynen saklar | Taşınmaz, güvensiz, kırılgan | Sadece kendi geçici ara verin |
+
+### Akışla okuma (streaming)
+Büyük dosyayı **tamamını belleğe almadan**, satır satır veya parça parça işlemek. `for satir in dosya:` dosyayı bir kerede RAM'e yüklemez; her seferinde bir satır verir. Gigabaytlık dosyalar bu sayede küçük bellekte işlenir.
+
+### Sıkıştırma
+Tekrar eden veriyi daha az yer kaplayacak şekilde paketlemek (gzip, zstd...). Diskte/ağda yer ve süre kazandırır; karşılığında sıkıştırma/açma için biraz CPU harcarsın. Metin verisi genelde çok iyi sıkışır.
+
+### Hash / checksum — bütünlük
+**Hash** (örn. SHA-256), bir veriden üretilen sabit boylu parmak izidir. Aynı veri → aynı hash; tek bir bayt değişirse hash tamamen değişir. İndirilen dosyanın **bozulmadığını** doğrulamak için beklenen hash ile karşılaştırırsın (checksum).
+
+### Atomik yazma
+Dosyayı doğrudan üzerine yazmak risklidir: yazma yarıda kesilirse (çökme, elektrik) dosya **bozuk** kalır. Atomik yöntem: **geçici dosyaya yaz → bittiğinde `os.replace` ile yeniden adlandır.** `replace` işletim sisteminde tek, bölünemez bir adımdır → ya tümüyle eski ya tümüyle yeni dosya görünür; arada bozuk hal olmaz.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import io, csv, json, hashlib
+
+# Gercek dosya YOK -> bellek-ici dosya (io.StringIO) ile calisiyoruz
+veri = [
+    {"ad": "Ada", "puan": 90},
+    {"ad": "Bora", "puan": 75},
+    {"ad": "Cem", "puan": 88},
+]
+
+# 1) JSON: ic ice yapiya uygun, okunur
+json_metni = json.dumps(veri, ensure_ascii=False)
+print("JSON:", json_metni)
+
+# 2) CSV: duz tablo. StringIO'yu dosya gibi kullaniyoruz
+tampon = io.StringIO()
+yazici = csv.DictWriter(tampon, fieldnames=["ad", "puan"])
+yazici.writeheader()
+yazici.writerows(veri)
+csv_metni = tampon.getvalue()
+print("\\nCSV:\\n" + csv_metni)
+
+# 3) STREAMING okuma: dosyayi satir satir gez (hepsini RAM'e almadan)
+print("Akisla okuma (90 ustu olanlar):")
+okuyucu = csv.DictReader(io.StringIO(csv_metni))
+for satir in okuyucu:               # her seferinde tek satir
+    if int(satir["puan"]) >= 88:
+        print("  ", satir["ad"], satir["puan"])
+
+# 4) HASH / checksum: verinin parmak izi
+imza = hashlib.sha256(json_metni.encode("utf-8")).hexdigest()
+print("\\nSHA-256 (ilk 16):", imza[:16])
+# Tek harf degisirse hash TAMAMEN degisir:
+imza2 = hashlib.sha256((json_metni + " ").encode("utf-8")).hexdigest()
+print("1 bosluk eklenince :", imza2[:16], "-> farkli mi?", imza != imza2)`} />
+
+Atomik yazma gerçek diskte şöyle yapılır (tarayıcıda gerçek dosya olmadığı için **statik** örnek):
+
+```python
+import os, json, tempfile
+
+def atomik_yaz(yol, veri):
+    klasor = os.path.dirname(yol) or "."
+    # 1) Ayni klasorde GECICI dosyaya yaz
+    with tempfile.NamedTemporaryFile("w", dir=klasor, delete=False,
+                                     encoding="utf-8") as gecici:
+        json.dump(veri, gecici, ensure_ascii=False)
+        gecici.flush()
+        os.fsync(gecici.fileno())   # diske gercekten yazildigindan emin ol
+        gecici_yol = gecici.name
+    # 2) Tek atomik adimda yerine koy: ya eski ya yeni, arada bozuk yok
+    os.replace(gecici_yol, yol)
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Büyük analitik veride **Parquet** standarttır. `uv add pandas pyarrow` ile `df.to_parquet("veri.parquet")` yazıp `pd.read_parquet(...)` ile okursun — sütunlu ve sıkıştırılmış olduğu için CSV'den hem küçük hem hızlıdır. Sıkıştırma için `gzip`/`zstandard`, şema doğrulama için `pydantic` sık kullanılır.
+</Callout>
+
+## 🔬 Adım Adım
+1. **JSON:** `json.dumps` listeyi metne çevirir; iç içe yapıya uygun, okunur. `ensure_ascii=False` Türkçe karakterleri bozmadan yazar.
+2. **CSV:** `io.StringIO` belleği bir dosya gibi davrandırır; `DictWriter` başlık + satırları düz tablo olarak yazar. (Gerçek dosya yerine StringIO kullandık çünkü tarayıcıda disk yok.)
+3. **Streaming:** `DictReader` üzerinde `for satir in ...` döngüsü dosyayı **satır satır** verir — tüm dosyayı belleğe almadan filtreleriz; gigabaytlık veride bu şart.
+4. **Hash:** `sha256(...).hexdigest()` verinin parmak izini üretir. Tek bir boşluk eklediğimizde hash **tamamen** değişir → bütünlük kontrolünün neden işe yaradığını gösterir.
+5. **Atomik yazma (statik):** Önce geçici dosyaya yaz, `fsync` ile diske oturt, sonra `os.replace` ile tek adımda yerine koy → yarım/bozuk dosya hiç görünmez.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Büyük dosyayı `f.read()` ile tek seferde belleğe almak.** Dosya RAM'den büyükse program çöker (MemoryError). Satır satır (`for satir in f:`) veya parça parça **akışla** oku.
+</Callout>
+
+<Callout type="uyari">
+**Hedef dosyanın üstüne doğrudan yazmak.** Yazma sırasında çökme olursa dosya yarım/bozuk kalır. Geçici dosyaya yazıp `os.replace` ile atomik biçimde yerine koy.
+</Callout>
+
+<Callout type="uyari">
+**`pickle` ile güvenilmeyen veri açmak.** `pickle.load` kötü niyetli veriyle **kod çalıştırabilir** ve formatı Python'a/sürüme bağımlıdır. Veri paylaşımı/saklama için JSON, CSV veya Parquet gibi taşınabilir formatları tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/serilestime-format/ex1"
+  prompt="metin değişkeninin SHA-256 hash'ini hesapla ve onaltılık (hex) string olarak 'imza' değişkenine ata. hashlib kullan; metni .encode('utf-8') ile baytlara çevirmeyi unutma."
+  starterCode={`import hashlib\nmetin = "merhaba"\n# imza = ...`}
+  tests={`import hashlib\nassert imza == hashlib.sha256("merhaba".encode("utf-8")).hexdigest()`}
+  hintOnFail={`imza = hashlib.sha256(metin.encode("utf-8")).hexdigest(). Once encode ile baytlara cevir, sonra sha256, sonra hexdigest.`}
+  solution={`import hashlib\nmetin = "merhaba"\nimza = hashlib.sha256(metin.encode("utf-8")).hexdigest()`}
+/>
+
+## 📝 Özet
+- **Format seçimi:** CSV (düz tablo, evrensel), JSON (iç içe, API/config), Parquet (büyük analitik, sütunlu+sıkıştırılmış), binary/pickle (sadece geçici kendi verin).
+- **Streaming:** Büyük dosyayı tamamını belleğe almadan satır/parça okumak; gigabaytlık veri küçük RAM'de işlenir.
+- **Sıkıştırma** yer ve ağ süresi kazandırır (karşılığında biraz CPU); metin çok iyi sıkışır.
+- **Hash/checksum** (SHA-256) veriyle bir parmak izi üretir; bütünlüğü/doğruluğu kontrol etmenin yoludur.
+- **Atomik yazma** (geçici dosya + `os.replace`) çökmede bozuk/yarım dosyayı önler — ya hep ya hiç.

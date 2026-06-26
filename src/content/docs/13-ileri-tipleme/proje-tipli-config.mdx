@@ -1,0 +1,137 @@
+---
+title: "Proje: Tam-Tipli Config Yükleyici"
+description: "TypedDict + Literal + Protocol + narrowing + get_type_hints ile doğrulanan, mypy-strict geçen config modülü"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir araç inşa edeceğiz: bir **konfigürasyon yükleyici** (config loader: programın ayarlarını dosyadan/ortamdan okuyup doğrulayan modül). Ham bir sözlüğü alıp `TypedDict` ile **şeklini**, `Literal` ile **izinli değerleri**, narrowing ve `get_type_hints` ile **çalışma-anı doğrulamasını** birleştireceğiz. Sonuç: dış dünyadan gelen güvenilmez veriyi, içeride güvenle kullanılan tipli bir nesneye çeviren, `mypy --strict` geçen bir modül.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havalimanı pasaport kontrolü:** Uçaktan inen herkes "dış dünyadan" gelir — kim oldukları belirsizdir (`Any`/`dict`). Pasaport kontrolünden geçerler: belge tam mı? Vize geçerli mi? Yaş tutuyor mu? Geçenler artık **doğrulanmış yolcu** olarak ülkeye girer ve içeride kimse tekrar kimlik sormaz. Config yükleyici o kontrol noktasıdır: ham veri kapıda denetlenir, geçen veri içeride tipli ve güvenlidir.
+</Callout>
+
+## 📖 Plan
+Üç katman:
+1. **Şekil (TypedDict):** Config'in hangi anahtarlara, hangi tiplere sahip olacağı.
+2. **Kısıtlar (Literal):** `ortam` yalnızca `"dev" | "prod"` gibi sabitlerden biri olmalı.
+3. **Kapı (doğrulayıcı):** Ham `dict` gelir; anahtar var mı, tip uyuyor mu, Literal değeri geçerli mi diye **çalışma anında** denetlenir. Geçerse tipli config döner, geçmezse net hata.
+
+### Parçalar
+- `AppConfig(TypedDict)` → `ad: str`, `port: int`, `ortam: Ortam`, `debug: bool`.
+- `Ortam = Literal["dev", "prod"]` → izinli ortamlar.
+- `config_yukle(ham: dict) -> AppConfig` → doğrulayan kapı fonksiyonu.
+- `Dogrulanabilir(Protocol)` → "doğrula() metodu olan herhangi bir kaynak" (genişletilebilirlik için).
+
+## ▶️ Kod
+
+<PyCell code={`from typing import TypedDict, Literal, get_type_hints
+
+Ortam = Literal["dev", "prod"]
+
+class AppConfig(TypedDict):
+    ad: str
+    port: int
+    ortam: Ortam
+    debug: bool
+
+GECERLI_ORTAMLAR = ("dev", "prod")
+
+def config_yukle(ham: dict) -> AppConfig:
+    ipuclari = get_type_hints(AppConfig)   # {'ad': str, 'port': int, ...}
+
+    # 1) Eksik anahtar var mi?
+    eksik = [k for k in ipuclari if k not in ham]
+    if eksik:
+        raise ValueError(f"Eksik ayar(lar): {', '.join(eksik)}")
+
+    # 2) Tip kontrolu (Literal alanlarini ayri ele al)
+    for anahtar, beklenen in ipuclari.items():
+        deger = ham[anahtar]
+        if anahtar == "ortam":
+            if deger not in GECERLI_ORTAMLAR:
+                raise ValueError(f"ortam '{deger}' gecersiz; {GECERLI_ORTAMLAR} olmali")
+            continue
+        # bool, int'in alt tipidir; once bool'u ayikla
+        if beklenen is int and isinstance(deger, bool):
+            raise TypeError(f"{anahtar}: int bekleniyordu, bool geldi")
+        if not isinstance(deger, beklenen):
+            raise TypeError(f"{anahtar}: {beklenen.__name__} bekleniyordu, "
+                            f"{type(deger).__name__} geldi")
+
+    # 3) Buraya geldiyse her sey gecerli -> tipli config
+    return ham  # type: ignore[return-value]  # runtime'da dogrulandi
+
+# --- Deneme ---
+iyi = {"ad": "api", "port": 8080, "ortam": "prod", "debug": False}
+print(config_yukle(iyi))
+
+for kotu in [
+    {"ad": "api", "port": 8080, "ortam": "test", "debug": False},   # gecersiz ortam
+    {"ad": "api", "port": "80", "ortam": "dev", "debug": True},     # port str
+    {"ad": "api", "ortam": "dev", "debug": True},                   # port eksik
+]:
+    try:
+        config_yukle(kotu)
+    except (ValueError, TypeError) as e:
+        print("RED:", e)`} />
+
+## 🔬 Adım Adım
+1. `get_type_hints(AppConfig)` → şemanın alan→tip eşlemesini çalışma anında okur. Şemayı tek yerde (TypedDict) tutarız.
+2. **Eksik anahtar denetimi** → şemada olup ham veride olmayan anahtarları toplar, varsa net hata verir.
+3. **Literal alan (`ortam`)** → `isinstance` ile değil, izinli değerler kümesiyle kontrol edilir; `Literal` için doğru yöntem budur.
+4. **bool tuzağı** → Python'da `bool`, `int`'in alt tipidir (`isinstance(True, int)` → `True`). `port: int` alanına `True` sızmasın diye bool'u ayrı eleriz.
+5. **Diğer alanlar** → `isinstance(deger, beklenen)` ile doğrulanır.
+6. Tüm kontroller geçince `ham`'ı `AppConfig` olarak döndürürüz. Tek `# type: ignore[return-value]` gerekçelidir: runtime'da kanıtladık.
+
+## ✅ Kontrol Listesi
+- [ ] `AppConfig` TypedDict tüm alanları ve tiplerini içeriyor.
+- [ ] `Ortam` bir `Literal` ve `GECERLI_ORTAMLAR` ile tutarlı.
+- [ ] Eksik anahtar net `ValueError` veriyor.
+- [ ] Yanlış tip net `TypeError` veriyor.
+- [ ] `port` alanına `True`/`False` (bool) sızmıyor.
+- [ ] Geçerli config olduğu gibi dönüyor, geçersizi reddediyor.
+
+<Callout type="ipucu">
+**Pro Mod — gerçek dosya/ortamdan okuma.** Tarayıcıda dosya yoktur; gerçek projede ham sözlüğü `os.environ` ya da bir `.toml`/`.json`'dan alırsın. Yerelde `mypy --strict config.py` ile denetle:
+```
+uv run mypy --strict config.py
+```
+Doğrulayıcı kapıdan sonra editör `cfg["ortam"]`'ın `Literal["dev","prod"]` olduğunu bilir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`isinstance(x, Literal[...])` çalışmaz.** `Literal`, `isinstance`'a verilebilen bir sınıf değildir; `TypeError` alırsın. Literal alanları **izinli değerler kümesiyle** (`x in GECERLI_ORTAMLAR`) kontrol et.
+</Callout>
+
+<Callout type="uyari">
+**bool'u int sanma.** `isinstance(True, int)` `True` döner. Sayısal alanlara yanlışlıkla `True/False` girmesini istemiyorsan bool'u önce ayrıca ele al; yoksa `port=True` doğrulamadan geçer.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/proje-tipli-config/ex1"
+  prompt="gerekli_alanlar adında bir fonksiyon yaz: bir TypedDict sınıfı ile bir ham dict alsın, get_type_hints kullanarak şemada olup dict'te EKSİK olan anahtarların listesini (sıralı) döndürsün. Hiç eksik yoksa boş liste döndür."
+  starterCode={`from typing import TypedDict, get_type_hints\n\nclass Sema(TypedDict):\n    a: int\n    b: str\n\n# def gerekli_alanlar(sema, ham: dict) -> list[str]:\n#     ...`}
+  tests={`assert gerekli_alanlar(Sema, {"a": 1}) == ["b"]\nassert gerekli_alanlar(Sema, {"a": 1, "b": "x"}) == []\nassert gerekli_alanlar(Sema, {}) == ["a", "b"]`}
+  hintOnFail={`ipuclari = get_type_hints(sema); return [k for k in ipuclari if k not in ham]`}
+  solution={`from typing import TypedDict, get_type_hints\n\nclass Sema(TypedDict):\n    a: int\n    b: str\n\ndef gerekli_alanlar(sema, ham: dict) -> list[str]:\n    ipuclari = get_type_hints(sema)\n    return [k for k in ipuclari if k not in ham]`}
+/>
+
+## 📝 Özet
+- Bir **config yükleyici**, dış dünyadan gelen ham veriyi içeride güvenli kullanılan tipli nesneye çeviren **kapı**dır.
+- **`TypedDict`** şekli, **`Literal`** izinli sabitleri, **`get_type_hints`** runtime'da şemayı okumayı sağlar.
+- **Literal alanları** `isinstance` ile değil, izinli değerler kümesiyle denetlenir.
+- **bool, int'in alt tipidir** — sayısal alanlara sızmasını ayrıca engelle.
+- Doğrulama kapıdan sonra tek bir **gerekçeli** `# type: ignore` ile tipli sonuç döndürülür; modül `mypy --strict` geçer.

@@ -1,0 +1,122 @@
+---
+title: Registration Pattern ve Plugin Sistemi
+description: "Decorator ile kayıt defteri kurma — Flask route / pytest fixture mantığının temeli"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **registration pattern**'i (kayıt deseni) öğreneceksin: bir decorator'ın işi fonksiyonu sarmalamak değil, onu bir **kayıt defterine** (registry — fonksiyonları toplayan bir sözlük/liste) eklemektir. Bu, Flask'taki `@app.route("/")`, pytest'teki `@fixture`, Click'teki `@command` gibi framework'lerin temel mekanizmasıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefon rehberi:** Bir okulda her öğretmen kapısına bir tabela asıyor: "Matematik → 204 numaralı oda". Öğrenci hangi dersin nerede olduğunu merkezi bir **rehberden** bulur, tek tek kapıları çalmaz.
+
+Registration decorator de böyledir: `@route("/anasayfa")` yazdığında fonksiyon kendini bir rehbere (dict) "ben /anasayfa'yı karşılıyorum" diye yazdırır. Sonra sistem bir istek geldiğinde rehbere bakar, doğru fonksiyonu bulur ve çağırır. Fonksiyonu **değiştirmez**, sadece **kaydeder**.
+</Callout>
+
+## 📖 Kavram
+
+### 1) En sade hâli: fonksiyonu sözlüğe ekle
+Registration decorator fonksiyonu **olduğu gibi** geri döndürür; tek yan etkisi onu bir kayıt defterine eklemektir:
+
+```
+KAYIT = {}
+
+def kaydet(isim):
+    def dekorator(fonk):
+        KAYIT[isim] = fonk      # rehbere yaz
+        return fonk             # fonksiyonu DEĞİŞTİRMEDEN döndür
+    return dekorator
+
+@kaydet("topla")
+def topla(a, b):
+    return a + b
+```
+
+Artık `KAYIT["topla"]` ile fonksiyona ulaşırsın. Bu, parametreli decorator'ın (önceki ders) bir uygulamasıdır: `kaydet("topla")` bir decorator döndürür.
+
+### 2) Plugin / dispatch sistemi
+Kayıt defteri sayesinde, gelen bir komut/yolu çalışma zamanında doğru fonksiyona yönlendirebilirsin (dispatch). Yeni bir özellik eklemek için sadece yeni bir `@kaydet(...)` fonksiyonu yazarsın — merkezi kodu (dispatcher'ı) hiç değiştirmezsin. Bu, **Open/Closed prensibidir** (genişlemeye açık, değişikliğe kapalı).
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# Basit bir komut kayıt sistemi (mini CLI / plugin mantığı)
+KOMUTLAR = {}
+
+def komut(isim):
+    """Fonksiyonu 'isim' anahtarıyla kayıt defterine ekler."""
+    def dekorator(fonk):
+        KOMUTLAR[isim] = fonk
+        return fonk
+    return dekorator
+
+@komut("selam")
+def selam(kullanici):
+    return f"Merhaba {kullanici}!"
+
+@komut("toplam")
+def toplam(kullanici):
+    return f"{kullanici}, sonuç: {sum(range(1, 11))}"
+
+@komut("tarih")
+def tarih(kullanici):
+    return f"{kullanici}, bugün ders günü."
+
+def calistir(komut_adi, kullanici):
+    """Dispatcher: kayıt defterine bakar, doğru fonksiyonu çağırır."""
+    fonk = KOMUTLAR.get(komut_adi)
+    if fonk is None:
+        return f"Bilinmeyen komut: {komut_adi}"
+    return fonk(kullanici)
+
+print("Kayıtlı komutlar:", list(KOMUTLAR.keys()))
+print(calistir("selam", "Ayşe"))
+print(calistir("toplam", "Mehmet"))
+print(calistir("tarih", "Can"))
+print(calistir("ucmak", "Zeynep"))   # kayıtsız komut`} />
+
+## 🔬 Adım Adım
+1. `KOMUTLAR = {}` boş kayıt defteridir (registry).
+2. `@komut("selam")` aslında `komut("selam")` çağrılır, bu bir `dekorator` fonksiyonu döndürür. Sonra `dekorator(selam)` çalışır: `KOMUTLAR["selam"] = selam` yapar ve `selam`'ı **değiştirmeden** döndürür.
+3. Üç fonksiyon da kendini kayıt defterine yazar. Modül yüklendiğinde `KOMUTLAR` üç anahtarla dolar — bu "import yan etkisi" framework'lerin sırrıdır.
+4. `calistir("selam", "Ayşe")` dispatcher'dır: defterden `selam` fonksiyonunu bulur, çağırır. Merkezi kod hangi fonksiyonların var olduğunu **bilmek zorunda değildir**.
+5. Yeni komut eklemek? Sadece yeni bir `@komut("...")` fonksiyonu yaz. `calistir`'a dokunmazsın.
+
+<Callout type="ipucu">
+Gerçek framework'lerde kayıt defteri genelde bir sınıf örneğinde tutulur: Flask'ta `app = Flask(__name__)` nesnesi rehberi taşır, `@app.route(...)` o nesnenin metodudur. Mantık birebir aynıdır — sadece global dict yerine örnek özelliği kullanılır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Registration decorator'ın fonksiyonu döndürmeyi unutması.** `def dekorator(fonk): KAYIT[isim] = fonk` yazıp `return fonk` demezsen, decorator `None` döndürür ve `topla` adı `None` olur — fonksiyonu doğrudan çağıramazsın. Registration deseninde fonksiyonu **olduğu gibi geri döndürmek** kuraldır; amaç onu sarmalamak değil, kaydetmektir.
+</Callout>
+
+<Callout type="uyari">
+**Aynı isimle iki kez kayıt sessizce üzerine yazar.** `@komut("selam")` iki farklı fonksiyona konursa ikincisi birincisini ezer ve hata vermez. Büyük plugin sistemlerinde bu sinsi bir bug'dır. Çakışmayı yakalamak için kayıttan önce `if isim in KAYIT: raise ValueError(...)` kontrolü eklemek profesyonel bir alışkanlıktır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/registration-pattern/ex1"
+  prompt="islemci(tip) adında parametreli bir registration decorator yaz. Süslediği fonksiyonu, fonksiyonu DEĞİŞTİRMEDEN, global ISLEMCILER sözlüğüne 'tip' anahtarıyla eklesin ve geri döndürsün. Test, kayıt defterini kontrol edecek."
+  starterCode={`ISLEMCILER = {}\n\ndef islemci(tip):\n    def dekorator(fonk):\n        # fonk'u ISLEMCILER[tip]'e ekle ve fonk'u döndür\n        pass\n    return dekorator\n\n@islemci("json")\ndef json_isle(veri):\n    return "json: " + veri`}
+  tests={`assert "json" in ISLEMCILER\nassert ISLEMCILER["json"] is json_isle\nassert json_isle("x") == "json: x"\n@islemci("csv")\ndef csv_isle(v):\n    return "csv: " + v\nassert ISLEMCILER["csv"]("y") == "csv: y"`}
+  hintOnFail={`dekorator içinde önce ISLEMCILER[tip] = fonk yaz, sonra return fonk de. Fonksiyonu sarmalama, sadece kaydet ve aynen geri döndür.`}
+  solution={`ISLEMCILER = {}\n\ndef islemci(tip):\n    def dekorator(fonk):\n        ISLEMCILER[tip] = fonk\n        return fonk\n    return dekorator\n\n@islemci("json")\ndef json_isle(veri):\n    return "json: " + veri`}
+/>
+
+## 📝 Özet
+- **Registration pattern:** Decorator fonksiyonu sarmalamaz, onu bir **kayıt defterine** (dict/list) ekler ve **değiştirmeden** geri döndürür.
+- Bu, parametreli decorator'ın pratik bir uygulamasıdır: `@kaydet("isim")`.
+- **Dispatcher** kayıt defterine bakarak çalışma zamanında doğru fonksiyonu bulup çağırır.
+- Yeni özellik eklemek merkezi kodu değiştirmeden olur — **Open/Closed** prensibi, framework'lerin (Flask, pytest, Click) özüdür.
+- Dikkat: fonksiyonu geri döndürmeyi unutma; aynı anahtarla çift kayıt sessizce ezer.

@@ -1,0 +1,146 @@
+---
+title: Metaclass Farkındalığı
+description: "type() 3-arg, __prepare__/__new__/__init__ sırası, __init_subclass__ ve metaclass yerine modern alternatifler"
+sidebar:
+  order: 6.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'un en derin köşelerinden birine bakacağız: **metaclass** (üstsınıf — sınıfları üreten "sınıfın sınıfı"). `type()`'ın **üç argümanlı** kullanımı, bir sınıf oluşurken çalışan **`__prepare__` → `__new__` → `__init__`** sırası, ve çoğu zaman metaclass'a gerek bırakmayan modern alternatifler: **`__init_subclass__`** ve **class decorator**. Amaç metaclass'ı *yazmayı sevmek* değil; sihrini **anlamak** ve "buna gerçekten gerek var mı?" yargısını kazanmaktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kalıp üreten kalıp:** Bir fabrikada ürünler (nesneler) bir **kalıptan** (sınıf) çıkar. Peki kalıbın kendisi nereden çıkar? Onu da bir **üst kalıp** (metaclass) basar. Sıradan `class` yazdığında, gizli üst kalıp `type`'tır. Metaclass yazmak, "ben kalıpların nasıl basılacağına karışmak istiyorum" demektir — ürünlere değil, **kalıpların kendisine** kural koyarsın. Çoğu zaman buna gerek yoktur: ürünün doğum anına (`__init_subclass__`) ya da kalıbı çıktıktan sonra rötuşlamaya (decorator) müdahale yeter.
+</Callout>
+
+## 📖 Kavram
+Python'da **sınıflar da nesnedir** ve onları üreten şey `type`'tır. `class` anahtar kelimesi aslında `type(ad, bases, namespace)` çağrısının şekerlemesidir.
+
+**`type()` üç argümanla** bir sınıfı çalışma anında üretir:
+- `ad`: sınıfın adı (str)
+- `bases`: temel sınıflar (tuple)
+- `namespace`: gövde (metotlar/alanlar) — dict
+
+Bir `class` ifadesi çalışırken metaclass'ta şu sıra işler:
+1. **`__prepare__(ad, bases)`** → gövdenin yazılacağı namespace sözlüğünü hazırlar (genelde sıralı dict).
+2. Sınıf gövdesi bu namespace içinde **çalıştırılır** (metotlar tanımlanır).
+3. **`__new__(mcs, ad, bases, ns)`** → sınıf **nesnesini oluşturur** (henüz dönmeden değiştirebilirsin).
+4. **`__init__(cls, ad, bases, ns)`** → oluşmuş sınıfı **ayarlar/kaydeder**.
+
+**`__init_subclass__`:** Bir base sınıfa koyarsın; **her alt sınıf tanımlandığında** otomatik çağrılır. Metaclass'ın çözdüğü işlerin çoğunu (alt sınıf kaydı, doğrulama, varsayılan ayar) çok daha basit çözer.
+
+## ▶️ Canlı Örnek: type() ile sınıfı elle üretmek
+
+<PyCell code={`# Asagidaki iki yol AYNI seyi yapar:
+
+class Kedi1:
+    tur = "memeli"
+    def ses(self):
+        return "miyav"
+
+# ...aynisini type() ile elle uretelim:
+def ses(self):
+    return "miyav"
+
+Kedi2 = type("Kedi2", (), {"tur": "memeli", "ses": ses})
+
+k1, k2 = Kedi1(), Kedi2()
+print(k1.tur, k1.ses())          # memeli miyav
+print(k2.tur, k2.ses())          # memeli miyav
+print(type(Kedi1), type(Kedi2))  # ikisi de <class 'type'>`} />
+
+`type("Kedi2", (), {...})` ile `class Kedi2:` yazmanın **birebir aynısını** elde ettik. Bu, "class sadece type çağrısıdır" gerçeğini gösterir. Her iki sınıfın da metaclass'ı `type`'tır.
+
+## ▶️ Canlı Örnek: metaclass ile oluşum sırası
+
+<PyCell code={`class Izleyen(type):
+    @classmethod
+    def __prepare__(mcs, ad, bases, **kw):
+        print("1) __prepare__ :", ad)
+        return {}                       # namespace sozlugu
+    def __new__(mcs, ad, bases, ns, **kw):
+        print("2) __new__     :", ad)
+        return super().__new__(mcs, ad, bases, ns)
+    def __init__(cls, ad, bases, ns, **kw):
+        print("3) __init__    :", ad)
+        super().__init__(ad, bases, ns)
+
+class Urun(metaclass=Izleyen):
+    fiyat = 10
+
+print("--- sinif hazir ---")
+u = Urun()
+print("ornek olusturuldu:", u.fiyat)`} />
+
+Çıktı sırasını izle: önce `__prepare__` (namespace hazırlanır), sonra gövde çalışır, sonra `__new__` (sınıf nesnesi yaratılır), en son `__init__` (sınıf ayarlanır). Bu üçü **sınıf tanımlanırken** bir kez çalışır; örnek üretmekle (`Urun()`) karıştırma.
+
+## ▶️ Canlı Örnek: modern alternatif — __init_subclass__
+
+<PyCell code={`class Eklenti:
+    kayit = []                          # tum alt siniflarin listesi
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        Eklenti.kayit.append(cls.__name__)   # her alt sinif kendini kaydeder
+
+class A(Eklenti): pass
+class B(Eklenti): pass
+class C(Eklenti): pass
+
+print("kayitli eklentiler:", Eklenti.kayit)   # ['A', 'B', 'C']`} />
+
+Eski Python'da "alt sınıfları otomatik kaydet" için **metaclass** gerekirdi. Artık `__init_subclass__` aynı işi metaclass'ın karmaşası olmadan yapar: her alt sınıf tanımlandığında otomatik çağrılır. Plugin kaydı, alan doğrulama, varsayılan ayar gibi ihtiyaçların çoğu buradan çözülür.
+
+## 🔬 Bu Sihir Nerede Kullanılıyor?
+- **`abc.ABCMeta`**: `@abstractmethod` zorlamasını bir metaclass yapar (soyut metot dolu değilse örnek üretmez).
+- **`enum.Enum`**: üye tanımlarını metaclass ile özel davranışa çevirir.
+- **Django ORM `Model`**: alan tanımlarını (`models.CharField()`) tabloya/SQL'e metaclass ile bağlar.
+- **`type`**: her sınıfın varsayılan metaclass'ı.
+
+## 📖 Senior'ın Yargısı: hangisini seç?
+| İhtiyaç | Önce dene |
+|---|---|
+| Alt sınıfları kaydet / doğrula / varsayılan ver | **`__init_subclass__`** |
+| Tanımlanan sınıfı oluştuktan sonra rötuşla | **class decorator** |
+| Sınıf **oluşma sürecini** köklü değiştir, framework yaz | **metaclass** (son çare) |
+
+<Callout type="ipucu">
+Pratik kural: "Bunu `__init_subclass__` veya bir class decorator ile yapabilir miyim?" diye sor. Cevap evetse metaclass kullanma. Metaclass güçlüdür ama okunması ve birden çok metaclass'ın çakışması zordur; framework yazmıyorsan nadiren gerekir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Metaclass çatışması.** Bir sınıf, metaclass'ları uyumsuz iki baseden türerse `TypeError: metaclass conflict` alırsın. Bu, kütüphaneleri karıştırınca çıkan çözmesi zor bir hatadır — metaclass'tan kaçınmanın bir nedeni de budur.
+</Callout>
+
+<Callout type="uyari">
+**`__new__` vs `__init__` karıştırma.** Metaclass'ta `__new__` sınıf nesnesini **üretir** (değiştireceksen burada), `__init__` ise üretilmişi **ayarlar**. Sınıfın `bases`/`namespace`'ini değiştireceksen `__new__`'da yap; yanlış yerde yaparsan etkisiz kalır.
+</Callout>
+
+<Callout type="uyari">
+**Metaclass'ı "havalı" diye kullanmak.** Çoğu metaclass kodu, `__init_subclass__` veya decorator ile daha sade yazılabilir. Gerekçesiz metaclass = ekibe yük. "Yapabilirim" ile "yapmalıyım" farkını hatırla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/metaclass/ex1"
+  prompt="type() fonksiyonunu kullanarak sinif_uret() adinda bir fonksiyon yaz: 'Robot' adinda, taban sinifi olmayan, 'selam' adli bir metodu olan bir sinif uretip dondursun. selam metodu 'bip bip' string'i dondursun. (Ipucu: type(ad, bases, namespace))"
+  starterCode={`def sinif_uret():\n    # type() ile Robot sinifini uret ve dondur\n    pass`}
+  tests={`Robot = sinif_uret()\nassert Robot.__name__ == 'Robot'\nassert type(Robot) is type\nr = Robot()\nassert r.selam() == 'bip bip'`}
+  hintOnFail={`def selam(self): return 'bip bip'  sonra  return type('Robot', (), {'selam': selam}). bases bos tuple (), namespace metod iceren dict.`}
+  solution={`def sinif_uret():\n    def selam(self):\n        return 'bip bip'\n    return type('Robot', (), {'selam': selam})`}
+/>
+
+## 📝 Özet
+- **Sınıflar da nesnedir**; onları `type` üretir. `class X:` aslında `type("X", bases, ns)` çağrısıdır.
+- Sınıf oluşurken sıra: **`__prepare__` → gövde çalışır → `__new__` (üretir) → `__init__` (ayarlar)**. Bunlar tanımlama anında bir kez işler.
+- **`__init_subclass__`** ve **class decorator**, metaclass'ın çözdüğü işlerin çoğunu (kayıt, doğrulama, varsayılan) çok daha sade yapar.
+- Metaclass'ın gerçek dünyada izi: `ABCMeta`, `Enum`, Django ORM. Sihir budur.
+- Senior yargısı: önce `__init_subclass__`/decorator dene; metaclass'ı yalnızca framework-düzeyi ihtiyaçta, son çare olarak kullan (çatışma + okunabilirlik riski yüksek).

@@ -1,0 +1,140 @@
+---
+title: pathlib ve Atomik Dosya Yazma
+description: "pathlib ile yol işleri, os/shutil/tempfile/glob ve veri bozulmasını önleyen atomik yazma"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **dosya yollarını** (path: bir dosyanın bilgisayardaki adresi) modern yöntemle yazmayı öğreneceksin. Eski yöntem yolları metin (string) gibi birleştirmekti; bu hem hata çıkarır hem işletim sistemleri arasında bozulur. `pathlib` modülü yolu bir **nesne** gibi tutar. Ayrıca dosyayı **atomik** (ya tamamen yazılır ya hiç yazılmaz, yarıda kalmaz) yazarak veri bozulmasını nasıl önleyeceğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Adres yazmak vs. Lego:** Bir adresi tek bir uzun metin olarak yazarsan ("Atatürk Cad No5 Daire3") küçük bir yazım hatası her şeyi bozar; mahalle ile sokağı ayırmak için metni kesip biçmen gerekir. **pathlib** ise Lego gibidir: her parça (klasör, dosya adı, uzantı) ayrı bir tuğladır. Tuğlaları `/` ile birleştirirsin, makine aradaki ayırıcıyı (Windows'ta `\`, Mac/Linux'ta `/`) senin yerine doğru koyar.
+
+**Atomik yazma** ise şuna benzer: bir mektubu doğrudan zarfın üstüne yazmazsın; önce müsvedde kâğıda yazar, bitince temize çekip zarfa koyarsın. Yazarken elektrik kesilse bile zarftaki eski mektup sağlam kalır.
+</Callout>
+
+## 📖 Kavram
+`pathlib.Path`, bir yolu temsil eden nesnedir. En güzel yanı `/` operatörüyle birleştirme:
+
+```
+from pathlib import Path
+kok = Path("/home/ali")
+hedef = kok / "veri" / "rapor.txt"   # işletim sistemine uygun ayırıcıyı kendi koyar
+```
+
+| Eski (kırılgan) | Yeni (pathlib) |
+|---|---|
+| `os.path.join(a, b)` | `Path(a) / b` |
+| `os.path.basename(p)` | `Path(p).name` |
+| `os.path.splitext(p)[1]` | `Path(p).suffix` |
+| `os.path.exists(p)` | `Path(p).exists()` |
+| `open(p).read()` | `Path(p).read_text()` |
+
+### Komşu modüller
+- **`shutil`**: Dosya kopyalama/taşıma/silme (`shutil.copy`, `shutil.rmtree`).
+- **`tempfile`**: Geçici dosya/klasör üretir; atomik yazmanın kalbidir.
+- **`glob`**: Desenle dosya arar (`*.txt` gibi). pathlib'de bunun karşılığı `Path(...).glob("*.txt")`.
+
+### Atomik yazma neden gerekir?
+Bir dosyaya doğrudan yazarken program çökerse (elektrik, hata) dosya **yarı yazılmış** kalır — bozuk veri. Çözüm: önce geçici bir dosyaya yaz, sonra `os.replace(gecici, asil)` ile **tek hamlede** yerine koy. İşletim sistemi `os.replace`'i atomik garanti eder: ya eski hâli ya yeni hâli görünür, arada bir an yoktur.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from pathlib import Path
+
+# Yolları Lego gibi birleştir (string toplama YOK):
+kok = Path("proje")
+dosya = kok / "veri" / "rapor.txt"
+
+print("Tam yol :", dosya)
+print("Ad      :", dosya.name)       # rapor.txt
+print("Uzanti  :", dosya.suffix)     # .txt
+print("Govde   :", dosya.stem)       # rapor
+print("Klasor  :", dosya.parent)     # proje/veri
+print("Parcalar:", dosya.parts)      # ('proje', 'veri', 'rapor.txt')
+
+# Uzantiyi degistirmek tek satir:
+print("Yedek   :", dosya.with_suffix(".bak"))`} />
+
+## ▶️ Atomik Yazma Örneği
+
+<PyCell code={`import os, tempfile
+from pathlib import Path
+
+def atomik_yaz(yol: Path, icerik: str) -> None:
+    yol = Path(yol)
+    # 1) Ayni klasorde gecici dosya ac (ayni disk = os.replace atomik calisir)
+    fd, gecici = tempfile.mkstemp(dir=yol.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(icerik)
+            f.flush()
+            os.fsync(f.fileno())   # diske gercekten yazildigindan emin ol
+        # 2) Tek hamlede yerine koy: ya eski ya yeni gorunur, arada an yok
+        os.replace(gecici, yol)
+    except Exception:
+        os.unlink(gecici)          # hata olursa cop birakma
+        raise
+
+hedef = Path(tempfile.gettempdir()) / "ornek.txt"
+atomik_yaz(hedef, "guvenli icerik\\n")
+print("Yazildi:", hedef.read_text(encoding="utf-8").strip())`} />
+
+## 🔬 Adım Adım
+1. `Path("proje") / "veri" / "rapor.txt"` → üç parçayı işletim sistemine uygun ayırıcıyla birleştirir. Metin toplamaya göre hem okunaklı hem güvenli.
+2. `.name`, `.suffix`, `.stem`, `.parent`, `.parts` → yolu parçalara ayırmak için hazır özellikler. Hiç string kesmeye gerek yok.
+3. `tempfile.mkstemp(dir=...)` → **asıl dosyayla aynı klasörde** geçici bir dosya açar. Aynı klasör (aynı disk) şart; çünkü `os.replace` ancak aynı disk içinde atomik çalışır.
+4. `os.fsync(...)` → veriyi işletim sisteminin tamponundan **fiziksel diske** zorlar. Bu olmadan "yazdım" desen de güç kesilince kaybolabilir.
+5. `os.replace(gecici, yol)` → asıl dosyayı tek hamlede yenisiyle değiştirir. Okuyan başka bir program ya eski hâli ya yeni hâli görür, asla yarısını.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yolları `+` ile birleştirme.** `"klasor" + "/" + "dosya"` Windows'ta bozulur ve çift `/` gibi hatalar üretir. Her zaman `Path(a) / b` kullan; ayırıcıyı işletim sistemi seçsin.
+</Callout>
+
+<Callout type="uyari">
+**Doğrudan asıl dosyanın üstüne yazma.** `open("veri.json", "w")` ile yazarken çökerse dosya bozuk kalır. Önemli veride hep "geçici dosya + `os.replace`" desenini kullan.
+</Callout>
+
+<Callout type="uyari">
+**TOCTOU (Time Of Check To Time Of Use) yarış koşulu.** Önce `if path.exists():` deyip sonra açmak güvensizdir: kontrol ile kullanım **arasında** başka bir işlem dosyayı silebilir/değiştirebilir. Doğrusu kontrol etmeden direkt denemek ve hatayı yakalamaktır:
+
+```
+# YANLIS: kontrol ile kullanim arasinda dosya degisebilir
+if path.exists():
+    veri = path.read_text()   # tam burada baskasi silebilir!
+
+# DOGRU: dene, olmazsa hatayi yakala (EAFP)
+try:
+    veri = path.read_text()
+except FileNotFoundError:
+    veri = None
+```
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/pathlib-dosya/ex1"
+  prompt="Path kullan. 'logs' klasörü altında 'app.log' dosyasına işaret eden bir yol oluştur. Sonra bu yolun uzantısını '.txt' yapıp 'sonuc' değişkenine string olarak ata."
+  starterCode={`from pathlib import Path\n# yol = ...\n# sonuc = ... (uzantisi .txt olan halinin string'i)`}
+  tests={`assert sonuc == str(Path("logs") / "app.txt")`}
+  hintOnFail={`yol = Path("logs") / "app.log" yaz. Sonra sonuc = str(yol.with_suffix(".txt")). with_suffix uzantiyi degistirir.`}
+  solution={`from pathlib import Path\nyol = Path("logs") / "app.log"\nsonuc = str(yol.with_suffix(".txt"))`}
+/>
+
+## 📝 Özet
+- `pathlib.Path` yolu nesne gibi tutar; `/` ile birleştirilir, işletim sistemine uygun ayırıcıyı kendi koyar.
+- Parça erişimi hazır gelir: `.name`, `.stem`, `.suffix`, `.parent`, `.parts`, `.with_suffix(...)`.
+- `os.path` string yumağı yerine `pathlib`, `shutil` (kopya/taşı), `tempfile` (geçici), `glob` (desen arama) refleksi kazan.
+- **Atomik yazma**: geçici dosyaya yaz → `os.fsync` → `os.replace`. Çökme olsa bile veri bozulmaz.
+- **TOCTOU**: önce kontrol edip sonra kullanma; direkt dene ve hatayı yakala (EAFP).

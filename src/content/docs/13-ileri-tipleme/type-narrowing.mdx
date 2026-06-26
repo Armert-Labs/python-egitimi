@@ -1,0 +1,134 @@
+---
+title: Type Narrowing ve Exhaustiveness
+description: "isinstance ile daraltma, TypeGuard vs TypeIs (PEP 742) ve assert_never ile exhaustive denetim"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **type narrowing** (tip daraltma: geniş bir tipi, yapılan kontrollerle adım adım daha dar/kesin bir tipe indirmek) öğreneceksin. `isinstance` ile daraltmayı, kendi daraltma fonksiyonlarını yazmak için **TypeGuard** ile **TypeIs** (PEP 742) farkını ve `assert_never` ile **exhaustiveness** (tüm olası durumların kapsandığını derleme zamanında garanti etmek) denetimini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Posta ayrıştırıcısı:** Postaneye karışık bir çuval geldi. "Bunlar mektup mu, koli mi, dergi mi?" Her birine bakar, kontrol eder ve doğru rafa koyarsın. Bir kez "bu bir koli" dediğinde, artık ona koli gibi davranabilirsin — boyutunu, ağırlığını sorabilirsin. **Daraltma** budur: belirsiz bir nesneyi kontrol edip "artık tam olarak şunu biliyorum" demek. **Exhaustiveness** ise çuval boşaldığında "elimde sınıflandırmadığım hiçbir şey kalmadı mı?" diye emin olmaktır.
+</Callout>
+
+## 📖 Kavram
+
+### isinstance ile daraltma
+Bir değer `int | str` (ya int ya str) olabilir. `isinstance` kontrolünden sonra denetleyici hangi dalda olduğunu **bilir**:
+
+```
+def uzunluk(x: int | str) -> int:
+    if isinstance(x, str):
+        return len(x)   # burada x KESINLIKLE str
+    return x            # burada x KESINLIKLE int
+```
+
+`if` dalında `x` daraldı → `str`. `else` tarafında geriye yalnızca `int` kaldı. Denetleyici bunu kendiliğinden takip eder.
+
+### Kendi daraltıcın: TypeGuard ve TypeIs
+Bazen daraltma mantığı bir fonksiyonun içine girer. Düz `-> bool` döndürürsen denetleyici daraltmayı **göremez**. İşte iki özel dönüş tipi:
+
+- **`TypeGuard[T]`** (PEP 647) → "True dönersem, değer `T`'dir." Ama **sadece if dalında** daraltır; else tarafına bilgi taşımaz.
+- **`TypeIs[T]`** (PEP 742, daha yeni) → hem if **hem else** dalında daraltır. `isinstance` gibi davranır: True'da `T`, False'ta "`T` olmayan kalan" olur.
+
+```
+from typing import TypeIs
+
+def metin_mi(x: object) -> TypeIs[str]:
+    return isinstance(x, str)
+```
+
+Kural: Daraltıcı fonksiyon gerçekten "`T` olan = True" eşitliğini sağlıyorsa **`TypeIs`** seç (iki yönlü, daha güçlü). Sadece bir alt kümeyi işaretliyorsan (örn. "boş olmayan liste") `TypeGuard` kullan.
+
+### assert_never ile exhaustiveness
+Bir `Literal` ya da sınıf kümesinin **tüm** durumlarını ele aldığından emin olmak istersin. `assert_never`, "buraya asla ulaşılmamalı" der; bir durumu unutursan denetleyici **derleme zamanında** uyarır:
+
+```
+from typing import Literal, assert_never
+
+def renk_kodu(r: Literal["kirmizi", "yesil"]) -> int:
+    if r == "kirmizi":
+        return 1
+    if r == "yesil":
+        return 2
+    assert_never(r)   # yeni renk eklenirse mypy burada HATA verir
+```
+
+## ▶️ Örnek
+
+<PyCell code={`from typing import Literal, assert_never
+
+# --- isinstance ile daraltma ---
+def uzunluk(x: int | str) -> int:
+    if isinstance(x, str):
+        return len(x)     # x: str
+    return x              # x: int
+
+print(uzunluk("merhaba"))   # 7
+print(uzunluk(42))          # 42
+
+# --- TypeIs benzeri runtime daraltici (calismada da gecerli) ---
+def metin_mi(x: object) -> bool:
+    return isinstance(x, str)
+
+veriler: list[object] = [1, "iki", 3.0, "dort"]
+metinler = [d for d in veriler if metin_mi(d)]
+print(metinler)             # ['iki', 'dort']
+
+# --- assert_never ile exhaustiveness ---
+def isaret(yon: Literal["sol", "sag"]) -> str:
+    if yon == "sol":
+        return "<--"
+    if yon == "sag":
+        return "-->"
+    assert_never(yon)       # tum durumlar kapsandi; buraya ulasilamaz
+
+print(isaret("sol"))
+print(isaret("sag"))`} />
+
+## 🔬 Adım Adım
+1. `isinstance(x, str)` → if dalında `x` artık `str`; `len(x)` güvenle çağrılır.
+2. `return x` (else) → str ihtimali tükendiği için `x` burada `int`. Daraltma else'e de yansır.
+3. `metin_mi` çalışma anında `isinstance` döndürür → filtrede yalnızca metinler kalır. (Statik tarafta bunu `TypeIs[str]` ile imzalardık.)
+4. `isaret` içinde `"sol"` ve `"sag"` ele alınır → `Literal`'in tüm değerleri bitti.
+5. `assert_never(yon)` → eğer ileride `Literal`'e `"yukari"` eklersen, o dal işlenmediği için mypy bu satırda **derleme hatası** verir. Unutmayı imkânsız kılar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Daraltıcı fonksiyona düz `-> bool` koyma.** `def metin_mi(x) -> bool` yazarsan denetleyici çağıran tarafta daraltma yapamaz; `if metin_mi(d):` içinde `d` hâlâ `object` görünür. Daraltma istiyorsan dönüşü `TypeIs[str]` (veya `TypeGuard[str]`) yap.
+</Callout>
+
+<Callout type="uyari">
+**`TypeGuard` ile `TypeIs`'i karıştırma.** `TypeGuard` yalnızca **if** dalında daraltır; else tarafı daralmaz. İki yönlü daraltma (`isinstance` gibi) istiyorsan modern **`TypeIs`** (PEP 742) seç.
+</Callout>
+
+<Callout type="uyari">
+**`assert_never`'ı çalışma-anı koruması sanma.** Asıl gücü statik denetimde: bir durumu unutursan mypy/pyright önceden uyarır. Çalışmada oraya gerçekten ulaşılırsa sadece bir hata fırlatır — ama doğru kullanımda oraya **hiç** ulaşılmaması gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/type-narrowing/ex1"
+  prompt="ikiye_bol adında bir fonksiyon yaz: parametresi int | str olsun. int ise sayının yarısını (x // 2) döndür; str ise metnin uzunluğunu döndür. isinstance ile daraltma kullan."
+  starterCode={`# def ikiye_bol(x: int | str) -> int:\n#     ...`}
+  tests={`assert ikiye_bol(10) == 5\nassert ikiye_bol("merhaba") == 7\nassert ikiye_bol(3) == 1`}
+  hintOnFail={`if isinstance(x, str): return len(x) ; sonra return x // 2 (else tarafinda x kesinlikle int)`}
+  solution={`def ikiye_bol(x: int | str) -> int:\n    if isinstance(x, str):\n        return len(x)\n    return x // 2`}
+/>
+
+## 📝 Özet
+- **Type narrowing** → `isinstance` gibi kontrollerle geniş tipi adım adım kesin tipe indirir; denetleyici dalları takip eder.
+- **`TypeGuard[T]`** sadece if dalında, **`TypeIs[T]`** (PEP 742) hem if hem else dalında daraltır — iki yönlü güç için `TypeIs`.
+- Düz `-> bool` daraltmaz; daraltıcı fonksiyonun dönüşü `TypeGuard`/`TypeIs` olmalı.
+- **`assert_never`** tüm durumların kapsandığını derleme zamanında garanti eder; eksik durumu unutmayı imkânsız kılar.
+- Bu araçlar "mümkün olmayan durumu compile-time'da imkânsız" yapma disiplinidir.

@@ -1,0 +1,124 @@
+---
+title: Gradual Typing Stratejisi
+description: "Kademeli tipleme: Any kaçış kapıları, type: ignore disiplini ve mypy/pyright strict moda geçiş"
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **gradual typing** (kademeli tipleme: bir projeye tipleri hepsi bir anda değil, parça parça eklemek) stratejisini öğreneceksin. `Any`'nin (her şeye uyan kaçış türü) nerede zararlı, nerede gerekli olduğunu; `# type: ignore` (denetleyiciye "bu satırı atla" demek) yorumunu nasıl disiplinli kullanacağını ve `mypy`/`pyright` (iki popüler **tip denetleyici**: kodu çalıştırmadan tip hatalarını bulan araçlar) **strict** (katı) moduna nasıl güvenle geçeceğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir evi tek tek odalardan boyamak:** Koca evi bir günde boyayamazsın. Bir odayı boyar, kapısını kapatır, "bu oda bitti, temiz" dersin. Sonraki odaya geçersin. Boyanmamış odalar hâlâ dağınık ama sorun değil — onları **işaretledin**, sıraları gelecek. Gradual typing budur: kodun bir kısmı katı tipli ("boyanmış oda"), kalanı henüz `Any` ("sırası gelmemiş oda"). Önemli olan boyalı odaya çamur taşımamak — yani temiz kısmı `Any` ile kirletmemek.
+</Callout>
+
+## 📖 Kavram
+
+### Any — her kapıyı açan ana anahtar
+`Any`, tip denetleyiciye "bu değer hakkında **hiçbir şey doğrulama**" der. Üzerinde her işlemi yapabilirsin, hiç uyarı almazsın:
+
+```
+from typing import Any
+
+x: Any = 5
+x.ucmak()       # mypy SUSAR — oysa int'in ucmak() metodu yok!
+y = x + "abc"   # yine ses çıkmaz
+```
+
+`Any` güçlü ama tehlikelidir: koruma sağladığını sandığın yerde aslında **denetimi tamamen kapatır**. Bir `Any` değer temiz koduna girdiğinde, dokunduğu her şeyi sessizce `Any`'ye çevirebilir — buna "Any bulaşması" denir.
+
+### Kademeli geçiş — önce belge, sonra katılık
+Tipsiz bir kod tabanına tip eklemenin doğru sırası:
+
+1. **Tipsiz başla** — her şey örtük (implicit) `Any`'dir, denetleyici yumuşaktır.
+2. **Yeni/kritik modülleri tiple** — fonksiyon imzalarına tip ekle.
+3. **Modül modül katılaştır** — bitmiş dosyaları `strict` denetime al.
+4. **`Any` adalarını daralt** — kalan `Any`'leri bilinçli, işaretli bırak.
+
+### type: ignore — son çare, hesabı verilen
+Bazen denetleyici yanılır ya da bir kütüphanenin tipi eksiktir. O satırı atlatmak için:
+
+```
+sonuc = eski_kutuphane.veri()  # type: ignore[no-untyped-call]
+```
+
+İki kural:
+- **Kodlu yaz:** `# type: ignore` değil `# type: ignore[hata-kodu]`. Köşeli parantezdeki kod, **sadece o hatayı** susturur; başka yeni bir hata çıkarsa yine görürsün.
+- **Gerekçe bırak:** Yanına neden gerektiğini yaz. İleride biri (sen) "bunu silebilir miyim?" diye sorduğunda cevabı orada olsun.
+
+### strict mod — boyalı odanın kilidi
+`mypy --strict` (ya da `pyright` strict), örtük `Any`'yi yasaklar: her fonksiyonun tipi olmalı, tipsiz çağrı uyarı verir. Bu yüzden **tüm projeyi birden strict yapma** — bitmiş modülleri tek tek katılaştır.
+
+## ▶️ Örnek
+
+<PyCell code={`from typing import Any
+
+# --- Any bulaşması: tehlikeyi gösteren çalışan örnek ---
+def disaridan_gelen() -> Any:
+    return "aslinda metin"
+
+deger = disaridan_gelen()   # tip: Any
+# mypy hicbir sey demez ama calismada patlar:
+try:
+    print(deger + 10)       # str + int -> TypeError
+except TypeError as e:
+    print("Calismada hata:", e)
+
+# --- Dogru yaklasim: sinirda daralt ---
+def guvenli_oku(ham: Any) -> int:
+    # Any'yi ICERI almadan once kontrol edip int'e cevir
+    if isinstance(ham, int):
+        return ham
+    if isinstance(ham, str) and ham.isdigit():
+        return int(ham)
+    raise ValueError(f"int'e cevrilemez: {ham!r}")
+
+print(guvenli_oku(42))      # 42
+print(guvenli_oku("7"))     # 7
+# Bu noktadan sonra deger artik temiz bir int; Any bulasmasi durdu`} />
+
+## 🔬 Adım Adım
+1. `disaridan_gelen() -> Any` → denetleyici dönüşü doğrulamaz; `deger` her işleme açık görünür.
+2. `deger + 10` → mypy susar çünkü `Any`; ama çalışmada `str + int` olduğu için `TypeError`. İşte `Any`'nin sahte güveni.
+3. `guvenli_oku(ham: Any)` → `Any`'yi fonksiyonun **sınırında** kabul ederiz, içeride hemen kontrol ederiz.
+4. `isinstance(ham, int)` geçtikten sonra → dönüş `int`'tir. Belirsizlik kapıda durduruldu, içeri girmedi.
+5. Çağıran taraf artık temiz `int` alır → `Any` adası fonksiyonun içinde kaldı, dışarı yayılmadı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çıplak `# type: ignore` yazma.** Kodsuz hâli o satırdaki **her** hatayı susturur — yarın gerçek bir bug oradan geçse de görmezsin. Daima `# type: ignore[kod]` yaz; mypy `--warn-unused-ignores` ile artık gereksiz olan ignore'ları sana bildirir.
+</Callout>
+
+<Callout type="uyari">
+**`Any`'yi `object` ile karıştırma.** `object` her şeyi kabul eder ama üzerinde işlem yaptırmaz (önce daraltman gerekir) — güvenlidir. `Any` ise her işleme izin verir, denetimi kapatır. "Tür belirsiz ama dikkatli olayım" istiyorsan `object`, "denetimi tamamen kapat" istiyorsan `Any`.
+</Callout>
+
+<Callout type="uyari">
+**Tüm projeyi tek seferde `--strict` yapma.** Yüzlerce hata seli moralini bozar ve hepsini aynı anda düzeltemezsin. Modül modül ilerle; `mypy` config'inde dosya bazlı `strict` ayarı yaparak biten kısmı kilitle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/gradual-typing/ex1"
+  prompt="kesin_int adında bir fonksiyon yaz: parametresi Any tipinde olsun. Değer int ise olduğu gibi döndür; str ve sadece rakamlardan oluşuyorsa int'e çevirip döndür; aksi halde ValueError fırlat. Böylece Any'yi sınırda daraltmış olacaksın."
+  starterCode={`from typing import Any\n\n# def kesin_int(deger: Any) -> int:\n#     ...`}
+  tests={`assert kesin_int(5) == 5\nassert kesin_int("12") == 12\ntry:\n    kesin_int("ab"); raise AssertionError("hata bekleniyordu")\nexcept ValueError:\n    pass`}
+  hintOnFail={`isinstance(deger, int) ise return deger; isinstance(deger, str) and deger.isdigit() ise return int(deger); degilse raise ValueError(...)`}
+  solution={`from typing import Any\n\ndef kesin_int(deger: Any) -> int:\n    if isinstance(deger, int):\n        return deger\n    if isinstance(deger, str) and deger.isdigit():\n        return int(deger)\n    raise ValueError(f"int'e cevrilemez: {deger!r}")`}
+/>
+
+## 📝 Özet
+- **Gradual typing** → tipleri projeye parça parça ekle; bitmiş modülleri katılaştır, kalanı işaretli bırak.
+- **`Any`** denetimi kapatır ve "bulaşır"; onu kodun **sınırında** kabul edip hemen daralt, içeri sızdırma.
+- **`object`** güvenli belirsizliktir (daraltma şart), **`Any`** denetimsiz serbestliktir.
+- **`# type: ignore[kod]`** kodlu ve gerekçeli yazılır; çıplak ignore yasaktır.
+- **strict mod** modül modül açılır; tüm projeyi tek seferde katılaştırmak hata seline yol açar.

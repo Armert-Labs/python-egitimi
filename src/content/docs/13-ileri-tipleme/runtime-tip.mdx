@@ -1,0 +1,133 @@
+---
+title: Runtime'da Tip Okuma
+description: "get_type_hints, get_args/get_origin, cast ve reveal_type; anotasyon neden runtime kontrol değildir"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste en kritik tip kavram yanlışını yıkacağız: **anotasyonlar (tip ipuçları) çalışma anında otomatik doğrulama YAPMAZ**. Sonra anotasyonları *bilerek* okumayı öğreneceğiz: `get_type_hints` (bir nesnenin tiplerini sözlük olarak çekme), `get_origin`/`get_args` (bir tipin "iskeletini" ve "parçalarını" ayrıştırma), `cast` (denetleyiciye "bunu şu tip say" deme) ve `reveal_type` (denetleyicinin bir değeri hangi tip gördüğünü sorma). Pydantic ve dataclass gibi araçların tipleri **bu yolla** okuduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kavanozun üstündeki etiket:** Bir kavanozun üstüne "Reçel" etiketi yapıştırdın. Etiket kavanozun **içine turşu koymanı engellemez** — sadece bir nottur. Birinin gerçekten reçel olduğundan emin olması için kapağı açıp **bakması** gerekir. Python anotasyonları o etikettir: `yas: int` yazman, oraya `"otuz"` koymanı engellemez. Pydantic gibi araçlar ise "kapağı açan" kişidir — etiketi okur, içine bakar, uymuyorsa itiraz eder. Etiket tek başına bekçi değildir.
+</Callout>
+
+## 📖 Kavram
+
+### Anotasyon ≠ çalışma-anı kontrolü
+En sık yapılan hata: `def f(x: int)` yazınca Python'un `x`'i int'e zorladığını sanmak. Sanmaz:
+
+```
+def selam(yas: int) -> str:
+    return f"{yas} yasinda"
+
+selam("kirk")   # PATLAMAZ! "kirk yasinda" doner; int degil ama umursamaz
+```
+
+Anotasyon yalnızca bir **etikettir** — `__annotations__` sözlüğünde saklanan bir nottur. Çalışma anında doğrulamayı *sen* (ya da pydantic gibi bir araç) yapmalısın.
+
+### Anotasyonları okumak: get_type_hints
+Anotasyonlar `__annotations__`'ta durur ama orada bazen metin (`"int"` gibi) olabilir. `get_type_hints` bunları **gerçek tip nesnelerine** çözer:
+
+```
+from typing import get_type_hints
+
+class Kisi:
+    ad: str
+    yas: int
+
+print(get_type_hints(Kisi))   # {'ad': <class 'str'>, 'yas': <class 'int'>}
+```
+
+### Bileşik tipleri parçalama: get_origin ve get_args
+`list[int]` gibi bir tip iki parçadan oluşur: **iskelet** (`list`) ve **içerik** (`int`). Bunları ayırmak için:
+
+- `get_origin(list[int])` → `list` (dış kabuk)
+- `get_args(list[int])` → `(int,)` (içindekiler)
+- `get_args(dict[str, int])` → `(str, int)`
+
+Pydantic tam da bunu yapar: alanın `list[int]` olduğunu görür, her elemanı `int` mi diye **çalışma anında** denetler.
+
+### cast ve reveal_type
+- **`cast(T, x)`** → çalışmada `x`'i aynen döndürür ama denetleyiciye "bunu `T` say" der. Hiçbir kontrol yapmaz, sadece statik görüşü değiştirir. Dikkatli kullan: yalan söylersen denetleyici de kanar.
+- **`reveal_type(x)`** → çalıştırmada yok; sadece `mypy`/`pyright` bunu görünce "şu an x'i `int` görüyorum" diye **rapor verir**. Hata ayıklama aracıdır.
+
+## ▶️ Örnek
+
+<PyCell code={`from typing import get_type_hints, get_origin, get_args
+
+# --- 1) Anotasyon calismada zorlamaz ---
+def selam(yas: int) -> str:
+    return f"{yas} yasinda"
+
+print(selam("kirk"))   # "kirk yasinda" -> hata YOK, anotasyon sadece etiket
+
+# --- 2) Anotasyonlari okuma ---
+class Kisi:
+    ad: str
+    yas: int
+
+print(get_type_hints(Kisi))   # gercek tip nesneleri
+
+# --- 3) Bilesik tipi parcalama (pydantic'in yaptigi is) ---
+print(get_origin(list[int]))      # <class 'list'>
+print(get_args(list[int]))        # (<class 'int'>,)
+print(get_args(dict[str, int]))   # (<class 'str'>, <class 'int'>)
+
+# --- 4) Anotasyona dayali MINI dogrulayici (kendi pydantic'in) ---
+def dogrula(nesne_tipi, veri: dict) -> bool:
+    ipuclari = get_type_hints(nesne_tipi)
+    for alan, beklenen in ipuclari.items():
+        if not isinstance(veri.get(alan), beklenen):
+            print(f"  HATA: {alan} -> {beklenen.__name__} bekleniyordu")
+            return False
+    return True
+
+print(dogrula(Kisi, {"ad": "Ela", "yas": 9}))     # True
+print(dogrula(Kisi, {"ad": "Ela", "yas": "9"}))   # False (yas str)`} />
+
+## 🔬 Adım Adım
+1. `selam("kirk")` → anotasyon `int` olmasına rağmen çalışır; Python tipi **dayatmaz**, etiket sadece denetleyici içindir.
+2. `get_type_hints(Kisi)` → sınıfın `__annotations__`'ını okur ve metin tipleri gerçek sınıflara çözer.
+3. `get_origin(list[int])` → dış kabuk `list`; `get_args(list[int])` → içerik `(int,)`. İkili birlikte tipi tamamen tarif eder.
+4. `dogrula` → `get_type_hints` ile beklenen tipleri çeker, her alanı `isinstance` ile **çalışma anında** denetler. İşte pydantic'in çekirdek fikri.
+5. `{"yas": "9"}` → `isinstance("9", int)` `False` olur; doğrulama `False` döner. Etiketi araç okuyup uyguladı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Tip yazdım, artık güvende" tuzağı.** `def f(x: int)` çalışma anında `x`'i kontrol etmez. Dış dünyadan (JSON, form, dosya) gelen veriyi pydantic/dataclass+doğrulama ya da elle `isinstance` ile **kendin** denetlemelisin.
+</Callout>
+
+<Callout type="uyari">
+**`cast` bir dönüşüm değildir.** `cast(int, "5")` sana int VERMEZ — çalışmada hâlâ `"5"` metnidir, sadece denetleyici onu int sanar. Gerçek dönüşüm istiyorsan `int("5")` yaz. `cast` yalan söylerse bug'ı denetleyiciden saklamış olursun.
+</Callout>
+
+<Callout type="uyari">
+**`reveal_type`'ı koda bırakma.** O bir denetleyici komutudur; programı `python` ile çalıştırırsan `NameError` verir (import gerektirir veya tanımsızdır). Yalnızca `mypy`/`pyright` çalıştırırken kullan, sonra sil.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="13-ileri-tipleme/runtime-tip/ex1"
+  prompt="cikar_icerik adında bir fonksiyon yaz: parametre bir bileşik tip (örn. list[int]) olsun. get_origin ile dış kabuğu, get_args ile parçaları alıp (kabuk, parçalar) ikilisi döndür. Örn: cikar_icerik(list[int]) -> (list, (int,))."
+  starterCode={`from typing import get_origin, get_args\n\n# def cikar_icerik(tip):\n#     ...`}
+  tests={`assert cikar_icerik(list[int]) == (list, (int,))\nassert cikar_icerik(dict[str, int]) == (dict, (str, int))`}
+  hintOnFail={`return (get_origin(tip), get_args(tip)) — origin dis kabuk, args ic parcalar tuple olarak doner`}
+  solution={`from typing import get_origin, get_args\n\ndef cikar_icerik(tip):\n    return (get_origin(tip), get_args(tip))`}
+/>
+
+## 📝 Özet
+- **Anotasyon ≠ çalışma-anı kontrolü:** `x: int` Python'u zorlamaz; sadece denetleyici için bir etikettir.
+- **`get_type_hints`** anotasyonları gerçek tip nesnelerine çözer; sınıf/fonksiyon tiplerini okumanın doğru yoludur.
+- **`get_origin`/`get_args`** bileşik tipi iskelet + parçalara ayırır (`list[int]` → `list`, `(int,)`).
+- **`cast`** dönüşüm yapmaz, sadece statik görüşü değiştirir; **`reveal_type`** yalnızca denetleyicide çalışan bir hata-ayıklama komutudur.
+- Pydantic/dataclass bu araçlarla anotasyonları okuyup **çalışma anında** doğrulama yapar — etiketi bekçiye çeviren odur.

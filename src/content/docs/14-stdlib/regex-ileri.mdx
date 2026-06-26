@@ -1,0 +1,114 @@
+---
+title: İleri Regex (ReDoS, lookahead, sınırlar)
+description: "Catastrophic backtracking/ReDoS, lookahead/lookbehind, named group, VERBOSE ve regex'in sınırları"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste regex'in (regular expression: desen eşleştirme dili) tehlikeli ve güçlü yanlarını öğreneceksin. **ReDoS** (Regular Expression Denial of Service: kötü yazılmış bir desenin programı dakikalarca kilitlemesi) nedir ve nasıl önlenir? **Lookahead/lookbehind** (ileriye/geriye bakış) ile karmaşık koşulları nasıl yazarsın? Ve en önemlisi: regex'in **nerede kullanılmaması** gerektiğini (HTML, JSON) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Labirentte geri dönüş:** Regex bir labirentte yol arar gibidir. Bazı kötü desenlerde, bir çıkmaza girince motor **geri dönüp** her olası yolu tek tek dener. Eğer çıkmaz sayısı her harfle ikiye katlanırsa (örneğin `(a+)+`), 20 harflik bir metinde milyonlarca yol denenir ve program **donar**. Buna catastrophic backtracking (felaket geri izleme) denir.
+
+**Lookahead** ise şuna benzer: bir kapıdan geçmeden önce **arkasından bakıp** "ileride şu var mı?" diye kontrol etmek — ama o şeyi tüketmeden, yerinde durarak. "Bu sayıdan sonra 'TL' geliyorsa eşleş ama 'TL'yi alma" gibi.
+</Callout>
+
+## 📖 Kavram
+
+### Catastrophic backtracking / ReDoS
+Tehlike, **iç içe tekrar** + örtüşen seçeneklerde doğar: `(a+)+`, `(a|a)*`, `(.*)*`. Saldırgan `"aaaaaaaaaaaaaaaaaaaa!"` gibi bir girdiyle motoru üstel sayıda yola sokar. Önlemler:
+- İç içe niceleyiciden (`(x+)+`) kaçın.
+- Mümkünse **non-greedy** (`+?`) yerine **net sınır** koy: `[^"]*` gibi "şu hariç" desenleri.
+- Girdi uzunluğunu sınırla; kullanıcı girdisinde basit, anchored (`^...$`) desenler kullan.
+
+### Lookahead / lookbehind
+- `(?=...)` → **pozitif lookahead**: ileride şu varsa eşleş (tüketmeden).
+- `(?!...)` → **negatif lookahead**: ileride şu YOKSA eşleş.
+- `(?<=...)` → **pozitif lookbehind**: geride şu varsa.
+- `(?<!...)` → **negatif lookbehind**: geride şu yoksa.
+
+### Named group (isimli grup)
+`(?P<isim>...)` ile gruba isim verirsin; `m.group("isim")` ile okursun. Sayıyla (`group(1)`) uğraşmaktan kurtulur, kod okunur olur.
+
+### VERBOSE (re.X)
+Uzun desenleri **yorumlu ve boşluklu** yazmanı sağlar; karmaşık regex'i bakımı mümkün hâle getirir.
+
+## ▶️ Canlı Örnek: named group + lookahead + VERBOSE
+
+<PyCell code={`import re
+
+# Fiyat metninden sayiyi al; ama sadece sonunda 'TL' varsa.
+# VERBOSE (re.X) sayesinde bosluk ve yorum yazabiliyoruz.
+desen = re.compile(r"""
+    (?P<tutar>\\d+(?:\\.\\d{2})?)   # tutar: 19 veya 19.90  (isimli grup)
+    \\s*                            # arada bosluk olabilir
+    (?=TL)                          # LOOKAHEAD: ileride TL varsa esles, TL'yi ALMA
+""", re.VERBOSE)
+
+for metin in ["19.90TL", "100 TL", "50USD", "7.5TL"]:
+    m = desen.search(metin)
+    if m:
+        print(metin, "-> tutar:", m.group("tutar"))
+    else:
+        print(metin, "-> eslesme yok")`} />
+
+## ▶️ Canlı Örnek: negatif lookbehind
+
+<PyCell code={`import re
+
+# Sadece basinda @ OLMAYAN kelimeleri yakala (etiketleri atla)
+metin = "merhaba @ali nasilsin @veli ben iyiyim"
+
+# (?<!@) : hemen oncesinde @ YOKSA
+for m in re.finditer(r"(?<!@)\\b[a-z]+\\b", metin):
+    print(m.group())`} />
+
+## 🔬 Adım Adım
+1. `re.VERBOSE` → desende boşluk ve `#` yorumlar artık göz ardı edilir; karmaşık deseni satır satır açıklayabiliriz.
+2. `(?P<tutar>...)` → eşleşmeyi isimle okuyabiliriz: `m.group("tutar")`. Sayı saymaktan kurtulur.
+3. `(?=TL)` → lookahead. "TL" ileride **varsa** eşleşir ama "TL"yi sonuca **almaz** (tüketmez). Bu yüzden `100 TL` eşleşir, `50USD` eşleşmez.
+4. `(?<!@)` → negatif lookbehind. Kelimenin hemen öncesinde `@` **yoksa** eşleşir; `@ali` ve `@veli` atlanır.
+5. ReDoS örneği vermiyoruz çünkü tarayıcıyı kilitler; ama kural: iç içe niceleyiciden kaçın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**HTML/XML'i regex ile parse etme.** HTML iç içe ve düzensizdir; regex onu güvenilir biçimde çözemez (klasik "asla yapma" örneği). HTML için `html.parser` veya `BeautifulSoup`, XML için `xml.etree.ElementTree` kullan.
+</Callout>
+
+<Callout type="uyari">
+**JSON'u regex ile ayrıştırma.** JSON'un yuvalanmış yapısı regex'in gücünü aşar. `json.loads` kullan — hem doğru hem güvenli.
+</Callout>
+
+<Callout type="uyari">
+**ReDoS: iç içe niceleyiciden kaçın.** `(a+)+`, `(.*)*`, `(\\w+\\s?)*` gibi desenler kötü girdide programı dakikalarca kilitler. Net sınırlı desenler (`[^"]*`) kullan ve kullanıcı girdisinin uzunluğunu sınırla.
+</Callout>
+
+<Callout type="ipucu">
+**Açgözlü (greedy) vs cimri (non-greedy):** `.*` mümkün olan en uzunu, `.*?` en kısayı alır. Ama ikisi de yavaş olabilir; en iyisi "şu karakter hariç" demek: tırnak içi için `"[^"]*"`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/regex-ileri/ex1"
+  prompt="re kullan. 'fiyat: 250 TL' metninden, lookahead (?=TL) ile TL'den önceki sayıyı yakala ve int olarak 'tutar' değişkenine ata (250 olmalı)."
+  starterCode={`import re\nmetin = "fiyat: 250 TL"\n# m = re.search(r"...", metin)\n# tutar = int(m.group(...))`}
+  tests={`assert tutar == 250`}
+  hintOnFail={`m = re.search(r"(\\d+)\\s*(?=TL)", metin) yaz. (?=TL) lookahead'dir: TL'yi almaz. Sonra tutar = int(m.group(1)).`}
+  solution={`import re\nmetin = "fiyat: 250 TL"\nm = re.search(r"(\\d+)\\s*(?=TL)", metin)\ntutar = int(m.group(1))`}
+/>
+
+## 📝 Özet
+- **ReDoS**: iç içe niceleyici (`(a+)+`) kötü girdide programı kilitler; net sınırlı desen + girdi uzunluğu sınırı kullan.
+- **Lookahead** `(?=)`/`(?!)` ve **lookbehind** `(?<=)`/`(?<!)`: bir şeyi tüketmeden ileri/geri koşul koymak.
+- **Named group** `(?P<isim>...)` kodu okunur yapar; `re.VERBOSE` karmaşık deseni yorumlu yazdırır.
+- Regex'in **sınırı** var: HTML/XML/JSON için regex değil, gerçek parser (`json.loads`, `ElementTree`, `BeautifulSoup`) kullan.

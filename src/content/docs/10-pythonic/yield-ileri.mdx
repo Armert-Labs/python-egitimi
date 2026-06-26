@@ -1,0 +1,131 @@
+---
+title: İleri yield — yield from ve Çift Yönlü Generator
+description: "yield from ile delegasyon, send/throw/close ile generator'a veri gönderme; coroutine'in ve async'in temeli"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar generator'ı "tembel değer üreten araç" olarak biliyorduk: `yield` ile değer **dışarı verir**. Bu derste generator'ın aslında **çift yönlü** olduğunu göreceğiz: `send()` ile ona **içeri değer gönderebilir**, `throw()` ile içeride hata fırlatabilir, `close()` ile kapatabilirsin. Ayrıca `yield from` ile bir generator'ın işini başka bir generator'a **devretmeyi (delegasyon)** öğreneceğiz. Bu konular, ileride göreceğin **async/await** ve **coroutine** (eş yordam: duraklayıp kaldığı yerden devam edebilen fonksiyon) dünyasının doğrudan temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telsizle konuşma:** Normal fonksiyon mektup gibidir — gönderirsin, cevabı gelir, biter. Generator ise **telsiz** gibidir: "tamam" (`yield`) deyip durur, sen ona bir şey söylersin (`send`), o kaldığı yerden devam eder, tekrar "tamam" der. İletişim **iki yönlüdür** ve hat açık kalır. `yield from` ise telsizi başka bir operatöre uzatmaktır: "bu kısmı sen hallet, ben aradan çekiliyorum, bağlantı doğrudan kurulsun".
+</Callout>
+
+## 📖 Kavram
+**Normal yield (tek yön):** Değeri dışarı verir.
+
+```
+def sayac():
+    yield 1
+    yield 2
+```
+
+**send() ile içeri değer:** `yield` bir ifadedir; `x = yield` dersen `send(deger)` ile gönderilen `deger`, `x`'e gelir.
+
+```
+def toplayici():
+    toplam = 0
+    while True:
+        sayi = yield toplam   # disari toplam ver, iceri sayi al
+        toplam += sayi
+```
+
+**İlk `next()` / `send(None)` zorunludur:** Generator'ı ilk kez `next(g)` (veya `g.send(None)`) ile "ilk yield'a kadar çalıştırmak" gerekir; buna **priming** (hazırlama) denir.
+
+**throw() ve close():** İçeride hata fırlatır / generator'ı sonlandırır (içeride `GeneratorExit` oluşur).
+
+**yield from (delegasyon):** Bir generator'ın tüm değerlerini başka bir generator'dan akıtır; alt generator'ın dönüş değerini de yakalar.
+
+```
+def ic(): yield 1; yield 2; return "bitti"
+def dis():
+    sonuc = yield from ic()   # ic()'in tüm degerlerini akit
+    print("alt dönüs:", sonuc)
+```
+
+<Callout type="ipucu">
+`yield from ic()`, elle yazdığın `for x in ic(): yield x` döngüsünün yerine geçer — ama fazlası vardır: `send`, `throw`, `close` ve `return` değerini de **şeffaf** biçimde alt generator'a geçirir. Bu yüzden delegasyon için manuel for döngüsünden üstündür.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`# 1) Çift yönlü: send ile generator'a veri gönder
+def toplayici():
+    toplam = 0
+    while True:
+        sayi = yield toplam      # toplam'i ver, sayi'yi al
+        if sayi is None:
+            break
+        toplam += sayi
+
+g = toplayici()
+next(g)                # priming: ilk yield'a kadar çalistir
+print("send 10 ->", g.send(10))   # 10
+print("send  5 ->", g.send(5))    # 15
+print("send  3 ->", g.send(3))    # 18
+
+# 2) yield from: delegasyon + alt dönüs degeri
+def alt():
+    yield "a"
+    yield "b"
+    return "ALT_BITTI"
+
+def ust():
+    sonuc = yield from alt()    # alt()'in degerlerini akit
+    yield f"(alt dönüsü: {sonuc})"
+
+print("yield from ->", list(ust()))
+
+# 3) yield from ile zincirleme (chain benzeri)
+def zincir(*iterlar):
+    for it in iterlar:
+        yield from it
+
+print("zincir ->", list(zincir([1, 2], [3, 4], [5])))`} />
+
+## 🔬 Adım Adım
+1. `toplayici()` çağrısı henüz kodu çalıştırmaz; bir generator nesnesi verir. `next(g)` ile **priming** yaparız: kod ilk `yield toplam`'a kadar koşar, `toplam=0`'ı dışarı verir ve orada durur.
+2. `g.send(10)` → durduğu `yield`'a `10` değerini enjekte eder; `sayi=10` olur, `toplam` 10 olur, döngü başa döner ve yeni `toplam`'ı (10) dışarı verip yine durur. Böylece **içeri veri gönderdik**.
+3. Her `send` bir önceki yield'ı tamamlayıp bir sonrakine kadar ilerletir — telsiz konuşması gibi gidip gelir.
+4. `ust()` içinde `yield from alt()` → `alt`'ın ürettiği `"a"` ve `"b"` doğrudan dışarı akar; `alt` `return "ALT_BITTI"` ile bitince bu değer `sonuc`'a düşer (bu, normal for döngüsünün yapamadığı şeydir).
+5. `zincir(*iterlar)` her iterable'ı `yield from` ile akıtır; bu, `itertools.chain`'in elle yazılmış halidir ve `yield from`'un en yaygın kullanımıdır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İlk `send`'i çıplak değerle yapma — önce priming.** Yeni bir generator'a doğrudan `g.send(10)` dersen `TypeError: can't send non-None value to a just-started generator` alırsın. Önce `next(g)` (veya `g.send(None)`) ile ilk yield'a kadar getirmen şart.
+</Callout>
+
+<Callout type="uyari">
+**`yield from` ile `yield` karıştırma.** `yield ic()` generator **nesnesinin kendisini** tek değer olarak verir; `yield from ic()` ise onun **ürettiği değerleri** tek tek akıtır. İç içe akış istiyorsan `from` şart.
+</Callout>
+
+<Callout type="uyari">
+**`send` sonucu, gönderdiğin değer değil, BİR SONRAKİ yield'ın verdiğidir.** `g.send(5)` çağrısı `5`'i içeri sokar ama sana `5`'i geri vermez — generator bir sonraki `yield`'a kadar koşar ve onun ürettiğini döndürür. Bu sırayı karıştırmak en sık kafa karışıklığıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/yield-ileri/ex1"
+  prompt="Bir 'duzlestir' generator'ı yaz: içinde liste de tekil eleman da olabilen bir listeyi tek seviyeye indirsin. İç listeleri yield from ile akıt. duzlestir([1, [2, 3], 4, [5, 6]]) çıktısını list() ile 'sonuc' değişkenine ata. (Beklenen: [1, 2, 3, 4, 5, 6])"
+  starterCode={`def duzlestir(veri):\n    for eleman in veri:\n        if isinstance(eleman, list):\n            # eleman'in icini akit\n            ...\n        else:\n            yield eleman\n\n# sonuc = list(duzlestir([1, [2, 3], 4, [5, 6]]))`}
+  tests={`assert sonuc == [1, 2, 3, 4, 5, 6]`}
+  hintOnFail={`Liste olan elemanlarda 'yield from eleman' kullan (içindeki değerleri akıtır), liste olmayanlarda 'yield eleman'. Sonra sonuc = list(duzlestir([1, [2, 3], 4, [5, 6]])).`}
+  solution={`def duzlestir(veri):\n    for eleman in veri:\n        if isinstance(eleman, list):\n            yield from eleman\n        else:\n            yield eleman\n\nsonuc = list(duzlestir([1, [2, 3], 4, [5, 6]]))`}
+/>
+
+## 📝 Özet
+- Generator **çift yönlüdür**: `yield` dışarı verir, `send(x)` içeri gönderir; bu, coroutine'in temelidir.
+- `x = yield deger` → `deger`'i dışarı verir, `send` ile gelen değeri `x`'e koyar.
+- `send` öncesi **priming** şart: `next(g)` veya `g.send(None)` ile ilk yield'a getir.
+- `throw()` içeride hata fırlatır, `close()` generator'ı sonlandırır.
+- **`yield from`** delegasyondur: alt generator'ın değerlerini akıtır, `send/throw/close` ve `return` değerini şeffaf geçirir; `chain`/`flatten` gibi desenlerin temel aracıdır.

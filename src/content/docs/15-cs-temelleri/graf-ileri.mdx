@@ -1,0 +1,142 @@
+---
+title: "İleri Graf: Dijkstra, Topolojik Sıralama, Döngü"
+description: "Ağırlıklı graf, en kısa yol (Dijkstra) sezgisi, bağımlılık çözümü için topolojik sıralama ve döngü tespiti"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste grafları (graph: düğümler ve onları bağlayan kenarlar) BFS/DFS'in ötesine taşıyacaksın. Üç gerçek sistem aracını öğreneceksin: **Dijkstra** ile ağırlıklı grafta en kısa yol, **topolojik sıralama** ile bağımlılıkları doğru sırada çözme (build sistemleri, görev zinciri), ve **döngü tespiti** ile "bu bağımlılıklar çözülebilir mi?" sorusuna cevap. Bunlar yol bulma, derleme sistemleri ve bağımlılık çözücülerin çekirdeğidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şehirler arası en ucuz yol:** Düğümler şehirler, kenarlar yollar, ağırlıklar yol ücretleri. "En az parayla A'dan E'ye nasıl giderim?" sorusu **Dijkstra**'dır: her zaman elindeki en ucuz şehri açıp komşularını güncellersin.
+
+**Kahvaltı hazırlamak:** Yumurtayı kırmadan çırpamazsın, çırpmadan pişiremezsin. İşlerin bir **bağımlılık sırası** vardır. Bu sırayı bulmak **topolojik sıralamadır.** Eğer "A, B'yi bekliyor; B de A'yı bekliyor" gibi bir **döngü** varsa — kimse başlayamaz, sistem kilitlenir.
+</Callout>
+
+## 📖 Kavram
+
+### Ağırlıklı graf
+Kenarların bir **maliyeti/ağırlığı** (weight) vardır: mesafe, süre, ücret. Komşuluğu `{dugum: [(komsu, agirlik), ...]}` sözlüğüyle tutarız.
+
+### Dijkstra — en kısa yol
+**Dijkstra**, ağırlıkları **negatif olmayan** bir grafta bir başlangıçtan tüm düğümlere **en kısa toplam maliyeti** bulur. Sezgi: bir **öncelik kuyruğu** (heap) ile her adımda "şu ana kadar en ucuza ulaşılan" düğümü açar, komşularına daha ucuz bir yol bulduysa mesafeyi günceller (gevşetme: relaxation). Heap kullanınca karmaşıklık kabaca `O((V + E) log V)`'dir (V düğüm, E kenar sayısı).
+
+### Topolojik sıralama — bağımlılık çözümü
+**Yönlü** bir grafta (kenarların yönü var: "A → B" = "B, A'ya bağımlı"), düğümleri öyle sırala ki **her düğüm, kendisine bağımlı olduğu her şeyden sonra** gelsin. Build sistemleri (önce kütüphaneyi derle, sonra onu kullanan modülü), görev zincirleri, paket kurulumu hep bunu kullanır. Klasik yöntem **Kahn algoritması**: "gelen bağımlılığı kalmayan" düğümleri sırayla al.
+
+### Döngü tespiti
+Topolojik sıralama **yalnızca döngüsüz** yönlü grafta (DAG: Directed Acyclic Graph) mümkündür. Eğer A → B → C → A gibi bir **döngü** varsa, hiçbir düğüm "bağımlılığı bitmiş" olamaz → sıralama çıkmaz. Kahn algoritmasında işin sonunda hâlâ sıraya giremeyen düğüm kaldıysa, **döngü vardır.**
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import heapq
+from collections import deque, defaultdict
+
+# --- DIJKSTRA: en kisa yol ---
+graf = {
+    "A": [("B", 1), ("C", 4)],
+    "B": [("C", 2), ("D", 5)],
+    "C": [("D", 1)],
+    "D": [],
+}
+
+def dijkstra(graf, baslangic):
+    mesafe = {d: float("inf") for d in graf}
+    mesafe[baslangic] = 0
+    pq = [(0, baslangic)]            # (toplam_maliyet, dugum)
+    while pq:
+        d, u = heapq.heappop(pq)     # en ucuz dugumu ac
+        if d > mesafe[u]:
+            continue                 # eski/kotu kayit, atla
+        for komsu, agirlik in graf[u]:
+            yeni = d + agirlik
+            if yeni < mesafe[komsu]: # daha ucuz yol bulduk -> gevset
+                mesafe[komsu] = yeni
+                heapq.heappush(pq, (yeni, komsu))
+    return mesafe
+
+print("A'dan mesafeler:", dijkstra(graf, "A"))
+
+# --- TOPOLOJIK SIRALAMA + DONGU TESPITI (Kahn) ---
+def topolojik_sirala(bagimliliklar):
+    # bagimliliklar[x] = [x'in BAGIMLI oldugu isler]
+    gelen = {d: 0 for d in bagimliliklar}
+    cikan = defaultdict(list)
+    for is_adi, onkosullar in bagimliliklar.items():
+        for on in onkosullar:
+            cikan[on].append(is_adi)
+            gelen[is_adi] += 1
+    kuyruk = deque([d for d in bagimliliklar if gelen[d] == 0])
+    sira = []
+    while kuyruk:
+        d = kuyruk.popleft()
+        sira.append(d)
+        for sonraki in cikan[d]:
+            gelen[sonraki] -= 1
+            if gelen[sonraki] == 0:
+                kuyruk.append(sonraki)
+    if len(sira) != len(bagimliliklar):
+        return None                  # DONGU var!
+    return sira
+
+isler = {
+    "yumurta_kir": [],
+    "cirp": ["yumurta_kir"],
+    "pisir": ["cirp"],
+    "servis": ["pisir"],
+}
+print("yapilis sirasi:", topolojik_sirala(isler))
+
+dongulu = {"a": ["b"], "b": ["a"]}
+print("dongulu graf sonucu:", topolojik_sirala(dongulu))`} />
+
+## 🔬 Adım Adım
+1. **Dijkstra:** Başlangıç mesafesi 0, gerisi sonsuz. Heap'ten hep **en ucuz** düğümü çekeriz. Bir komşuya daha ucuz yol bulursak mesafeyi düşürür ve heap'e ekleriz (gevşetme).
+2. `if d > mesafe[u]: continue` satırı önemlidir: heap'te aynı düğümün eski (daha pahalı) bir kaydı kalmış olabilir; onu atlarız.
+3. Sonuç: `A→B` (1), `A→B→C` (1+2=3, doğrudan `A→C`=4'ten ucuz), `A→B→C→D` (3+1=4).
+4. **Topolojik (Kahn):** Her işin "kaç önkoşulu var" (gelen sayısı) hesaplanır. Önkoşulu 0 olanlar kuyruğa girer; biri bitince ona bağlı işlerin sayacı azalır, 0'a düşen kuyruğa eklenir.
+5. **Döngü tespiti:** Eğer sonunda sıraya giren iş sayısı toplam iş sayısından azsa, geriye hep birbirini bekleyen işler kalmıştır → **döngü var**, `None` döner.
+
+<Callout type="ipucu">
+"X, Y'ye bağımlı" ifadesini koda çevirirken yön karışır. Net bir kural seç: bu derste `bagimliliklar[x] = [x'in beklediği işler]`. Yumurtayı kırmadan çırpamayacağın için `cirp`'in listesinde `yumurta_kir` var.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dijkstra'yı negatif ağırlıkta kullanmak.** Dijkstra negatif kenarlarda yanlış sonuç verir (bir düğümü "kapattıktan" sonra daha ucuz yol çıkamaz varsayar). Negatif ağırlık varsa Bellman-Ford gibi başka algoritma gerekir.
+</Callout>
+
+<Callout type="uyari">
+**Döngüyü kontrol etmemek.** Topolojik sıralama döngülü grafta **imkânsızdır**. Sonucu kullanmadan önce "tüm düğümler sıraya girdi mi?" diye kontrol et; girmedilerse bir bağımlılık döngüsü var demektir (build sistemde "circular dependency" hatası).
+</Callout>
+
+<Callout type="uyari">
+**Topolojik sıralama tek değildir.** Bağımlılığı olmayan işler kendi aralarında farklı sıralanabilir. "Doğru" sıra, sadece tüm bağımlılık kurallarına uyan herhangi bir sıradır; tek bir kesin cevap aramayın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/graf-ileri/ex1"
+  prompt="bagimliliklar sözlüğünde her görevin beklediği işler listelenmiş. Topolojik sıralama yap ve geçerli bir yapılış sırasını 'sira' değişkenine liste olarak ata. (Bu grafta tek geçerli sıra var.)"
+  starterCode={`from collections import deque, defaultdict\nbagimliliklar = {"temel": [], "duvar": ["temel"], "cati": ["duvar"]}\n# Kahn algoritmasi ile sira = ...`}
+  tests={`assert sira == ["temel", "duvar", "cati"]`}
+  hintOnFail={`gelen sayilarini hesapla: temel=0, duvar=1, cati=1. Once gelen=0 olani (temel) al, bagli olani (duvar) azalt, 0 olunca kuyruga ekle. Sonuc temel->duvar->cati.`}
+  solution={`from collections import deque, defaultdict\nbagimliliklar = {"temel": [], "duvar": ["temel"], "cati": ["duvar"]}\ngelen = {d: 0 for d in bagimliliklar}\ncikan = defaultdict(list)\nfor isim, onlar in bagimliliklar.items():\n    for on in onlar:\n        cikan[on].append(isim)\n        gelen[isim] += 1\nkuyruk = deque([d for d in bagimliliklar if gelen[d] == 0])\nsira = []\nwhile kuyruk:\n    d = kuyruk.popleft()\n    sira.append(d)\n    for s in cikan[d]:\n        gelen[s] -= 1\n        if gelen[s] == 0:\n            kuyruk.append(s)`}
+/>
+
+## 📝 Özet
+- **Ağırlıklı graf:** Kenarların maliyeti vardır; komşuluğu `{dugum: [(komsu, agirlik)]}` ile tutarız.
+- **Dijkstra:** Negatif olmayan ağırlıklı grafta en kısa yolu bir **heap** ile bulur; en ucuz düğümü açıp komşuları gevşetir.
+- **Topolojik sıralama (Kahn):** Yönlü, döngüsüz grafta bağımlılıkları doğru sıraya dizer — build sistemleri, görev zincirleri.
+- **Döngü tespiti:** Sıraya giremeyen düğüm kaldıysa graf döngülüdür; topolojik sıralama imkânsızdır.
+- Bu üç araç yol bulma, derleme sistemleri ve bağımlılık çözücülerin temelidir.

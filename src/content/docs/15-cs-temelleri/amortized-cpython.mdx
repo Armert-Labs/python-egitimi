@@ -1,0 +1,120 @@
+---
+title: "Amortize Maliyet ve CPython İç Yapıları"
+description: "list.append neden O(1)? dict/set neden hızlı? + vs join farkı — CPython'ın list, dict ve string'i nasıl sakladığı"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'un en sık kullandığın yapılarının **kaputunun altına** bakacaksın: `list` neden aslında bir "dinamik dizi"dir ve `append` neden ortalama `O(1)`'dir, `dict`/`set` neden bir hash tablosudur ve neden hızlıdır, string'leri `+` ile üst üste eklemek neden gizliden `O(n²)`'ye dönüşür. Amaç ezber değil; "şu işlem neden hızlı/yavaş?" sorusuna içeriden cevap verebilmek — bu, hem mülakatların hem de gerçek performans işinin ortak dilidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Büyüyen bir kitaplık düşün.** 8 kitaplık bir rafın var. Her yeni kitabı koymak bir saniye sürer — ucuz. Raf dolunca **iki katı** büyüklükte (16'lık) yeni bir raf alıp eski kitapları taşırsın — bu nadir an pahalıdır. Ama bir daha taşımadan önce 8 kitap daha koyabilirsin.
+
+Pahalı taşımayı, araya sığan o kadar çok ucuz eklemeye **böldüğünde**, eklemenin "kitap başına ortalama maliyeti" yine sabit kalır. İşte bu **amortize (averaja yayılmış) maliyettir**: tek tek bakınca bazıları pahalı, ama uzun vadede ortalaması ucuz.
+</Callout>
+
+## 📖 Kavram
+
+### Amortize maliyet nedir?
+**Amortize maliyet** (amortized cost: tek bir işlemin değil, bir dizi işlemin ortalama maliyeti), "en kötü tek adım pahalı olabilir ama uzun seride ortalaması ucuz" durumunu anlatır. `list.append` bunun klasik örneğidir.
+
+### CPython `list` = dinamik dizi + fazla yer ayırma
+CPython'da (Python'un en yaygın yorumlayıcısı) `list`, arka planda bir **dizidir** (array): elemanlara işaret eden işaretçiler bellekte yan yana durur. İndeksle erişim bu yüzden `O(1)`'dir.
+
+Liste dolduğunda CPython, ihtiyacın olandan **biraz fazla** yer ayırır (over-allocation) — kabaca büyüdükçe yaklaşık 1.125 katı. Böylece her `append`'te yeniden tahsis yapılmaz; sadece ara sıra. Bu yüzden tek bir `append` **bazen** pahalıdır (taşıma anı) ama **amortize** `O(1)`'dir.
+
+### CPython `dict`/`set` = hash tablosu
+`dict` ve `set`, anahtarın **hash**'ini (parmak izi sayısı) hesaplayıp doğrudan bir gözeye yerleştirir. "Bu anahtar var mı / değeri ne?" sorusu ortalama `O(1)`'dir, çünkü baştan sona aramaz — adrese gider. Tablo dolunca yine büyür ve elemanlar yeniden yerleştirilir (rehash); bu da amortize edilir.
+
+### String `+` neden tehlikeli? `O(n²)` tuzağı
+Python string'leri **değişmezdir** (immutable: oluşunca değiştirilemez). `s = s + parca` her seferinde **yeni** bir string yaratıp her şeyi kopyalar. Bunu bir döngüde `n` kez yaparsan, kopyalanan toplam karakter `1 + 2 + 3 + ... + n ≈ n²/2` olur — yani `O(n²)`. Doğru yol: parçaları bir listede toplayıp **sonunda** `"".join(...)` ile birleştirmek — bu `O(n)`'dir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import time
+
+# 1) STRING + (O(n^2)) vs join (O(n))
+n = 20000
+parcalar = [str(i) for i in range(n)]
+
+t0 = time.perf_counter()
+s = ""
+for p in parcalar:
+    s = s + p          # her adimda yeni string + tam kopya
+sure_plus = time.perf_counter() - t0
+
+t0 = time.perf_counter()
+s2 = "".join(parcalar)  # tek seferde, O(n)
+sure_join = time.perf_counter() - t0
+
+print("+= ile   :", round(sure_plus, 4), "sn")
+print("join ile :", round(sure_join, 4), "sn")
+print("join yaklasik", round(sure_plus / max(sure_join, 1e-9)), "kat hizli")
+
+# 2) list 'in' (O(n)) vs set 'in' (O(1))
+veri = list(range(50000))
+veri_set = set(veri)
+aranan = 49999
+
+t0 = time.perf_counter()
+for _ in range(2000):
+    _ = aranan in veri
+print("\\nlist in :", round(time.perf_counter() - t0, 4), "sn")
+
+t0 = time.perf_counter()
+for _ in range(2000):
+    _ = aranan in veri_set
+print("set in  :", round(time.perf_counter() - t0, 4), "sn")`} />
+
+## 🔬 Adım Adım
+1. **String testi:** `s = s + p` her adımda mevcut string'in tamamını yeni belleğe kopyalar. `n` büyüdükçe bu kopyalama toplamı karesel büyür → fark gözle görülür hale gelir.
+2. `"".join(parcalar)` ise toplam uzunluğu bir kez hesaplar, tek bir bellek bloğu ayırır ve parçaları **bir kez** kopyalar → `O(n)`.
+3. **`in` testi:** `aranan in veri` (liste) baştan 49999'a kadar tek tek bakar → `O(n)`. `aranan in veri_set` hash'i hesaplayıp doğrudan gözeye bakar → `O(1)`.
+4. `append`'i ölçmedik ama mantığı aynı: nadir "büyüme" anları araya sığan çok sayıda ucuz eklemeye yayılır → **amortize `O(1)`**.
+
+<Callout type="ipucu">
+Pratik refleks:
+- Çok parça birleştireceksin → listede topla, **`"".join()`** ile bitir.
+- "Var mı?" çok soracaksın → **`set`** (veya anahtar için `dict`).
+- Sona ekleme → **`list.append`** (amortize O(1)). Başa ekleme çoksa → `collections.deque`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Döngüde `s += parca` ile string büyütmek.** Küçük veride fark etmez ama metin büyüyünce `O(n²)`'ye döner. Parçaları listede biriktir, sonunda `"".join(liste)` yap.
+</Callout>
+
+<Callout type="uyari">
+**`list.insert(0, x)` veya `list.pop(0)`'u kuyruk gibi kullanmak.** Başa ekleme/silme bütün elemanları kaydırır → `O(n)`. Sona ekleme (`append`) amortize `O(1)`'dir; başa sık ekliyorsan `collections.deque` kullan.
+</Callout>
+
+<Callout type="uyari">
+**"`dict`/`set` hep O(1)" sanmak.** Ortalama O(1)'dir; ama anahtarlar değişmez (hashlenebilir) olmalı ve kötü hash dağılımı en kötü durumda yavaşlatabilir. Pratikte CPython'ın `dict`'i çok iyi optimize edilmiştir, ama "garanti O(1)" değil "ortalama O(1)" demek doğrudur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/amortized-cpython/ex1"
+  prompt="Sana parcalar adında bir string listesi veriliyor. Bunları O(n^2) olan += yerine VERİMLİ şekilde tek bir metinde birleştir ve sonucu 'sonuc' değişkenine ata. (İpucu: join)"
+  starterCode={`parcalar = ["mer", "ha", "ba", " ", "dun", "ya"]\n# sonuc = ...`}
+  tests={`assert sonuc == "merhaba dunya"`}
+  hintOnFail={`Liste birlestirmenin verimli yolu join'dir: sonuc = "".join(parcalar). Bu O(n)'dir, += ise O(n^2).`}
+  solution={`parcalar = ["mer", "ha", "ba", " ", "dun", "ya"]\nsonuc = "".join(parcalar)`}
+/>
+
+## 📝 Özet
+- **Amortize maliyet:** Tek adım bazen pahalı olabilir ama uzun seride ortalaması ucuzsa, o ortalamayı sayarız.
+- CPython **`list`** bir dinamik dizidir; dolunca fazladan yer ayırır (over-allocation), bu yüzden `append` **amortize `O(1)`**'dir, indeksle erişim `O(1)`'dir.
+- CPython **`dict`/`set`** bir hash tablosudur; üyelik ve erişim **ortalama `O(1)`**'dir.
+- String **`+`** döngüde `O(n²)` tuzağıdır (immutable, her adımda kopya); doğrusu listede toplayıp **`"".join()`** ile `O(n)`.
+- "Bu işlem neden hızlı/yavaş?" sorusuna iç yapıyı bilerek cevap vermek, doğru veri yapısı seçiminin temelidir.

@@ -1,0 +1,132 @@
+---
+title: "İşletim Sistemi Kavramları: Process, Thread, GIL"
+description: "Process vs thread, GIL'in eş zamanlılığa etkisi, stack/heap, sanal bellek/paging, file descriptor ve exit code"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste işletim sisteminin (OS) programını **nasıl çalıştırdığına** dair temel kavramları öğreneceksin: **process** (süreç) ile **thread** (iş parçacığı) farkı, Python'a özgü **GIL**'in (Global Interpreter Lock) eş zamanlılık (concurrency) kararlarına etkisi, belleğin **stack/heap** ayrımı, **sanal bellek/paging**, **file descriptor** ve **exit code**. "Neden `threading` CPU işini hızlandırmıyor?" ve "process mi thread mi?" sorularına doğru cevap, performans ve eş zamanlılık kararlarının ön koşuludur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoran düşün:**
+
+- **Process (süreç):** Ayrı bir restoran binası. Kendi mutfağı, deposu, personeli var. Başka bir restoranla hiçbir şeyi paylaşmaz — biri yanarsa diğeri etkilenmez. Ama iki restoran arası konuşmak (haberleşme) zahmetlidir.
+- **Thread (iş parçacığı):** Aynı restorandaki birden çok aşçı. **Aynı mutfağı/depoyu** paylaşırlar — hızlı haberleşirler ama aynı tencereye aynı anda uzanırlarsa kavga çıkar (yarış durumu).
+- **GIL:** Bu mutfakta **tek bir ocak** var. Kaç aşçı olursa olsun, **aynı anda sadece biri** ocağı kullanabilir. Yani çok aşçı (thread) almak, ocakta (CPU'da) pişirme işini hızlandırmaz.
+</Callout>
+
+## 📖 Kavram
+
+### Process vs Thread
+- **Process:** Çalışan bir programın yalıtılmış örneği. **Kendi bellek alanı** vardır. Bir process çökerse diğerleri etkilenmez. Aralarında veri paylaşmak pahalıdır (IPC: süreçler arası iletişim).
+- **Thread:** Bir process **içinde** çalışan, aynı belleği paylaşan hafif birim. Haberleşme ucuzdur ama paylaşılan veriye dikkat gerekir (kilit/lock).
+
+### GIL — neden thread CPU'yu hızlandırmaz?
+**GIL (Global Interpreter Lock):** CPython'da aynı anda **tek bir thread'in** Python bayt kodu çalıştırmasına izin veren bir kilit. Sonucu:
+- **CPU-yoğun iş** (hesaplama): Thread'ler GIL yüzünden sırayla çalışır → birden çok çekirdek kullanılmaz, **hızlanmaz**. Çözüm: **`multiprocessing`** (her process'in kendi GIL'i var) → gerçek paralellik.
+- **I/O-yoğun iş** (ağ/dosya bekleme): Bir thread beklerken GIL'i bırakır → diğerleri çalışır. Burada **`threading`** (veya `asyncio`) işe yarar.
+
+### Stack vs Heap (bellek)
+- **Stack:** Fonksiyon çağrıları ve yerel değişkenler için; otomatik, hızlı, küçük. Çok derin recursion **stack overflow**'a yol açar.
+- **Heap:** Dinamik olarak yaratılan nesneler (Python'da neredeyse tüm nesneler) burada yaşar; daha büyük, esnek, ama yönetimi (Python'da çöp toplayıcı/garbage collector) gerektirir.
+
+### Sanal bellek ve paging
+İşletim sistemi her process'e, fiziksel RAM'den bağımsız **sanal bir adres alanı** verir. Bu alanı **sayfalara (page)** böler; ihtiyaç oldukça fiziksel RAM'e yükler, az kullanılanları diske (**swap**) taşır. Böylece RAM'den büyük programlar bile çalışabilir — ama diske taşma (paging/swapping) çok artarsa program **yavaşlar**.
+
+### File descriptor ve exit code
+- **File descriptor (fd):** İşletim sisteminin açık bir dosya/sokete verdiği küçük tam sayı bilet. `0` stdin, `1` stdout, `2` stderr. Dosyayı kapatmazsan fd sızar; sınır dolunca "too many open files" hatası gelir.
+- **Exit code:** Bir program bitince döndürdüğü sayı. **`0` = başarı**, sıfırdan farklı = hata. Kabuk (shell) ve script'ler bu sayıya bakarak akışı yönlendirir.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import sys, os
+
+# 1) Bu islem, surec ve sistem bilgileri
+print("process id (PID):", os.getpid())
+print("CPU cekirdek sayisi:", os.cpu_count())
+print("standart fd'ler -> stdin:", sys.stdin.fileno(),
+      "stdout:", sys.stdout.fileno(), "stderr:", sys.stderr.fileno())
+
+# 2) GIL sezgisi: CPU-yogun is thread'lerle HIZLANMAZ.
+# Burada is bolusumu KAVRAMSAL gosterilir (gercek thread acmadan).
+def cpu_yogun_mu(is_tipi):
+    return is_tipi == "hesaplama"
+
+for is_tipi in ["hesaplama", "ag_bekleme", "dosya_bekleme"]:
+    if cpu_yogun_mu(is_tipi):
+        oneri = "multiprocessing (GIL'i asar, gercek paralellik)"
+    else:
+        oneri = "threading/asyncio (beklerken GIL birakilir)"
+    print(f"{is_tipi:<14} -> {oneri}")
+
+# 3) Exit code: 0 = basari, !=0 = hata (yorumlama)
+def exit_yorumla(kod):
+    return "BASARI" if kod == 0 else f"HATA (kod {kod})"
+
+for kod in [0, 1, 127, 2]:
+    print(f"exit {kod} -> {exit_yorumla(kod)}")`} />
+
+`multiprocessing` ile gerçek paralellik şöyle görünür (tarayıcıda process açılamadığı için **statik** örnek):
+
+```python
+from multiprocessing import Pool
+
+def agir_hesap(n):
+    return sum(i * i for i in range(n))
+
+if __name__ == "__main__":
+    # Her process kendi GIL'ine sahip -> CPU isi gercekten paralel
+    with Pool(processes=4) as havuz:
+        sonuclar = havuz.map(agir_hesap, [10**6, 10**6, 10**6, 10**6])
+    print(sonuclar)
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Modern Python'da CPU paralelliği için `concurrent.futures.ProcessPoolExecutor`, I/O için `ThreadPoolExecutor` veya `asyncio` tercih edilir. Python 3.13+ ile deneysel "GIL'siz" (free-threaded) yapılar geliyor; ama bugünün doğru refleksi hâlâ "CPU işi → process, I/O işi → thread/async".
+</Callout>
+
+## 🔬 Adım Adım
+1. **Sistem bilgisi:** `os.getpid()` bu process'in kimliğini, `os.cpu_count()` paralellik için kaç çekirdeğin olduğunu verir. `fileno()` standart akışların file descriptor numaralarını (0/1/2) gösterir.
+2. **GIL kararı:** "hesaplama" CPU-yoğundur → GIL nedeniyle thread işe yaramaz, `multiprocessing` önerilir. "bekleme" işleri I/O'dur → thread/async uygun (beklerken GIL bırakılır).
+3. **`multiprocessing` (statik):** `Pool` her işi ayrı process'e dağıtır; her process kendi GIL'ine sahip olduğu için CPU-yoğun iş **gerçekten** paralel koşar.
+4. **Exit code:** `0`'ı başarı, diğerlerini hata olarak yorumladık. Kabuk script'leri ve CI sistemleri tam olarak buna bakar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CPU-yoğun işi `threading` ile hızlandırmaya çalışmak.** GIL yüzünden Python thread'leri aynı anda tek çekirdek kullanır; hesaplama hızlanmaz, hatta kilit yükü yüzünden yavaşlayabilir. CPU işi için **`multiprocessing`** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Dosya/soketi kapatmamak (fd sızıntısı).** Açtığın her dosya bir file descriptor tutar. Kapatmazsan sınır dolar ("too many open files"). `with open(...) as f:` kullan — blok bitince otomatik kapanır.
+</Callout>
+
+<Callout type="uyari">
+**Exit code'u yok saymak.** Bir alt programı çağırıp `0` olmayan exit code'unu kontrol etmezsen, hatayı fark etmeden devam edersin. Script ve CI akışlarında exit code'u mutlaka kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/os-kavramlari/ex1"
+  prompt="is_tipleri listesindeki her iş için doğru eş zamanlılık aracını seç. CPU-yoğun ('hesaplama') ise 'process', değilse 'thread' yaz. Sonucu, iş tipini doğru araca eşleyen bir SÖZLÜK olarak 'secim' değişkenine ata."
+  starterCode={`is_tipleri = ["hesaplama", "ag_istegi", "dosya_okuma"]\n# cpu-yogun olan tek is: "hesaplama"\n# secim = ...`}
+  tests={`assert secim == {"hesaplama": "process", "ag_istegi": "thread", "dosya_okuma": "thread"}`}
+  hintOnFail={`secim = {t: ("process" if t == "hesaplama" else "thread") for t in is_tipleri}. CPU isi -> process (GIL asilir), I/O isi -> thread.`}
+  solution={`is_tipleri = ["hesaplama", "ag_istegi", "dosya_okuma"]\nsecim = {t: ("process" if t == "hesaplama" else "thread") for t in is_tipleri}`}
+/>
+
+## 📝 Özet
+- **Process:** Yalıtılmış, kendi belleğine sahip; çökme yayılmaz ama haberleşme pahalı. **Thread:** Aynı belleği paylaşan hafif birim; ucuz haberleşme ama dikkat gerektirir.
+- **GIL:** CPython'da aynı anda tek thread Python kodu çalıştırır → **CPU işi thread'le hızlanmaz** (`multiprocessing` gerekir); **I/O işi** thread/async ile iyi ölçeklenir.
+- **Stack** (çağrı/yerel değişken, derin recursion'da taşar) ile **heap** (dinamik nesneler) bellekteki iki farklı bölgedir.
+- **Sanal bellek/paging:** OS her process'e sanal adres alanı verir, sayfaları RAM/disk arasında taşır; aşırı swap = yavaşlama.
+- **File descriptor** açık kaynakların biletidir (kapatmazsan sızar); **exit code** `0` başarı, değilse hatadır.

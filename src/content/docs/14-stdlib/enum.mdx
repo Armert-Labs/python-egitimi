@@ -1,0 +1,148 @@
+---
+title: enum (Sabitler ve Durum Makineleri)
+description: "Enum, IntEnum/StrEnum, Flag/IntFlag, auto/unique ve durum makinesi/sentinel kullanımı"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste kodundaki **sihirli değerleri** (magic string/number: anlamı belirsiz `"active"`, `2` gibi gömülü sabitler) `enum` ile temiz, isimli sabitlere çevirmeyi öğreneceksin. Sipariş durumu, kullanıcı rolü, izin bayrakları gibi **sınırlı seçenek kümeleri** için `Enum`, `IntEnum`, `StrEnum`, `Flag` ve `auto`/`unique` araçlarını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Trafik ışığı:** Bir trafik ışığının sadece üç durumu vardır: kırmızı, sarı, yeşil. Kodda bunu `durum = 1`, `durum = 2` diye yazsan, altı ay sonra "2 sarı mıydı yeşil miydi?" diye karıştırırsın. Üstelik yanlışlıkla `durum = 7` yazsan kimse engellemez.
+
+**Enum**, ışığın geçerli durumlarını bir kutuya kilitler: `Isik.KIRMIZI`, `Isik.SARI`, `Isik.YESIL`. Artık `Isik.MOR` yazamazsın (hata verir), kod kendini açıklar ve geçersiz değer baştan imkânsız olur.
+
+**Flag** ise izinler için bir **anahtarlık** gibidir: her anahtar bir kapıyı açar (oku, yaz, sil). Bir kişiye birden çok anahtarı tek halkada verebilirsin: oku **VE** yaz.
+</Callout>
+
+## 📖 Kavram
+
+### Enum: isimli sabitler
+```
+from enum import Enum
+class Durum(Enum):
+    BEKLIYOR = "bekliyor"
+    ONAYLANDI = "onaylandi"
+    IPTAL = "iptal"
+
+print(Durum.ONAYLANDI)          # Durum.ONAYLANDI
+print(Durum.ONAYLANDI.value)    # 'onaylandi'
+```
+
+### IntEnum / StrEnum
+- **`IntEnum`**: üyeler aynı zamanda **int**; sayıyla karşılaştırılabilir (`Oncelik.YUKSEK > Oncelik.DUSUK`).
+- **`StrEnum`** (3.11+): üyeler aynı zamanda **str**; doğrudan metin gibi kullanılır (JSON, log).
+
+### auto() ve @unique
+- `auto()` → değer yazmana gerek kalmaz, otomatik (1, 2, 3...) atar.
+- `@unique` → iki üyenin aynı değeri almasını **engeller** (kopya hatasını yakalar).
+
+### Flag / IntFlag: bit bayrakları
+İzinleri bir arada tutmak için `|` (VEYA) ile birleştirir, `&` (VE) ile sorgularsın.
+
+```
+from enum import Flag, auto
+class Izin(Flag):
+    OKU = auto()
+    YAZ = auto()
+    SIL = auto()
+
+yetki = Izin.OKU | Izin.YAZ      # oku ve yaz
+print(Izin.YAZ in yetki)         # True
+```
+
+### Sentinel
+Bazen "değer verilmedi"yi `None`'dan ayırmak gerekir (çünkü `None` geçerli bir değer olabilir). Bunun için benzersiz bir **sentinel** (nöbetçi işaret) üretirsin; durum makinelerinde "başlangıç" işareti olarak da kullanılır.
+
+## ▶️ Canlı Örnek: durum makinesi
+
+<PyCell code={`from enum import Enum, auto
+
+class Siparis(Enum):
+    SEPETTE = auto()
+    ODENDI = auto()
+    KARGODA = auto()
+    TESLIM = auto()
+
+# Hangi durumdan hangisine gecilebilir? (durum makinesi)
+GECISLER = {
+    Siparis.SEPETTE: {Siparis.ODENDI},
+    Siparis.ODENDI: {Siparis.KARGODA},
+    Siparis.KARGODA: {Siparis.TESLIM},
+    Siparis.TESLIM: set(),   # son durum
+}
+
+def gecebilir_mi(suanki, hedef):
+    return hedef in GECISLER[suanki]
+
+print("SEPETTE -> ODENDI :", gecebilir_mi(Siparis.SEPETTE, Siparis.ODENDI))
+print("SEPETTE -> TESLIM :", gecebilir_mi(Siparis.SEPETTE, Siparis.TESLIM))
+print("Tum durumlar      :", [d.name for d in Siparis])`} />
+
+## ▶️ Canlı Örnek: Flag ile izinler
+
+<PyCell code={`from enum import Flag, auto
+
+class Izin(Flag):
+    OKU = auto()
+    YAZ = auto()
+    SIL = auto()
+    HEPSI = OKU | YAZ | SIL
+
+editor = Izin.OKU | Izin.YAZ        # oku + yaz
+admin = Izin.HEPSI
+
+print("editor okuyabilir mi:", Izin.OKU in editor)
+print("editor silebilir mi :", Izin.SIL in editor)
+print("admin silebilir mi  :", Izin.SIL in admin)
+
+# Yetki ekleme/cikarma:
+yeni = editor | Izin.SIL            # sil ekle
+print("yeni izinler        :", yeni)`} />
+
+## 🔬 Adım Adım
+1. `class Durum(Enum)` → her üye benzersiz, isimli bir sabit. `Durum.ONAYLANDI.value` ile altındaki değere ulaşırsın.
+2. `auto()` → değerleri elle yazmaktan kurtarır; sıra önemliyse otomatik artan int verir.
+3. Durum makinesinde **geçiş tablosu** (`GECISLER` sözlüğü) hangi durumdan hangisine geçilebileceğini tutar; geçersiz geçiş (SEPETTE → TESLIM) baştan engellenir.
+4. `Flag` + `|` → izinleri tek değerde birleştirir; `in` ile "bu yetki var mı?" sorulur.
+5. `Izin.HEPSI = OKU | YAZ | SIL` → birden çok bayrağın birleşimini bir isimle saklayabilirsin.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Magic string/number bırakma.** `if durum == 2:` veya `if rol == "admin":` altı ay sonra anlamsızdır ve yazım hatasına açıktır. `if durum == Durum.ONAYLANDI:` hem okunaklı hem yanlış değeri imkânsız kılar.
+</Callout>
+
+<Callout type="uyari">
+**Düz `Enum` üyesini sayı/metin gibi kullanma.** `Durum.ONAYLANDI == "onaylandi"` **False** döner (üye, değeri değildir). Metinle karşılaştırmak istiyorsan `.value` kullan ya da `StrEnum` seç.
+</Callout>
+
+<Callout type="uyari">
+**Aynı değeri iki üyeye verme.** Kazara `A = 1` ve `B = 1` yazarsan `B`, `A`'nın **takma adı** olur (ayrı üye değil). Bunu engellemek istiyorsan `@unique` dekoratörü ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/enum/ex1"
+  prompt="Flag kullan. OKU, YAZ, SIL üyeli bir Izin enum'u tanımla (auto ile). editor = OKU | YAZ olsun. editor'ın SIL içerip içermediğini 'silebilir' değişkenine ata (False olmalı)."
+  starterCode={`from enum import Flag, auto\nclass Izin(Flag):\n    OKU = auto()\n    YAZ = auto()\n    SIL = auto()\neditor = Izin.OKU | Izin.YAZ\n# silebilir = ...`}
+  tests={`assert silebilir is False`}
+  hintOnFail={`silebilir = Izin.SIL in editor yaz. Flag'te 'in' operatoru bayragin var olup olmadigini sorar; editor'da SIL yok.`}
+  solution={`from enum import Flag, auto\nclass Izin(Flag):\n    OKU = auto()\n    YAZ = auto()\n    SIL = auto()\neditor = Izin.OKU | Izin.YAZ\nsilebilir = Izin.SIL in editor`}
+/>
+
+## 📝 Özet
+- **`Enum`** sihirli string/number yerine isimli sabitler verir; geçersiz değeri baştan imkânsız kılar.
+- **`IntEnum`** sayı gibi, **`StrEnum`** (3.11+) metin gibi davranır; `auto()` değer atamayı otomatikler.
+- **`@unique`** kopya değeri engeller; düz `Enum` üyesi değeriyle eşit değildir (`.value` kullan).
+- **`Flag`/`IntFlag`** izin/bayrak modeller: `|` ile birleştir, `in`/`&` ile sorgula.
+- Durum makineleri (geçiş tablosu) enum ile temiz ve hatasız modellenir.

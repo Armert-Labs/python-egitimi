@@ -1,0 +1,148 @@
+---
+title: "Proje: Vektör Sınıfı"
+description: "dunder + operatör aşırı yükleme + __eq__/__hash__ sözleşmesi + frozen dataclass + descriptor validasyonu ile Pythonic value object"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, veri modelinin tüm parçalarını **tek bir sınıfta** birleştireceğiz: `+`, `-`, `*` operatörlerini destekleyen, eşitlik ve hash sözleşmesini doğru kuran, **değiştirilemez** (immutable) bir **2B Vektör** sınıfı. Bitirince elinde gerçek bir **value object** (değer nesnesi) olacak: `set` içine atılabilen, doğru karşılaştırılan, Pythonic bir tip.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Para gibi düşün:** İki "10 TL" birbirinin **aynısıdır** — seri numarasına bakmazsın, değeri aynıysa eşittir (value object). Vektör de öyle: `(3, 4)` her zaman `(3, 4)`'e eşittir. Ve para gibi vektör de **değiştirilemez** olmalı: 10 TL'yi "12 TL'ye dönüştürmezsin", 2 TL ekleyip **yeni** bir 12 TL elde edersin. Vektörlerde de `v + w` mevcut vektörü bozmaz, **yeni** bir vektör doğurur.
+</Callout>
+
+## 📖 Plan
+Sınıfı katman katman kuracağız:
+1. **`@dataclass(frozen=True)`** ile immutable iskelet → `__init__`, `__repr__`, `__eq__`, `__hash__` bedava.
+2. **Operatör aşırı yükleme**: `__add__`, `__sub__`, `__mul__` (skaler çarpım).
+3. **`__abs__`** ile büyüklük (uzunluk), **`__eq__`/`__hash__` sözleşmesi** (frozen sayesinde tutarlı).
+4. **Descriptor ile validasyon**: koordinatların sayı olmasını zorlamak (alternatif: `__post_init__`).
+5. Kontrol listesi ile doğrulama.
+
+## ▶️ Parça 1-2-3: frozen dataclass + operatörler
+
+<PyCell code={`from dataclasses import dataclass
+import math
+
+@dataclass(frozen=True)          # immutable + __eq__ + __hash__ bedava
+class Vektor:
+    x: float
+    y: float
+
+    def __add__(self, o):                    # v + w
+        return Vektor(self.x + o.x, self.y + o.y)
+
+    def __sub__(self, o):                    # v - w
+        return Vektor(self.x - o.x, self.y - o.y)
+
+    def __mul__(self, skaler):               # v * 3  (skaler carpim)
+        return Vektor(self.x * skaler, self.y * skaler)
+
+    def __abs__(self):                       # abs(v) -> buyukluk
+        return math.hypot(self.x, self.y)
+
+v = Vektor(3, 4)
+w = Vektor(1, 2)
+print("v + w :", v + w)          # Vektor(x=4, y=6)
+print("v - w :", v - w)          # Vektor(x=2, y=2)
+print("v * 2 :", v * 2)          # Vektor(x=6, y=8)
+print("abs(v):", abs(v))         # 5.0
+print("v == Vektor(3,4):", v == Vektor(3, 4))   # True (deger esitligi)`} />
+
+`frozen=True` bize `__eq__` ve `__hash__`'i tutarlı şekilde verdi; operatörleri ekleyince Vektör artık sayı gibi davranıyor. Hepsi **yeni** vektör döndürüyor — orijinal hiç bozulmuyor.
+
+## ▶️ Parça 4: __eq__ / __hash__ sözleşmesi (set'e atma)
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Vektor:
+    x: float
+    y: float
+
+# Sozlesme: a == b ise hash(a) == hash(b) OLMALI.
+# frozen=True bunu otomatik garanti eder.
+a = Vektor(3, 4)
+b = Vektor(3, 4)
+print("esit mi      :", a == b)            # True
+print("hash esit mi :", hash(a) == hash(b))# True -> sozlesme saglandi
+
+kume = {Vektor(3, 4), Vektor(3, 4), Vektor(0, 0)}
+print("essiz vektor :", len(kume))         # 2 -> set anahtari olabiliyor
+
+sozluk = {Vektor(0, 0): "orijin"}
+print(sozluk[Vektor(0, 0)])                # 'orijin' -> dict anahtari olabiliyor`} />
+
+**Sözleşme:** `a == b` ise `hash(a) == hash(b)` **olmak zorundadır**, yoksa `set`/`dict` bozulur. `frozen=True` bunu garanti ettiği için Vektör güvenle anahtar olabiliyor.
+
+## ▶️ Parça 5: descriptor ile koordinat validasyonu
+
+<PyCell code={`class Sayi:
+    """Sadece sayi (int/float) kabul eden DATA descriptor."""
+    def __set_name__(self, sahip, ad):
+        self._ad = "_" + ad
+    def __get__(self, nesne, sahip=None):
+        if nesne is None:
+            return self
+        return getattr(nesne, self._ad)
+    def __set__(self, nesne, deger):
+        if not isinstance(deger, (int, float)):
+            raise TypeError(f"koordinat sayi olmali, gelen: {type(deger).__name__}")
+        object.__setattr__(nesne, self._ad, deger)
+
+class Vektor:
+    x = Sayi()                    # descriptor validasyonu
+    y = Sayi()
+    def __init__(self, x, y):
+        self.x = x                # __set__ tetiklenir -> kontrol
+        self.y = y
+    def __repr__(self):
+        return f"Vektor({self.x}, {self.y})"
+
+print(Vektor(3, 4))               # Vektor(3, 4)
+try:
+    Vektor("uc", 4)               # gecersiz koordinat
+except TypeError as e:
+    print("Hata:", e)`} />
+
+`Sayi` bir **data descriptor**'dır; koordinatın sayı olmasını **her atamada** zorlar ve kontrol asla atlanamaz. `__set_name__` sayesinde değeri `_x`/`_y` olarak nereye saklayacağını kendi öğrendi.
+
+<Callout type="ipucu">
+Pratikte küçük value object'lerde `@dataclass(frozen=True)` + `__post_init__` ile tip kontrolü çoğu zaman yeterli ve daha sadedir. Descriptor'ı, **aynı validasyonu birçok alanda tekrar** kullanacaksan tercih et — kontrol kodu tek yerde toplanır.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] `Vektor(3, 4) + Vektor(1, 2)` → `Vektor(4, 6)` veriyor mu?
+- [ ] `Vektor(3, 4) * 2` → `Vektor(6, 8)` veriyor mu?
+- [ ] `abs(Vektor(3, 4))` → `5.0` mı?
+- [ ] `Vektor(3, 4) == Vektor(3, 4)` → `True` mü? (değer eşitliği)
+- [ ] `hash(Vektor(3, 4)) == hash(Vektor(3, 4))` → `True` mü? (sözleşme)
+- [ ] `{Vektor(3, 4), Vektor(3, 4)}` → tek eleman mı? (set anahtarı)
+- [ ] Geçersiz koordinat (`Vektor("x", 4)`) hata veriyor mu?
+- [ ] `v + w` orijinal `v`'yi bozmuyor mu? (immutable)
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/proje-vektor-sinif/ex1"
+  prompt="@dataclass(frozen=True) ile Vektor sinifini yaz: alanlar x, y. __add__ (v+w -> yeni Vektor), __mul__ (v*skaler -> yeni Vektor) ve __abs__ (math.hypot ile buyukluk) ekle. v = Vektor(3, 4) uret."
+  starterCode={`from dataclasses import dataclass\nimport math\n\n@dataclass(frozen=True)\nclass Vektor:\n    x: float\n    y: float\n    # __add__, __mul__, __abs__ yaz\n\n# v = ...`}
+  tests={`v = Vektor(3, 4)\nw = Vektor(1, 2)\nassert v + w == Vektor(4, 6)\nassert v * 2 == Vektor(6, 8)\nassert abs(v) == 5.0\nassert hash(v) == hash(Vektor(3, 4)), "frozen -> hash sozlesmesi"\nassert len({v, Vektor(3, 4)}) == 1, "esit vektorler set'te tek olmali"\nhata = False\ntry:\n    v.x = 99\nexcept Exception:\n    hata = True\nassert hata, "frozen -> degistirilemez olmali"`}
+  hintOnFail={`def __add__(self, o): return Vektor(self.x+o.x, self.y+o.y). def __mul__(self, s): return Vektor(self.x*s, self.y*s). def __abs__(self): return math.hypot(self.x, self.y).`}
+  solution={`from dataclasses import dataclass\nimport math\n\n@dataclass(frozen=True)\nclass Vektor:\n    x: float\n    y: float\n    def __add__(self, o):\n        return Vektor(self.x + o.x, self.y + o.y)\n    def __mul__(self, skaler):\n        return Vektor(self.x * skaler, self.y * skaler)\n    def __abs__(self):\n        return math.hypot(self.x, self.y)\n\nv = Vektor(3, 4)`}
+/>
+
+## 📝 Özet
+- **`@dataclass(frozen=True)`** value object iskeletini bedava verir: `__init__`, `__repr__`, `__eq__`, **tutarlı `__hash__`**.
+- **Operatör aşırı yükleme** (`__add__`/`__sub__`/`__mul__`/`__abs__`) ile vektör sayı gibi davranır; her işlem **yeni** nesne döndürür (immutable).
+- **`__eq__`/`__hash__` sözleşmesi**: `a == b` ise `hash(a) == hash(b)`; frozen bunu garanti eder, böylece `set`/`dict` anahtarı olur.
+- **Descriptor** ile alan validasyonu kontrolü tek yerde toplar ve atlanamaz kılar; tek alanlık basit durumda `__post_init__` daha sadedir.
+- Sonuç: tüm veri-modeli parçalarının (dunder + operatör + hash sözleşmesi + frozen + descriptor) birleştiği Pythonic bir tip.

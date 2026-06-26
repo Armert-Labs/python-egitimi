@@ -1,0 +1,131 @@
+---
+title: Binary stdlib (struct, array, memoryview)
+description: "array, struct (pack/unpack, endianness), memoryview/buffer protokolü ve sıfır-kopya"
+sidebar:
+  order: 6.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **ikili (binary) veriyi** işlemeyi öğreneceksin: ham baytlar (bytes) hâlinde gelen ağ paketlerini veya dosya başlıklarını çözmek. `struct` ile sayıları bayta paketleme/çözme (pack/unpack), `array` ile bellek-verimli sayı dizileri, ve `memoryview` ile **sıfır-kopya** (zero-copy: veriyi kopyalamadan bir parçasına bakma). Bu, numpy'a geçmeden önce stdlib'in sınırıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Posta paketinin etiketi:** Bir kargo paketinin üstünde sabit bir düzen vardır: ilk 2 hane il kodu, sonraki 4 hane takip numarası, son hane ağırlık. Bu düzeni **bilirsen** etiketi okuyabilirsin. `struct` tam budur: "ilk 4 bayt bir tamsayı, sonraki 2 bayt kısa sayı" gibi bir **format** verir, baytları sayıya çevirir.
+
+**Endianness** ise sayının baytlarını hangi sırada yazdığındır — bir kitabı soldan mı sağdan mı yazdığın gibi. İki makine farklı sıra kullanırsa, biri `1`'i diğeri `16777216` okur!
+
+**memoryview** ise bir kitaptan alıntı yaparken **fotokopi çekmeyip** sadece "şu sayfanın şu satırı" diye işaret etmektir. Veriyi kopyalamadan parçasına bakarsın; büyük veride bellek ve hız kazandırır.
+</Callout>
+
+## 📖 Kavram
+
+### struct: sayı ↔ bayt
+`struct.pack(format, *değerler)` sayıları bayta çevirir; `struct.unpack(format, baytlar)` geri okur. Format harfleri tipi söyler:
+
+| Harf | Tip | Boyut |
+|---|---|---|
+| `b` / `B` | signed/unsigned char | 1 bayt |
+| `h` / `H` | short | 2 bayt |
+| `i` / `I` | int | 4 bayt |
+| `q` / `Q` | long long | 8 bayt |
+| `f` / `d` | float/double | 4/8 bayt |
+
+### Endianness (bayt sırası)
+Format başına bir işaret koyarsın:
+- `<` little-endian (en küçük bayt önce — Intel/çoğu PC)
+- `>` big-endian (en büyük bayt önce — "network byte order")
+- `!` ağ standardı (big-endian ile aynı)
+
+Ağ protokolünde **her zaman `!` veya `>`** kullan; aksi halde farklı makineler farklı okur.
+
+### array: verimli sayı dizisi
+`array.array("i", [...])` tek tipte sayıları **list'ten çok daha az bellekle** tutar (her eleman ham bayt, Python nesnesi değil). Buffer protokolünü destekler.
+
+### memoryview: sıfır-kopya
+`memoryview(b)` bir bytes/array'in **bellek görünümünü** verir. Dilim alırsan (`mv[4:8]`) **yeni kopya oluşmaz**, sadece aynı belleğe pencere açılır. Büyük tamponlarda kritik.
+
+## ▶️ Canlı Örnek: struct pack/unpack + endianness
+
+<PyCell code={`import struct
+
+# Bir paket basligi paketle: surum (1 bayt), uzunluk (2 bayt), id (4 bayt)
+# '!' = network byte order (big-endian)
+paket = struct.pack("!BHI", 1, 500, 123456)
+print("Ham baytlar :", paket)
+print("Bayt sayisi :", len(paket))   # 1 + 2 + 4 = 7
+
+# Geri coz:
+surum, uzunluk, id_ = struct.unpack("!BHI", paket)
+print("Surum:", surum, "Uzunluk:", uzunluk, "Id:", id_)
+
+# Endianness FARKI: ayni 4 baytin iki okunusu
+ham = bytes([0, 0, 0, 1])
+print("big-endian    :", struct.unpack(">I", ham)[0])   # 1
+print("little-endian :", struct.unpack("<I", ham)[0])   # 16777216`} />
+
+## ▶️ Canlı Örnek: array + memoryview (sıfır-kopya)
+
+<PyCell code={`import array
+
+# 4 baytlik isaretli tamsayilardan dizi (list'ten cok daha az bellek)
+sayilar = array.array("i", [10, 20, 30, 40, 50])
+print("Dizi      :", sayilar.tolist())
+print("Bayt boyut:", sayilar.itemsize, "x", len(sayilar))
+
+# memoryview ile KOPYASIZ pencere ac
+mv = memoryview(sayilar)
+parca = mv[1:4]                  # 20,30,40 -> YENI kopya YOK, ayni bellek
+print("Parca     :", parca.tolist())
+
+# memoryview uzerinden degisiklik ASIL diziyi de degistirir (ayni bellek!)
+mv[0] = 999
+print("Degisti   :", sayilar.tolist())   # [999, 20, 30, 40, 50]`} />
+
+## 🔬 Adım Adım
+1. `struct.pack("!BHI", ...)` → `B` (1 bayt), `H` (2 bayt), `I` (4 bayt) sırasıyla üç sayıyı 7 bayta paketler. `!` ağ bayt sırasını seçer.
+2. `struct.unpack("!BHI", paket)` → aynı formatla baytları geri sayılara çözer. Format **birebir aynı** olmalı.
+3. Endianness örneğinde aynı 4 bayt `>I` ile `1`, `<I` ile `16777216` okunur — sıra hayati.
+4. `array.array("i", ...)` → her sayı ham 4 bayt; Python list'i gibi nesne başına ek bellek harcamaz.
+5. `memoryview(...)[1:4]` → kopya **oluşturmaz**, aynı belleğe pencere açar. `mv[0] = 999` asıl diziyi değiştirir; çünkü ortak bellek.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Endianness'ı belirtmeme.** Format başına `<`, `>` veya `!` koymazsan platforma bağlı (native) sıra ve hizalama kullanılır; başka makinede veri **yanlış** okunur. Ağ/dosya formatında hep açık belirt (`!` önerilir).
+</Callout>
+
+<Callout type="uyari">
+**pack ve unpack formatlarının uyuşmaması.** `pack("!BHI", ...)` ile paketleyip `unpack("!IHB", ...)` ile çözersen çöp sayılar çıkar. Format string'i iki tarafta birebir aynı tut.
+</Callout>
+
+<Callout type="uyari">
+**memoryview'in asıl veriyi paylaştığını unutma.** `mv[0] = x` orijinal tamponu değiştirir (sıfır-kopya bunun bedeli). Değiştirmek istemiyorsan `bytes(mv)` ile açık kopya al.
+</Callout>
+
+<Callout type="ipucu">
+Sayısal **hesap** (toplama, çarpma, istatistik) gerekiyorsa `array` yerine `numpy` çok daha hızlıdır. `array`/`struct`/`memoryview` ham binary **parse** ve düşük seviye bellek işleri içindir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/binary-stdlib/ex1"
+  prompt="struct.pack ile big-endian (!) formatında tek bir unsigned int (I) olarak 258 sayısını paketle, sonra struct.unpack ile geri çözüp 'geri' değişkenine ata (258 olmalı). Ham bayt 'ham' değişkeninde tutulsun."
+  starterCode={`import struct\n# ham = struct.pack(...)\n# geri = struct.unpack(...)[0]`}
+  tests={`assert ham == b"\\x00\\x00\\x01\\x02" and geri == 258`}
+  hintOnFail={`ham = struct.pack("!I", 258) yaz (big-endian unsigned int). Sonra geri = struct.unpack("!I", ham)[0]. unpack her zaman tuple dondurur, [0] ile al.`}
+  solution={`import struct\nham = struct.pack("!I", 258)\ngeri = struct.unpack("!I", ham)[0]`}
+/>
+
+## 📝 Özet
+- **`struct`**: sayı ↔ bayt. `pack`/`unpack` ile ağ/dosya başlıklarını çöz; format harfleri tipi belirler.
+- **Endianness**: `<` little, `>` big, `!` ağ standardı. Ağ/dosyada hep açık belirt, yoksa veri yanlış okunur.
+- **`array`**: tek tipli sayı dizisini list'ten az bellekle tutar; buffer protokolünü destekler.
+- **`memoryview`**: sıfır-kopya pencere; dilim almak kopya üretmez ama asıl veriyi paylaşır (değişiklik yansır).
+- Sayısal hesap için numpy; bu modüller ham binary parse ve düşük seviye bellek içindir.

@@ -1,0 +1,153 @@
+---
+title: "Proje: Mini Arama Motoru"
+description: "Hash table indeksi + heap (top-k) + streaming okuma ile büyük metinde frekans/relevans sıralayan basit arama motoru"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede küçük ama gerçek bir **arama motoru** çekirdeği yazacaksın: bir belge koleksiyonundan **ters indeks** (inverted index) kurup, bir sorgu için **en alakalı belgeleri sıralayan** bir sistem. Bu track'in tüm araçlarını birleştireceksin: **hash table** (`dict`/`set`) ile indeks, **heap** ile top-k sıralama, **Big-O** farkındalığı ile doğru yapı seçimi ve **streaming** ile büyük girdiyi belleğe yığmadan okuma. Google'ın, Elasticsearch'ün temel fikri tam olarak budur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kitabın arkasındaki dizin (index):** Bir kelimeyi kitapta aramak için sayfa sayfa gezmezsin; **arka dizine** bakarsın: "Python ... 12, 45, 78". Kelime → o kelimenin geçtiği sayfalar. Arama motoru da tam bunu yapar, sadece "sayfa" yerine "belge". Bu dizin bir **hash table**'dır (`dict`): kelime sorarsın, geçtiği belgeleri **anında** verir — baştan sona taramaz.
+</Callout>
+
+## 📋 Plan
+Motoru parçalara böleceğiz:
+
+1. **Oku (streaming):** Belgeleri satır satır al — hepsini birden belleğe yığma.
+2. **Belirteçle (tokenize):** Her belgeyi küçük harfli kelimelere ayır, durak kelimeleri ele.
+3. **İndeksle (hash table):** `kelime → {belge_id: frekans}` ters indeksini kur.
+4. **Sorgula:** Sorgu kelimelerinin geçtiği belgeleri bul, basit bir **relevans skoru** ver.
+5. **Sırala (heap):** En alakalı **top-k** belgeyi `heapq` ile çıkar.
+
+## 🧩 Parçalar
+
+### Parça 1 — Belirteçleme (tokenize) + durak kelimeler
+Metni küçük harfe çevirip noktalamayı temizler, kelimelere böleriz. Durak kelimeleri (`ve`, `bir`...) bir **set**'te tutarız — üyelik testi O(1).
+```
+duraklar = {"ve", "bir", "bu", "ile"}
+def belirtecle(metin):
+    temiz = "".join(c.lower() if c.isalnum() or c.isspace() else " " for c in metin)
+    return [k for k in temiz.split() if k not in duraklar and len(k) > 1]
+```
+
+### Parça 2 — Ters indeks (inverted index = hash table)
+`kelime → {belge_id: o belgede kaç kez geçti}`. Bu yapı sayesinde sorgu kelimesinin geçtiği belgeleri **doğrudan** buluruz, tüm metni taramadan.
+```
+indeks[kelime][belge_id] += 1   # defaultdict ile
+```
+
+### Parça 3 — Skorlama + top-k (heap)
+Basit relevans: sorgudaki kelimelerin o belgedeki **toplam frekansı**. En yüksek skorlu k belgeyi `heapq.nlargest` ile alırız — hepsini sıralamaktan (`O(n log n)`) daha verimli (`O(n log k)`).
+
+## ▶️ Tam Çözüm
+
+<PyCell code={`import io
+from collections import defaultdict
+import heapq
+
+DURAKLAR = {"ve", "bir", "bu", "ile", "de", "da", "icin", "the", "a", "is"}
+
+def belirtecle(metin):
+    temiz = "".join(c.lower() if c.isalnum() or c.isspace() else " " for c in metin)
+    return [k for k in temiz.split() if k not in DURAKLAR and len(k) > 1]
+
+def indeks_kur(akis):
+    """akis: her satiri 'belge_id<TAB>metin' olan bir dosya benzeri nesne.
+    STREAMING: satir satir okur, hepsini birden RAM'e almaz."""
+    indeks = defaultdict(lambda: defaultdict(int))   # kelime -> {belge: frekans}
+    belge_basligi = {}
+    for satir in akis:                                # <-- streaming
+        satir = satir.strip()
+        if not satir:
+            continue
+        belge_id, _, metin = satir.partition("\\t")
+        belge_basligi[belge_id] = metin[:30]
+        for kelime in belirtecle(metin):
+            indeks[kelime][belge_id] += 1
+    return indeks, belge_basligi
+
+def ara(indeks, sorgu, k=3):
+    """Sorgu kelimelerinin frekans toplamiyla skorla, top-k belgeyi dondur."""
+    skor = defaultdict(int)
+    for kelime in belirtecle(sorgu):
+        for belge_id, frekans in indeks.get(kelime, {}).items():  # O(1) erisim
+            skor[belge_id] += frekans
+    if not skor:
+        return []
+    # top-k: hepsini siralamak yerine heap -> O(n log k)
+    return heapq.nlargest(k, skor.items(), key=lambda c: c[1])
+
+
+# --- Gercek dosya YOK: bellek-ici "dosya" (io.StringIO) ---
+belgeler = io.StringIO(
+    "d1\\tPython ile veri yapilari ve algoritmalar\\n"
+    "d2\\tPython hizli bir dildir ve Python her yerde\\n"
+    "d3\\tVeri bilimi icin Python ve pandas kullanilir\\n"
+    "d4\\tWeb gelistirme javascript ile yapilir\\n"
+)
+
+indeks, basliklar = indeks_kur(belgeler)
+print("'python' gecen belgeler:", dict(indeks["python"]))
+print()
+print("Sorgu: 'python veri'")
+for belge_id, skor in ara(indeks, "python veri", k=3):
+    print(f"  {belge_id} (skor {skor}): {basliklar[belge_id]}")`} />
+
+## 🔬 Adım Adım
+1. **Streaming okuma:** `for satir in akis:` belgeleri **satır satır** işler; milyonlarca belge olsa bile hepsi aynı anda bellekte durmaz. Her satır `belge_id<TAB>metin` biçimindedir.
+2. **Belirteçleme:** Her metin küçük harfe iner, noktalama boşluğa döner, durak kelimeler (**set**, O(1)) elenir → temiz kelime listesi.
+3. **Ters indeks:** `indeks[kelime][belge_id] += 1` ile `kelime → {belge: frekans}` kurulur. `defaultdict` sayesinde "anahtar var mı?" kontrolü gerekmez.
+4. **Sorgu:** Sorgu kelimelerinin geçtiği belgeleri indeksten **doğrudan** (O(1)) buluruz; skorları frekansla toplarız. Hiç eşleşme yoksa boş döner.
+5. **Top-k (heap):** `heapq.nlargest(k, ...)` en yüksek skorlu k belgeyi verir — tüm belgeleri sıralamadan (`O(n log k)`). Sonuçta `d2` (Python iki kez) en üstte.
+
+## ✅ Kontrol Listesi
+- [ ] Belgeleri **akışla** (satır satır) mı okuyorsun, yoksa hepsini birden mi belleğe alıyorsun?
+- [ ] İndeks bir **hash table** (`dict`) mi? Sorgu kelimesini O(1)'de buluyor mu?
+- [ ] Durak kelimeler için **set** kullandın mı (liste değil)? Üyelik O(1) mi?
+- [ ] Top-k için tüm listeyi `sorted` yerine **`heapq.nlargest`** ile mi alıyorsun?
+- [ ] Sorgu hiçbir belgede geçmezse boş liste mi dönüyor (çökmüyor)?
+
+<Callout type="ipucu">
+**Yapı seçimi (neden ne?):** ters indeks → **dict-içinde-dict** (kelime→belge→frekans, O(1) erişim); durak kelimeler → **set** (O(1) üyelik); skor tablosu → **defaultdict(int)** (sıfırdan başlat); top-k → **heap** (`nlargest`, O(n log k)). Her araç bu derste öğrendiğin güçlü yönüyle burada.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tüm dosyayı `read()` ile belleğe almak.** Büyük koleksiyonda RAM dolar. `for satir in akis:` ile **streaming** oku; indeks zaten artımlı (incremental) kurulabilir.
+</Callout>
+
+<Callout type="uyari">
+**Top-k için her şeyi sıralamak.** `sorted(skorlar)[:k]` çalışır ama `O(n log n)`'dir. Belge sayısı çok, k küçükse `heapq.nlargest(k, ...)` (`O(n log k)`) belirgin biçimde hızlıdır.
+</Callout>
+
+<Callout type="uyari">
+**İndeks yerine her sorguda tüm metni taramak.** İndeks kurmadan her sorguda belgeleri baştan sona okumak `O(belge × kelime)`'dir. Ters indeks bu maliyeti **bir kez** öder, sonra her sorgu O(1)'e yakın çalışır — arama motorunun bütün fikri budur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/proje-mini-arama-motoru/ex1"
+  prompt="kelimeler listesinden bir frekans sözlüğü (kelime -> kaç kez geçti) kur, sonra heapq ile EN SIK 2 kelimeyi (kelime, sayı) çiftleri olarak 'top2' değişkenine ata. heapq.nlargest kullan, key ile sayıya göre sırala."
+  starterCode={`import heapq\nfrom collections import defaultdict\nkelimeler = ["python", "veri", "python", "kod", "python", "veri"]\nfrekans = defaultdict(int)\nfor k in kelimeler:\n    frekans[k] += 1\n# top2 = ...`}
+  tests={`assert top2 == [("python", 3), ("veri", 2)]`}
+  hintOnFail={`top2 = heapq.nlargest(2, frekans.items(), key=lambda c: c[1]). items() (kelime, sayi) cifti verir; key ile sayiya gore en buyuk 2.`}
+  solution={`import heapq\nfrom collections import defaultdict\nkelimeler = ["python", "veri", "python", "kod", "python", "veri"]\nfrekans = defaultdict(int)\nfor k in kelimeler:\n    frekans[k] += 1\ntop2 = heapq.nlargest(2, frekans.items(), key=lambda c: c[1])`}
+/>
+
+## 📝 Özet
+- Çalışan bir arama motoru çekirdeği kurdun: **ters indeks (hash table) → sorgu → skorlama → top-k (heap)**.
+- **Hash table (`dict`)** indeks sayesinde sorgu kelimesini O(1)'de buldun — tüm metni taramadan.
+- **Heap (`heapq.nlargest`)** ile top-k'yı `O(n log k)`'da aldın; her şeyi sıralamaktan verimli.
+- **Streaming** ile büyük koleksiyonu satır satır okuyup belleği yormadın.
+- **Big-O farkındalığı** her adımda yapı seçimini belirledi — bu, gerçek arama altyapılarının (Elasticsearch vb.) temel fikridir.

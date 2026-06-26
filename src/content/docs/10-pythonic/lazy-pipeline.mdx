@@ -1,0 +1,141 @@
+---
+title: Bellek-O(1) Lazy Pipeline Tasarımı
+description: "Generator ve itertools ile milyonlarca satırı listeye yığmadan zincirlenmiş tembel ETL pipeline kurmak"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste veri mühendisliğinin en temel senior becerisini öğreneceksin: bir veriyi **bellekte O(1)** (sabit, yani veri büyüse de değişmeyen) yer kullanarak işlemek. Milyonlarca satırı önce bir listeye yığıp sonra işlersen `MemoryError` (bellek dolma hatası) alırsın. Bunun yerine generator'ları **zincirleyerek** bir **lazy pipeline** (tembel boru hattı) kurarsın: veri tek tek akar, her aşama bir öncekinden bir eleman alıp işler ve sonrakine verir. Bu, klasik **ETL** (Extract-Transform-Load: çek-dönüştür-yükle) akışının bellek dostu halidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su borusu vs. dev havuz:** Listeyle çalışmak, tüm suyu önce dev bir havuza doldurup sonra kullanmaktır — havuz taşarsa felaket (MemoryError). Lazy pipeline ise **bağlı su boruları**dır: su (veri) bir uçtan girer, her boru parçası (generator aşaması) suyu işleyip sonrakine geçirir, diğer uçtan çıkar. Hiçbir an boruların içinde **bir damladan fazla** su durmaz — havuz hiç gerekmez. Veri 10 satır da olsa 10 milyar da olsa bellek aynı kalır.
+</Callout>
+
+## 📖 Kavram
+Pipeline = her biri generator olan, **birbirine beslenen** küçük aşamalar. Her aşama bir iterable alır, bir iterable döndürür:
+
+```
+def oku(kaynak):      # Extract: satirlari üret
+    for satir in kaynak:
+        yield satir
+
+def temizle(satirlar): # Transform: bosluk/bos satir at
+    for s in satirlar:
+        s = s.strip()
+        if s:
+            yield s
+
+def parcala(satirlar): # Transform: virgülle ayir
+    for s in satirlar:
+        yield s.split(",")
+```
+
+**Zincirleme:** Çıktıyı bir sonrakine argüman olarak verirsin — hiçbir liste oluşmaz:
+
+```
+boru = parcala(temizle(oku(kaynak)))   # henüz HİÇBİR ŞEY çalismadi
+for kayit in boru:                     # ancak burada akmaya baslar
+    ...
+```
+
+**itertools yardımcıları pipeline'da:**
+
+- `islice(it, n)` → ilk N satır (büyük dosyadan örnek almak için)
+- `chain(it1, it2)` → birden çok kaynağı tek akışta birleştir
+- `filterfalse`, `takewhile`, `dropwhile` → koşullu akış kontrolü
+
+<Callout type="ipucu">
+Lazy pipeline'da hiçbir şey, sen sonucu **tüketene** kadar (örneğin `for`, `sum`, `list`, `next`) çalışmaz. Bu "tembellik" sayesinde 10 GB'lık bir kaynağın sadece **ilk 5 satırını** istersen, geri kalan asla okunmaz/işlenmez. Güç buradadır.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`import io
+from itertools import islice
+
+# Gerçek dosya yerine bellek-içi metin (io.StringIO) kullaniyoruz
+ham_veri = """ad,puan
+Ali, 90
+Veli, 75
+
+Ayse, 88
+Can, 60
+"""
+
+def oku(kaynak):
+    for satir in kaynak:        # dosya gibi satir satir akar
+        yield satir
+
+def temizle(satirlar):
+    for s in satirlar:
+        s = s.strip()
+        if s:                   # bos satirlari at
+            yield s
+
+def parcala(satirlar):
+    for s in satirlar:
+        ad, puan = s.split(",")
+        yield (ad.strip(), int(puan))
+
+def gecenler(kayitlar, esik):
+    for ad, puan in kayitlar:
+        if puan >= esik:
+            yield (ad, puan)
+
+# Pipeline'i kur (henüz çalismaz!)
+kaynak = io.StringIO(ham_veri)
+satirlar = oku(kaynak)
+temiz = temizle(satirlar)
+basliksiz = islice(temiz, 1, None)   # ilk satir (baslik) atlanir
+kayitlar = parcala(basliksiz)
+sonuc = gecenler(kayitlar, 80)
+
+# Ancak ŞİMDİ akar — ve hiçbir an tüm veri bellekte degil
+print("Geçenler:", list(sonuc))`} />
+
+## 🔬 Adım Adım
+1. `oku(kaynak)` kaynağı satır satır akıtır. `io.StringIO` gerçek bir dosya gibi davranır; gerçek projede burası `open("dev.log")` olurdu — kod aynı kalır.
+2. `temizle(...)` her satırın boşluğunu kırpar ve **boş satırları eler**. Bir önceki aşamadan tek satır alır, işler, verir — liste tutmaz.
+3. `islice(temiz, 1, None)` → başlık satırını (`ad,puan`) atlar, gerisini akıtır. Bu, "ilk satırı atla" işini bellekte hiçbir şey biriktirmeden yapar.
+4. `parcala(...)` her satırı `(ad, puan)` tuple'ına çevirir; `gecenler(..., 80)` sadece puanı 80+ olanları geçirir.
+5. Tüm bu zincir kurulurken **hiçbir kod çalışmadı** — sadece bağlantı kuruldu. `list(sonuc)` deyince su borudan akmaya başlar: her eleman tüm aşamalardan tek tek geçer. Bellek kullanımı, veri 5 satır da 5 milyon satır da olsa **sabit**tir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Pipeline ortasında `list()` çağırma — tembelliği öldürür.** `temiz = list(temizle(satirlar))` dersen o noktada tüm veri belleğe yığılır ve O(1) avantajı biter. Listeye çevirmeyi yalnızca en sonda, gerçekten ihtiyacın varsa yap.
+</Callout>
+
+<Callout type="uyari">
+**Sonucu iki kez tüketme.** Pipeline'ın çıktısı bir generator'dır; `list(sonuc)` dedikten sonra ikinci `for x in sonuc` boş döner (tükenme). Birden çok kez gerekiyorsa ya pipeline'ı yeniden kur ya da bir kez `list()`'e al.
+</Callout>
+
+<Callout type="uyari">
+**Aşama içinde tüm veriyi bekleyen işlem koyma.** `sorted(...)` veya `max(...)` gibi işlemler **bütün veriyi görmek zorundadır**; bunları pipeline ortasına koyarsan akış orada tıkanır ve bellek dolar. Sıralama/toplama gibi global işlemleri ya en sona koy ya da parça parça (chunk) yap.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="10-pythonic/lazy-pipeline/ex1"
+  prompt="sayilar = range(1, 1000001) (bir milyon sayı) verilmiş — listeye ÇEVİRME. Generator expression zinciriyle: önce çift sayıları seç, sonra her birini kareye yükselt, sonra itertools.islice ile İLK 3'ünü al ve 'ilk_uc' değişkenine liste olarak ata. (Beklenen: [4, 16, 36])"
+  starterCode={`from itertools import islice\n\nsayilar = range(1, 1000001)\n# ciftler = (... for ... if ...)\n# kareler = (... for ...)\n# ilk_uc = list(islice(..., 3))`}
+  tests={`assert ilk_uc == [4, 16, 36]`}
+  hintOnFail={`ciftler = (s for s in sayilar if s % 2 == 0); kareler = (c*c for c in ciftler); ilk_uc = list(islice(kareler, 3)). islice tembeldir: bir milyonun sadece ilk birkaçı işlenir.`}
+  solution={`from itertools import islice\n\nsayilar = range(1, 1000001)\nciftler = (s for s in sayilar if s % 2 == 0)\nkareler = (c * c for c in ciftler)\nilk_uc = list(islice(kareler, 3))`}
+/>
+
+## 📝 Özet
+- **Lazy pipeline:** birbirine beslenen generator aşamaları; veri tek tek akar, hiçbir an tamamı bellekte durmaz → **O(1) bellek**.
+- Her aşama bir iterable alır, bir iterable döndürür (`oku → temizle → parcala → filtre`).
+- Zincir kurulurken **hiçbir şey çalışmaz**; ancak tüketince (`for`/`list`/`sum`) akar — bu yüzden "ilk 5 satır" istersen gerisi hiç okunmaz.
+- `islice`, `chain`, `takewhile` pipeline'ın akış-kontrol araçlarıdır.
+- Tuzaklar: ortada `list()` çağırmak (tembelliği öldürür), sonucu iki kez tüketmek, ortaya `sorted/max` gibi tüm veriyi bekleyen işlem koymak.

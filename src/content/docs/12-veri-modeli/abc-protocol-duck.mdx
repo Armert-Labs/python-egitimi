@@ -1,0 +1,159 @@
+---
+title: Duck Typing, ABC ve Protocol
+description: "Duck typing, collections.abc hiyerarşisi, ABC ile @abstractmethod ve Protocol/runtime_checkable ile arayüz tasarımı"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste arayüz (interface) tasarımını **üç açıdan** öğreneceksin: **davranışsal** (duck typing — ördek tiplemesi), **nominal** (ABC — Abstract Base Class, soyut temel sınıf, `@abstractmethod` ile zorla), ve **yapısal** (Protocol — yapısal alt tip). Ayrıca `collections.abc` hiyerarşisinden doğru sınıfı türeyip **mixin metotları bedavaya** almayı göreceksin. Bu, bir senior'ın "doğru soyutlamayı seçme" becerisidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**"Ördek gibi yürüyorsa ördektir":** Bir işe alımda üç farklı yaklaşım var. (1) **Duck typing**: "Kod yazabiliyor musun? O zaman yazılımcısın, diploma sormam" — sadece davranışa bakar. (2) **ABC (nominal)**: "Bu sertifikaya sahip olmalısın, yoksa içeri alamam" — resmi olarak o aileden türemiş olmalısın. (3) **Protocol (yapısal)**: "Şu üç beceriye sahip olan herkes uygundur, kimden öğrendiğin umurumda değil" — şekle bakar, soyağacına değil. Üçü de geçerli; hangisinin doğru olduğu duruma bağlıdır.
+</Callout>
+
+## 📖 Kavram
+**Duck typing:** Python'un varsayılan felsefesi. Bir nesnenin **tipine** değil, **gerekli metotlara sahip olup olmadığına** bakarsın. `len(x)` çalışsın istiyorsan, `x`'in `__len__`'i olması yeter; hangi sınıftan geldiği önemsiz.
+
+**ABC (Abstract Base Class):** `abc` modülüyle yazılan, doğrudan örneği üretilemeyen "şablon" sınıf. `@abstractmethod` ile işaretlenen metotları **alt sınıf doldurmazsa** örnek üretilemez — kontrol **tanımlama anında** zorlanır (nominal: "benden türe").
+
+**Protocol (3.8+):** `typing.Protocol`. "Şu metotlara sahip olan **herhangi bir** nesne bu tiptir" der; sınıf senin Protocol'ünden **türemek zorunda değildir** (yapısal). `@runtime_checkable` eklersen `isinstance` ile de kontrol edilebilir.
+
+**`collections.abc`:** Hazır ABC'ler kütüphanesi (`Iterable`, `Sized`, `Container`, `Mapping`, `Sequence`...). Bunlardan türersen, birkaç temel metodu yazınca **mixin metotları bedava** alırsın (ör. `Sequence` yazınca `__contains__`, `index`, `count` hazır gelir).
+
+## ▶️ Canlı Örnek: Duck typing
+
+<PyCell code={`def toplam_uzunluk(*nesneler):
+    # tipe bakmiyoruz; sadece __len__ var mi diye 'ortuk' soruyoruz
+    return sum(len(n) for n in nesneler)
+
+# Hepsi farkli tip ama hepsinin __len__'i var -> hepsi gecerli
+print(toplam_uzunluk([1, 2, 3], "merhaba", {"a": 1}, (9, 9)))
+# 3 + 7 + 1 + 2 = 13
+
+class Kutu:
+    def __init__(self, adet):
+        self.adet = adet
+    def __len__(self):           # 'ordek gibi' len destekle
+        return self.adet
+
+print(toplam_uzunluk(Kutu(5), [0, 0]))   # 5 + 2 = 7`} />
+
+`toplam_uzunluk` hiçbir tip kontrolü yapmaz; `len()` işe yaradığı sürece mutludur. `Kutu` hiçbir şeyden türemese de `__len__` sağladığı için uyumludur. İşte duck typing.
+
+## ▶️ Canlı Örnek: ABC ile zorlama
+
+<PyCell code={`from abc import ABC, abstractmethod
+
+class Odeme(ABC):
+    @abstractmethod
+    def ode(self, tutar):
+        ...                       # alt sinif DOLDURMAK ZORUNDA
+
+class KrediKarti(Odeme):
+    def ode(self, tutar):
+        return f"{tutar} TL kart ile odendi"
+
+k = KrediKarti()
+print(k.ode(100))
+
+# Soyut metodu doldurmayan sinifin ORNEGI uretilemez
+class Eksik(Odeme):
+    pass                          # ode() yok!
+
+try:
+    Eksik()
+except TypeError as e:
+    print("Hata:", e)             # abstract method 'ode' ...`} />
+
+`Odeme` bir ABC'dir; `ode` soyuttur. `KrediKarti` onu doldurduğu için örnek üretebiliriz. `Eksik` doldurmadığından `Eksik()` daha **örnek üretirken** `TypeError` verir — hata erkene çekilir.
+
+## ▶️ Canlı Örnek: collections.abc'den mixin bedava
+
+<PyCell code={`from collections.abc import Sequence
+
+class Aralik(Sequence):
+    def __init__(self, n):
+        self._n = n
+    def __getitem__(self, i):     # sadece bu...
+        if 0 <= i < self._n:
+            return i * 10
+        raise IndexError(i)
+    def __len__(self):            # ...ve bunu yazdik
+        return self._n
+
+a = Aralik(4)
+print(list(a))                    # [0, 10, 20, 30]
+print(20 in a)                    # True  <- __contains__ BEDAVA geldi
+print(a.index(30))                # 3     <- index() BEDAVA
+print(a.count(10))                # 1     <- count() BEDAVA`} />
+
+Sadece `__getitem__` ve `__len__` yazdık; `Sequence` mixin'i sayesinde `__contains__`, `__iter__`, `index`, `count` **hazır** geldi. Doğru ABC'den türemek emek tasarrufudur.
+
+## ▶️ Canlı Örnek: Protocol (yapısal)
+
+<PyCell code={`from typing import Protocol, runtime_checkable
+
+@runtime_checkable
+class Cizilebilir(Protocol):
+    def ciz(self) -> str:
+        ...
+
+class Daire:                      # Cizilebilir'den TUREMIYOR
+    def ciz(self):
+        return "O"
+
+def goster(nesne: Cizilebilir):
+    return nesne.ciz()
+
+d = Daire()
+print(goster(d))                  # "O" -> sekil uyuyor, soyagaci onemsiz
+print(isinstance(d, Cizilebilir)) # True (runtime_checkable sayesinde)`} />
+
+`Daire`, `Cizilebilir`'den **türemediği** halde `ciz` metodu olduğu için uyumludur — yapısal alt tip. `@runtime_checkable` `isinstance` kontrolünü de açar (ama sadece metot **varlığına** bakar, imzasına değil).
+
+## 🔬 Hangisini Ne Zaman?
+| Yaklaşım | Kontrol nerede | Kullan |
+|---|---|---|
+| **Duck typing** | Çalışma anı, örtük | Küçük/iç kod, esneklik öncelikli |
+| **ABC** | Tanımlama anı, zorlanır | Sen base sınıfı **kontrol ediyorsan**, ortak mixin paylaşacaksan |
+| **Protocol** | Tip denetleyici / opsiyonel runtime | Sahip olmadığın tiplerle (3. parti) yapısal uyum istiyorsan |
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`@runtime_checkable` imzayı kontrol etmez.** `isinstance(x, Proto)` sadece metot **isimlerinin** varlığına bakar; parametre sayısına/tipine bakmaz. "Var ama yanlış imzalı" durumları runtime'da yakalamaz; bunun için tip denetleyici (mypy/pyright) gerekir.
+</Callout>
+
+<Callout type="uyari">
+**Gereksiz yere ABC'ye sarmak.** Tek bir uygulaman varsa ve ortak mixin paylaşmıyorsan, ABC çoğu zaman fazladan tören (ceremony). Önce duck typing/Protocol düşün; ABC'yi **zorlama ve paylaşılan davranış** gerçekten gerekince kullan.
+</Callout>
+
+<Callout type="uyari">
+**`abstractmethod` dekoratörünü `ABC`'den türemeden koymak işe yaramaz.** Sınıf `ABC`'den (veya metaclass `ABCMeta`'dan) türemezse `@abstractmethod` sessizce etkisizdir; örnek yine üretilir. Mutlaka `class X(ABC):` yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/abc-protocol-duck/ex1"
+  prompt="abc modulunu kullan. Sekil adinda bir ABC yaz; icinde @abstractmethod ile alan(self) metodu olsun. Sonra Kare(Sekil) sinifini yaz: __init__ kenar alsin, alan() kenar*kenar dondursun. k = Kare(4) uret."
+  starterCode={`from abc import ABC, abstractmethod\n\nclass Sekil(ABC):\n    # alan() soyut metodunu yaz\n    pass\n\nclass Kare(Sekil):\n    def __init__(self, kenar):\n        self.kenar = kenar\n    # alan() yaz\n\n# k = ...`}
+  tests={`k = Kare(4)\nassert k.alan() == 16\nfrom abc import ABC\nassert issubclass(Kare, Sekil)\nhata = False\ntry:\n    Sekil()\nexcept TypeError:\n    hata = True\nassert hata, "soyut Sekil ornegi uretilememeli"`}
+  hintOnFail={`Sekil icinde: @abstractmethod def alan(self): ... yaz. Kare icinde: def alan(self): return self.kenar * self.kenar.`}
+  solution={`from abc import ABC, abstractmethod\n\nclass Sekil(ABC):\n    @abstractmethod\n    def alan(self):\n        ...\n\nclass Kare(Sekil):\n    def __init__(self, kenar):\n        self.kenar = kenar\n    def alan(self):\n        return self.kenar * self.kenar\n\nk = Kare(4)`}
+/>
+
+## 📝 Özet
+- **Duck typing**: tipe değil davranışa (gerekli metotlara) bakar; Python'un varsayılan felsefesi.
+- **ABC** (`abc`, `@abstractmethod`): nominal; alt sınıf soyut metotları doldurmazsa **örnek üretilemez**, hata erkene çekilir.
+- **Protocol** (`typing.Protocol`): yapısal; "şu metotlara sahip herkes bu tiptir", türeme zorunlu değil. `@runtime_checkable` ile `isinstance` açılır (ama imza kontrol etmez).
+- **`collections.abc`**'den türeyince (ör. `Sequence`) birkaç temel metotla **mixin metotlar bedava** gelir.
+- Seçim: esneklik → duck; zorlama+paylaşılan davranış → ABC; sahip olmadığın tiplerle yapısal uyum → Protocol.

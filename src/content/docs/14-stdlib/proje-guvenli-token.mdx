@@ -1,0 +1,154 @@
+---
+title: "Proje: Güvenli Token/İmza Servisi"
+description: "secrets + hashlib + hmac.compare_digest + json ile API imzası üreten/doğrulayan, timing-attack'e dayanıklı modül"
+sidebar:
+  order: 6.96
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek API'lerde kullanılan bir **imza doğrulama servisi** (signature service: bir mesajın değiştirilmediğini ve yetkili kaynaktan geldiğini kanıtlayan sistem) yazacaksın. Modül:
+- **`secrets`** ile güvenli token üretir,
+- **`hashlib`** ile parolaları salt'lı saklar,
+- **`hmac`** ile mesaj imzalar,
+- **`hmac.compare_digest`** ile imzaları **timing-attack'e dayanıklı** doğrular,
+- **`json`** ile veriyi taşır.
+
+Webhook doğrulama (GitHub, Stripe gibi) tam olarak bu mantıkla çalışır.
+
+## 🗺️ Plan
+1. **Token üretici** — `secrets` ile API anahtarı/oturum token'ı.
+2. **Parola deposu** — `hashlib.pbkdf2_hmac` + salt ile kaydet/doğrula.
+3. **İmzalayıcı** — `hmac` ile mesaja imza üret.
+4. **Doğrulayıcı** — `compare_digest` ile sabit-zamanlı kontrol.
+5. **Birleştir** — JSON payload imzala ve doğrula (webhook senaryosu).
+
+## 🧩 Parça 1 — Güvenli token üretici
+
+<PyCell code={`import secrets
+
+def api_anahtari() -> str:
+    # random DEGIL: secrets tahmin edilemez
+    return secrets.token_urlsafe(32)
+
+def kisa_kod(n=6) -> str:
+    # OTP/dogrulama kodu: yine secrets
+    return "".join(secrets.choice("0123456789") for _ in range(n))
+
+print("API anahtari:", api_anahtari())
+print("Dogrulama kodu:", kisa_kod())
+print("Her cagri farkli:", api_anahtari() != api_anahtari())`} />
+
+## 🧩 Parça 2 — Salt'lı parola deposu
+
+<PyCell code={`import secrets, hashlib, hmac
+
+ITERASYON = 200_000
+
+def parola_kaydet(parola: str) -> dict:
+    salt = secrets.token_bytes(16)
+    h = hashlib.pbkdf2_hmac("sha256", parola.encode(), salt, ITERASYON)
+    # salt ve hash birlikte saklanir (salt gizli degil, ama essiz olmali)
+    return {"salt": salt.hex(), "hash": h.hex()}
+
+def parola_dogrula(deneme: str, kayit: dict) -> bool:
+    salt = bytes.fromhex(kayit["salt"])
+    yeni = hashlib.pbkdf2_hmac("sha256", deneme.encode(), salt, ITERASYON)
+    kayitli = bytes.fromhex(kayit["hash"])
+    return hmac.compare_digest(yeni, kayitli)   # == DEGIL
+
+kayit = parola_kaydet("Sifrem123!")
+print("Kayit:", {"salt": kayit["salt"][:8] + "...", "hash": kayit["hash"][:8] + "..."})
+print("Dogru :", parola_dogrula("Sifrem123!", kayit))
+print("Yanlis:", parola_dogrula("yanlis", kayit))`} />
+
+## 🧩 Parça 3 + 4 — İmzala ve sabit-zamanlı doğrula
+
+<PyCell code={`import hmac, hashlib, json
+
+GIZLI_ANAHTAR = b"sunucu-paylasimli-sir"   # gercekte os.environ'dan gelir
+
+def imzala(payload: dict) -> str:
+    # Payload'i deterministik JSON'a cevir (anahtarlari sirala!)
+    metin = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    imza = hmac.new(GIZLI_ANAHTAR, metin.encode(), hashlib.sha256)
+    return imza.hexdigest()
+
+def dogrula(payload: dict, gelen_imza: str) -> bool:
+    beklenen = imzala(payload)
+    # SABIT ZAMANLI karsilastirma: timing attack'e kapali
+    return hmac.compare_digest(beklenen, gelen_imza)
+
+mesaj = {"kullanici": "ali", "tutar": 100, "islem": "havale"}
+imza = imzala(mesaj)
+print("Imza:", imza[:16], "...")
+print("Gecerli imza :", dogrula(mesaj, imza))
+
+# Saldirgan tutari degistirirse imza tutmaz:
+sahte = {"kullanici": "ali", "tutar": 999999, "islem": "havale"}
+print("Degistirilmis:", dogrula(sahte, imza))`} />
+
+## 🧩 Parça 5 — Webhook doğrulama senaryosu (uçtan uca)
+
+<PyCell code={`import hmac, hashlib, json
+
+GIZLI = b"webhook-sirri"
+
+def webhook_imzala(govde: str) -> str:
+    return hmac.new(GIZLI, govde.encode(), hashlib.sha256).hexdigest()
+
+def webhook_dogrula(govde: str, baslik_imza: str) -> bool:
+    beklenen = webhook_imzala(govde)
+    return hmac.compare_digest(beklenen, baslik_imza)
+
+# --- Gonderici taraf (orn: GitHub) ---
+govde = json.dumps({"olay": "push", "dal": "main"}, separators=(",", ":"))
+gonderilen_imza = webhook_imzala(govde)   # HTTP basliginda gelir
+
+# --- Alici taraf (senin sunucun) ---
+if webhook_dogrula(govde, gonderilen_imza):
+    print("GECERLI: govde gercekten GitHub'dan, degistirilmemis")
+else:
+    print("REDDEDILDI")
+
+# Govde tek karakter degisse:
+bozuk = govde.replace("main", "evil")
+print("Kurcalandi:", webhook_dogrula(bozuk, gonderilen_imza))`} />
+
+## 🔬 Neden bu tasarım güvenli?
+1. **`secrets`** kullanıldı, `random` değil → token tahmin edilemez.
+2. **Salt + yüksek iterasyon** → aynı parola farklı hash; kaba kuvvet yavaş.
+3. **`hmac.new(...)`** → imza, gizli anahtar olmadan üretilemez; mesaj kurcalanırsa imza tutmaz.
+4. **`compare_digest`** → imza karşılaştırması her zaman aynı sürede biter; saldırgan süreyi ölçerek imzayı bulamaz.
+5. **`sort_keys=True` / sabit `separators`** → aynı veri her zaman aynı JSON metnini, dolayısıyla aynı imzayı üretir (deterministik).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İmzayı `==` ile karşılaştırma.** `if beklenen == gelen:` timing attack açar. Her zaman `hmac.compare_digest`.
+</Callout>
+
+<Callout type="uyari">
+**JSON'u sıralamadan imzalama.** `sort_keys=True` ve sabit `separators` yoksa, aynı veri farklı sırada farklı metin → farklı imza → doğrulama başarısız. Hem imzalarken hem doğrularken **aynı** seri hâli kullan.
+</Callout>
+
+<Callout type="uyari">
+**Gizli anahtarı koda gömme.** `GIZLI_ANAHTAR` git'e girmemeli; `os.environ["WEBHOOK_SECRET"]` ile ortamdan oku.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Token `secrets` ile mi üretiliyor? (asla `random`)
+- [ ] Parola **salt'lı** ve **yavaş** hash ile mi saklanıyor? (`pbkdf2_hmac`/`scrypt`)
+- [ ] İmza `hmac.new` ile, gizli anahtarla mı üretiliyor?
+- [ ] Tüm imza/hash karşılaştırmaları `compare_digest` ile mi?
+- [ ] JSON `sort_keys=True` + sabit `separators` ile deterministik mi?
+- [ ] Gizli anahtar **ortam değişkeninde**, kodda değil mi?
+
+## 📝 Özet
+- **Token = `secrets`**, parola = **salt'lı `pbkdf2_hmac`**, imza = **`hmac.new`**.
+- Tüm gizli karşılaştırmalar **`hmac.compare_digest`** ile sabit-zamanlı → timing attack kapalı.
+- JSON'u **deterministik** serileştir (`sort_keys=True`) ki imza her seferinde tutarlı olsun.
+- Webhook doğrulama (GitHub/Stripe) tam bu kalıptır: gövdeyi gizli anahtarla imzala, alıcı `compare_digest` ile doğrula.
+- Gizli anahtarı koda değil **ortam değişkenine** koy.

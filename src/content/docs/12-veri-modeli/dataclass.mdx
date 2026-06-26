@@ -1,0 +1,166 @@
+---
+title: Dataclass Derinliği
+description: "field(default_factory), frozen, slots, __post_init__, NamedTuple karşılaştırması ve ne zaman attrs/pydantic'e geçilir"
+sidebar:
+  order: 6.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **`dataclass`** ile veri tutan sınıfları az kodla, doğru biçimde yazmayı öğreneceksin: **`field(default_factory=...)`** ile mutable varsayılan tuzağından kaçınma, **`frozen=True`** ile değiştirilemez değer nesnesi (value object), **`slots=True`** ile bellek tasarrufu, **`__post_init__`** ile kuruluş sonrası doğrulama ve **`NamedTuple`** ile karşılaştırma. Son olarak "ne zaman `attrs`/`pydantic`'e geçmeli" kararını vereceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hazır form basan matbaa:** Normalde bir veri sınıfı yazmak için `__init__`, `__repr__`, `__eq__` metotlarını elle doldurursun — her seferinde aynı sıkıcı kalıp. `@dataclass` bir **matbaadır**: alan adlarını ve tiplerini söylersin, o sana doldurulmuş formu (tüm bu metotları) basıp verir. `frozen=True` ise basılı formu **mühürler**: artık üstünde tükenmez kalemle oynayamazsın; değiştirmek istersen yeni form basman gerekir.
+</Callout>
+
+## 📖 Kavram
+`@dataclass`, alan tanımlarına bakıp senin için `__init__`, `__repr__`, `__eq__` gibi metotları **otomatik üretir**.
+
+```
+from dataclasses import dataclass
+
+@dataclass
+class Nokta:
+    x: int
+    y: int = 0          # varsayilani olan alan
+
+n = Nokta(3, 4)         # __init__ otomatik
+print(n)                # Nokta(x=3, y=4)  -> __repr__ otomatik
+print(n == Nokta(3, 4)) # True             -> __eq__ otomatik
+```
+
+Önemli seçenekler:
+- **`field(default_factory=list)`**: Varsayılan değer **mutable** ise (list/dict/set) doğrudan `= []` yazmak **tehlikelidir** (tüm örnekler aynı listeyi paylaşır). `default_factory` her örnek için **yeni** bir tane üretir.
+- **`frozen=True`**: Alanlar kuruluştan sonra değiştirilemez (immutable value object). Bonus: nesne **hashlenebilir** olur (`__hash__` üretilir), yani `set`/`dict` anahtarı olabilir.
+- **`slots=True`** (3.10+): `__dict__` yerine sabit `__slots__` kullanır; daha az bellek, biraz daha hızlı erişim.
+- **`__post_init__`**: `__init__` bittikten **sonra** otomatik çağrılır; doğrulama/türetilmiş alan hesaplama için ideal.
+
+## ▶️ Canlı Örnek: mutable default tuzağı ve çözümü
+
+<PyCell code={`from dataclasses import dataclass, field
+
+@dataclass
+class Sepet:
+    urunler: list = field(default_factory=list)   # DOGRU: her ornege yeni liste
+
+s1 = Sepet()
+s2 = Sepet()
+s1.urunler.append("elma")
+print("s1:", s1.urunler)     # ['elma']
+print("s2:", s2.urunler)     # []  -> paylasilmadi, her biri ayri liste
+
+# YANLIS olani: 'urunler: list = []' yazmak -> dataclass zaten HATA verir,
+# cunku mutable default'u yakalar ve seni field(default_factory=...)'e zorlar.`} />
+
+`field(default_factory=list)` her örnek için **yeni** bir liste üretir; bu yüzden `s1` ve `s2` ayrıdır. `dataclass` aslında `urunler: list = []` yazmana izin vermez, doğrudan hata vererek seni doğru yola sokar.
+
+## ▶️ Canlı Örnek: frozen value object + __post_init__
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Para:
+    miktar: int
+    birim: str = "TL"
+
+    def __post_init__(self):
+        if self.miktar < 0:
+            raise ValueError("miktar negatif olamaz")
+
+p = Para(100)
+print(p)                      # Para(miktar=100, birim='TL')
+
+# frozen -> degistirilemez (immutable)
+try:
+    p.miktar = 200
+except Exception as e:
+    print("Degistirilemez:", type(e).__name__)   # FrozenInstanceError
+
+# frozen -> hashlenebilir -> set/dict anahtari olabilir
+kume = {Para(100), Para(100), Para(50)}
+print("essiz para sayisi:", len(kume))            # 2 (ikisi esit)
+
+try:
+    Para(-5)                  # __post_init__ kontrolu
+except ValueError as e:
+    print("Hata:", e)`} />
+
+`frozen=True` nesneyi mühürler: `p.miktar = 200` hata verir. Aynı zamanda nesne hashlenebilir olur, bu yüzden `set` içine atılabilir ve eşit iki `Para` tek sayılır. `__post_init__` negatif miktarı kuruluşta yakalar. Bu, alan-yönelimli tasarımın (DDD) **değer nesnesi** kalıbıdır.
+
+## ▶️ Canlı Örnek: dataclass vs NamedTuple
+
+<PyCell code={`from dataclasses import dataclass
+from typing import NamedTuple
+
+class NoktaNT(NamedTuple):
+    x: int
+    y: int
+
+@dataclass(frozen=True)
+class NoktaDC:
+    x: int
+    y: int
+
+nt = NoktaNT(1, 2)
+print("indexlenebilir:", nt[0])       # 1  -> NamedTuple bir tuple'dir
+print("acilabilir:", (*nt,))          # (1, 2)
+
+dc = NoktaDC(1, 2)
+print("dataclass alan:", dc.x)        # 1
+# dc[0] CALISMAZ -> dataclass tuple degil`} />
+
+`NamedTuple` aslında bir **tuple**'dır: indexlenir (`nt[0]`), açılır (`*nt`), her zaman immutable ve hafiftir. Ama metot/davranış eklemek istiyorsan `dataclass` daha esnektir. **Saf, küçük, sıralı veri** → `NamedTuple`; **davranış/metot da olacaksa** → `dataclass`.
+
+## 🔬 Adım Adım Karar
+1. Sadece birkaç alan, davranış yok, immutable yeter → **`NamedTuple`**.
+2. Metot ekleyeceksin, isteğe göre mutable/frozen → **`@dataclass`**.
+3. Değiştirilemez değer nesnesi (eşitlik + hash + güvenlik) → **`@dataclass(frozen=True)`**.
+4. Çok sayıda örnek üretilecek, bellek önemli → **`slots=True`** ekle.
+
+## 📖 Ne Zaman attrs / pydantic?
+- **`dataclass`** (stdlib): bağımlılık yok, basit veri sınıfları için yeterli. Varsayılan tercih.
+- **`attrs`**: dataclass'tan daha eski/güçlü; `__slots__`, validator'lar, converter'lar daha olgun. dataclass'ın kısıtlarına çarpınca düşün.
+- **`pydantic`**: **dış kaynaktan gelen** veriyi (JSON, API gövdesi, form, config) **runtime'da doğrulama ve tip dönüştürme** gerekiyorsa. API sınırları için standarttır. İç domain modelin için genelde gerekmez — orada dataclass yeter.
+
+<Callout type="ipucu">
+Pratik kural: **iç domain** (kendi kodunun ürettiği veri) → `dataclass`. **Sınır** (dışarıdan gelen güvenilmez veri) → `pydantic`. Doğrulamayı sınırda yapıp içeride güvenilir, sade nesnelerle çalış.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Mutable varsayılan için `= []`/`= {}` yazma.** `dataclass` bunu hata olarak reddeder; doğrusu `field(default_factory=list)`'tir. Bu, fonksiyonlardaki "mutable default argument" tuzağının dataclass versiyonudur.
+</Callout>
+
+<Callout type="uyari">
+**`frozen=True` içinde `self.x = ...` ile alan atamaya çalışma.** `__post_init__` içinde bile `self.x = y` `FrozenInstanceError` verir. Türetilmiş alan atamak için `object.__setattr__(self, "x", y)` kullanman gerekir.
+</Callout>
+
+<Callout type="uyari">
+**`__eq__` üretildi diye `__hash__`'in de hep geldiğini sanma.** Varsayılan (mutable) dataclass'ta `__eq__` tanımlanır ama `__hash__` `None` yapılır (hashlenemez). Hash istiyorsan `frozen=True` (veya `eq=True, frozen=True`) kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="12-veri-modeli/dataclass/ex1"
+  prompt="dataclasses modulunu kullan. @dataclass(frozen=True) ile Kullanici sinifi yaz: alanlar ad: str ve roller: list olsun. roller icin field(default_factory=list, compare=False) kullan (boylece mutable liste hash/eq disinda kalir ve nesne hashlenebilir olur). k = Kullanici('Ali') uret."
+  starterCode={`from dataclasses import dataclass, field\n\n# @dataclass(frozen=True) ile Kullanici yaz\n# roller: list = field(default_factory=list, compare=False)\n\n# k = ...`}
+  tests={`k = Kullanici('Ali')\nassert k.ad == 'Ali'\nassert k.roller == []\nk2 = Kullanici('Veli')\nk2.roller.append('admin')\nassert k.roller == [], "her ornek ayri liste almali (default_factory)"\nassert hash(Kullanici('Ali')) == hash(Kullanici('Ali')), "frozen + compare=False -> hashlenebilir"\nhata = False\ntry:\n    k.ad = 'X'\nexcept Exception:\n    hata = True\nassert hata, "frozen -> alan degistirilemez"`}
+  hintOnFail={`@dataclass(frozen=True) class Kullanici: ad: str; roller: list = field(default_factory=list, compare=False). compare=False olmazsa mutable liste hash'e girip TypeError verir.`}
+  solution={`from dataclasses import dataclass, field\n\n@dataclass(frozen=True)\nclass Kullanici:\n    ad: str\n    roller: list = field(default_factory=list, compare=False)\n\nk = Kullanici('Ali')`}
+/>
+
+## 📝 Özet
+- `@dataclass` `__init__`/`__repr__`/`__eq__`'ı senin için üretir; az kod, doğru kalıp.
+- Mutable varsayılan için **`field(default_factory=...)`** kullan; `= []` yasak (dataclass reddeder).
+- **`frozen=True`** değiştirilemez **value object** verir ve nesneyi **hashlenebilir** yapar (set/dict anahtarı).
+- **`slots=True`** bellek tasarrufu; **`__post_init__`** kuruluş sonrası doğrulama/türetilmiş alan için.
+- **`NamedTuple`**: saf, küçük, indexlenebilir/açılabilir immutable veri; davranış gerekiyorsa `dataclass`.
+- İç domain → `dataclass`; dış sınırda runtime doğrulama → `pydantic`; olgun validator/slots → `attrs`.

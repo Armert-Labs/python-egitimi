@@ -1,0 +1,128 @@
+---
+title: functools.singledispatch ile Tip-Bazlı Dispatch
+description: "isinstance zincirine Open/Closed alternatifi — tek fonksiyonu argüman tipine göre dallandırma"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **`functools.singledispatch`** ile bir fonksiyonun davranışını **ilk argümanın tipine** göre dallandırmayı öğreneceksin. Uzun `if isinstance(...)` zincirleri yerine, her tip için ayrı bir uygulama "kaydedersin". `singledispatchmethod` ise bunun sınıf metodu için olan kardeşidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Geri dönüşüm kutuları:** Çöpü tek bir kişiye verip "bunu sen ayır" dersen, o kişi her seferinde "bu cam mı, kâğıt mı, plastik mi?" diye uzun uzun kontrol eder. Yorucu ve hata yapmaya açık.
+
+Bunun yerine **üç ayrı kutu** koyarsın: cam kutusu, kâğıt kutusu, plastik kutusu. Atık geldiğinde tipine bakar, **doğru kutuya** bırakırsın. Yeni bir atık türü çıkarsa yeni bir kutu eklersin, eskilere dokunmazsın. İşte `singledispatch` budur: her tip için ayrı bir "kutu" (fonksiyon) kaydedersin, sistem tipe göre doğru olanı seçer.
+</Callout>
+
+## 📖 Kavram
+
+### 1) Temel kullanım
+`@singledispatch` ile bir **ana** (varsayılan) fonksiyon tanımlarsın; sonra `@ana.register` ile her tip için özel bir uygulama eklersin:
+
+```
+from functools import singledispatch
+
+@singledispatch
+def anlat(deger):                 # varsayılan: tip eşleşmezse bu çalışır
+    return f"Bilinmeyen: {deger!r}"
+
+@anlat.register
+def _(deger: int):                # int için özel
+    return f"Tam sayı: {deger}"
+
+@anlat.register
+def _(deger: str):                # str için özel
+    return f"Metin: '{deger}'"
+```
+
+Python `anlat(5)` çağrısında **ilk argümanın tipine** (int) bakar, kayıtlı `int` uygulamasını seçer. Tip tanımı için fonksiyonun parametre **type hint**'i (`deger: int`) kullanılır.
+
+### 2) Neden isinstance zincirinden iyi?
+- **Open/Closed:** Yeni tip eklemek için ana fonksiyona dokunmazsın, sadece yeni bir `@register` eklersin.
+- **Okunabilirlik:** Her tipin mantığı kendi küçük fonksiyonunda durur, dev bir `if/elif` bloğu olmaz.
+- **Genişletilebilir:** Bir kütüphane senin tipini bile sonradan kaydedebilir.
+
+### 3) `singledispatchmethod`
+Aynı mekanizmayı bir sınıf metodunda kullanmak istersen `singledispatchmethod` kullanırsın; `self`'i atlayıp ilk **gerçek** argümana bakar.
+
+## ▶️ Canlı Örnek
+
+<PyCell code={`from functools import singledispatch
+
+@singledispatch
+def bicimle(deger):
+    return f"<{type(deger).__name__}> {deger}"
+
+@bicimle.register
+def _(deger: int):
+    return f"Sayı: {deger:,}".replace(",", ".")   # binlik ayraç
+
+@bicimle.register
+def _(deger: str):
+    return f"Metin uzunluğu {len(deger)}: '{deger}'"
+
+@bicimle.register
+def _(deger: list):
+    return "Liste: " + ", ".join(str(x) for x in deger)
+
+print(bicimle(1500000))            # int dalı
+print(bicimle("Merhaba"))          # str dalı
+print(bicimle([1, 2, 3]))          # list dalı
+print(bicimle(3.14))               # kayıtsız tip -> varsayılan dal
+
+# Yeni tip eklemek: ana fonksiyona DOKUNMADAN
+@bicimle.register
+def _(deger: bool):
+    return "Evet" if deger else "Hayır"
+
+print(bicimle(True))               # artık bool için özel dal var
+
+# Hangi uygulama seçilir? .dispatch ile görebilirsin
+print("int için:", bicimle.dispatch(int).__name__)`} />
+
+## 🔬 Adım Adım
+1. `@singledispatch` ile `bicimle` bir "dağıtıcı" (dispatcher) hâline gelir. Süslenen gövde **varsayılan** davranıştır.
+2. `@bicimle.register` her seferinde fonksiyonun **type hint**'ine bakar (`deger: int`). O tip için bir kayıt oluşturur. Fonksiyon adının `_` olması yeterlidir, çünkü ona doğrudan ismen erişmezsin.
+3. `bicimle(1500000)` çağrısında Python ilk argümanın tipini (`int`) alır, kayıt tablosundan `int` uygulamasını bulup çalıştırır.
+4. `bicimle(3.14)` için `float` kaydı yok → en uygun eşleşme bulunmazsa varsayılan (ana) gövde çalışır.
+5. `bool` için sonradan kayıt ekledik — ana fonksiyon ve diğer dallar hiç değişmedi. Bu, **Open/Closed**'un canlı kanıtıdır. (Not: `bool`, `int`'in alt tipidir; en özel kayıt olduğu için `bool` dalı seçilir.)
+6. `bicimle.dispatch(int)` belirli bir tip için hangi uygulamanın seçileceğini gösterir — hata ayıklarken çok işe yarar.
+
+<Callout type="ipucu">
+Type hint koymak istemiyorsan eski stil de geçerlidir: `@bicimle.register(int)` şeklinde tipi parantez içinde verebilirsin. Modern kodda type hint'li biçim (`def _(deger: int):`) tercih edilir çünkü hem dağıtımı hem de okunabilirliği sağlar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**singledispatch yalnızca İLK argümanın tipine bakar.** İkinci, üçüncü argümanların tipine göre dallanma yapmaz (bunun için `multipledispatch` gibi üçüncü taraf kütüphaneler gerekir). Tasarımını ilk argüman üzerine kur; "iki tipe birden göre" dallanma gerekiyorsa singledispatch yanlış araçtır.
+</Callout>
+
+<Callout type="uyari">
+**`register`'da type hint'i unutma ya da yanlış yazma.** `@bicimle.register` koyup parametreye `: int` hint'i koymazsan Python hangi tipe kaydedeceğini bilemez ve `TypeError` verir. Ayrıca alt sınıf ilişkisine dikkat et: `bool` bir `int`'tir; ikisini de kaydedersen en özel olan (`bool`) seçilir. Beklenmedik dal çalışıyorsa `dispatch(tip)` ile hangi uygulamanın seçildiğini kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="11-decorators/singledispatch/ex1"
+  prompt="singledispatch ile alan() fonksiyonu yaz. Varsayılan 'desteklenmiyor' döndürsün. int için (kenar: int) -> kenar*kenar (kare alanı). tuple için (kenar: tuple) -> ilk iki elemanın çarpımı (dikdörtgen alanı) döndürsün."
+  starterCode={`from functools import singledispatch\n\n@singledispatch\ndef alan(sekil):\n    return "desteklenmiyor"\n\n# int için kare alanı kaydet\n\n# tuple için dikdörtgen alanı kaydet`}
+  tests={`assert alan(5) == 25\nassert alan(3) == 9\nassert alan((4, 6)) == 24\nassert alan((2, 10)) == 20\nassert alan("daire") == "desteklenmiyor"`}
+  hintOnFail={`İki @alan.register ekle. Biri def _(sekil: int): return sekil * sekil. Diğeri def _(sekil: tuple): return sekil[0] * sekil[1]. Type hint şart.`}
+  solution={`from functools import singledispatch\n\n@singledispatch\ndef alan(sekil):\n    return "desteklenmiyor"\n\n@alan.register\ndef _(sekil: int):\n    return sekil * sekil\n\n@alan.register\ndef _(sekil: tuple):\n    return sekil[0] * sekil[1]`}
+/>
+
+## 📝 Özet
+- **`singledispatch`** bir fonksiyonu **ilk argümanın tipine** göre dallandırır; uzun `isinstance` zincirinin temiz alternatifidir.
+- `@ana.register` ile her tip için ayrı uygulama kaydedersin; tip, parametre **type hint**'inden okunur.
+- **Open/Closed:** Yeni tip için ana fonksiyona dokunmadan yeni kayıt eklersin.
+- Yalnızca ilk argümanın tipine bakar; çoklu argüman dispatch için değildir.
+- `singledispatchmethod` aynı mekanizmanın sınıf metodu sürümüdür; `dispatch(tip)` hangi uygulamanın seçileceğini gösterir.

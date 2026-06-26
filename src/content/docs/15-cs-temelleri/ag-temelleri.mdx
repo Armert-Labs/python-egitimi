@@ -1,0 +1,143 @@
+---
+title: "Ağ Temelleri: Bir İsteğin Yolculuğu"
+description: "TCP/IP, DNS, TLS, HTTP nasıl bir araya gelir; socket vs requests katmanı; timeout, retry ve backoff"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste bir HTTP isteğinin **adres çubuğundan sunucuya kadarki yolculuğunu** kavramsal olarak öğreneceksin: **DNS** (alan adını IP'ye çevirme), **TCP/IP** (güvenilir bağlantı), **TLS** (şifreli kanal) ve **HTTP** (asıl konuşma) nasıl üst üste binip çalışır. Ayrıca `socket` (alçak seviye) ile `requests` (yüksek seviye) katmanlarının farkını, ve gerçek sistemlerde hayat kurtaran **timeout / retry / backoff** desenini göreceksin. Her dağıtık sistem ağ üzerinden konuşur — bir isteğin yolculuğunu bilmek hata teşhisinin temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Birine telefonla sipariş vermek:**
+
+1. **DNS:** Rehberden numarayı bulursun ("pizzaci.com" → `93.184.216.34`). İsmi bilirsin ama aramak için numara gerekir.
+2. **TCP:** Numarayı çevirip telefonun **bağlanmasını** beklersin ("alo–alo, duyuyor musun?" = el sıkışma/handshake).
+3. **TLS:** Konuşmanın **gizli** olması için ortak bir şifre dili belirlersiniz — kimse dinleyemesin.
+4. **HTTP:** Artık asıl **siparişi** verirsin: "Bir karışık pizza istiyorum" (istek) → "Tamam, 30 dakika" (yanıt).
+
+Her katman bir öncekinin üstüne biner. Biri başarısız olursa (yanlış numara, meşgul hat, anlaşılmayan dil) sipariş hiç verilemez.
+</Callout>
+
+## 📖 Kavram
+
+### Katman katman bir istek
+| Katman | İş | "https://site.com/v" istediğinde |
+|---|---|---|
+| **DNS** | Alan adı → IP | `site.com` → `93.184.216.34` |
+| **TCP/IP** | Güvenilir, sıralı bağlantı | El sıkışma; paketler kaybolursa tekrar gönderilir |
+| **TLS** | Şifreleme + kimlik doğrulama | `https`'in "s"si; sertifika kontrolü, şifreli kanal |
+| **HTTP** | İstek/yanıt protokolü | `GET /v` → `200 OK` + içerik |
+
+**IP** verinin adresini, **TCP** ise kaybolmadan/sırasıyla ulaşmasını sağlar (eksik paketi tekrar ister). **TLS** olmadan veri açık metin gider; `https` onu şifreler ve sunucunun gerçekten o site olduğunu doğrular.
+
+### `socket` vs `requests` — iki katman
+- **`socket`** (alçak seviye): TCP bağlantısını **elle** açar, ham bayt gönderir/alır. HTTP metnini kendin yazarsın. Öğrenmek ve özel protokoller için değerli, ama zahmetli.
+- **`requests`** (yüksek seviye): DNS, TCP, TLS, HTTP'nin hepsini senin yerine yapar. `requests.get(url)` yazarsın, gerisi halledilir. Gerçek işte bunu kullanırsın.
+
+### HTTP durum kodları (status code)
+Yanıtın "ne oldu?" özeti: `2xx` başarı (`200 OK`), `3xx` yönlendirme, `4xx` **senin** hatan (`404` yok, `401` yetkisiz), `5xx` **sunucunun** hatası (`500`, `503`). Hatayı doğru yorumlamak: 4xx'te isteğini düzelt, 5xx'te tekrar denemek mantıklı olabilir.
+
+### Timeout, retry, backoff
+Ağ güvenilmezdir. Üç refleks:
+- **Timeout:** "Şu kadar saniyede yanıt gelmezse vazgeç." Yoksa kod sonsuza kadar bekler.
+- **Retry:** Geçici hatada (timeout, 503) **tekrar dene.**
+- **Backoff:** Her denemede biraz **daha uzun bekle** (1s, 2s, 4s...). Aksi halde çöken sunucuyu bir sürü istekle daha da boğarsın. "Üstel geri çekilme" (exponential backoff) budur.
+
+## ▶️ Canlı Örnek
+
+Aşağıdaki kod ağ olmadan, **backoff mantığını** saf Python ile gösterir — gerçek bir istek atmaz, sadece "kaçıncı denemede ne kadar beklerdim" hesabını yapar.
+
+<PyCell code={`# Uctel geri cekilme (exponential backoff) hesabi - saf Python, ag YOK
+def backoff_planla(max_deneme=5, taban=1.0, tavan=30.0):
+    plan = []
+    for deneme in range(max_deneme):
+        bekleme = min(taban * (2 ** deneme), tavan)
+        plan.append((deneme + 1, bekleme))
+    return plan
+
+print("Deneme | Bekleme (sn)")
+for deneme, bekleme in backoff_planla():
+    print(f"  {deneme}    |   {bekleme}")
+
+# Bir HTTP durum kodunu yorumla: tekrar denenmeli mi?
+def tekrar_denenmeli(durum_kodu):
+    if durum_kodu in (408, 429, 500, 502, 503, 504):
+        return True          # gecici -> retry mantikli
+    if 200 <= durum_kodu < 300:
+        return False         # basarili
+    if 400 <= durum_kodu < 500:
+        return False         # SENIN hatan -> tekrar denemek bosuna
+    return False
+
+for kod in [200, 404, 503, 429, 500]:
+    print(f"durum {kod} -> tekrar dene? {tekrar_denenmeli(kod)}")`} />
+
+`requests` ile gerçek dünyada timeout + retry şöyle görünür (tarayıcıda ağ olmadığı için **statik** örnek):
+
+```python
+import requests
+from time import sleep
+
+def guvenli_get(url, max_deneme=4):
+    for deneme in range(max_deneme):
+        try:
+            # timeout=5 -> 5 sn icinde yanit yoksa vazgec
+            yanit = requests.get(url, timeout=5)
+            if not tekrar_denenmeli(yanit.status_code):
+                return yanit
+        except requests.exceptions.RequestException:
+            pass  # ag/timeout hatasi -> tekrar denenecek
+        bekleme = min(2 ** deneme, 30)  # backoff: 1, 2, 4, 8...
+        sleep(bekleme)
+    raise RuntimeError(f"{url} {max_deneme} denemede alinamadi")
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek projede retry/backoff'u elle yazmak yerine hazır kütüphaneler vardır. `uv add tenacity` ile kurup `@retry` dekoratörüyle aynı mantığı birkaç satırda alırsın. `requests` için de `urllib3`'ün `Retry` sınıfı bir oturuma (session) takılabilir.
+</Callout>
+
+## 🔬 Adım Adım
+1. **`backoff_planla`:** Her denemede bekleme süresi `taban * 2^deneme` ile katlanır (1, 2, 4, 8, 16) ama `tavan` ile sınırlanır (30) → sonsuza büyümez.
+2. **`tekrar_denenmeli`:** 5xx ve bazı 4xx (429 "çok istek", 408 "timeout") **geçici** sayılır → tekrar dene. Diğer 4xx (404, 401) **senin** hatandır → tekrar denemek boşuna.
+3. **`guvenli_get` (statik):** İsteği `timeout` ile atar; ağ hatası veya geçici durum kodunda backoff süresi kadar bekleyip yeniden dener; her şey başarısız olursa anlamlı bir hata fırlatır.
+4. Bu üçü birleşince kod, ağ dalgalanmalarına **dayanıklı** (resilient) hale gelir — gerçek dağıtık sistemlerin olmazsa olmazı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Timeout koymadan istek atmak.** `requests.get(url)` (timeout'suz) yanıt gelmezse **sonsuza kadar** bekleyebilir ve tüm uygulamayı kilitler. Her ağ çağrısına mutlaka `timeout` ver.
+</Callout>
+
+<Callout type="uyari">
+**Backoff'suz retry ("retry storm").** Hata alınca beklemeden hemen tekrar denemek, zaten zorlanan sunucuya saldırı gibi yüklenir ve durumu kötüleştirir. Denemeler arasında üstel olarak artan bir bekleme koy.
+</Callout>
+
+<Callout type="uyari">
+**4xx'i tekrar denemek.** `404` veya `401` **senin** isteğinin yanlış olduğunu söyler; aynı isteği tekrar atmak hep aynı sonucu verir. Sadece geçici (5xx, 429, timeout) hatalarda retry mantıklıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="15-cs-temelleri/ag-temelleri/ex1"
+  prompt="Üstel geri çekilme (backoff) sürelerini hesapla. max_deneme=4, taban=1.0 için her denemenin bekleme süresini (1, 2, 4, 8) bir liste olarak 'beklemeler' değişkenine ata. Formül: taban * (2 ** deneme), deneme 0'dan başlar."
+  starterCode={`max_deneme = 4\ntaban = 1.0\n# beklemeler = ...`}
+  tests={`assert beklemeler == [1.0, 2.0, 4.0, 8.0]`}
+  hintOnFail={`beklemeler = [taban * (2 ** deneme) for deneme in range(max_deneme)]. deneme 0->1, 1->2, 2->4, 3->8.`}
+  solution={`max_deneme = 4\ntaban = 1.0\nbeklemeler = [taban * (2 ** deneme) for deneme in range(max_deneme)]`}
+/>
+
+## 📝 Özet
+- Bir HTTP isteği dört katmanın üst üste binmesiyle çalışır: **DNS** (isim→IP), **TCP/IP** (güvenilir bağlantı), **TLS** (şifreli/doğrulanmış kanal), **HTTP** (istek/yanıt).
+- **`socket`** alçak seviyedir (ham bayt, elle HTTP); **`requests`** hepsini soyutlar — gerçek işte `requests` kullanırsın.
+- **Durum kodları:** 2xx başarı, 4xx senin hatan, 5xx sunucu hatası; doğru yorum hatayı teşhis etmenin anahtarıdır.
+- **Timeout** her çağrıda zorunludur; **retry** geçici hatada tekrar dener; **backoff** denemeler arası beklemeyi üstel artırarak sunucuyu boğmaz.
+- Bu desenler ağın güvenilmezliğine karşı kodu **dayanıklı** kılar — dağıtık sistemlerin temel refleksleri.

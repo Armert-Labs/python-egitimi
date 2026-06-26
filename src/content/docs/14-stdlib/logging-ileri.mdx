@@ -1,0 +1,158 @@
+---
+title: İleri Logging (dictConfig, JSON, PII)
+description: "dictConfig, logger hiyerarşisi/propagation, structured/JSON logging, QueueHandler ve PII maskeleme"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste `basicConfig`'in ötesine geçeceksin. Gerçek uygulamalarda logu **bildirimsel** (declarative: kod yerine bir sözlük/ayar dosyasıyla) yapılandırmak için `dictConfig`, logger'ların **hiyerarşisi** ve **propagation** (üst logger'a iletme) yüzünden çıkan **çift-log** sorununu, makine tarafından okunabilir **JSON logging**'i, ana programı yavaşlatmamak için `QueueHandler`'ı ve hassas veriyi (PII: kişisel kimlik bilgisi) loga sızdırmamayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şirketin raporlama hiyerarşisi:** Bir şirkette stajyer, müdüre rapor verir; müdür de genel müdüre. Bu zincir **propagation**'dır. Eğer hem stajyer hem müdür aynı raporu yukarı iletirse, genel müdür raporu **iki kez** görür — işte çift-log sorunu.
+
+**dictConfig** ise organizasyon şemasını tek bir kâğıda yazmaktır: "kim kime rapor verir, hangi format, nereye gider" — hepsi tek yerde, koda dağılmadan. **JSON log** ise raporu insan cümlesi yerine doldurulmuş bir **form** olarak yazmaktır; makine her alanı tek tek okuyabilir.
+</Callout>
+
+## 📖 Kavram
+
+### dictConfig: bildirimsel yapılandırma
+`basicConfig` küçük scriptler için iyidir ama production'da yetmez. `logging.config.dictConfig(...)` bir sözlükle **her şeyi** tanımlar: formatlar, handler'lar (logun nereye gideceği), logger'lar. Avantajı: yapılandırma koddan ayrılır, bir TOML/JSON dosyasından gelebilir.
+
+### Logger hiyerarşisi ve propagation
+Logger isimleri nokta ile hiyerarşi kurar: `app.db` logger'ı `app`'in altındadır, `app` de `root`'un. Bir log mesajı **yukarı doğru** her handler'a iletilir (propagation). Aynı handler'ı hem alt hem root'a eklersen mesaj **iki kez** yazılır. Çözüm: handler'ı tek bir yere ekle veya `propagate=False`.
+
+### Structured / JSON logging
+`"Kullanici 5 giris yapti"` insan için iyi ama makine **arayamaz**. Bunun yerine `{"olay": "giris", "kullanici_id": 5}` JSON yazarsan, log toplama sistemleri (observability araçları) alanlara göre filtreleyebilir.
+
+### QueueHandler: bloklamayan log
+Loglar diske/ağa yazılırken yavaş olabilir; bu ana programı **bekletir** (block eder). `QueueHandler` logu önce bir kuyruğa atar, ayrı bir thread arka planda gerçek yazmayı yapar. Web/yüksek trafik için kritiktir.
+
+### PII maskeleme
+E-posta, T.C. kimlik, kredi kartı gibi **kişisel veri** loga düşmemeli. Bir **Filter** ekleyerek bu alanları `***` ile maskelersin.
+
+## ▶️ Canlı Örnek: dictConfig + JSON formatter
+
+<PyCell code={`import logging, logging.config, json
+
+# JSON yazan ozel formatter
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        veri = {
+            "seviye": record.levelname,
+            "mesaj": record.getMessage(),
+            "logger": record.name,
+        }
+        # extra ile gelen alanlari ekle
+        if hasattr(record, "kullanici_id"):
+            veri["kullanici_id"] = record.kullanici_id
+        return json.dumps(veri, ensure_ascii=False)
+
+# Tum yapilandirma TEK bir sozlukte (bildirimsel)
+logging.config.dictConfig({
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"json": {"()": JsonFormatter}},
+    "handlers": {
+        "konsol": {"class": "logging.StreamHandler", "formatter": "json"}
+    },
+    "loggers": {
+        "app": {"handlers": ["konsol"], "level": "INFO", "propagate": False}
+    },
+})
+
+log = logging.getLogger("app")
+log.info("Giris basarili", extra={"kullanici_id": 42})
+log.warning("Sifre 3 kez yanlis")`} />
+
+## ▶️ Canlı Örnek: çift-log sorunu ve çözümü
+
+<PyCell code={`import logging
+
+# Once temizleyelim (tarayicida tekrar calistirma icin)
+for ad in ["", "app"]:
+    lg = logging.getLogger(ad)
+    lg.handlers.clear()
+
+# YANLIS: hem root hem app'e handler eklenirse mesaj 2 kez cikar
+root = logging.getLogger()
+root.addHandler(logging.StreamHandler())
+root.setLevel(logging.INFO)
+
+app = logging.getLogger("app")
+app.addHandler(logging.StreamHandler())   # ikinci handler!
+app.setLevel(logging.INFO)
+
+print("--- propagate=True (cift log) ---")
+app.warning("bu mesaj IKI kez cikar")
+
+print("--- propagate=False (tek log) ---")
+app.propagate = False                      # cozum: yukari iletme
+app.warning("bu mesaj BIR kez cikar")`} />
+
+## 🔬 Adım Adım
+1. `dictConfig({...})` → formatlar, handler'lar, logger'lar tek sözlükte. Kodu değiştirmeden ayarı dosyadan okuyabilirsin.
+2. `"formatters": {"json": {"()": JsonFormatter}}` → `()` özel sözdizimi: "bu sınıfı çağırarak formatter üret" demek.
+3. `extra={"kullanici_id": 42}` → log kaydına ek alan iliştirir; JSON formatter bunu okuyup yapılandırılmış log üretir.
+4. `propagate=False` → mesajın üst (root) logger'a iletilmesini durdurur; çift-log biter.
+5. Gerçek production'da `QueueHandler` + arka plan thread ile yazma işini ana akıştan ayırırsın (aşağıda Pro Mod).
+
+<Callout type="ipucu" title="Pro Mod">
+Yüksek trafikte bloklamayan log için `QueueHandler` + `QueueListener` kullanılır:
+
+```python
+import logging, queue
+from logging.handlers import QueueHandler, QueueListener
+
+q = queue.Queue(-1)
+kuyruk_handler = QueueHandler(q)
+gercek_handler = logging.StreamHandler()
+listener = QueueListener(q, gercek_handler)   # ayri thread'de yazar
+listener.start()
+
+log = logging.getLogger("app")
+log.addHandler(kuyruk_handler)
+log.info("hizli: ana akis beklemez")
+# program kapanirken: listener.stop()
+```
+Çalıştırmak için terminalde: `uv run python app.py`
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çift-log: aynı handler hem root'a hem alt logger'a eklenir.** Propagation yüzünden mesaj iki kez yazılır. Handler'ı tek yerde topla veya alt logger'da `propagate=False` yap.
+</Callout>
+
+<Callout type="uyari">
+**PII (kişisel veri) loglama.** E-posta, parola, T.C. kimlik, kart numarası loga düşmemeli — sızıntı ve yasal sorun. Bir `Filter` ile maskele veya hiç loglama.
+</Callout>
+
+<Callout type="uyari">
+**Production'da `basicConfig` ile yetinme.** Çok handler, dosya rotasyonu, JSON format gerektiğinde `dictConfig` kullan; ayarı koddan ayır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="14-stdlib/logging-ileri/ex1"
+  prompt="Bir 'app' logger'ı al, propagate'ini False yap ve bir StreamHandler ekle. propagate değerini 'sonuc' değişkenine ata (False olmalı)."
+  starterCode={`import logging\nlog = logging.getLogger("app")\nlog.handlers.clear()\n# handler ekle, propagate'i False yap\n# sonuc = log.propagate`}
+  tests={`assert sonuc is False`}
+  hintOnFail={`log.addHandler(logging.StreamHandler()) ekle, log.propagate = False yap, sonra sonuc = log.propagate. propagate=False cift-logu onler.`}
+  solution={`import logging\nlog = logging.getLogger("app")\nlog.handlers.clear()\nlog.addHandler(logging.StreamHandler())\nlog.propagate = False\nsonuc = log.propagate`}
+/>
+
+## 📝 Özet
+- **`dictConfig`**: tüm log yapılandırmasını tek sözlükte tanımlar; ayarı koddan ayırır (production standardı).
+- **Hiyerarşi + propagation**: mesaj üst logger'lara iletilir; aynı handler iki yerde olursa **çift-log** olur → `propagate=False`.
+- **JSON/structured logging**: makine aranabilir log; insan cümlesi yerine alanlar yaz.
+- **QueueHandler**: yazmayı arka plana atar, ana akışı bloklamaz (yüksek trafik).
+- **PII maskeleme**: kişisel veriyi loga sızdırma; Filter ile `***` yap.

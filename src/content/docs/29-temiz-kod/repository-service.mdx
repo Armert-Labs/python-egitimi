@@ -1,0 +1,180 @@
+---
+title: Repository ve Service Layer
+description: "Repository (kalıcılık soyutlaması) ve Service Layer (use-case) desenleri; in-memory fake repo ile hızlı test."
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Mimari dersinde katmanlara ve DI'ya değindik. Bu derste iki temel deseni netleştireceğiz: **Repository** (depo: verinin nerede/nasıl saklandığını saklayan, "koleksiyon gibi" davranan soyutlama) ve **Service Layer** (servis katmanı: bir *kullanım senaryosunu* — use-case — baştan sona yöneten ince katman). En güzel yanı: gerçek veritabanı olmadan, **in-memory fake repository** (bellekte sahte depo) ile saniyeler içinde test yazabilmen.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane görevlisi:** Bir kitap istediğinde rafların hangi sistemle dizildiğini bilmen gerekmez. Görevliye "şu kitabı ver" dersin; o ister mahzendeki kutudan, ister yeni raftan getirir. Sen sadece `getir(kitap_no)` ve `ekle(kitap)` sözleşmesini bilirsin.
+
+**Repository** o görevlidir: "veri rafta mı, veritabanında mı, dosyada mı" diye düşünmezsin. **Service Layer** ise senin verdiğin görevi ("şu üyeye şu kitabı ödünç ver") baştan sona yürüten kişidir: önce üyeyi bulur, kuralı kontrol eder, kaydı günceller.
+</Callout>
+
+## 📖 Kavram
+**Repository (Depo).** Domain'in (iş kuralları katmanı) verinin *nasıl saklandığını* bilmesini istemeyiz. Repository, bunu gizleyen bir koleksiyon arayüzüdür. Tipik metotlar: `ekle(nesne)` ve `getir(kimlik)`. Domain sadece bu sözleşmeyi görür; arkada SQL mi, bellek mi, dosya mı — umursamaz.
+
+**Service Layer (Servis Katmanı).** Bir *kullanım senaryosunu* (örneğin "sipariş ver") yöneten ince katman. Adımları sıralar: repodan veriyi al → domain kuralını çağır → sonucu repoya yaz. İçinde **iş kuralı barındırmaz** (o domain'in işidir); sadece **orkestra şefliği** yapar.
+
+**Neden bu ikisi birlikte?** Service Layer, repodan veriyi alıp domain'e teslim eder. Repository soyut olduğu için, *aynı servisi* gerçek veritabanıyla da, bellekteki sahte depo ile de çalıştırabilirsin. Testin sırrı budur:
+
+- **Üretimde:** servise gerçek `SqlDepo` verirsin.
+- **Testte:** servise `BellekDepo` (fake) verirsin — kurulum yok, hız ışık hızı.
+
+## ▶️ Canlı Örnek
+
+Tam bir mini sistem: domain (`Urun`), repository soyutlaması (`BellekUrunDepo`) ve servis (`StokServisi`). Hepsi bellekte, tarayıcıda çalışır.
+
+<PyCell code={`# DOMAIN: iş kuralı burada
+class Urun:
+    def __init__(self, kod, adet):
+        self.kod = kod
+        self.adet = adet
+    def dus(self, miktar):
+        if miktar > self.adet:
+            raise ValueError("Yetersiz stok")
+        self.adet -= miktar
+
+# REPOSITORY: "koleksiyon gibi" depo soyutlaması (burada bellekte)
+class BellekUrunDepo:
+    def __init__(self):
+        self._kayitlar = {}
+    def ekle(self, urun):
+        self._kayitlar[urun.kod] = urun
+    def getir(self, kod):
+        return self._kayitlar[kod]
+
+# SERVICE LAYER: use-case'i yönetir (kuralı domain'e bırakır)
+class StokServisi:
+    def __init__(self, depo):
+        self.depo = depo            # repository dışarıdan (DI)
+    def stok_ekle(self, kod, adet):
+        self.depo.ekle(Urun(kod, adet))
+    def satis_yap(self, kod, miktar):
+        urun = self.depo.getir(kod)     # 1) veriyi al
+        urun.dus(miktar)                # 2) domain kuralını çağır
+        self.depo.ekle(urun)            # 3) sonucu sakla
+        return urun.adet
+
+servis = StokServisi(BellekUrunDepo())
+servis.stok_ekle("A1", 10)
+print("Kalan:", servis.satis_yap("A1", 3))`} />
+
+**Test:** aynı servise *fake* repo verince, gerçek veritabanı olmadan davranışı doğrularız.
+
+<PyCell code={`class Urun:
+    def __init__(self, kod, adet):
+        self.kod, self.adet = kod, adet
+    def dus(self, miktar):
+        if miktar > self.adet:
+            raise ValueError("Yetersiz stok")
+        self.adet -= miktar
+
+class StokServisi:
+    def __init__(self, depo):
+        self.depo = depo
+    def stok_ekle(self, kod, adet):
+        self.depo.ekle(Urun(kod, adet))
+    def satis_yap(self, kod, miktar):
+        urun = self.depo.getir(kod)
+        urun.dus(miktar)
+        self.depo.ekle(urun)
+        return urun.adet
+
+# FAKE REPOSITORY: testin omurgası
+class FakeDepo:
+    def __init__(self):
+        self.veri = {}
+    def ekle(self, urun):
+        self.veri[urun.kod] = urun
+    def getir(self, kod):
+        return self.veri[kod]
+
+servis = StokServisi(FakeDepo())
+servis.stok_ekle("X", 5)
+assert servis.satis_yap("X", 2) == 3
+
+# Kural ihlali de test edilir
+try:
+    servis.satis_yap("X", 100)
+    print("HATA: olmamalıydı")
+except ValueError:
+    print("Yetersiz stok kuralı çalıştı ✓")`} />
+
+## 🔬 Adım Adım
+1. **Domain'i yaz.** `Urun` sadece kendi kuralını bilir (`dus` ile yetersiz stoku reddeder). Depoyu/servisi tanımaz.
+2. **Repository sözleşmesini belirle.** İhtiyacın olan en küçük metotlar: `ekle`, `getir`. Arkada ne olduğu önemli değil.
+3. **Bellek deposunu yaz.** Bir `dict` ile koleksiyon davranışını taklit et. İlerde aynı sözleşmeyle `SqlDepo` yazarsın.
+4. **Servisi yaz.** `StokServisi`, repoyu *dışarıdan* alır ve use-case adımlarını sıralar; kural koymaz, sadece çağırır.
+5. **Fake ile test et.** Servise `FakeDepo` verip hem mutlu yolu hem kural ihlalini doğrula. Kurulum maliyeti sıfır.
+
+<Callout type="ipucu">
+Servis katmanının "ince" olması bir hedeftir: içinde `if/else` ile dolu iş kuralı görmeye başlarsan, o kural muhtemelen domain'e (Urun gibi sınıflara) ait demektir. Servis sadece *sıralar*, *karar vermez*.
+</Callout>
+
+## 🧰 Yerel Geliştirme Notu
+
+Tarayıcıdaki bu örnekler bellekte çalışır. Gerçek projede aynı repository sözleşmesini bir veritabanına bağlarsın (örneğin SQLAlchemy ile). Yapı tipik olarak şöyle ayrılır (bu blok tarayıcıda **çalışmaz**, sadece düzeni gösterir):
+
+```
+stok/
+├── domain.py       # Urun (iş kuralları)
+├── repository.py   # AbstractDepo, BellekDepo, SqlDepo
+├── services.py     # StokServisi (repo'yu DI ile alır)
+└── tests/test_servis.py  # FakeDepo ile hızlı testler
+```
+
+<Callout type="ipucu">
+**Yerel kurulum (Pro Mod):** Gerçek bir SQL deposu ile denemek için sanal ortam kurup test çalıştırabilirsin:
+
+```bash
+uv init stok
+cd stok
+uv add sqlalchemy pytest
+uv run pytest
+```
+
+Testlerde `FakeDepo` enjekte ederek veritabanı kurmadan hızlı koşarsın; entegrasyon testlerinde gerçek `SqlDepo` kullanırsın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İş kuralını servise koymak.** "Yetersiz stok" kontrolünü `StokServisi` içine yazarsan, domain zayıflar ve aynı kural başka servislerde tekrar eder. Kural domain nesnesinde (`Urun.dus`) yaşamalı; servis sadece çağırmalı.
+</Callout>
+
+<Callout type="uyari">
+**Repository'i veritabanına sızdırmak.** `getir` metodunun bir SQL sorgu nesnesi ya da imleç (cursor) döndürmesi, soyutlamayı bozar. Repository her zaman *domain nesnesi* döndürmeli; çağıran taraf SQL'i hiç görmemeli.
+</Callout>
+
+<Callout type="uyari">
+**Fake yerine gerçek DB ile birim test.** Her testte gerçek veritabanı kurmak testleri yavaş ve kırılgan yapar. Birim testte fake repo kullan; gerçek DB'yi yalnızca az sayıda *entegrasyon* testine sakla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/repository-service/ex1"
+  prompt="Service Layer yaz. UyeServisi, deposunu DIŞARIDAN alsın. 'kayit_say()' metodu, deponun 'hepsi()' metodundan gelen listenin uzunluğunu döndürsün. Test için hepsi() -> ['a','b','c'] döndüren bir depo verilecek."
+  starterCode={`class UyeServisi:\n    def __init__(self, depo):\n        # depoyu sakla\n        pass\n    def kayit_say(self):\n        # deponun hepsi() listesinin uzunluğunu döndür\n        pass`}
+  tests={`class TestDepo:\n    def hepsi(self):\n        return ['a', 'b', 'c']\n\ns = UyeServisi(TestDepo())\nassert s.kayit_say() == 3`}
+  hintOnFail={`__init__ içinde self.depo = depo de. kayit_say içinde return len(self.depo.hepsi()) yaz.`}
+  solution={`class UyeServisi:\n    def __init__(self, depo):\n        self.depo = depo\n    def kayit_say(self):\n        return len(self.depo.hepsi())`}
+/>
+
+## 📝 Özet
+- **Repository**, verinin nasıl saklandığını gizleyen "koleksiyon gibi" bir soyutlamadır; `ekle`/`getir` sözleşmesini sunar, domain nesnesi döndürür.
+- **Service Layer**, bir use-case'i baştan sona yöneten *ince* katmandır: veriyi al → domain kuralını çağır → sakla. Kural koymaz, sıralar.
+- İkisi birlikte test edilebilirliğin omurgasıdır: aynı servis, üretimde gerçek depo, testte **fake (bellek) repo** ile çalışır.
+- İş kuralı domain'de yaşamalı; servise veya repository'e sızmamalı.
+- Birim testte fake repo kullan; gerçek DB'yi sadece az sayıda entegrasyon testine sakla.

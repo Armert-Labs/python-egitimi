@@ -1,0 +1,105 @@
+---
+title: İleri Conflict Çözme
+description: "Derin çakışma yönetimi: ours/theirs, git rerere, mergetool ve büyük conflict'ler"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Temel çakışma (conflict) çözmeyi biliyorsun: işaretleri sil, doğru satırı seç. Ama büyük birleştirmelerde onlarca dosya çakışabilir, aynı çakışmayı rebase sırasında tekrar tekrar çözmen gerekebilir. Bu derste **ours/theirs** seçimini, aynı çözümü Git'in ezberlemesini sağlayan **rerere**'yi ve görsel **mergetool** kullanımını öğrenip büyük çakışmaları sakin yönetmeyi göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki editörün aynı paragrafı değiştirmesi:** Bir kitabın iki editörü aynı paragrafı farklı yazdı. Yayıncı (sen) karar vermeli: "benimkini al" (ours), "onunkini al" (theirs) ya da ikisini harmanla. Eğer aynı tartışmalı paragraf birden çok baskıda tekrar tekrar çıkıyorsa, akıllı yayıncı kararını bir deftere not eder ve bir dahakine otomatik uygular — işte **rerere** budur: "bu çakışmayı daha önce şöyle çözmüştün, yine öyle yapayım mı?"
+</Callout>
+
+## 📖 Kavram
+- **ours / theirs** → çakışmada iki taraf vardır. **ours** = içinde bulunduğun dal (merge'de hedef, rebase'de taban); **theirs** = gelen dal. Tüm dosyayı bir tarafa göre çözmek istersen:
+
+```bash
+git checkout --ours  dosya.py     # bu dalin halini al
+git checkout --theirs dosya.py    # gelen dalin halini al
+git add dosya.py
+```
+
+<Callout type="uyari">
+Dikkat: `rebase` sırasında **ours/theirs ters döner**. Rebase commit'leri yeniden uyguladığı için "ours" taban dal, "theirs" senin commit'in olur. Kafan karışırsa, tüm dosyayı körlemesine seçmeden önce içeriğine bak.
+</Callout>
+
+- **rerere** (reuse recorded resolution — kaydedilen çözümü yeniden kullan) → açıkça etkinleştirdiğinde Git çözdüğün her çakışmayı kaydeder. Aynı çakışma tekrar gelirse (özellikle uzun rebase'lerde), çözümü otomatik uygular:
+
+```bash
+git config --global rerere.enabled true
+```
+
+- **mergetool** → çakışmayı metin işaretleriyle değil, yan yana üç panelli görsel bir araçla çözmen için açılan program:
+
+```bash
+git mergetool        # yapilandirilmis gorsel aracı acar (VS Code, meld, vb.)
+```
+
+## 💻 Canlı Örnek
+ours/theirs/birleştir seçimini bir çözüm fonksiyonuyla modelleyelim. Gerçekte editörde yaparsın; mantık aynıdır.
+
+<PyCell code={`def conflict_coz(ours, theirs, strateji):
+    if strateji == "ours":
+        return ours
+    if strateji == "theirs":
+        return theirs
+    if strateji == "birlestir":
+        # iki tarafi da koru (orn. iki import satiri)
+        return ours + "\\n" + theirs
+    raise ValueError("bilinmeyen strateji")
+
+bizim = "renk = 'mavi'"
+gelen = "renk = 'yesil'"
+
+for s in ("ours", "theirs"):
+    print(s, "->", conflict_coz(bizim, gelen, s))
+
+# Bazen iki taraf da gereklidir (catismasiz birlestirme):
+a = "from math import sqrt"
+b = "from math import pow"
+print("birlestir ->", repr(conflict_coz(a, b, "birlestir")))`} />
+
+## 🔬 Adım Adım
+1. **Önce rerere'yi aç** → büyük bir rebase/merge'e girmeden `git config --global rerere.enabled true`. Çözdüğün çakışmalar kaydedilsin.
+2. **Çakışan dosyaları listele** → `git status` çakışan dosyaları "both modified" diye gösterir; `git diff` çakışmaları detaylandırır.
+3. **Stratejini seç** → tüm dosya bir tarafa aitse `--ours`/`--theirs`; satır satır karar gerekiyorsa `git mergetool` ile görsel çöz ya da işaretleri elle düzelt.
+4. **Onayla ve devam et** → her çözülen dosya için `git add`. Merge'de `git commit`; rebase'de `git rebase --continue`.
+5. **Tekrarda rerere devreye girer** → aynı çakışma yine gelirse Git çözümü otomatik uygular; sen sadece `git add` ile onaylarsın. Çıkmaza girersen merge'de `git merge --abort`, rebase'de `git rebase --abort` seni başa döndürür.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Düşünmeden `--ours`/`--theirs` ile tüm dosyayı ezmek.** Bu, dosyanın tamamını bir tarafa göre seçer ve karşı taraftaki *geçerli* değişiklikleri sessizce siler. Büyük dosyalarda tehlikelidir; çoğu zaman dosyanın bir kısmı senin, bir kısmı onların olmalıdır. Emin değilsen satır satır çöz.
+</Callout>
+
+<Callout type="uyari">
+**Çakışmayı çözdüm sanıp test etmemek.** İşaretleri silmek kodu sözdizimsel olarak düzeltir ama mantığı bozmuş olabilirsin (iki tarafın da önemli bir satırını atlamak gibi). Her çakışma çözümünden sonra **testleri çalıştır**; "derleniyor" ile "doğru çalışıyor" aynı şey değildir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/conflict-ileri/ex1"
+  prompt={`Çakışma çözme stratejisini uygula. Verilen 'bizim' ve 'gelen' satırları ve 'strateji' değişkenine göre 'cozum' üret: strateji "ours" ise bizim, "theirs" ise gelen, "birlestir" ise ikisini alt alta (aralarında '\\n') birleştir.`}
+  setup={`bizim = "x = 1"\ngelen = "x = 2"\nstrateji = "theirs"`}
+  starterCode={`cozum = ...\n`}
+  tests={`assert cozum == "x = 2"`}
+  hintOnFail={`cozum = bizim if strateji=="ours" else (gelen if strateji=="theirs" else bizim + "\\n" + gelen)`}
+  solution={`if strateji == "ours":\n    cozum = bizim\nelif strateji == "theirs":\n    cozum = gelen\nelse:\n    cozum = bizim + "\\n" + gelen`}
+/>
+
+## 📝 Özet
+- **ours** = bulunduğun dal, **theirs** = gelen dal; `git checkout --ours/--theirs dosya` ile tüm dosyayı bir tarafa göre çöz.
+- **Rebase'de ours/theirs ters döner** — körlemesine seçmeden içeriğe bak.
+- **rerere** (`rerere.enabled true`) çözdüğün çakışmayı ezberler, tekrarda otomatik uygular — uzun rebase'lerde hayat kurtarır.
+- **`git mergetool`** çakışmayı görsel üç panelli araçla çözer.
+- Her çözümden sonra **testleri çalıştır**; `--abort` her zaman seni güvenle başa döndürür.

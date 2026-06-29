@@ -1,0 +1,157 @@
+---
+title: "Özellik Tabanlı Test (hypothesis)"
+description: "hypothesis ile property-based testing, @given, strategies ve shrinking ile minimal karşı örnek"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste test olgunluğunun zirvesi olan **özellik tabanlı testi** (property-based testing) öğreneceksin. Tek tek örnek yazmak yerine, kodun **her girdi için** sağlaması gereken bir *özelliği* (property) tanımlarsın; araç yüzlerce rastgele girdi üretip o özelliği yıkmaya çalışır. **hypothesis** kütüphanesini, `@given`'i, **strategies**'i (girdi üreticileri) ve **shrinking**'i (bulunan hatayı en küçük karşı örneğe indirgeme) göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek tek tatma vs kuralı sınama:** Bir aşçı çorbayı "bir kaşık tattım, tuzu iyi" diye onaylayabilir (örnek tabanlı test: belirli birkaç girdi). Ama usta aşçı **kuralı** sınar: "bu çorba *hangi* kaseye konursa konsun, soğuyunca tuzu artmamalı." Sonra on farklı kaseyle, on sıcaklıkla dener.
+
+Özellik tabanlı test budur: tek tek örnek değil, **her durumda geçerli olması gereken kuralı** yazarsın; araç senin akıl edemediğin uç girdileri (boş, devasa, negatif, ters) deneyip kuralı kırmaya çalışır.
+</Callout>
+
+## 📖 Kavram
+Örnek tabanlı testte sen örnekleri seçersin: `assert ters(ters([1,2,3])) == [1,2,3]`. Ama `[]`? Tek elemanlı liste? Tekrar eden elemanlar? Hepsini elle yazmak yorucu ve eksiktir.
+
+**Özellik tabanlı test** kuralı yazar: "*herhangi* bir liste için `ters(ters(L)) == L` olmalı." hypothesis bu kuralı yüzlerce rastgele listeyle dener.
+
+### @given ve strategies
+hypothesis'te kural şöyle yazılır:
+
+```python
+from hypothesis import given
+from hypothesis import strategies as st
+
+@given(st.lists(st.integers()))
+def test_iki_kez_ters_aslini_verir(liste):
+    assert ters(ters(liste)) == liste
+```
+
+- `@given(...)` — testi "her üretilen girdi için çalıştır" yapar.
+- **strategies** (`st.integers()`, `st.lists(...)`, `st.text()`) — hangi tür girdilerin üretileceğini tarif eder. Üreticilerdir; hypothesis bunlardan örnek doğurur.
+
+### shrinking (küçültme)
+hypothesis bir karşı örnek bulunca (kuralı yıkan girdi), onu **en küçük** hâline indirger. Hata `[5, -2, 999, 0, 17]` ile çıksa bile, sana muhtemelen `[0]` ya da `[1, 0]` gibi **minimal** karşı örneği gösterir. Böylece hatayı anlamak çok kolaylaşır — "şu devasa girdide bir yerde" yerine "tam olarak `[0]`'da kırılıyor".
+
+### Hangi özellikler aranır?
+- **Tersine çevirme (round-trip):** `decode(encode(x)) == x`.
+- **Değişmezler (invariant):** `sorted(L)`'nin uzunluğu `L` ile aynı; çıktı her zaman artan.
+- **Eşdeğerlik:** Hızlı sürüm ile basit/yavaş sürüm aynı sonucu verir.
+
+## ▶️ Canlı Örnek
+hypothesis tarayıcıda kurulu olmayabilir; ama *çekirdek fikrini* saf Python + `random` ile görebilirsin: bir özelliği yüzlerce rastgele girdiyle sına, kırılırsa **küçült** (shrink). Burada kasıtlı hatalı bir `tekrar_say` fonksiyonunu yakalıyoruz.
+
+<PyCell code={`import random
+
+# Ozellik: bir listedeki TUM elemanlarin sayilari toplami,
+# listenin uzunluguna esit olmali. (dogru bir invariant)
+def say(liste):
+    sonuc = {}
+    for x in liste:
+        # KASITLI HATA: ayni eleman ikinci gelince sayilmiyor (overwrite)
+        sonuc[x] = 1
+    return sonuc
+
+def ozellik_saglaniyor_mu(liste):
+    sayim = say(liste)
+    return sum(sayim.values()) == len(set(liste))   # benzersiz sayisi kadar olmali
+
+# Property-based'in cekirdegi: yuzlerce rastgele girdi uret, ozelligi sina
+random.seed(0)
+karsi_ornek = None
+for _ in range(300):
+    n = random.randint(0, 6)
+    liste = [random.randint(0, 3) for _ in range(n)]   # tekrarlar olusabilir
+    # Gercek invariant: toplam sayim, eleman SAYISI kadar olmali (tekrarlar dahil)
+    sayim = say(liste)
+    if sum(sayim.values()) != len(liste):
+        karsi_ornek = liste
+        break
+
+print("Bulunan ham karsi ornek:", karsi_ornek)
+
+# shrinking (kucultme): karsi ornegi en kucuk hale indir
+def hala_kiriyor(liste):
+    return sum(say(liste).values()) != len(liste)
+
+if karsi_ornek is not None:
+    aday = karsi_ornek[:]
+    degisti = True
+    while degisti:
+        degisti = False
+        for i in range(len(aday)):
+            kucuk = aday[:i] + aday[i+1:]      # bir eleman cikar
+            if hala_kiriyor(kucuk):
+                aday = kucuk
+                degisti = True
+                break
+    print("Kucultulmus (minimal) karsi ornek:", aday)
+    print("Ders: 'say' tekrarli elemani kacirinca toplam, uzunlugu tutmuyor")`} />
+
+## 💻 hypothesis Karşılığı
+Gerçek projede aynı fikir çok daha güçlü ve kısadır (kurulum: `uv pip install hypothesis`):
+
+```python
+# test_say.py
+from hypothesis import given
+from hypothesis import strategies as st
+
+@given(st.lists(st.integers(min_value=0, max_value=3)))
+def test_toplam_sayim_uzunluga_esit(liste):
+    sayim = say(liste)
+    # her elemanin kac kez gectiginin toplami, liste uzunlugu olmali
+    assert sum(sayim.values()) == len(liste)
+```
+
+hypothesis bu kuralı yüzlerce girdiyle dener, kırılınca **minimal** karşı örneği (örn. `[0, 0]`) ve onu yeniden üreten tohumu (seed) raporlar.
+
+<Callout type="ipucu">
+Özellik tabanlı testi **örnek tabanlının yerine değil, yanına** koy. Birkaç somut örnek (okunur, niyeti belgeler) + bir-iki özellik (geniş alanı tarar) en sağlam ikilidir. İyi bir başlangıç özelliği: bir "round-trip" (`decode(encode(x)) == x`) bulmaya çalışmaktır.
+</Callout>
+
+## 🔬 Adım Adım
+1. Kodun **her** girdi için sağlaması gereken bir kuralı (özellik) bul: round-trip, değişmez, eşdeğerlik.
+2. hypothesis'te girdiyi bir **strategy** ile tarif et (`st.integers()`, `st.lists(...)`, `st.text()`).
+3. Testi `@given(strateji)` ile işaretle; gövdede özelliği `assert` et.
+4. Çalıştır; hypothesis yüzlerce rastgele girdi üretip kuralı yıkmaya çalışır.
+5. Karşı örnek bulunursa **shrinking** ile en küçük hâlini verir; o minimal örnekle hatayı anla.
+6. Düzelt, tekrar koş; hypothesis bulduğu karşı örneği hatırlar ve bir daha öncelikle dener.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Özellik yerine örneği kuralmış gibi yazmak.** `assert topla(2, 3) == 5`'i `@given` içine koymak özellik değildir; tek bir noktayı sabitler. Özellik girdiden bağımsız geçerli bir *kural* olmalı: `topla(a, b) == topla(b, a)` (değişme), `topla(a, 0) == a` (etkisiz eleman) gibi.
+</Callout>
+
+<Callout type="uyari">
+**Özellikte beklenen değeri test edilen kodla hesaplamak.** Özelliği doğrularken yine test ettiğin fonksiyonu (ya da kopyasını) kullanırsan test kendini onaylar. Bağımsız bir gerçeklik kullan: matematiksel değişmez, basit/yavaş referans uygulaması veya round-trip mantığı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/property-based/ex1"
+  prompt="benzersiz(liste) yaz: sırayı koruyarak tekrarları atsın. Sonra property-tarzı kontrol et: 0..50 arası rastgele 200 liste üret; her biri için (1) çıktının her elemanı tekille (set'e eşit uzunluk), (2) çıktı uzunluğu girdiden büyük olmasın özelliklerini doğrula. kirilan listesi boş kalmalı."
+  starterCode={`import random\n\ndef benzersiz(liste):\n    # sirayi koruyarak tekrarlari at\n    pass\n\nrandom.seed(1)\nkirilan = []\nfor _ in range(200):\n    n = random.randint(0, 8)\n    L = [random.randint(0, 4) for _ in range(n)]\n    c = benzersiz(L)\n    # Ozellik 1: c'de tekrar olmamali -> len(c) == len(set(c))\n    # Ozellik 2: len(c) <= len(L)\n    # ihlal varsa kirilan.append(L)\n\n# assert kirilan == []`}
+  tests={`assert benzersiz([1, 1, 2, 3, 3, 3]) == [1, 2, 3]\nassert benzersiz([]) == []\nassert kirilan == []`}
+  hintOnFail={`benzersiz: gorulen = set(); sonuc = []; for x in liste: if x not in gorulen: gorulen.add(x); sonuc.append(x); return sonuc. Dongude: c = benzersiz(L); if len(c) != len(set(c)) or len(c) > len(L): kirilan.append(L).`}
+  solution={`import random\n\ndef benzersiz(liste):\n    gorulen = set()\n    sonuc = []\n    for x in liste:\n        if x not in gorulen:\n            gorulen.add(x)\n            sonuc.append(x)\n    return sonuc\n\nrandom.seed(1)\nkirilan = []\nfor _ in range(200):\n    n = random.randint(0, 8)\n    L = [random.randint(0, 4) for _ in range(n)]\n    c = benzersiz(L)\n    if len(c) != len(set(c)) or len(c) > len(L):\n        kirilan.append(L)\n\nassert benzersiz([1, 1, 2, 3, 3, 3]) == [1, 2, 3]\nassert benzersiz([]) == []\nassert kirilan == []\nprint("Tum rastgele girdilerde ozellik saglandi")`}
+/>
+
+## 📝 Özet
+- **Özellik tabanlı test**, tek tek örnek yerine kodun **her girdi için** sağlaması gereken bir kuralı sınar; araç yüzlerce rastgele girdiyle kuralı yıkmaya çalışır.
+- **hypothesis**: `@given(strateji)` testi her üretilen girdi için çalıştırır; **strategies** girdi üreticileridir.
+- **shrinking**, bulunan karşı örneği en küçük/anlaşılır hâline indirger; hatayı bulmayı kolaylaştırır.
+- İyi özellikler: round-trip (`decode(encode(x))==x`), değişmezler, eşdeğerlik.
+- Örnek tabanlının yerine değil, yanına koy; özelliği test edilen kodla değil, bağımsız bir gerçeklikle doğrula.

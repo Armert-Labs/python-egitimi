@@ -1,0 +1,151 @@
+---
+title: Sürümleme ve Deprecation
+description: "Semantic Versioning, tek kaynak sürüm, CHANGELOG ve geriye uyumlu deprecation politikası"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Paketleme dersinde "build et, yayınla" gördün. Ama bir kütüphaneyi **bakmak** ayrı bir beceridir: her yeni sürümde kullanıcılarının kodunu bozmadan nasıl ilerlersin? Bu derste **Semantic Versioning** (anlamlı sürümleme), sürüm numarasını **tek kaynaktan** yönetme, **CHANGELOG** (değişiklik günlüğü) tutma ve bir özelliği nazikçe emekliye ayırma (**deprecation**) politikasını öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yol tabelaları ve hız limiti değişikliği:** Bir şehirde bir yolu birden tek yöne çevirirsen kazalar olur. Bunun yerine önce "6 ay sonra bu yol tek yön olacak" tabelası asarsın (deprecation uyarısı), sürücüler alışır, sonra değişikliği yaparsın (yeni MAJOR sürüm). **Sürüm numarası** ise aracın model yılı gibidir: küçük bir bakım mı (PATCH), yeni bir donanım mı (MINOR), yoksa direksiyonun yeri mi değişti (MAJOR)? Numaraya bakan kullanıcı, güncellemenin ne kadar riskli olduğunu **okumadan** anlar.
+</Callout>
+
+## 📖 Kavram
+**Semantic Versioning (SemVer)**, sürümü `MAJOR.MINOR.PATCH` (örn. `2.4.1`) biçiminde üç sayıyla anlamlandırır ve her birinin **ne zaman** artacağını kurala bağlar:
+
+- **PATCH** (son sayı): Geriye uyumlu **hata düzeltmesi**. Davranış aynı, sadece bir bug giderildi. `2.4.1 → 2.4.2`.
+- **MINOR** (orta sayı): Geriye uyumlu **yeni özellik**. Eski kod çalışmaya devam eder, yeni bir şey eklendi. `2.4.1 → 2.5.0`. (PATCH sıfırlanır.)
+- **MAJOR** (ilk sayı): **Geriye uyumu bozan** değişiklik. Eski kod bozulabilir. `2.4.1 → 3.0.0`. (MINOR ve PATCH sıfırlanır.)
+
+Kuralın özü: kullanıcı sürüm numarasına bakarak güncellemenin riskini ölçer. `2.4.1`'den `2.5.3`'e çıkmak güvenlidir; `3.0.0`'a çıkmak "dikkat, kodum bozulabilir" demektir.
+
+**Tek kaynak (single source of truth):** Sürüm numarası **tek bir yerde** tanımlanmalı (genelde `pyproject.toml` ya da paketin `__version__` değişkeni). İki yere yazarsan biri unutulur ve tutarsızlık doğar.
+
+**CHANGELOG:** Her sürümde neyin değiştiğini insan diliyle anlatan dosya (`CHANGELOG.md`). "Added / Changed / Fixed / Deprecated / Removed" başlıklarıyla. Kullanıcı yükseltmeden önce buraya bakar.
+
+**Deprecation (emekliye ayırma):** Bir özelliği hemen silmek yerine önce "bu artık kullanılmamalı, yerine şunu kullan" uyarısı verirsin (`DeprecationWarning`). Birkaç sürüm uyarı çalar, sonra bir MAJOR sürümde gerçekten kaldırırsın. Bu, kullanıcıya **geçiş süresi** tanır.
+
+## 🧾 Örnek
+Sürümü tek kaynaktan yönetmek (`pyproject.toml`):
+
+```toml
+[project]
+name = "benim-paket"
+version = "2.4.1"   # TEK kaynak burası
+```
+
+Kodda aynı sürümü tekrar yazmak yerine paket meta-verisinden oku:
+
+```python
+from importlib.metadata import version
+
+__version__ = version("benim-paket")  # pyproject.toml'daki değeri okur
+```
+
+Bir fonksiyonu nazikçe emekliye ayırmak:
+
+```python
+import warnings
+
+def eski_toplam(a, b):
+    warnings.warn(
+        "eski_toplam() 3.0'da kaldırılacak; yerine topla() kullan",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return topla(a, b)
+
+def topla(a, b):
+    return a + b
+```
+
+`CHANGELOG.md` biçimi:
+
+```markdown
+## [2.5.0] - 2026-06-29
+### Added
+- topla() fonksiyonu eklendi
+### Deprecated
+- eski_toplam() artık önerilmiyor; 3.0'da kaldırılacak
+
+## [2.4.1] - 2026-05-10
+### Fixed
+- Sıfıra bölme hatası giderildi
+```
+
+<Callout type="ipucu">
+**Önce uyar, sonra kaldır — asla sessizce kırma.** Bir özelliği doğrudan silmek (örn. bir MINOR sürümde) kullanıcıların kodunu habersiz bozar. Doğru akış: MINOR'da `DeprecationWarning` ekle, CHANGELOG'a yaz, birkaç sürüm bekle, ancak bir MAJOR sürümde kaldır. Böylece kimse hazırlıksız yakalanmaz.
+</Callout>
+
+## ▶️ Canlı Örnek
+SemVer'in kalbi, "ne tür bir değişiklik yaptım?" sorusundan doğru sonraki sürümü üretmektir. Bunu kodlayalım.
+
+<PyCell code={`def sonraki_surum(mevcut, degisiklik):
+    major, minor, patch = (int(p) for p in mevcut.split("."))
+    if degisiklik == "major":
+        return f"{major + 1}.0.0"
+    if degisiklik == "minor":
+        return f"{major}.{minor + 1}.0"
+    if degisiklik == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError("degisiklik: major | minor | patch")
+
+print("2.4.1 + hata düzeltme ->", sonraki_surum("2.4.1", "patch"))
+print("2.4.1 + yeni özellik  ->", sonraki_surum("2.4.1", "minor"))
+print("2.4.1 + uyum bozan    ->", sonraki_surum("2.4.1", "major"))`} />
+
+Dikkat: MINOR artınca PATCH sıfırlanır; MAJOR artınca hem MINOR hem PATCH sıfırlanır.
+
+## 🔬 Adım Adım
+1. **SemVer'i benimse.** Her değişiklik için kendine sor: uyum bozuyor mu (MAJOR), yeni özellik mi (MINOR), düzeltme mi (PATCH)?
+2. **Sürümü tek kaynağa koy.** `pyproject.toml`'da bir kez tanımla; kodda meta-veriden oku.
+3. **CHANGELOG tut.** Her sürümde Added/Changed/Fixed/Deprecated/Removed başlıklarıyla değişiklikleri yaz.
+4. **Emekliye ayır, silme.** Kaldıracağın özelliğe önce `DeprecationWarning` ekle ve CHANGELOG'a "Deprecated" yaz.
+5. **Geçiş süresi tanı.** Uyarıyı birkaç sürüm boyunca koru; kullanıcılar taşınsın.
+6. **MAJOR'da kaldır.** Ancak büyük sürümde gerçekten sil; CHANGELOG'a "Removed" yaz.
+7. **Etiketle.** Yayınladığın her sürümü git etiketiyle (`git tag v2.5.0`) işaretle; geçmiş izlenebilir olsun.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**MINOR/PATCH'te uyum bozmak.** Sadece "küçük bir değişiklik" diye bir fonksiyonun davranışını PATCH'te değiştirmek, kullanıcıların güvenini kırar. Uyumu bozan her şey MAJOR'a gider, başka yere değil.
+</Callout>
+
+<Callout type="uyari">
+**Sürümü iki yere yazmak.** `pyproject.toml`'da `2.5.0`, kodda `__version__ = "2.4.1"` kalırsa tutarsızlık doğar. Tek kaynak kullan, kodda meta-veriden oku.
+</Callout>
+
+<Callout type="uyari">
+**Alt sürüm artarken üstü sıfırlamayı unutmak.** MINOR artınca PATCH `0` olur (`2.5.0`), `2.4.1`'den `2.5.1` yapmazsın. MAJOR artınca hem MINOR hem PATCH sıfırlanır (`3.0.0`).
+</Callout>
+
+<Callout type="uyari">
+**Özelliği uyarısız silmek.** Doğrudan kaldırma, kullanıcının kodunu sürpriz şekilde bozar. Önce `DeprecationWarning`, sonra geçiş süresi, en son MAJOR'da kaldırma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/semver-deprecation/ex1"
+  prompt="Bir sonraki_surum(mevcut, degisiklik) fonksiyonu yaz. mevcut 'MAJOR.MINOR.PATCH' biçiminde; degisiklik 'major', 'minor' ya da 'patch'. SemVer kurallarına göre yeni sürüm dizesini döndür: major artınca minor ve patch 0'lanır; minor artınca patch 0'lanır; patch sadece artar."
+  starterCode={`def sonraki_surum(mevcut, degisiklik):\n    # SemVer kurallarına göre yeni sürümü üret\n    return mevcut\n\nsonuc = sonraki_surum("2.4.1", "minor")`}
+  tests={`assert sonraki_surum("2.4.1", "patch") == "2.4.2"\nassert sonraki_surum("2.4.1", "minor") == "2.5.0"\nassert sonraki_surum("2.4.1", "major") == "3.0.0"\nassert sonraki_surum("0.9.9", "patch") == "0.9.10"\nassert sonraki_surum("1.0.0", "major") == "2.0.0"\nassert sonuc == "2.5.0"`}
+  hintOnFail={`major, minor, patch = (int(p) for p in mevcut.split(".")). major ise f"{major+1}.0.0", minor ise f"{major}.{minor+1}.0", patch ise f"{major}.{minor}.{patch+1}".`}
+  solution={`def sonraki_surum(mevcut, degisiklik):\n    major, minor, patch = (int(p) for p in mevcut.split("."))\n    if degisiklik == "major":\n        return f"{major + 1}.0.0"\n    if degisiklik == "minor":\n        return f"{major}.{minor + 1}.0"\n    return f"{major}.{minor}.{patch + 1}"\n\nsonuc = sonraki_surum("2.4.1", "minor")`}
+/>
+
+## 📝 Özet
+- **SemVer** (`MAJOR.MINOR.PATCH`): MAJOR = uyum bozan, MINOR = geriye uyumlu yeni özellik, PATCH = geriye uyumlu düzeltme.
+- Üst sayı artınca alttakiler sıfırlanır (MINOR artınca PATCH=0; MAJOR artınca MINOR=PATCH=0).
+- Sürüm **tek kaynakta** (`pyproject.toml`) tanımlanır; kod meta-veriden okur.
+- **CHANGELOG**, her sürümde neyin değiştiğini insan diliyle anlatır.
+- **Deprecation** politikası: önce `DeprecationWarning` + CHANGELOG, geçiş süresi, sonra MAJOR'da kaldırma — asla sessizce kırma.

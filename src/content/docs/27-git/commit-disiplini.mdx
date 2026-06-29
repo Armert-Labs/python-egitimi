@@ -1,0 +1,102 @@
+---
+title: Commit Disiplini
+description: "Atomik commit, Conventional Commits, iyi mesaj yazımı ve git add -p ile hunk staging"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **anlamlı bir geçmiş** üretmeyi öğreneceksin. Kod yazmayı bilmek yetmez; o kodu **atomik** (her commit tek bir mantıklı değişiklik), **okunur** (mesajı net) ve **incelenebilir** parçalara bölmek bir senior refleksidir. `git add -p` ile bir dosyanın *bir kısmını* commit'leme, **Conventional Commits** (sözleşmeli commit) standardı ve iyi mesaj yazımı bu dersin konusu.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Düzgün paketlenmiş koli:** Taşınırken her şeyi tek bir dev kutuya tıkıştırırsan, karşı tarafta "mutfak eşyaları nerede?" diye saatlerce ararsın. İyi taşınma: her kutuya tek tür eşya + üstüne etiket ("MUTFAK — tabaklar"). Commit de böyle: her commit **tek bir iş** yapmalı ve üstünde **net bir etiket** (mesaj) olmalı. Böylece 6 ay sonra biri "bu satır neden böyle?" dediğinde, doğru kutuyu (commit'i) anında bulur.
+</Callout>
+
+## 📖 Kavram
+- **Atomik commit** → tek bir mantıksal değişiklik içeren commit. "Hata düzelt + yeni özellik + boşluk temizliği" üçünü tek commit'e koymazsın; üç ayrı commit yaparsın. Böylece biri geri alınabilir (revert), tek başına incelenebilir.
+- **Conventional Commits** → mesaj için yaygın bir sözleşme. Format: `tip(kapsam): kısa açıklama`. Sık tipler: `feat` (yeni özellik), `fix` (hata düzeltme), `docs`, `refactor`, `test`, `chore` (bakım işi). Örnek: `feat(giris): sifre sifirlama eklendi`.
+- **İyi mesaj** → ilk satır kısa (~50 karakter), emir kipinde ("ekle", "düzelt" — "ekledim" değil). Gerekirse boş satır + gövdede *neden* yaptığını anlat (ne yaptığın zaten diff'te görünür).
+- **Hunk staging (`git add -p`)** → bir dosyada birden çok bağımsız değişiklik varsa, hepsini değil sadece bir bölümünü (**hunk** — değişiklik parçası) staging'e alırsın. Böylece tek dosyadaki iki farklı işi iki ayrı atomik commit'e bölebilirsin.
+
+Komutlar:
+
+```bash
+git add -p             # her hunk için tek tek "bu commit'e gir mi?" sorar (y/n)
+git commit -m "feat(sepet): kupon indirimi eklendi"
+git log --oneline      # tarihi tek satırlık özet olarak gör
+```
+
+`git add -p` sana her parça için seçenek sunar: `y` (evet, al), `n` (hayır, atla), `s` (split — daha küçük parçalara böl), `q` (çık).
+
+## 💻 Canlı Örnek
+Conventional Commits mesajının kurallara uyup uymadığını denetleyen küçük bir doğrulayıcı yazalım — birçok takım bunu CI'da otomatik çalıştırır.
+
+<PyCell code={`import re
+
+GECERLI_TIPLER = {"feat", "fix", "docs", "refactor", "test", "chore", "perf", "build"}
+# tip(kapsam opsiyonel): aciklama
+desen = re.compile(r"^(\\w+)(\\([\\w-]+\\))?: (.+)$")
+
+def commit_dogrula(mesaj):
+    m = desen.match(mesaj)
+    if not m:
+        return (False, "Format yanlis: 'tip(kapsam): aciklama' bekleniyor")
+    tip, _kapsam, aciklama = m.group(1), m.group(2), m.group(3)
+    if tip not in GECERLI_TIPLER:
+        return (False, f"Bilinmeyen tip: {tip}")
+    if len(aciklama) > 50:
+        return (False, "Aciklama cok uzun (>50)")
+    return (True, "OK")
+
+ornekler = [
+    "feat(giris): sifre sifirlama eklendi",
+    "fix: null kontrolu eklendi",
+    "guncelleme yaptim",                 # tip yok -> format hatasi
+    "feature(x): yeni sey",              # 'feature' gecersiz tip
+]
+for m in ornekler:
+    ok, sebep = commit_dogrula(m)
+    print(("PASS" if ok else "FAIL"), "-", m, "->", sebep)`} />
+
+## 🔬 Adım Adım
+1. **İşi böl** → kodlamaya başlamadan "bu PR kaç bağımsız değişiklik içeriyor?" diye düşün. Her biri ayrı commit olacak.
+2. **Yaz, sonra topla** → değişiklikleri yap; sonra `git add -p` ile ilgili parçaları seçip *o işe ait* commit'i oluştur.
+3. **Mesajı yaz** → `tip(kapsam): emir kipinde kısa açıklama`. Gerekirse `-m` ikinci kez kullanarak gövde ekle.
+4. **Tekrarla** → kalan değişiklikler için 2-3'ü tekrarla. Sonunda her commit tek bir anlamlı adım olur.
+5. **Gözden geçir** → `git log --oneline` ile tarihe bak. Bir yabancı, sadece mesajları okuyarak ne yaptığını anlamalı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dev "her şey" commit'leri.** `git add .` + `git commit -m "guncelleme"` ile günün tüm işini tek commit'e atmak en yaygın hatadır. Sonra bir şey bozulduğunda o devasa commit'i geri alamazsın çünkü içinde çalışan değişiklikler de var. Küçük ve sık commit at.
+</Callout>
+
+<Callout type="uyari">
+**Geçmiş zaman ve belirsiz mesaj.** "degisiklikler", "fix", "calisiyor artik" gibi mesajlar 6 ay sonra hiçbir şey anlatmaz. Emir kipi + ne/neden kuralına uy: `fix(odeme): yuvarlama hatasi giderildi`. Git'in kendi konvansiyonu da emir kipidir ("Merge branch...", "Revert...").
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/commit-disiplini/ex1"
+  prompt={`Bir Conventional Commit mesajını parçalarına ayır. Verilen 'mesaj' değişkenindeki 'tip(kapsam): aciklama' biçiminden tip'i 'tip', kapsamı (parantez içi) 'kapsam', açıklamayı 'aciklama' değişkenlerine ata. Örn 'feat(sepet): kupon eklendi' -> tip='feat', kapsam='sepet', aciklama='kupon eklendi'.`}
+  setup={`mesaj = "feat(sepet): kupon eklendi"`}
+  starterCode={`# mesaji ':' ve '(' ')' karakterlerinden ayir\ntip = ...\nkapsam = ...\naciklama = ...\n`}
+  tests={`assert tip == "feat"\nassert kapsam == "sepet"\nassert aciklama == "kupon eklendi"`}
+  hintOnFail={`bas, aciklama = mesaj.split(": ", 1); tip = bas.split("(")[0]; kapsam = bas.split("(")[1].rstrip(")")`}
+  solution={`bas, aciklama = mesaj.split(": ", 1)\ntip = bas.split("(")[0]\nkapsam = bas.split("(")[1].rstrip(")")`}
+/>
+
+## 📝 Özet
+- **Atomik commit**: her commit tek bir mantıksal iş yapar — geri alınabilir, incelenebilir.
+- **Conventional Commits**: `tip(kapsam): açıklama` — `feat`, `fix`, `docs`, `refactor`, `test`, `chore`.
+- **İyi mesaj**: kısa ilk satır, emir kipi, gerekirse gövdede *neden*.
+- **`git add -p`**: tek dosyadaki bağımsız değişiklikleri ayrı commit'lere bölmek için hunk hunk seç.
+- Hedef: yabancı birinin sadece `git log --oneline` okuyarak projenin hikâyesini anlayabilmesi.

@@ -1,0 +1,96 @@
+---
+title: Sistematik Hata Ayıklama
+description: "Hipotez tabanlı debug: tekrar üret, izole et, hipotez kur, doğrula ve minimal repro çıkar"
+sidebar:
+  order: 1.1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir önceki derste `print` ve ikiye bölme (bisection) gibi *taktikleri* öğrendin. Bu derste bunları bir arada kullanan bir *yöntem* öğreneceksin: **hipotez tabanlı hata ayıklama**. "Çalışmıyor" demek yerine, bir **hipotez** (sınanabilir tahmin) kurup onu doğruluyorsun. Bir de **minimal repro** (hatayı en küçük hâliyle tekrar üreten örnek) çıkarmayı göreceksin — bu, senior bir geliştiricinin en güçlü aracıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doktor gibi düşün:** İyi bir doktor "herhâlde grip" deyip rastgele ilaç vermez. Önce **belirtileri** dinler (ateş, öksürük), bir **hipotez** kurar ("zatürre olabilir"), sonra bir **test** ister (röntgen) ve sonucu görünce hipotezi ya doğrular ya da çürütüp yenisini kurar.
+
+Hata ayıklama da budur. Belirti = yanlış çıktı. Hipotez = "bence şu satır listeyi boş bırakıyor". Test = o satıra bakacak küçük bir deney. Tahmin değil, **sınanabilir tahmin**.
+</Callout>
+
+## 📖 Kavram
+Sistematik döngünün dört adımı vardır:
+
+1. **Tekrar üret (reproduce):** Hatayı *isteyerek* yeniden ortaya çıkar. Her seferinde tekrar edemiyorsan, henüz neyin tetiklediğini bilmiyorsun demektir. Önce güvenilir bir "her çalıştırdığımda patlıyor" durumu yakala.
+2. **İzole et (isolate):** Hatayı çevreleyen gereksiz her şeyi çıkar. Veritabanı, ağ, koca bir döngü... Hangi parça olmadan da hata duruyor? Onu sil. Kalan çekirdek, **minimal repro**'dur.
+3. **Hipotez kur:** "Bence sebep şu." Bu cümle *sınanabilir* olmalı. "Bir terslik var" hipotez değildir; "`liste` fonksiyona boş giriyor" hipotezdir.
+4. **Doğrula:** Hipotezi sınayacak en küçük deneyi yap (bir `print`, bir `assert`, tek bir değer kontrolü). Doğrandıysa düzelt; çürüdüyse bir sonraki hipoteze geç. Asla aynı anda iki şeyi birden değiştirme.
+
+**Minimal repro neden bu kadar değerli?** Hatayı 5 satıra indirgediğinde sebep çoğu zaman *gözüne batar*. Üstelik bu küçük örneği bir arkadaşına ya da hata kaydına (issue) yapıştırabilirsin; kimse senin 2000 satırlık projeni okumak istemez.
+
+## ▶️ Canlı Örnek
+Aşağıdaki fonksiyon bir cümledeki kelimelerin ortalama uzunluğunu bulmalı. Bazı girdilerde patlıyor. Hipotez kurup doğrulayalım.
+
+<PyCell code={`def ortalama_uzunluk(cumle):
+    kelimeler = cumle.split()
+    toplam = sum(len(k) for k in kelimeler)
+    return toplam / len(kelimeler)
+
+# Belirti: bazi girdilerde patliyor
+print(ortalama_uzunluk("kedi masaya cikti"))   # calisir
+print(ortalama_uzunluk(""))                     # patlar mi?`} />
+
+Boş cümlede `ZeroDivisionError` alırsın. **Hipotez:** "Cümle boşsa `kelimeler` boş liste oluyor, `len(kelimeler)` 0, sıfıra bölüyoruz." Şimdi bunu *doğrulayalım* — koca fonksiyonu değil, sadece hipotezi sınayan 2 satır:
+
+<PyCell code={`cumle = ""
+kelimeler = cumle.split()
+print("kelime sayisi:", len(kelimeler))   # hipotez: 0 olmali
+# Cikti 0 ise hipotez dogrulandi -> bolen 0 -> hata buradan`} />
+
+`kelime sayisi: 0` çıktısı hipotezi doğruladı. Artık tahmin etmiyoruz, **biliyoruz**. Düzeltme açık: bölmeden önce boşluğu ele al.
+
+## 🔬 Adım Adım
+1. **Belirtiyi sabitle:** Hatayı her seferinde üreten girdiyi bul (`ortalama_uzunluk("")`). Bu senin "tekrar üret" adımın.
+2. **İzole et:** Hata için gerçekten gereken en küçük girdi nedir? Burada tek bir boş string yetiyor — minimal repro bu.
+3. **Hipotez yaz:** Tek cümlede, sınanabilir biçimde: "boş cümlede bölen 0 oluyor".
+4. **Doğrula:** Hipotezin tam o iddiasını ölçen küçük deneyi yap (`print(len(kelimeler))`). Sonuç hipotezi tutuyor mu?
+5. **Düzelt ve geri koy:** Tek ve hedefli düzeltmeyi uygula, sonra çıkardığın gürültüyü (ağ, döngü) geri ekleyip hâlâ çalıştığını gör.
+
+<Callout type="ipucu">
+**Lastik ördek yöntemi (rubber duck).** Hipotezini yüksek sesle, sanki masandaki bir oyuncak ördeğe anlatır gibi söyle: "Şuraya boş liste giriyor, çünkü..." Çoğu zaman cümleyi bitirmeden hatayı kendin görürsün. Sesli anlatmak, beynini sıralı düşünmeye zorlar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aynı anda birden çok şeyi değiştirme.** Üç satırı birden değiştirip "düzeldi" dersen, hangisinin işe yaradığını bilemezsin — ve biri yeni bir hatayı gizlemiş olabilir. Tek hipotez, tek değişiklik, tek doğrulama.
+</Callout>
+
+<Callout type="uyari">
+**"Bazen oluyor"u kabullenme.** Ara sıra ortaya çıkan bir hata, henüz tekrar üretemediğin bir hatadır. Tetikleyiciyi bulana kadar (hangi girdi? hangi sıra? hangi zaman?) uğraş; çünkü tekrar üretemediğin şeyi düzelttiğini de asla doğrulayamazsın.
+</Callout>
+
+<Callout type="uyari">
+**Minimal repro çıkarmadan saatlerce dalma.** 500 satırın içinde kaybolmak yerine, 10 dakikanı hatayı 10 satıra indirmeye ayır. Küçülen örnek çoğu zaman cevabı kendiliğinden gösterir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/sistematik-metodoloji/ex1"
+  prompt="guvenli_ortalama fonksiyonunu yaz: sayilar listesi boşsa 0.0 döndür, değilse gerçek ortalamayı döndür. Hipotez: boş listede len() 0 olur ve bölme patlar; bunu önle."
+  starterCode={`def guvenli_ortalama(sayilar):\n    return sum(sayilar) / len(sayilar)\n\nsonuc = guvenli_ortalama([])`}
+  tests={`assert guvenli_ortalama([2, 4, 6]) == 4.0\nassert guvenli_ortalama([]) == 0.0\nassert guvenli_ortalama([10]) == 10.0`}
+  hintOnFail={`Bolmeden once kontrol et: if not sayilar: return 0.0  -- ardindan sum(sayilar) / len(sayilar). Bos liste 'falsy' oldugu icin 'if not sayilar' bos listede True olur.`}
+  solution={`def guvenli_ortalama(sayilar):\n    if not sayilar:\n        return 0.0\n    return sum(sayilar) / len(sayilar)\n\nsonuc = guvenli_ortalama([])`}
+/>
+
+## 📝 Özet
+- Hata ayıklama bir döngüdür: **tekrar üret → izole et → hipotez kur → doğrula**.
+- **Hipotez** = sınanabilir tahmin. "Bir terslik var" değil, "şu satır listeyi boş bırakıyor".
+- **Minimal repro** = hatayı tekrar üreten en küçük örnek; sebebi çoğu zaman kendiliğinden gösterir.
+- Her döngüde **tek bir şeyi** değiştir, **tek bir hipotezi** doğrula.
+- "Bazen oluyor" = henüz tekrar üretemedin; tetikleyiciyi bulana dek dur.

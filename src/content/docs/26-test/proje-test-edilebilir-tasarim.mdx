@@ -1,0 +1,129 @@
+---
+title: "Proje: Test Edilebilir Tasarım (DI)"
+description: "Test edilemeyen kodu Dependency Injection ile test edilebilir hale getirme; fake'lerle doğrulama"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, **test edilemeyen** bir kodu adım adım **test edilebilir** hâle getireceksin. Yöntem: **Dependency Injection** (DI: bağımlılıkları kodun içinde yaratmak yerine dışarıdan parametre olarak vermek). Tezimiz şudur: *bir koda test yazılamıyorsa, sorun testte değil, tasarımdadır.* Bu projede `patch-nereye`, `fake-vs-mock` ve fixture fikirlerini tek bir örnekte birleştireceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Duvara çakılı lamba vs prizli lamba:** Bir lambayı duvara **doğrudan kablolayıp** sıvayla kapatırsan, ampulü değiştirmek için duvarı kırman gerekir. Ama lambaya bir **fiş ve priz** koyarsan, ampulü saniyede değiştirirsin.
+
+DI tam budur: kodun içine bağımlılığı (saat, rastgelelik, veritabanı) **sıvayla gömmek** yerine, dışarıdan takılan bir **prize** çevirirsin. Testte gerçek bağımlılığı çıkarıp yerine sahtesini (fake) takarsın — duvarı kırmadan.
+</Callout>
+
+## 🗺️ Plan
+Projeyi üç parçada kuracağız:
+
+1. **Parça 1 — Hasta kod:** İçinde gerçek saati ve rastgeleliği *kendi* yaratan, bu yüzden test edilemeyen bir `kupon_uret` fonksiyonu.
+2. **Parça 2 — Tedavi (DI):** Saati ve rastgeleliği **dışarıdan alan** sürüm. Aynı davranış, ama artık enjekte edilebilir.
+3. **Parça 3 — Test:** Gerçek bağımlılıklar yerine **fake**'ler geçirip sonucu belirlenimci (deterministik) biçimde doğrulama.
+
+## 🧩 Parça 1 — Hasta Kod (test edilemez)
+Aşağıdaki fonksiyon "neden test edilemez" sorusunun ders kitabı örneğidir: çıktısı her çağrıda değişir, çünkü gerçek saati ve gerçek rastgeleliği içeride okur.
+
+<PyCell code={`import random
+import datetime
+
+# HASTA KOD: bagimliliklari iceride yaratiyor -> ciktisi her sefer farkli
+def kupon_uret():
+    bugun = datetime.date.today()           # gercek saat: kontrol edemeyiz
+    kod = random.randint(1000, 9999)        # gercek rastgelelik: tahmin edemeyiz
+    return f"KUPON-{bugun.year}-{kod}"
+
+print(kupon_uret())
+print(kupon_uret())
+# Bu ciktiyi nasil assert edecegiz? Her seferinde farkli, year bile makineye bagli.
+# assert kupon_uret() == "KUPON-2026-1234"  # IMKANSIZ: kod rastgele
+print("Sorun: cikti belirlenimci degil -> guvenilir test yazilamiyor")`} />
+
+<Callout type="uyari">
+Bu kodu test etmenin tek yolu `random` ve `datetime`'ı global olarak patch'lemektir — kırılgan, dağınık ve "patch'i nereye?" sorununa açık. Asıl çözüm kodu değiştirmektir, testi zorlamak değil.
+</Callout>
+
+## 🧩 Parça 2 — Tedavi: Dependency Injection
+Aynı davranışı koruyoruz ama saat ve rastgeleliği **parametre** yapıyoruz. Varsayılan değerlerle gerçek kullanım hiç değişmez; testte ise sahtelerini geçiririz.
+
+<PyCell code={`import random
+import datetime
+
+# TEDAVI: bagimliliklar disaridan veriliyor (Dependency Injection)
+def kupon_uret(bugun_fn=datetime.date.today, kod_fn=None):
+    if kod_fn is None:
+        kod_fn = lambda: random.randint(1000, 9999)
+    bugun = bugun_fn()      # disaridan gelen saat
+    kod = kod_fn()          # disaridan gelen "rastgelelik"
+    return f"KUPON-{bugun.year}-{kod}"
+
+# Gercek kullanim: hicbir sey degismedi (varsayilanlar gercegi kullanir)
+print("Gercek:", kupon_uret())
+
+# Ama artik test icin sahte saat ve sabit kod GECIREBILIRIZ
+sahte_tarih = lambda: datetime.date(2026, 1, 1)
+sabit_kod = lambda: 4242
+print("Test  :", kupon_uret(bugun_fn=sahte_tarih, kod_fn=sabit_kod))
+print("Ayni davranis, ama artik belirlenimci test mumkun")`} />
+
+## 🧩 Parça 3 — Artık Testlenebilir
+Fake bağımlılıklarla çıktı **tamamen öngörülebilir** olur; gerçek bir `assert` yazabiliriz. Üstelik `kod_fn`'i bir sayaç fake'i yaparak "kaç kez çağrıldığını" bile doğrulayabiliriz.
+
+<PyCell code={`import datetime
+
+def kupon_uret(bugun_fn=None, kod_fn=None):
+    bugun = bugun_fn()
+    kod = kod_fn()
+    return f"KUPON-{bugun.year}-{kod}"
+
+# --- Test 1: belirlenimci cikti (fake saat + sabit kod) ---
+def test_kupon_formati():
+    sahte_tarih = lambda: datetime.date(2026, 5, 9)
+    sabit_kod = lambda: 7777
+    assert kupon_uret(sahte_tarih, sabit_kod) == "KUPON-2026-7777"
+
+# --- Test 2: kod_fn gercekten cagrildi mi? (sayac fake) ---
+def test_kod_fn_cagrildi():
+    cagri = {"sayi": 0}
+    def sayan_kod():
+        cagri["sayi"] += 1
+        return 1234
+    kupon_uret(lambda: datetime.date(2026, 1, 1), sayan_kod)
+    assert cagri["sayi"] == 1     # tam 1 kez uretildi
+
+test_kupon_formati()
+test_kod_fn_cagrildi()
+print("Iki test de gecti: kod artik belirlenimci ve test edilebilir")`} />
+
+## 🔬 Adım Adım
+1. **Kokuyu tanı:** Çıktı her çağrıda değişiyorsa (saat, rastgele, ağ, dosya), kod muhtemelen bağımlılığı içeride yaratıyordur.
+2. **Bağımlılığı dışarı çıkar:** Onu fonksiyon parametresine (ya da sınıf `__init__`'ine) taşı. Gerçek değeri **varsayılan** yap; böylece çağıran kod değişmez.
+3. **Arayüzü sade tut:** Bağımlılık "çağrılınca değer döndüren bir fonksiyon/nesne" olsun; testte taklidi kolay olsun.
+4. **Fake yaz:** Testte gerçek yerine sabit/öngörülebilir bir fake geçir (sabit kod, sabit tarih).
+5. **Belirlenimci assert:** Artık çıktı öngörülebilir; `==` ile net doğrula.
+6. **Etkileşimi doğrula (gerekiyorsa):** Sayaç fake'i ile "kaç kez çağrıldı" gibi yan etkileri kontrol et.
+
+## ✅ Kontrol Listesi
+- [ ] Fonksiyon/sınıf, dış dünyayı (saat/rastgele/ağ/DB) **içeride** yaratmıyor; dışarıdan alıyor.
+- [ ] Gerçek kullanım, varsayılan değerler sayesinde **değişmeden** çalışıyor.
+- [ ] En az bir test, fake bağımlılıkla **belirlenimci** çıktı doğruluyor (`==`).
+- [ ] Çıktı artık makineye/saate/şansa bağlı değil; aynı girdi hep aynı sonucu veriyor.
+- [ ] Global `patch` gerekmedi; bağımlılık temiz biçimde enjekte edildi.
+
+<Callout type="ipucu">
+"Önce testi yaz" (TDD) zaten seni DI'ye iter: testi *önce* yazmaya çalışınca, gerçek saati/rastgeleliği geçiremediğini hemen fark eder ve kodu enjekte edilebilir tasarlarsın. Test edilebilirlik, iyi tasarımın bir yan ürünüdür — ayrı bir iş değil.
+</Callout>
+
+## 📝 Özet
+- "Test yazılamıyorsa sorun tasarımdadır": dış dünyayı içeride yaratan kod belirlenimci değildir, güvenilir test edilemez.
+- **Dependency Injection**: bağımlılığı (saat, rastgele, DB) içeride yaratmak yerine dışarıdan parametre olarak ver.
+- Gerçek değerleri **varsayılan** yap; çağıran kod değişmez, ama test sahteleri geçirebilir.
+- Testte **fake** geçirip çıktıyı belirlenimci biçimde `==` ile doğrula; sayaç fake'i ile etkileşimi de kontrol et.
+- DI sayesinde global `patch` ihtiyacı kalkar; kod hem temiz hem testlenebilir olur.

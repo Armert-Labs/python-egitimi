@@ -1,0 +1,159 @@
+---
+title: "Proje: Üretim Hatasını Teşhis Et"
+description: "Bir üretim hatasını log + trace + metrik ile teşhis edip regresyon testine çevirme projesi"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir **incident** (üretim olayı) senaryosunu baştan sona çözeceksin. Elinde bir log akışı var; bir kullanıcı "ödeme bazen başarısız" diye şikayet ediyor. Sırayla: **metrikle** sorunun varlığını doğrulayacak, **correlation ID** ile suçlu isteği izleyeceksin, **minimal repro** çıkaracak ve son adımda hatayı bir **regresyon testine** (aynı hata bir daha dönerse anında yakalayan test) çevireceksin. Bu, önceki derslerin (sistematik metodoloji, observability, structured logging) hepsini tek senaryoda birleştirir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçak kazası araştırması.** Bir kaza olduğunda komisyon panik yapmaz; **kara kutuyu** (loglar) çözümler, **uçuş verisini** (metrikler) inceler, uçağın **rotasını** (trace) çıkarır. Sebebi bulunca da iş bitmez: aynı arızanın bir daha olmaması için bir **kontrol prosedürü** (regresyon testi) eklenir.
+
+Senin incident'ın da böyle: kanıtı oku, sebebi bul, sonra "bu bir daha sessizce geçmesin" diyen bir test yaz.
+</Callout>
+
+## 📋 Plan
+Projeyi dört parçaya böleceğiz:
+
+1. **Parça 1 — Metrik:** Log akışından golden signals çıkar (hata oranı). Sorun gerçek mi, ne kadar yaygın?
+2. **Parça 2 — Correlation:** Başarısız isteklerin `request_id`'sini bul, o kimliğin *tüm* log satırlarını topla (isteğin hikâyesi).
+3. **Parça 3 — Minimal repro + kök neden:** Hikâyeden suçlu girdiyi izole et, en küçük tekrar üreten kodu çıkar.
+4. **Parça 4 — Regresyon testi:** Düzeltmeyi yaz ve onu *kilitleyen* bir `assert` testi ekle.
+
+Veri kaynağımız gerçek bir dosya değil (tarayıcıda dosya yok); logları bir `io.StringIO` içinde simüle edeceğiz — gerçek hayatta bu satırlar log toplayıcıdan gelir.
+
+## 🧩 Parça 1 — Metrikle Doğrula
+Önce JSON log akışını okuyup hata oranını ölçelim. "Bana öyle geliyor" değil, **sayı**:
+
+<PyCell code={`import json, io
+
+LOGLAR = """{"request_id": "a1", "event": "odeme", "status": "ok"}
+{"request_id": "a2", "event": "odeme", "status": "ok"}
+{"request_id": "a3", "event": "odeme", "status": "error", "tutar": null}
+{"request_id": "a4", "event": "odeme", "status": "ok"}
+{"request_id": "a5", "event": "odeme", "status": "error", "tutar": null}
+{"request_id": "a6", "event": "odeme", "status": "ok"}"""
+
+def satirlari_oku(metin):
+    return [json.loads(s) for s in io.StringIO(metin) if s.strip()]
+
+kayitlar = satirlari_oku(LOGLAR)
+toplam = len(kayitlar)
+hata = sum(1 for k in kayitlar if k["status"] == "error")
+print("Toplam istek:", toplam)
+print("Hatali istek:", hata)
+print("Hata orani  :", round(100 * hata / toplam, 1), "%")`} />
+
+Hata oranı %33 — şikayet gerçek. İlginç olan: hatalı kayıtların hepsinde `tutar` alanı `null`. İlk ipucu burada.
+
+## 🧩 Parça 2 — Correlation ID ile İzle
+Şimdi suçlu bir isteğin `request_id`'sini alıp o kimliğin tüm satırlarını toplayalım. Gerçekte bir istek birçok log satırı bırakır; tek kimlikle hepsini yan yana getiririz:
+
+<PyCell code={`import json, io
+
+IZ = """{"request_id": "a5", "event": "istek_basladi", "path": "/odeme"}
+{"request_id": "a5", "event": "kullanici_dogrula", "user_id": 77}
+{"request_id": "a5", "event": "sepet_oku", "tutar": null}
+{"request_id": "a5", "event": "odeme", "status": "error", "tutar": null}"""
+
+def izle(metin, hedef_id):
+    return [json.loads(s) for s in io.StringIO(metin)
+            if s.strip() and json.loads(s)["request_id"] == hedef_id]
+
+hikaye = izle(IZ, "a5")
+for adim in hikaye:
+    print(adim["event"], "->", {k: v for k, v in adim.items() if k != "request_id"})`} />
+
+İsteğin hikâyesi netleşti: `sepet_oku` adımında `tutar` zaten `null` gelmiş; `odeme` ona ulaşınca patlamış. Kök neden ödeme kodunda değil, **boş sepet tutarı** akışın yukarısından geliyor.
+
+## 🧩 Parça 3 — Minimal Repro ve Kök Neden
+Hikâyeden suçluyu (boş `tutar`) izole ettik. Şimdi hatayı en küçük hâliyle tekrar üretelim ve düzeltelim:
+
+<PyCell code={`# MINIMAL REPRO: hatayi tek satirla tekrar uret
+def komisyon_hesapla(tutar):
+    return tutar * 0.05        # tutar None ise patlar
+
+# Hatayi dogrula:
+try:
+    komisyon_hesapla(None)
+except TypeError as e:
+    print("Repro dogrulandi:", e)
+
+# DUZELTME: bos tutari sinirda yakala
+def komisyon_hesapla_v2(tutar):
+    if tutar is None:
+        raise ValueError("tutar bos olamaz (sepet okunamadi)")
+    return tutar * 0.05
+
+print("Normal:", komisyon_hesapla_v2(100))
+try:
+    komisyon_hesapla_v2(None)
+except ValueError as e:
+    print("Artik anlamli hata:", e)`} />
+
+`None` ile `TypeError` (anlamsız "NoneType * int") yerine artık anlamlı bir `ValueError` veriyoruz. Kök nedeni de biliyoruz: sepet `null` tutarla okunmamalı. Düzeltme hem sınırda doğrulama yapar hem de hatayı *konuşan* bir mesaja çevirir.
+
+## 🧩 Parça 4 — Regresyon Testine Çevir
+Son ve en önemli adım: bu hata bir daha sessizce dönmesin. Onu kilitleyen bir test yaz:
+
+<PyCell code={`def komisyon_hesapla(tutar):
+    if tutar is None:
+        raise ValueError("tutar bos olamaz")
+    return tutar * 0.05
+
+def test_regresyon_bos_tutar():
+    # Bu testin VAR OLMA sebebi: a5 incident'i.
+    try:
+        komisyon_hesapla(None)
+    except ValueError:
+        return "GECTI: bos tutar artik yakalaniyor"
+    return "KALDI: bos tutar hala sessiz geciyor!"
+
+def test_normal_akis():
+    assert komisyon_hesapla(200) == 10.0
+    return "GECTI: normal hesap dogru"
+
+print(test_regresyon_bos_tutar())
+print(test_normal_akis())`} />
+
+Artık bir **regresyon testin** var. Birisi gelecekte `if tutar is None` kontrolünü yanlışlıkla silerse, bu test anında "KALDI" der. İncident bir kere yaşanır; iyi bir test onu sonsuza dek kapıda tutar.
+
+## ✅ Kontrol Listesi
+İncident teşhisini bitirdiğinde şunların hepsi olmalı:
+
+- [ ] **Metrikle doğruladın:** sorun gerçek mi, ne kadar yaygın (hata oranı)?
+- [ ] **Correlation ID ile izledin:** suçlu isteğin tüm hikâyesini tek kimlikle topladın.
+- [ ] **Minimal repro çıkardın:** hatayı tekrar üreten en küçük kodu yazdın.
+- [ ] **Kök nedeni buldun:** belirti (ödeme patlıyor) ile kök neden (boş tutar yukarıdan geliyor) ayrı.
+- [ ] **Anlamlı hataya çevirdin:** `TypeError` yerine konuşan `ValueError`.
+- [ ] **Regresyon testi yazdın:** aynı hata dönerse test kırılıyor.
+
+<Callout type="ipucu">
+**Pro Mod: postmortem yaz.** Gerçek ekiplerde her ciddi incident sonrası kısa bir *postmortem* (suçlama içermeyen olay raporu) yazılır: ne oldu, neden oldu, nasıl bulduk, tekrar etmemesi için ne yaptık. Bu projedeki dört parça aslında bir postmortem'in iskeletidir. `uv` ile gerçek bir projede bu testi `pytest tests/test_regresyon.py` ile CI'a bağlarsın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hatayı düzeltip testi atlamak.** "Düzelttim, geçtim" demek incident'in yarısıdır. Test yazmazsan aynı hata bir refactor'da geri döner ve kimse fark etmez. Her incident bir regresyon testi doğurmalı.
+</Callout>
+
+<Callout type="uyari">
+**Belirtiyi kök neden sanmak.** Ödeme fonksiyonu patlıyor diye sadece oraya `try/except` koymak, boş tutarın *neden geldiğini* gizler. Correlation ID ile yukarı çık; sorunu kaynağında (sepet okuma) çöz.
+</Callout>
+
+## 📝 Özet
+- İncident teşhisi bir zincirdir: **metrik** (gerçek mi?) → **correlation ID** (hangi istek?) → **minimal repro** (en küçük tekrar) → **kök neden** → **regresyon testi**.
+- Metrik sorunun *varlığını ve yaygınlığını* kanıtlar; "bana öyle geliyor"u sayıya çevirir.
+- Correlation ID, dağınık log satırlarını tek isteğin hikâyesinde birleştirir.
+- Belirti ile kök nedeni ayır; sorunu *kaynağında* çöz, patladığı yerde değil.
+- Her incident bir **regresyon testi** ile kapanır: aynı hata bir daha sessizce geçemez.

@@ -1,0 +1,146 @@
+---
+title: Message Bus ve CQRS
+description: "Message bus, event vs command ayrımı, handler kaydı ve CQRS okuma/yazma model ayrımı."
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Sistem büyüdükçe "X olunca şunu, bunu, şunu da yap" zincirleri kontrolden çıkar. Bu derste bunu düzene sokan iki fikri öğreneceksin: **message bus** (mesaj yolu — mesajları doğru işleyicilere dağıtan merkezi taşıyıcı) ve **CQRS** (Command Query Responsibility Segregation — komut/sorgu sorumluluk ayrımı: *yazma* ile *okuma* için ayrı yollar). Yolda **command** (komut — "şunu yap" emri) ile **event** (olay — "şu oldu" bildirimi) farkını netleştireceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Postane:** Mektubu kime gideceğini düşünerek tek tek elden dağıtmazsın; postaneye verirsin. Postane (**message bus**) zarfın üstündeki adrese bakar ve doğru kişiye/kişilere ulaştırır. Sen gönderen olarak, alıcının kim olduğunu ya da kaç kişi olduğunu bilmek zorunda değilsin.
+
+**Command** kayıtlı/iadeli bir mektuptur: tek bir alıcıya gider ve "şunu yap" der; teslim edilmeli. **Event** ise bir gazete ilanıdır: "şu oldu" der, ilgilenen *herkes* okur, kimse okumasa da sorun olmaz.
+</Callout>
+
+## 📖 Kavram
+**Command (Komut).** Bir *niyet*tir: "SiparisOlustur", "ParaCek". Özellikleri:
+- Tek bir **handler** (işleyici) tarafından ele alınır.
+- Başarısız olursa kullanıcı bilmeli (hata yukarı gider).
+- Emir kipindedir: yapılması *istenen* şey.
+
+**Event (Olay).** Bir *gerçek*tir: "SiparisOlusturuldu", "ParaCekildi". Özellikleri:
+- **Sıfır veya çok** handler dinleyebilir.
+- Bir handler patlarsa diğerleri yine de çalışmalı (gevşek bağ).
+- Geçmiş zamandır: olmuş bitmiş bir şey.
+
+**Message Bus.** Command ve event'leri alıp kayıtlı handler'lara dağıtan merkezdir. Gönderen, alıcıyı tanımaz; sadece mesajı buraya verir. Bu, modülleri birbirinden ayırır (decoupling): yeni bir tepki eklemek = yeni bir handler kaydetmek, mevcut kodu değiştirmemek.
+
+**CQRS (okuma/yazma ayrımı).** Çoğu sistemde *yazma* (bir kuralı uygulayıp veriyi değiştirme) ile *okuma* (ekranda gösterilecek veriyi hızlıca çekme) çok farklı ihtiyaçlardır. CQRS der ki: bunları ayır.
+- **Command tarafı:** domain modeli, kurallar, tutarlılık. "Doğru olsun."
+- **Query tarafı:** sade, hızlı okuma (bazen ayrı, denormalize bir görünümden). "Hızlı olsun."
+
+Aynı modeli hem karmaşık kuralları zorlamak hem hızlı listelemek için kullanmaya çalışmak, ikisini de bozar; CQRS bu gerilimi çözer.
+
+## ▶️ Canlı Örnek
+
+Basit bir message bus: handler'ları bir sözlüğe kaydederiz; mesaj gelince tipine göre dağıtırız. Command tek handler'a, event birden çok handler'a gider.
+
+<PyCell code={`# Mesaj tipleri (sade sınıflar)
+class SiparisOlustur:           # COMMAND: "şunu yap"
+    def __init__(self, urun, adet):
+        self.urun, self.adet = urun, adet
+
+class SiparisOlusturuldu:       # EVENT: "şu oldu"
+    def __init__(self, urun):
+        self.urun = urun
+
+# MESSAGE BUS: handler kaydı + dağıtım
+class MessageBus:
+    def __init__(self):
+        self.command_handlers = {}   # tip -> tek handler
+        self.event_handlers = {}     # tip -> handler LİSTESİ
+    def command_kaydet(self, tip, handler):
+        self.command_handlers[tip] = handler
+    def event_kaydet(self, tip, handler):
+        self.event_handlers.setdefault(tip, []).append(handler)
+    def gonder(self, mesaj):
+        tip = type(mesaj)
+        if tip in self.command_handlers:
+            return self.command_handlers[tip](mesaj)      # tek handler
+        for h in self.event_handlers.get(tip, []):        # çok handler
+            h(mesaj)
+
+bus = MessageBus()
+olaylar = []
+
+def siparis_olustur_handler(cmd):
+    print("Sipariş işlendi:", cmd.urun, "x", cmd.adet)
+    bus.gonder(SiparisOlusturuldu(cmd.urun))   # iş bitince olay yayınla
+
+bus.command_kaydet(SiparisOlustur, siparis_olustur_handler)
+bus.event_kaydet(SiparisOlusturuldu, lambda e: olaylar.append("stok guncelle: " + e.urun))
+bus.event_kaydet(SiparisOlusturuldu, lambda e: olaylar.append("eposta gonder: " + e.urun))
+
+bus.gonder(SiparisOlustur("Kalem", 3))
+print("Olay tepkileri:", olaylar)`} />
+
+**CQRS sezgisi:** yazma tarafı kuralı uygular ve veriyi değiştirir; okuma tarafı ayrı, sade bir yoldan hızlıca veri çeker.
+
+<PyCell code={`# YAZMA tarafı (command): kural + değişiklik
+class Katalog:
+    def __init__(self):
+        self._stok = {}
+    def stok_ekle(self, urun, adet):       # command-handler gibi
+        if adet <= 0:
+            raise ValueError("adet pozitif olmalı")   # kural
+        self._stok[urun] = self._stok.get(urun, 0) + adet
+    # OKUMA tarafı (query): sade, kuralsız, hızlı
+    def stok_sorgula(self, urun):
+        return self._stok.get(urun, 0)
+
+k = Katalog()
+k.stok_ekle("Defter", 10)   # yazma: kural çalışır
+k.stok_ekle("Defter", 5)
+print("Okuma (query):", k.stok_sorgula("Defter"))`} />
+
+## 🔬 Adım Adım
+1. **Mesajı sınıfla.** "Yap" niyeti mi (command), "oldu" bildirimi mi (event)? Adlandırma bile yol gösterir: emir kipi vs geçmiş zaman.
+2. **Handler yaz.** Her command için *tek*, her event için *sıfır+* handler. Handler küçük olsun; asıl işi servise/domain'e bıraksın.
+3. **Bus'a kaydet.** Command'leri `command_kaydet`, event'leri `event_kaydet` ile bağla. Gönderen, handler'ı tanımaz.
+4. **İşten sonra olay yayınla.** Bir command başarıyla işlenince, olan biteni `Event` olarak yayınla; ilgilenenler kendiliğinden tepki versin.
+5. **Okumayı ayır (CQRS).** Ekranda göstereceğin veriyi, kuralları zorlayan yazma modelinden ayrı, sade bir sorgu yoluyla çek.
+
+<Callout type="ipucu">
+Event handler'larını birbirinden bağımsız tut: biri patladığında diğerleri çalışmaya devam edebilmeli. "E-posta gönderme" başarısız oldu diye "stok güncelleme" iptal olmamalı. Gerçek sistemde her event handler'ı ayrı try/except ile sarmalanır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Command ile event'i karıştırmak.** "Email gönder" bir command mı event mi? Eğer "bu olunca otomatik tetiklensin, sonucu beni bağlamasın" istiyorsan event'tir. "Mutlaka yapılmalı ve başarısızlığı bilmeliyim" istiyorsan command'dir. Karıştırınca ya hatalar yutulur ya akış kilitlenir.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye message bus.** İki fonksiyonun doğrudan çağrısını bus'a çevirmek, basit kodu izlenemez hale getirir ("şimdi bu mesaj nereye gitti?"). Bus, *birden çok bağımsız tepki* ve *gevşek bağ* gerçekten gerektiğinde değer kazanır.
+</Callout>
+
+<Callout type="uyari">
+**CQRS'i her yere zorlamak.** Okuma ve yazma modellerini ayırmak ek karmaşıklıktır. Basit CRUD ekranlarında tek model yeter. CQRS'i, okuma ve yazma ihtiyaçları *gerçekten* farklılaştığında (karmaşık kural + yüksek okuma hızı) uygula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/message-bus-cqrs/ex1"
+  prompt="Mini event bus yaz. abone_ol(tip, handler) handler'ı tipin listesine eklesin. yayinla(tip, veri) o tipe kayıtlı TÜM handler'ları veri ile çağırsın. Hiç abone yoksa hata olmadan geçsin."
+  starterCode={`class EventBus:\n    def __init__(self):\n        self.handlers = {}\n    def abone_ol(self, tip, handler):\n        # tip'in listesine handler ekle\n        pass\n    def yayinla(self, tip, veri):\n        # tip'e kayıtlı tüm handler'ları veri ile çağır\n        pass`}
+  tests={`bus = EventBus()\nsonuc = []\nbus.abone_ol("kayit", lambda v: sonuc.append("A:" + v))\nbus.abone_ol("kayit", lambda v: sonuc.append("B:" + v))\nbus.yayinla("kayit", "x")\nassert sonuc == ["A:x", "B:x"]\nbus.yayinla("yok", "y")  # abonesi yok, hata vermemeli\nassert sonuc == ["A:x", "B:x"]`}
+  hintOnFail={`abone_ol içinde self.handlers.setdefault(tip, []).append(handler). yayinla içinde for h in self.handlers.get(tip, []): h(veri).`}
+  solution={`class EventBus:\n    def __init__(self):\n        self.handlers = {}\n    def abone_ol(self, tip, handler):\n        self.handlers.setdefault(tip, []).append(handler)\n    def yayinla(self, tip, veri):\n        for h in self.handlers.get(tip, []):\n            h(veri)`}
+/>
+
+## 📝 Özet
+- **Message bus**, mesajları kayıtlı handler'lara dağıtan merkezdir; gönderen alıcıyı tanımaz, modüller gevşek bağlı kalır.
+- **Command** ("şunu yap"): tek handler, başarısızlığı yukarı taşır. **Event** ("şu oldu"): sıfır+ handler, biri patlasa diğerleri çalışır.
+- Bir command işlenip bitince, olan biteni **event** olarak yayınlarsın; ilgilenenler kendiliğinden tepki verir.
+- **CQRS:** kural/tutarlılık odaklı *yazma* modeli ile hız odaklı *okuma* modelini ayır; aynı modeli ikisine de zorlama.
+- Bus ve CQRS ek karmaşıklıktır; gerçek ihtiyaç (bağımsız çok tepki, farklı okuma/yazma yükü) doğunca uygula.

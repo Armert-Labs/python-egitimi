@@ -1,0 +1,278 @@
+---
+title: "Proje: Domain Modelleme"
+description: "Bir iş alanını (sipariş tahsisi) value object, entity, repository ve service ile sıfırdan modelleme projesi."
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bir **iş alanını** (domain) sıfırdan modelleyeceksin: klasik bir depo problemi — **sipariş tahsisi** (allocation: gelen sipariş kalemlerini, stoktaki parti'lere ayırma). Bu, "Architecture Patterns with Python" kitabının çekirdek örneğidir. Yol boyunca **value object** (değer nesnesi — kimliği olmayan, değeriyle tanımlı nesne), **entity** (varlık — kimliği olan, zamanla değişen nesne), **repository** ve **service** katmanlarını birleştireceksin. Önceki tüm mimari derslerinin pratiğe döküldüğü yer burası.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Depo görevlisi:** Bir online mağaza düşün. Müşteri "2 kırmızı sandalye" sipariş etti. Depoda bu sandalyeden birçok **parti** var: kimi rafta (mevcut), kimi gemide yolda (henüz gelmemiş). Görevli, siparişi *bir* partiye **tahsis eder** (ayırır): o partiden 2 adet düşülür, böylece aynı 2 sandalye başka siparişe gitmez.
+
+Kurallar var: yoldaki partiden değil, mümkünse en erken gelen partiden tahsis et; stok yetmiyorsa tahsis etme. İşte bu kurallar **domain**dir. İyi bir domain modeli, bu kuralları depo görevlisinin kafasından alıp koda net biçimde yazar.
+</Callout>
+
+## 📋 Plan
+Beş adımda bir tahsis sistemi kuracağız:
+
+1. **Value object:** `SiparisKalemi` — kimliği yok, değeriyle tanımlı (değişmez).
+2. **Entity:** `Parti` — kimliği (`referans`) var, durumu zamanla değişir (tahsis edildikçe azalır).
+3. **Domain servisi:** `tahsis_et` — en uygun partiyi seçen iş kuralı.
+4. **Repository:** partileri saklayan koleksiyon soyutlaması.
+5. **Service layer:** use-case'i baştan sona yöneten ince katman.
+
+## 🧩 Parça 1 — Value Object: SiparisKalemi
+
+Bir sipariş kalemi *değeriyle* tanımlıdır: aynı ürün + aynı adet = aynı kalem. Kimliği yoktur, **değişmez** (frozen). Python'da `@dataclass(frozen=True)` bunu verir: hem değişmezlik hem değer-eşitliği.
+
+<PyCell code={`from dataclasses import dataclass
+
+# VALUE OBJECT: kimliksiz, değişmez, değer-eşitliği
+@dataclass(frozen=True)
+class SiparisKalemi:
+    siparis_no: str
+    urun: str
+    adet: int
+
+a = SiparisKalemi("S1", "sandalye", 2)
+b = SiparisKalemi("S1", "sandalye", 2)
+print("Değer eşitliği:", a == b)        # True: aynı değerler = aynı nesne
+print("Hash'lenebilir:", len({a, b}))   # 1: küme tek eleman görür
+# a.adet = 5  # -> HATA: frozen, değiştirilemez (değer nesnesi güvenli)`} />
+
+## 🧩 Parça 2 — Entity: Parti
+
+Bir parti *kimliğiyle* tanımlıdır: `referans` aynıysa, içerik değişse bile aynı partidir. Durumu değişir (tahsis edildikçe `mevcut_adet` azalır). Tutarlılık kuralları (aggregate) burada yaşar.
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class SiparisKalemi:
+    siparis_no: str
+    urun: str
+    adet: int
+
+# ENTITY: kimliği var (referans), durumu değişir
+class Parti:
+    def __init__(self, referans, urun, miktar, eta=None):
+        self.referans = referans     # kimlik
+        self.urun = urun
+        self._baslangic = miktar
+        self.eta = eta               # tahmini varış (None = stokta)
+        self._tahsisler = set()      # tahsis edilmiş kalemler
+
+    def tahsis_edebilir_mi(self, kalem):
+        return self.urun == kalem.urun and self.mevcut_adet >= kalem.adet
+
+    def tahsis_et(self, kalem):
+        if self.tahsis_edebilir_mi(kalem):
+            self._tahsisler.add(kalem)
+
+    def serbest_birak(self, kalem):
+        self._tahsisler.discard(kalem)
+
+    @property
+    def tahsis_edilen(self):
+        return sum(k.adet for k in self._tahsisler)
+
+    @property
+    def mevcut_adet(self):
+        return self._baslangic - self.tahsis_edilen
+
+    def __eq__(self, other):                 # kimlik eşitliği
+        return isinstance(other, Parti) and other.referans == self.referans
+    def __hash__(self):
+        return hash(self.referans)
+
+p = Parti("parti-001", "sandalye", 20)
+p.tahsis_et(SiparisKalemi("S1", "sandalye", 2))
+print("Mevcut:", p.mevcut_adet)              # 18
+p.tahsis_et(SiparisKalemi("S1", "sandalye", 2))  # AYNI kalem (idempotent)
+print("Tekrar aynı kalem sonrası:", p.mevcut_adet)  # yine 18`} />
+
+## 🧩 Parça 3 — Domain Servisi: tahsis_et
+
+Hangi partiye tahsis edeceğimiz bir *kuraldır*: önce stoktakiler (eta=None), sonra en erken gelenler. Bu, tek bir nesneye değil birden çok partiye baktığı için bir **domain servisi** (serbest fonksiyon) olarak yazılır.
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class SiparisKalemi:
+    siparis_no: str
+    urun: str
+    adet: int
+
+class Parti:
+    def __init__(self, referans, urun, miktar, eta=None):
+        self.referans, self.urun, self._baslangic, self.eta = referans, urun, miktar, eta
+        self._tahsisler = set()
+    def tahsis_edebilir_mi(self, kalem):
+        return self.urun == kalem.urun and self.mevcut_adet >= kalem.adet
+    def tahsis_et(self, kalem):
+        if self.tahsis_edebilir_mi(kalem):
+            self._tahsisler.add(kalem)
+    @property
+    def mevcut_adet(self):
+        return self._baslangic - sum(k.adet for k in self._tahsisler)
+
+class StokYetersiz(Exception):
+    pass
+
+def siralama_anahtari(parti):
+    return (parti.eta is not None, parti.eta)   # önce stok (None), sonra erken eta
+
+# DOMAIN SERVİSİ: en uygun partiyi seç ve tahsis et
+def tahsis_et(kalem, partiler):
+    uygun = sorted([p for p in partiler if p.tahsis_edebilir_mi(kalem)], key=siralama_anahtari)
+    if not uygun:
+        raise StokYetersiz(f"Stok yok: {kalem.urun}")
+    secilen = uygun[0]
+    secilen.tahsis_et(kalem)
+    return secilen.referans
+
+stok = Parti("stokta", "lamba", 100, eta=None)
+yolda = Parti("yolda", "lamba", 100, eta="2026-07-10")
+secim = tahsis_et(SiparisKalemi("S9", "lamba", 10), [yolda, stok])
+print("Tahsis edilen parti:", secim, "(stoktakine gitti)")
+print("Stok kalan:", stok.mevcut_adet)`} />
+
+## 🧩 Parça 4 — Repository ve Service Layer
+
+Partileri saklayan **repository** ve use-case'i yöneten ince **service**. Service, repodan partileri alır, domain servisini çağırır, sonucu geri yazar — istersen bunu bir **Unit of Work** sınırına da sarabilirsin.
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class SiparisKalemi:
+    siparis_no: str
+    urun: str
+    adet: int
+
+class Parti:
+    def __init__(self, referans, urun, miktar, eta=None):
+        self.referans, self.urun, self._baslangic, self.eta = referans, urun, miktar, eta
+        self._tahsisler = set()
+    def tahsis_edebilir_mi(self, kalem):
+        return self.urun == kalem.urun and self.mevcut_adet >= kalem.adet
+    def tahsis_et(self, kalem):
+        if self.tahsis_edebilir_mi(kalem):
+            self._tahsisler.add(kalem)
+    @property
+    def mevcut_adet(self):
+        return self._baslangic - sum(k.adet for k in self._tahsisler)
+
+class StokYetersiz(Exception):
+    pass
+
+def tahsis_et(kalem, partiler):
+    uygun = sorted([p for p in partiler if p.tahsis_edebilir_mi(kalem)],
+                   key=lambda p: (p.eta is not None, p.eta))
+    if not uygun:
+        raise StokYetersiz("Stok yok: " + kalem.urun)
+    uygun[0].tahsis_et(kalem)
+    return uygun[0].referans
+
+# REPOSITORY: parti koleksiyonu soyutlaması
+class BellekPartiDepo:
+    def __init__(self):
+        self._partiler = {}
+    def ekle(self, parti):
+        self._partiler[parti.referans] = parti
+    def hepsi(self):
+        return list(self._partiler.values())
+
+# SERVICE LAYER: use-case'i yönetir (ince)
+class TahsisServisi:
+    def __init__(self, depo):
+        self.depo = depo
+    def tahsis(self, siparis_no, urun, adet):
+        kalem = SiparisKalemi(siparis_no, urun, adet)
+        return tahsis_et(kalem, self.depo.hepsi())   # domain servisini çağırır
+
+depo = BellekPartiDepo()
+depo.ekle(Parti("p1", "masa", 30, eta=None))
+servis = TahsisServisi(depo)
+print("Tahsis:", servis.tahsis("S100", "masa", 5))
+print("Kalan:", depo.hepsi()[0].mevcut_adet)`} />
+
+## 🧩 Parça 5 — Uçtan Uca Test
+
+Tüm parçaları sahte depo ile, gerçek veritabanı olmadan doğrularız: mutlu yol, sıralama kuralı ve stok yetersizliği.
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class SiparisKalemi:
+    siparis_no: str
+    urun: str
+    adet: int
+
+class Parti:
+    def __init__(self, referans, urun, miktar, eta=None):
+        self.referans, self.urun, self._baslangic, self.eta = referans, urun, miktar, eta
+        self._tahsisler = set()
+    def tahsis_edebilir_mi(self, kalem):
+        return self.urun == kalem.urun and self.mevcut_adet >= kalem.adet
+    def tahsis_et(self, kalem):
+        if self.tahsis_edebilir_mi(kalem):
+            self._tahsisler.add(kalem)
+    @property
+    def mevcut_adet(self):
+        return self._baslangic - sum(k.adet for k in self._tahsisler)
+
+class StokYetersiz(Exception):
+    pass
+
+def tahsis_et(kalem, partiler):
+    uygun = sorted([p for p in partiler if p.tahsis_edebilir_mi(kalem)],
+                   key=lambda p: (p.eta is not None, p.eta))
+    if not uygun:
+        raise StokYetersiz("Stok yok")
+    uygun[0].tahsis_et(kalem)
+    return uygun[0].referans
+
+# TEST 1: stoktaki parti, yoldakine tercih edilir
+stok = Parti("stok", "kitap", 10, eta=None)
+yolda = Parti("yolda", "kitap", 10, eta="2026-08-01")
+assert tahsis_et(SiparisKalemi("S1", "kitap", 3), [yolda, stok]) == "stok"
+
+# TEST 2: stok bitince yoldakine geçer
+assert tahsis_et(SiparisKalemi("S2", "kitap", 8), [yolda, stok]) == "yolda"
+
+# TEST 3: hiç yer yoksa StokYetersiz
+try:
+    tahsis_et(SiparisKalemi("S3", "kitap", 999), [yolda, stok])
+    print("HATA: olmamalıydı")
+except StokYetersiz:
+    print("Üç senaryo da doğru ✓ (tercih, taşma, yetersizlik)")`} />
+
+## ✅ Kontrol Listesi
+- [ ] `SiparisKalemi` bir **value object** mi? (frozen, değer-eşitliği, hash'lenebilir)
+- [ ] `Parti` bir **entity** mi? (referans = kimlik, durum değişir, kimlik eşitliği)
+- [ ] Tahsis kuralı (stok önce, sonra erken eta) domain'de mi yaşıyor, serviste değil?
+- [ ] Stok yetersizliği açık bir **exception** ile mi bildiriliyor (sessiz `None` değil)?
+- [ ] **Repository** partileri saklıyor ve domain nesnesi döndürüyor mu?
+- [ ] **Service** ince mi? (kural koymuyor, repodan alıp domain'e veriyor)
+- [ ] Aynı kalemi iki kez tahsis etmek stoku iki kez düşürmüyor mu (idempotent / value object sayesinde)?
+- [ ] Tüm sistem **fake depo** ile, gerçek DB olmadan test edilebiliyor mu?
+
+<Callout type="ipucu">
+Value object / entity ayrımının pratik faydası: value object'i serbestçe kopyalayabilir, küme/sözlük anahtarı yapabilirsin (çünkü kimliği yok, değeriyle tanımlı). Entity'yi ise kimliğiyle takip edersin — iki `Parti` nesnesi farklı bellek adresinde olsa bile `referans` aynıysa "aynı parti"dir. Bu ayrım, büyük domain'lerde hata kaynağı olan "yanlışlıkla kopyalanmış varlık" sorununu önler.
+</Callout>
+
+## 📝 Özet
+- **Domain modelleme**, gerçek iş kurallarını (tahsis önceliği, stok sınırı) net biçimde koda dökmektir.
+- **Value object** (`SiparisKalemi`): kimliksiz, değişmez, değer-eşitliği; güvenle kopyalanır ve anahtar yapılır.
+- **Entity** (`Parti`): kimliği (`referans`) olan, durumu zamanla değişen nesne; kimlik eşitliği kullanır.
+- **Domain servisi** (`tahsis_et`): birden çok nesneye bakan, tek nesneye sığmayan kural için serbest fonksiyon.
+- **Repository + Service**: saklama soyutlaması + ince orkestrasyon; tüm sistem fake depo ile gerçek DB'siz test edilir.
+- Bu proje, mimari serisinin (coupling, repository/service, unit-of-work) pratiğe döküldüğü bütünleşik örnektir.

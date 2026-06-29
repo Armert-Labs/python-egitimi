@@ -1,0 +1,144 @@
+---
+title: Kod Kokuları
+description: "Kod kokuları kataloğu: uzun fonksiyon, primitive obsession, feature envy, shotgun surgery. Kötü kodu teşhis etme dili."
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki derste *temiz kod*un nasıl göründüğünü gördün. Bu derste tersini öğreneceksin: **kod kokusu** (code smell: kodun "bir yerde bir sorun var" diye sezdiren, kendisi hata olmayan ama bakımı zorlaştıran belirtileri). Dört yaygın kokuyu adıyla tanıyacaksın: **uzun fonksiyon**, **primitive obsession** (ilkel tip saplantısı), **feature envy** (özellik kıskançlığı) ve **shotgun surgery** (saçma tamir / dağınık değişiklik). Amaç, kötü kodu *tarif edebilmek*: bir koku adı, ekibin ortak dilidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Buzdolabındaki koku:** Buzdolabını açtığında hafif bir koku alırsın. Koku, bir hata *değildir* — daha kimse zehirlenmedi. Ama bir şeyin bozulmaya başladığının işaretidir. Akıllı insan kokuyu alır, dolabı kontrol eder ve bozulanı atar.
+
+Kod kokusu da öyle: program hâlâ çalışıyor, test geçiyor. Ama deneyimli gözün "burada bir şey bozulmaya başlamış" dediği belirtiler vardır. Kokuyu erken alırsan, küçük bir temizlikle çözersin; almazsan tüm dolap kokar (kod çürür).
+</Callout>
+
+## 📖 Kavram
+Koku, kesin bir kural değil; bir **şüphe işaretidir**. Gördüğünde "acaba?" diye durup bakarsın. Dört temel koku:
+
+**1. Uzun Fonksiyon (Long Function).** Ekrana sığmayan, onlarca satırlık, içinde "önce şunu, sonra şunu, bir de bunu" yapan fonksiyon. Beyin bir seferde bu kadar adımı tutamaz. Kural: bir fonksiyon **tek bir soyutlama seviyesinde** kalmalı.
+
+**2. Primitive Obsession (İlkel Tip Saplantısı).** Her şeyi `str`, `int`, `float` gibi ilkel tiplerle taşımak. Para `float`, tarih `str`, telefon `str`... Oysa "para" sadece bir sayı değildir; kendi kuralları olan bir **kavramdır** (negatif olamaz, para birimi vardır). Kavramı küçük bir sınıfa (value object) çevirmek gerekir.
+
+**3. Feature Envy (Özellik Kıskançlığı).** Bir fonksiyon, kendi sınıfının verisinden çok **başka bir nesnenin** verisini kurcalıyorsa, o davranış aslında o nesneye ait demektir. Fonksiyon "yanlış sınıfta oturuyor", komşusunun verisini kıskanıyor.
+
+**4. Shotgun Surgery (Dağınık Değişiklik).** Tek bir mantığı (örneğin KDV oranını) değiştirmek için **birçok farklı dosyada** ufak ufak düzeltme yapman gerekiyorsa. Tek bir karar, on yere serpiştirilmiştir. Bir yeri unutursun, hata çıkar.
+
+## ▶️ Canlı Örnek
+
+**Uzun fonksiyon + feature envy.** Aşağıdaki `rapor_yaz` hem çok uzun hem de sürekli `musteri` nesnesinin içini kurcalıyor (feature envy).
+
+<PyCell code={`# KOKU: uzun fonksiyon + feature envy (musteri'nin verisini kıskanıyor)
+class Musteri:
+    def __init__(self, ad, soyad, bakiye, indirim):
+        self.ad = ad
+        self.soyad = soyad
+        self.bakiye = bakiye
+        self.indirim = indirim
+
+def rapor_yaz(musteri):
+    tam_ad = musteri.ad + " " + musteri.soyad          # musteri verisi
+    net = musteri.bakiye - (musteri.bakiye * musteri.indirim)  # yine musteri
+    durum = "VIP" if musteri.bakiye > 1000 else "Normal"       # yine musteri
+    return tam_ad + " | Net: " + str(net) + " | " + durum
+
+m = Musteri("Ada", "Yılmaz", 1200, 0.10)
+print(rapor_yaz(m))`} />
+
+**Düzeltme.** Davranışı, verisinin yanına (Musteri sınıfına) taşıyoruz. Fonksiyon kısalır, koku geçer.
+
+<PyCell code={`# DÜZELTME: davranış, verisinin olduğu sınıfa taşındı
+class Musteri:
+    def __init__(self, ad, soyad, bakiye, indirim):
+        self.ad = ad
+        self.soyad = soyad
+        self.bakiye = bakiye
+        self.indirim = indirim
+
+    def tam_ad(self):
+        return self.ad + " " + self.soyad
+
+    def net_bakiye(self):
+        return self.bakiye - (self.bakiye * self.indirim)
+
+    def durum(self):
+        return "VIP" if self.bakiye > 1000 else "Normal"
+
+def rapor_yaz(musteri):
+    return musteri.tam_ad() + " | Net: " + str(musteri.net_bakiye()) + " | " + musteri.durum()
+
+m = Musteri("Ada", "Yılmaz", 1200, 0.10)
+print(rapor_yaz(m))`} />
+
+**Primitive obsession.** "Para"yı çıplak `float` olarak taşımak, kuralları her yere dağıtır. Küçük bir değer nesnesi kuralları tek yerde toplar.
+
+<PyCell code={`# KOKU: para her yerde çıplak float; "negatif olamaz" kuralı dağınık
+def ucret_ekle(toplam, ekle):
+    if ekle < 0:                      # kural burada
+        raise ValueError("negatif olamaz")
+    return toplam + ekle
+
+# DÜZELTME: Para bir kavram; kuralı kendi içinde tutar (value object)
+class Para:
+    def __init__(self, kurus):
+        if kurus < 0:
+            raise ValueError("Para negatif olamaz")
+        self.kurus = kurus
+    def __add__(self, other):
+        return Para(self.kurus + other.kurus)
+    def __repr__(self):
+        return f"{self.kurus/100:.2f} TL"
+
+print(Para(1500) + Para(500))`} />
+
+## 🔬 Adım Adım
+1. **Kokuyu adlandır.** Önce "burada bir şey kötü" yerine "bu uzun fonksiyon" / "bu feature envy" de. Ad, sorunu netleştirir.
+2. **Uzun fonksiyonu böl.** Fonksiyon içinde yorumla ayırdığın her "blok" aslında bir alt fonksiyondur. Onu çıkar ve adlandır.
+3. **Feature envy'de davranışı taşı.** Fonksiyon hangi nesnenin verisini en çok kullanıyorsa, o davranış o nesneye metot olarak gider.
+4. **Primitive obsession'da kavramı sınıfa al.** Tekrar tekrar aynı kontrolü (`if fiyat < 0`) yazıyorsan, o kavram bir sınıf olmak istiyor.
+5. **Shotgun surgery'de kararı topla.** Aynı sabiti/kuralı birçok yerde değiştiriyorsan, onu tek bir yere (sabit, fonksiyon, sınıf) çek.
+
+<Callout type="ipucu">
+Koku bir *teşhis*tir, *reçete* değil. Kokuyu görmek "hemen düzelt" demek değil; "dur, bak, gerekirse refactor et" demektir. Bir sonraki derste bu düzeltmeleri **güvenli** biçimde nasıl yapacağını göreceğiz.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her uzunluğu koku sanmak.** 30 satırlık ama tek bir soyutlama seviyesinde, akışı net bir fonksiyon her zaman kötü değildir. Asıl koku, *birbirinden kopuk işlerin* tek fonksiyona tıkıştırılmasıdır. Satır saymak yerine "kaç farklı iş yapıyor?" diye sor.
+</Callout>
+
+<Callout type="uyari">
+**Primitive obsession'ı abartmak.** Her `int`'i bir sınıfa sarmak da aşırıya kaçmaktır. Sadece *kuralı/anlamı olan* kavramları (Para, Email, TelefonNo) nesneye çevir; bir döngü sayacını değil.
+</Callout>
+
+<Callout type="uyari">
+**Kokuyu sessizce yaşatmak.** PR (pull request) incelemesinde "burada feature envy var" diyebilmek, "bir şeyler tuhaf ama tarif edemiyorum" demekten çok daha güçlüdür. Koku adlarını öğrenmek, ekibe ortak bir dil kazandırır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/kod-kokulari/ex1"
+  prompt="Feature envy'yi gider. Dikdortgen sınıfında en ve boy var. Aşağıdaki serbest alan_hesapla(d) fonksiyonu sürekli d'nin verisini kullanıyor. Bu davranışı Dikdortgen'e 'alan' metodu olarak taşı; alan_hesapla artık sadece d.alan() çağırsın."
+  starterCode={`class Dikdortgen:\n    def __init__(self, en, boy):\n        self.en = en\n        self.boy = boy\n    # buraya alan metodu ekle\n\ndef alan_hesapla(d):\n    # feature envy: d'nin verisini taşıyacak şekilde düzelt\n    return d.en * d.boy`}
+  tests={`d = Dikdortgen(3, 5)\nassert d.alan() == 15\nassert alan_hesapla(d) == 15`}
+  hintOnFail={`Dikdortgen'e def alan(self): return self.en * self.boy ekle. alan_hesapla içinde return d.alan() yaz.`}
+  solution={`class Dikdortgen:\n    def __init__(self, en, boy):\n        self.en = en\n        self.boy = boy\n    def alan(self):\n        return self.en * self.boy\n\ndef alan_hesapla(d):\n    return d.alan()`}
+/>
+
+## 📝 Özet
+- **Kod kokusu**, hatanın kendisi değil; bakımı zorlaştıran bir *belirtidir*. Erken görür, gerekirse düzeltirsin.
+- **Uzun fonksiyon:** birçok kopuk işi tek yere tıkıştırma; her bloğu adlandırılmış bir alt fonksiyona çıkar.
+- **Primitive obsession:** kuralı/anlamı olan kavramları (Para, Email) çıplak ilkel tip yerine küçük sınıfa al.
+- **Feature envy:** bir fonksiyon başka nesnenin verisini kurcalıyorsa, davranışı o nesneye metot olarak taşı.
+- **Shotgun surgery:** tek bir kararı birçok yerde değiştirmen gerekiyorsa, kararı tek bir yere topla.
+- Koku adları, ekibin ortak teşhis dilidir; bir sonraki derste güvenli düzeltmeyi öğreneceğiz.

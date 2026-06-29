@@ -1,0 +1,139 @@
+---
+title: Bağımlılık Yönetimi
+description: "dependency vs dev-dependency, sürüm sabitleme, uv lock/sync ile reproducibility ve editable install"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste projenin **bağımlılıklarını** (dependencies: projenin çalışmak için ihtiyaç duyduğu başka paketler) profesyonelce yönetmeyi öğreneceksin: hangi paket *çalışma* için gerekli, hangisi sadece *geliştirme* için; sürümleri nasıl sabitlersin; ve `uv lock`/`uv sync` ile her makinede **birebir aynı** ortamı nasıl kurarsın. Komutlar terminalde çalışır; biz mantığını öğreneceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifi ve mutfak aletleri:** Bir kek tarifinde **malzemeler** (un, şeker, yumurta) son üründe vardır; bunlar olmadan kek olmaz. **Mutfak aletleri** (mikser, terazi, fırın eldiveni) ise sadece *yaparken* gerekir, kutuya konup gönderilmez. Bağımlılıklar da böyle: `requests` malzemedir (uygulamanın çalışması için lazım), `pytest` alettir (sadece sen geliştirirken lazım). İkisini ayırmak, son kullanıcıya gereksiz alet göndermeni engeller. **Kilit dosyası** ise tarifin "tam ölçü" halidir: 2 su bardağı değil, 240 gram — herkes aynı keki yapsın diye.
+</Callout>
+
+## 📖 Kavram
+Bağımlılıklar iki gruba ayrılır:
+
+- **dependencies (çalışma bağımlılıkları):** Uygulama *çalışırken* gereken paketler. Örn. `requests`, `pandas`. Paketini kuran herkes bunları da kurar.
+- **dev-dependencies (geliştirme bağımlılıkları):** Yalnızca sen *geliştirirken* gereken araçlar. Örn. `pytest` (test), `ruff` (lint), `mypy` (tip). Son kullanıcıya gitmez.
+
+İkincisi: **sürüm sabitleme** (version pinning). Bir paket adı yazıp sürüm vermezsen, herkes farklı bir sürüm kurar. Sürüm aralıkları niyeti belirtir:
+
+- `requests>=2.31` → "en az 2.31, üstü de olur" (esnek)
+- `requests==2.31.0` → "tam olarak bu" (katı)
+- `requests~=2.31.0` → "2.31.x serisi" (yama güncellemelerine izin, ara sürüm kilitli)
+
+Üçüncüsü ve en önemlisi: **kilit dosyası** (lock file). `pyproject.toml` *niyeti* (`>=2.31`) yazar; `uv.lock` ise **çözülmüş gerçeği** (tam olarak `2.31.4`, hatta dosya hash'leriyle) kaydeder. `uv lock` bu dosyayı üretir, `uv sync` ise ortamı **tam olarak** kilit dosyasına göre kurar. Bu, reproducibility'nin (her yerde aynı ortam) anahtarıdır.
+
+Son kavram: **editable install** (düzenlenebilir kurulum). `uv pip install -e .` ile kendi paketini "bağ" olarak kurarsın; kaynak dosyada yaptığın değişiklik anında geçerli olur, her seferinde yeniden kurmana gerek kalmaz. Geliştirme sırasında çok kullanışlıdır.
+
+## 🧾 Komut Örneği
+Bağımlılıkları gruplara göre eklemek (terminalde):
+
+```bash
+# Çalışma bağımlılığı: son kullanıcıya da gider
+uv add requests
+
+# Geliştirme bağımlılığı: sadece geliştirirken
+uv add --dev pytest ruff mypy
+
+# Belirli bir sürüm aralığı sabitle
+uv add "pandas>=2.0,<3.0"
+
+# Kilit dosyasını üret/güncelle (çözülmüş tam sürümler)
+uv lock
+
+# Ortamı TAM olarak kilit dosyasına göre kur (reproducibility)
+uv sync
+
+# Kendi paketini düzenlenebilir (editable) kur
+uv pip install -e .
+```
+
+`pyproject.toml` içinde grupların görünümü:
+
+```toml
+[project]
+dependencies = [
+    "requests>=2.31",
+    "pandas>=2.0,<3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+```
+
+<Callout type="ipucu">
+**`uv.lock` git'e girer, `.venv` girmez.** Kilit dosyası "tam olarak hangi sürümler" bilgisini taşır ve takımın aynı ortamı kurmasını sağlar. Yeni katılan biri sadece `uv sync` der ve saniyeler içinde birebir senin ortamını elde eder. CI sunucusu da aynısını yapar.
+</Callout>
+
+## ▶️ Canlı Örnek
+Sürüm aralığının bir sürümü karşılayıp karşılamadığını basit bir biçimde kontrol edelim (yalnızca `MAJOR.MINOR.PATCH` ve `>=` için). Bu, araçların arka planda yaptığı "çözümleme" işinin minik bir taklididir.
+
+<PyCell code={`def surum_tuple(s):
+    return tuple(int(p) for p in s.split("."))
+
+def karsilar_mi(kurulu, en_az):
+    # kurulu sürüm, istenen en-az sürümü karşılıyor mu?
+    return surum_tuple(kurulu) >= surum_tuple(en_az)
+
+print(karsilar_mi("2.31.4", "2.31.0"))  # True: 2.31.4 >= 2.31.0
+print(karsilar_mi("2.20.0", "2.31.0"))  # False: 2.20 < 2.31
+print(karsilar_mi("3.0.0", "2.31.0"))   # True: 3.0 > 2.31`} />
+
+## 🔬 Adım Adım
+1. **Çalışma bağımlılıklarını ayır.** Uygulamanın gerçekten ihtiyaç duyduklarını `uv add` ile ekle.
+2. **Araçları dev grubuna koy.** Test/lint/tip araçlarını `uv add --dev` ile ekle; son ürünü şişirme.
+3. **Sürümleri akıllıca sabitle.** Çok katı (`==`) ile çok gevşek (sınır yok) arasında denge kur; genelde `>=alt,<üst-major` iyidir.
+4. **Kilitle.** `uv lock` ile çözülmüş tam sürümleri `uv.lock`'a yaz.
+5. **Senkronize et.** `uv sync` ile ortamı kilit dosyasına göre kur; herkes aynı ortamı alır.
+6. **Geliştirirken editable kur.** `uv pip install -e .` ile kendi paketini bağla; değişiklikler anında geçerli olsun.
+7. **Kilit dosyasını commit'le.** `uv.lock` git'e girer; reproducibility'nin garantisidir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Geliştirme araçlarını çalışma bağımlılığı yapmak.** `pytest`, `ruff` gibi araçları `dependencies` altına koyarsan, paketini kuran her kullanıcı bunları da indirmek zorunda kalır. Onları `--dev` grubunda tut.
+</Callout>
+
+<Callout type="uyari">
+**Hiç sürüm sınırı koymamak.** Sadece `requests` yazarsan, bir gün gelen büyük (breaking) sürüm projeni habersiz bozabilir. En azından bir üst sınır (`<3.0`) düşün.
+</Callout>
+
+<Callout type="uyari">
+**`uv.lock`'u git'e koymamak veya elle düzenlemek.** Kilit dosyası araç tarafından üretilir; elle değiştirme. Git'e koymazsan reproducibility kaybolur ve herkesin ortamı farklılaşır.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi `==` ile katı sabitlemek (kütüphanelerde).** Bir *kütüphane* yazıyorsan aşırı katı sabitleme, kullanıcının başka paketleriyle çakışır. Katı sabitleme *uygulamalar* için uygundur; kütüphanelerde aralık tercih edilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/dependency-yonetimi/ex1"
+  prompt="Bir karsilar_mi(kurulu, en_az) fonksiyonu yaz: iki sürüm dizesini 'MAJOR.MINOR.PATCH' biçiminde alsın ve kurulu sürümün, istenen en-az sürüme eşit ya da ondan büyük olup olmadığını (True/False) döndürsün. İpucu: parçaları int'e çevirip tuple olarak karşılaştır."
+  starterCode={`def karsilar_mi(kurulu, en_az):\n    # iki sürümü int tuple'a çevirip karşılaştır\n    return True\n\nsonuc = karsilar_mi("2.31.4", "2.31.0")`}
+  tests={`assert karsilar_mi("2.31.4", "2.31.0") == True\nassert karsilar_mi("2.20.0", "2.31.0") == False\nassert karsilar_mi("3.0.0", "2.31.0") == True\nassert karsilar_mi("1.0.0", "1.0.0") == True\nassert sonuc == True`}
+  hintOnFail={`def t(s): return tuple(int(p) for p in s.split(".")) yaz; sonra return t(kurulu) >= t(en_az).`}
+  solution={`def karsilar_mi(kurulu, en_az):\n    def t(s):\n        return tuple(int(p) for p in s.split("."))\n    return t(kurulu) >= t(en_az)\n\nsonuc = karsilar_mi("2.31.4", "2.31.0")`}
+/>
+
+## 📝 Özet
+- Bağımlılıklar **çalışma** (dependencies) ve **geliştirme** (dev-dependencies) olarak ayrılır; araçlar `--dev` grubuna girer.
+- **Sürüm sabitleme** (`>=`, `==`, `~=`) niyeti belirtir; uygulamalarda katı, kütüphanelerde esnek tercih edilir.
+- `uv lock` çözülmüş tam sürümleri `uv.lock`'a yazar; `uv sync` ortamı tam olarak ona göre kurar → **reproducibility**.
+- **editable install** (`uv pip install -e .`) kendi paketini bağlar; değişiklikler anında geçerli olur.
+- `uv.lock` git'e girer ve elle düzenlenmez; reproducibility'nin garantisidir.

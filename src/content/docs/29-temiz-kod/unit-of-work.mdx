@@ -1,0 +1,143 @@
+---
+title: Unit of Work
+description: "Unit of Work: atomik işlem sınırının soyutlaması, aggregate ve tutarlılık sınırları, optimistic locking."
+sidebar:
+  order: 4.4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Repository tek tek nesneleri saklar. Peki ya bir işlemde **birden çok** değişiklik varsa ve "ya hepsi, ya hiçbiri" olmalıysa? Bu derste **Unit of Work** (UoW: iş birimi — bir işlemde yapılan tüm değişiklikleri tek bir *atomik* sınır içinde toplayan desen) öğreneceksin. Yanında iki kavram gelir: **aggregate** (küme — birlikte tutarlı kalması gereken nesneler topluluğu) ve **optimistic locking** (iyimser kilit — "çakışma olmaz, olursa yakalarım" yaklaşımı).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Para transferi:** Bankada A hesabından B'ye 100 TL gönderirsin. İki adım var: A'dan düş, B'ye ekle. Diyelim A'dan düşüldü ama tam o anda elektrik kesildi ve B'ye eklenmedi. Para buharlaştı! Bu yüzden banka der ki: "bu iki adım **tek bir paket**tir — ya ikisi de olur, ya hiçbiri."
+
+**Unit of Work** o pakettir: işlemin başında bir "zarf" açarsın, tüm değişiklikleri içine koyarsın, sonunda ya **commit** (zarfı mühürle, kalıcı yap) ya da **rollback** (zarfı yırt, hiçbir şey olmamış gibi geri al) dersin.
+</Callout>
+
+## 📖 Kavram
+**Atomik işlem sınırı.** "Atomik" = bölünemez. UoW, bir use-case süresince yapılan tüm değişiklikleri biriktirir; sona gelince **tek seferde** ya hepsini uygular (commit) ya hepsini iptal eder (rollback). Yarım kalmış durum olmaz.
+
+**Aggregate (küme) ve tutarlılık sınırı.** Bazı nesneler birbirine *kuralla* bağlıdır ve birlikte tutarlı kalmalıdır. Örneğin bir `Siparis` ile onun `Kalemler`i: "toplam tutar, kalemlerin toplamına eşit olmalı". Bu kümeye **aggregate**, en dıştaki nesneye **aggregate root** denir. Kural: dışarıdan değişiklikler hep *root* üzerinden yapılır ve **bir UoW = bir aggregate** üzerinde çalışır. Tutarlılık sınırı budur.
+
+**Context manager ile UoW.** Python'da UoW'u en doğal yazma yolu `with` bloğudur. Blok normal biterse `commit`, içinde hata olursa `rollback` çalışır. `__enter__`/`__exit__` bunu otomatik yönetir.
+
+**Optimistic locking (iyimser kilit).** İki kişi aynı kaydı aynı anda değiştirirse biri diğerinin işini ezebilir. İyimser kilit der ki: her kayda bir **sürüm (version)** numarası koy. Yazarken "okuduğum sürüm hâlâ aynı mı?" diye bak; değiştiyse çakışma vardır, işlemi reddet. ("Çakışma nadirdir" varsayımıyla baştan kilitlemez, *yazarken* kontrol eder.)
+
+## ▶️ Canlı Örnek
+
+UoW'u bir **context manager** olarak yazıyoruz. `with` bloğu hatasız biterse commit, hata olursa rollback. Gerçek atomikliği görmek için `sqlite3`'ün bellek veritabanını kullanıyoruz (tarayıcıda yerleşik).
+
+<PyCell code={`import sqlite3
+
+class SqliteUoW:
+    def __enter__(self):
+        self.conn = sqlite3.connect(":memory:")   # bellekte DB
+        self.conn.execute("CREATE TABLE hesap(ad TEXT, bakiye INT)")
+        self.conn.execute("INSERT INTO hesap VALUES ('A', 100), ('B', 0)")
+        self.conn.commit()
+        return self
+    def transfer(self, kaynak, hedef, miktar):
+        cur = self.conn.cursor()
+        cur.execute("UPDATE hesap SET bakiye = bakiye - ? WHERE ad = ?", (miktar, kaynak))
+        cur.execute("UPDATE hesap SET bakiye = bakiye + ? WHERE ad = ?", (miktar, hedef))
+        bakiyeler = dict(cur.execute("SELECT ad, bakiye FROM hesap").fetchall())
+        if bakiyeler[kaynak] < 0:
+            raise ValueError("Yetersiz bakiye")   # -> __exit__ rollback yapacak
+    def commit(self):
+        self.conn.commit()
+    def rollback(self):
+        self.conn.rollback()
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()        # her şey yolundaysa mühürle
+        else:
+            self.rollback()      # hata varsa geri al
+        return False
+
+# MUTLU YOL: iki adım birlikte commit
+with SqliteUoW() as uow:
+    uow.transfer("A", "B", 30)
+    son = dict(uow.conn.execute("SELECT ad, bakiye FROM hesap").fetchall())
+print("Commit sonrası:", son)`} />
+
+**Rollback:** kural ihlali olunca *tüm* işlem geri alınır; yarım kalan değişiklik kalmaz.
+
+<PyCell code={`import sqlite3
+
+class SqliteUoW:
+    def __enter__(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute("CREATE TABLE hesap(ad TEXT, bakiye INT)")
+        self.conn.execute("INSERT INTO hesap VALUES ('A', 50)")
+        self.conn.commit()
+        return self
+    def cek(self, ad, miktar):
+        self.conn.execute("UPDATE hesap SET bakiye = bakiye - ? WHERE ad = ?", (miktar, ad))
+        kalan = self.conn.execute("SELECT bakiye FROM hesap WHERE ad = ?", (ad,)).fetchone()[0]
+        if kalan < 0:
+            raise ValueError("Yetersiz bakiye")
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.conn.commit()
+        else:
+            self.conn.rollback()   # UPDATE geri alınır
+        return False
+
+try:
+    with SqliteUoW() as uow:
+        uow.cek("A", 999)          # ihlal -> rollback
+except ValueError as e:
+    print("İşlem reddedildi:", e)
+
+# Yeni bağlantı: A hâlâ 50 (hiçbir kalıcı değişiklik olmadı)
+print("Rollback çalıştı, atomiklik korundu")`} />
+
+## 🔬 Adım Adım
+1. **Sınırı çiz.** Use-case'in başında `with uow:` ile zarfı aç. Bu, atomik işlem sınırıdır.
+2. **Değişiklikleri biriktir.** Blok içinde repolar/aggregate üzerinde değişiklik yap; henüz hiçbiri kalıcı değil.
+3. **Çıkışta karar ver.** Blok hatasız biterse `__exit__` commit eder; bir exception fırlarsa rollback eder.
+4. **Bir UoW = bir aggregate.** Tek işlemde tek tutarlılık sınırını değiştir; iki ayrı aggregate'i tek işlemde zorla bağlama.
+5. **Çakışmayı sürümle yakala.** Aynı kaydı eşzamanlı değiştirme riskinde, kayda `version` ekle; yazarken sürüm değiştiyse işlemi reddet (optimistic locking).
+
+<Callout type="ipucu">
+Servis katmanı (önceki ders) ile UoW birlikte çalışır: servis use-case'i `with uow:` içinde yürütür, içeride `uow.repo` ile veriye erişir. Böylece "veriyi al → kuralı uygula → kaydet" zincirinin tamamı tek bir atomik sınırda olur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her adımı tek tek commit etmek.** Use-case ortasında `commit` çağırmak, atomikliği bozar: bir sonraki adım patlarsa yarım iş kalır. Commit *yalnızca en dışta, işin sonunda* bir kez yapılır.
+</Callout>
+
+<Callout type="uyari">
+**Tek UoW'da birden çok aggregate'i değiştirmek.** İki farklı tutarlılık sınırını tek işlemde güncellemek, sistemi büyürken kilitler ve esnekliği öldürür. Genel kural: bir işlem, bir aggregate. Diğerini ayrı işlemde (gerekirse olayla) güncelle.
+</Callout>
+
+<Callout type="uyari">
+**Çakışmayı görmezden gelmek.** Çok kullanıcılı sistemde "son yazan kazanır" sessizce veri kaybettirir. Sürüm numarası (optimistic locking) ile "okuduğun sürüm değişmiş" durumunu açıkça yakala ve işlemi yeniden dene veya reddet.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/unit-of-work/ex1"
+  prompt="Basit bir UoW yaz. 'with' ile kullanılabilsin. __enter__ kendini döndürsün; degisiklikler listesini tutsun. 'yap(x)' metodu x'i listeye eklesin. __exit__: hata yoksa self.commit_edildi = True, hata varsa degisiklikler listesini temizlesin (rollback). __exit__ False döndürsün."
+  starterCode={`class UoW:\n    def __enter__(self):\n        self.degisiklikler = []\n        self.commit_edildi = False\n        return self\n    def yap(self, x):\n        # x'i degisiklikler'e ekle\n        pass\n    def __exit__(self, exc_type, exc, tb):\n        # hata yoksa commit, varsa rollback\n        pass`}
+  tests={`with UoW() as u:\n    u.yap(1)\n    u.yap(2)\nassert u.commit_edildi == True\nassert u.degisiklikler == [1, 2]\n\nu2 = UoW()\ntry:\n    with u2 as uu:\n        uu.yap(9)\n        raise ValueError("patla")\nexcept ValueError:\n    pass\nassert u2.commit_edildi == False\nassert u2.degisiklikler == []`}
+  hintOnFail={`yap içinde self.degisiklikler.append(x). __exit__ içinde: if exc_type is None: self.commit_edildi = True; else: self.degisiklikler = []. Sonra return False.`}
+  solution={`class UoW:\n    def __enter__(self):\n        self.degisiklikler = []\n        self.commit_edildi = False\n        return self\n    def yap(self, x):\n        self.degisiklikler.append(x)\n    def __exit__(self, exc_type, exc, tb):\n        if exc_type is None:\n            self.commit_edildi = True\n        else:\n            self.degisiklikler = []\n        return False`}
+/>
+
+## 📝 Özet
+- **Unit of Work**, bir use-case'teki tüm değişiklikleri *atomik* bir sınırda toplar: ya hepsi commit, ya hepsi rollback.
+- Python'da en doğal yazımı **context manager** (`with`): hatasız bitiş → commit, exception → rollback.
+- **Aggregate**, birlikte tutarlı kalması gereken nesneler kümesidir; değişiklikler aggregate root üzerinden yapılır. Kural: **bir işlem = bir aggregate**.
+- **Optimistic locking:** kayda sürüm numarası koy, yazarken değiştiyse çakışmayı reddet — eşzamanlı sistemlerde veri kaybını önler.
+- Commit yalnızca en dışta, bir kez yapılır; her adımı tek tek commit etmek atomikliği bozar.

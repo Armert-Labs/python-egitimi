@@ -1,0 +1,194 @@
+---
+title: "Proje: Legacy Refactor"
+description: "Karışık bir tanrı sınıfını adım adım katmanlı, test edilebilir bir mimariye dönüştürme projesi."
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek hayatta en sık karşılaşacağın görevi yapacaksın: **legacy kod kurtarma**. Elimizde her işi yapan bir **tanrı sınıfı** (God Class: doğrulama, fiyatlama, kaydetme, bildirim — hepsini tek başına yapan dev sınıf) var. Onu, test kalkanı altında, **küçük adımlarla** katmanlı bir mimariye dönüştüreceğiz. Bu proje şu derslerin hepsini birleştirir: **kod kokuları**, **refactoring teknikleri**, **SOLID** ve **repository/service**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tıkanmış bir çekmece:** Mutfakta her şeyi tıktığın o çekmeceyi düşün — açacak, pil, fiş, makas, fatura... Bir şey ararken on dakika kaybedersin. Çözüm her şeyi çöpe atmak değil; içindekileri *tek tek* çıkarıp doğru kutulara yerleştirmektir.
+
+Legacy refactor da öyle. Tanrı sınıfını silip baştan yazmak (büyük yeniden yazım) çoğu zaman felakettir — çalışan davranışı kaybedersin. Doğru yol: davranışı bir test kalkanıyla dondurmak, sonra sorumlulukları *tek tek* çekip doğru katmana taşımaktır.
+</Callout>
+
+## 📋 Plan
+Dört adımda ilerleyeceğiz:
+
+1. **Başlangıç:** Tanrı sınıfını ve onun mevcut davranışını gör.
+2. **Kalkan kur:** Mevcut davranışı yakalayan karakterizasyon testleri yaz (refactor boyunca yeşil kalacak).
+3. **Sorumlulukları ayır:** Domain (`Siparis`), repository ve service katmanlarını tek tek çıkar (SRP + extract).
+4. **Doğrula:** Aynı test kalkanının hâlâ yeşil olduğunu, ama kodun artık katmanlı ve test edilebilir olduğunu gör.
+
+## 🧩 Parça 1 — Başlangıç: Tanrı Sınıfı
+
+Her işi yapan sınıf. Kokular: uzun metot, karışık sorumluluk (doğrulama + fiyat + kayıt + bildirim), test edilemezlik (kayıt ve bildirim içeride gömülü).
+
+<PyCell code={`# BAŞLANGIÇ: tanrı sınıfı - her şeyi tek başına yapıyor
+class SiparisYoneticisi:
+    def __init__(self):
+        self.kayitlar = {}     # "veritabanı" da içeride
+    def siparis_olustur(self, no, urunler):
+        # 1) doğrulama
+        if not urunler:
+            raise ValueError("Boş sipariş olamaz")
+        for ad, fiyat, adet in urunler:
+            if fiyat < 0 or adet <= 0:
+                raise ValueError("Geçersiz kalem")
+        # 2) fiyatlama (+ %20 KDV)
+        ara = sum(fiyat * adet for ad, fiyat, adet in urunler)
+        toplam = ara * 1.20
+        # 3) kaydetme
+        self.kayitlar[no] = {"urunler": urunler, "toplam": toplam}
+        # 4) bildirim
+        print("Bildirim: Sipariş", no, "oluşturuldu, tutar:", toplam)
+        return toplam
+
+y = SiparisYoneticisi()
+print(y.siparis_olustur("S1", [("Kalem", 10, 2), ("Defter", 20, 1)]))`} />
+
+## 🧩 Parça 2 — Test Kalkanını Kur
+
+Refactor'a başlamadan *mevcut* davranışı dondururuz. Bu testler dört adım boyunca hiç değişmeden yeşil kalmalı.
+
+<PyCell code={`class SiparisYoneticisi:
+    def __init__(self):
+        self.kayitlar = {}
+    def siparis_olustur(self, no, urunler):
+        if not urunler:
+            raise ValueError("Boş sipariş olamaz")
+        for ad, fiyat, adet in urunler:
+            if fiyat < 0 or adet <= 0:
+                raise ValueError("Geçersiz kalem")
+        ara = sum(fiyat * adet for ad, fiyat, adet in urunler)
+        toplam = ara * 1.20
+        self.kayitlar[no] = {"urunler": urunler, "toplam": toplam}
+        return toplam
+
+# KALKAN: mevcut davranışı yakala
+y = SiparisYoneticisi()
+assert y.siparis_olustur("S1", [("Kalem", 10, 2)]) == 24.0   # 20 * 1.20
+try:
+    y.siparis_olustur("S2", [])
+    print("HATA: boş sipariş geçmemeliydi")
+except ValueError:
+    pass
+assert "S1" in y.kayitlar
+print("Kalkan kuruldu, 2 davranış donduruldu ✓")`} />
+
+## 🧩 Parça 3 — Sorumlulukları Ayır
+
+Şimdi küçük adımlarla çıkarıyoruz: **domain** (kural + fiyat), **repository** (kayıt) ve **service** (orkestrasyon). Her sorumluluk kendi yerine.
+
+<PyCell code={`# DOMAIN: sipariş kuralları ve fiyatı kendi içinde
+class Siparis:
+    KDV = 0.20
+    def __init__(self, no, urunler):
+        if not urunler:
+            raise ValueError("Boş sipariş olamaz")
+        for ad, fiyat, adet in urunler:
+            if fiyat < 0 or adet <= 0:
+                raise ValueError("Geçersiz kalem")
+        self.no = no
+        self.urunler = urunler
+    def toplam(self):
+        ara = sum(fiyat * adet for ad, fiyat, adet in self.urunler)
+        return ara * (1 + self.KDV)
+
+# REPOSITORY: sadece saklama (koleksiyon soyutlaması)
+class BellekSiparisDepo:
+    def __init__(self):
+        self._kayitlar = {}
+    def ekle(self, siparis):
+        self._kayitlar[siparis.no] = {"urunler": siparis.urunler, "toplam": siparis.toplam()}
+    def getir(self, no):
+        return self._kayitlar[no]
+
+# SERVICE: use-case'i yönetir; bildirim de buraya enjekte edilir (DI)
+class SiparisServisi:
+    def __init__(self, depo, bildirimci=None):
+        self.depo = depo
+        self.bildirimci = bildirimci
+    def siparis_olustur(self, no, urunler):
+        siparis = Siparis(no, urunler)        # domain kuralı çalışır
+        self.depo.ekle(siparis)               # repository saklar
+        if self.bildirimci:
+            self.bildirimci(no, siparis.toplam())   # bildirim opsiyonel
+        return siparis.toplam()
+
+servis = SiparisServisi(BellekSiparisDepo())
+print(servis.siparis_olustur("S1", [("Kalem", 10, 2), ("Defter", 20, 1)]))`} />
+
+## 🧩 Parça 4 — Aynı Kalkanla Doğrula
+
+Kritik an: davranış değişmediği için **aynı** test kalkanı yeni katmanlı kodda da yeşil olmalı. Üstelik artık bildirim olmadan, sahte depo ile, hızlıca test edebiliyoruz.
+
+<PyCell code={`class Siparis:
+    KDV = 0.20
+    def __init__(self, no, urunler):
+        if not urunler:
+            raise ValueError("Boş sipariş olamaz")
+        for ad, fiyat, adet in urunler:
+            if fiyat < 0 or adet <= 0:
+                raise ValueError("Geçersiz kalem")
+        self.no, self.urunler = no, urunler
+    def toplam(self):
+        return sum(f * a for _, f, a in self.urunler) * (1 + self.KDV)
+
+class FakeDepo:
+    def __init__(self):
+        self.veri = {}
+    def ekle(self, s):
+        self.veri[s.no] = s.toplam()
+    def getir(self, no):
+        return self.veri[no]
+
+class SiparisServisi:
+    def __init__(self, depo):
+        self.depo = depo
+    def siparis_olustur(self, no, urunler):
+        s = Siparis(no, urunler)
+        self.depo.ekle(s)
+        return s.toplam()
+
+# AYNI KALKAN - artık katmanlı kodda
+depo = FakeDepo()
+servis = SiparisServisi(depo)
+assert servis.siparis_olustur("S1", [("Kalem", 10, 2)]) == 24.0
+try:
+    servis.siparis_olustur("S2", [])
+    print("HATA")
+except ValueError:
+    pass
+assert depo.getir("S1") == 24.0
+print("Refactor tamam: davranış korundu, kod artık katmanlı ve test edilebilir ✓")`} />
+
+## ✅ Kontrol Listesi
+- [ ] Tanrı sınıfının her sorumluluğunu tek cümleyle adlandırdın mı? (doğrulama, fiyat, kayıt, bildirim)
+- [ ] Refactor'dan **önce** mevcut davranışı yakalayan testleri yazdın mı?
+- [ ] İş kuralı (boş sipariş yasak, KDV) artık **domain**de (`Siparis`) mi yaşıyor?
+- [ ] Saklama mantığı **repository**ye taşındı mı? (servis SQL/dict detayını görmüyor)
+- [ ] Servis **ince** mi? (kural koymuyor, sadece sıralıyor)
+- [ ] Bildirim gibi yan etkiler **dışarıdan enjekte** mi ediliyor (DI), yoksa içeri gömülü mü?
+- [ ] Aynı test kalkanı, refactor *sonrası* hâlâ yeşil mi?
+- [ ] Artık servisi **fake depo** ile, gerçek veritabanı/bildirim olmadan test edebiliyor musun?
+
+<Callout type="ipucu">
+Gerçek projede bu adımların her biri ayrı bir commit olur ve her commit'te testler yeşildir. Böylece bir şey bozulursa tam olarak hangi adımda olduğunu görür, sadece o adımı geri alırsın. "Büyük yeniden yazım" yerine "yeşilden yeşile küçük adımlar" güvenli yoldur.
+</Callout>
+
+## 📝 Özet
+- **Legacy refactor**, çalışan davranışı *kaybetmeden* kötü yapıyı düzeltmektir; çözüm baştan yazmak değil, kademeli ayrıştırmadır.
+- Önce **test kalkanı** (karakterizasyon testleri) kur; tüm refactor boyunca yeşil kalsın.
+- Tanrı sınıfının sorumluluklarını tek tek çıkar: kural → **domain**, saklama → **repository**, orkestrasyon → **service** (SRP).
+- Yan etkileri (bildirim) **DI** ile dışarı al; böylece servis fake bağımlılıklarla hızlıca test edilebilir.
+- Başarı ölçütü: aynı test kalkanı refactor sonrası hâlâ yeşil, ama kod artık katmanlı ve test edilebilir.

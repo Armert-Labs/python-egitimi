@@ -1,0 +1,148 @@
+---
+title: "CI/CD: GitHub Actions"
+description: "Workflow/job/step, matrix build, cache ve her commit'te lint + mypy + test kalite kapısı"
+sidebar:
+  order: 4.4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **CI** (Continuous Integration: sürekli bütünleşme — her kod değişikliğinin otomatik test ve denetimden geçmesi) kavramını ve onu **GitHub Actions** ile kurmayı öğreneceksin. Amaç: her `git push` veya pull request'te lint, tip kontrolü ve testlerin sunucuda otomatik çalışması; biri başarısız olursa kodun ana dala (main) **girememesi**. Bu, senior kalite kapılarının merkezidir. Tarayıcıda çalışmaz; biz YAML yapısını ve mantığını öğreneceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havalimanı güvenlik kapısı:** Hiçbir yolcu kontrolden geçmeden uçağa binemez. Her yolcu (commit) aynı kapıdan geçer: çantası taranır (lint), kimliği kontrol edilir (tip denetimi), metal dedektöründen geçer (testler). Biri takılırsa kapı açılmaz — uçağa (ana dala) giremez. **GitHub Actions** bu otomatik güvenlik kapısıdır: yorulmaz, ayrım yapmaz, herkese aynı kuralı uygular. "Acelem var, bu sefer geçeyim" yoktur; kapı ya yeşildir ya kırmızı.
+</Callout>
+
+## 📖 Kavram
+**CI** fikri basittir: kodu paylaşılan dala göndermeden önce **otomatik** olarak doğrula. Elle "bende test geçti" demek yetmez; herkesin makinesi farklıdır. CI, tarafsız bir sunucuda **temiz bir ortam** kurar ve denetimleri orada çalıştırır.
+
+GitHub Actions'ın yapı taşları (büyükten küçüğe):
+
+- **Workflow (iş akışı):** `.github/workflows/` altındaki bir YAML dosyası. "Ne zaman, ne çalışsın" tanımlar. Bir olayla (push, pull_request) tetiklenir.
+- **Job (iş):** Workflow içinde ayrı bir makinede (runner) çalışan görev grubu. Birden çok job paralel çalışabilir.
+- **Step (adım):** Bir job içindeki tek bir komut ya da hazır eylem (action). Örn. "kodu çek", "uv kur", "testi çalıştır".
+
+İki güçlü özellik:
+
+- **Matrix build (matris):** Aynı job'u birden çok ortamda **paralel** çalıştırma. Örn. Python 3.10, 3.11 ve 3.12'de aynı testleri koşmak. Tek tanım, çok kombinasyon.
+- **Cache (önbellek):** Bağımlılıkları her seferinde sıfırdan indirmek yerine önbellekten yükleme; iş akışını dakikalarca hızlandırır.
+
+En kritik kavram **kalite kapısı** (quality gate): job'lar başarısız olursa pull request **birleştirilemez**. Yani lint, mypy ve testler yeşil olmadan kod ana dala giremez. Bu, "bozuk kod main'e sızmaz" garantisidir.
+
+## 🧾 Örnek: workflow dosyası
+`.github/workflows/ci.yml` — gerçek bir kalite kapısı:
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:          # her PR'da çalış
+
+jobs:
+  kalite:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]  # üç sürümde paralel
+
+    steps:
+      - uses: actions/checkout@v4          # kodu çek
+
+      - name: uv kur
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true               # bağımlılık önbelleği
+
+      - name: Python sürümünü ayarla
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Bağımlılıkları kur
+        run: uv sync --all-extras --dev
+
+      - name: Lint (ruff)
+        run: uv run ruff check
+
+      - name: Biçim denetimi
+        run: uv run ruff format --check
+
+      - name: Tip denetimi (mypy)
+        run: uv run mypy src/
+
+      - name: Testler
+        run: uv run pytest
+```
+
+Bu dosyada her `step` bir kapıdır: ruff, format, mypy ya da pytest başarısız olursa job kırmızıya döner ve PR birleştirilemez.
+
+<Callout type="ipucu">
+**Branch protection ile kapıyı zorunlu kıl.** GitHub'da repo ayarlarından "ana dalı koru" (branch protection) açıp "CI yeşil olmadan birleştirilemez" kuralını ekleyebilirsin. Böylece kapı tavsiye değil, **zorunluluk** olur; kimse (sen dahil) kırmızı kodu main'e itemez.
+</Callout>
+
+## ▶️ Canlı Örnek
+Kalite kapısının özü tek bir kurala iner: **bütün adımlar geçmeli.** Bunu Python'da modelleyelim — adımlardan biri bile başarısızsa kapı kırmızıdır.
+
+<PyCell code={`def kapi_yesil_mi(adimlar):
+    # adimlar: (ad, gecti_mi) çiftlerinin listesi
+    return all(gecti for _, gecti in adimlar)
+
+ornek = [("ruff", True), ("mypy", True), ("pytest", False)]
+print("Adımlar:", ornek)
+print("Kapı yeşil mi?", kapi_yesil_mi(ornek))
+
+basarisiz = [ad for ad, gecti in ornek if not gecti]
+print("Başarısız adımlar:", basarisiz)`} />
+
+Tek bir `False` bile kapıyı kırmızıya çevirir; CI'nın mantığı budur.
+
+## 🔬 Adım Adım
+1. **Workflow dosyası oluştur.** `.github/workflows/ci.yml` ekle; `on:` ile push ve pull_request'te tetiklen.
+2. **Runner seç.** `runs-on: ubuntu-latest` ile temiz bir Linux makinesi iste.
+3. **Kodu çek.** `actions/checkout@v4` ile depoyu runner'a indir.
+4. **Ortamı kur.** uv'yi kur, önbelleği aç, bağımlılıkları `uv sync` ile getir.
+5. **Kapıları diz.** Sırayla `ruff check`, `ruff format --check`, `mypy`, `pytest` adımlarını ekle.
+6. **Matrisi aç.** Birden çok Python sürümünde paralel test için `strategy.matrix` kullan.
+7. **Branch protection ekle.** Ana dalı koru: CI yeşil olmadan birleştirme kapalı olsun.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CI'yı kurup branch protection eklememek.** İş akışı çalışsa bile, kırmızıyken birleştirmeyi engellemezsen kapı süs olur. Repo ayarlarından korumayı zorunlu kıl.
+</Callout>
+
+<Callout type="uyari">
+**`ruff format` yerine `ruff format --check` kullanmamak.** CI'da kodu değiştirmek değil, **doğrulamak** istersin. `--check` biçim bozuksa hata verir ama dosyaya dokunmaz; düzeltmeyi geliştirici lokalde yapar.
+</Callout>
+
+<Callout type="uyari">
+**Önbelleği atlamak.** Cache olmadan her koşu tüm bağımlılıkları yeniden indirir; iş akışı yavaşlar ve geliştirici geri bildirimi gecikir. `enable-cache: true` ile süreyi kısalt.
+</Callout>
+
+<Callout type="uyari">
+**Tek bir Python sürümüne güvenmek.** Sadece kendi sürümünde test edersen, kullanıcının başka bir sürümde gördüğü hatayı kaçırırsın. Matrix ile desteklediğin tüm sürümleri kapsa.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/ci-cd-github-actions/ex1"
+  prompt="Bir CI kalite kapısını modelleyen kapi_durumu(adimlar) fonksiyonu yaz. adimlar, (ad, gecti_mi) çiftlerinden oluşan bir listedir. Hepsi geçtiyse 'yesil', en az biri başarısızsa 'kirmizi' döndür. Boş listede (hiç adım yoksa) 'yesil' döndür."
+  starterCode={`def kapi_durumu(adimlar):\n    # hepsi True ise 'yesil', değilse 'kirmizi'\n    return "kirmizi"\n\nsonuc = kapi_durumu([("ruff", True), ("pytest", False)])`}
+  tests={`assert kapi_durumu([("ruff", True), ("pytest", False)]) == "kirmizi"\nassert kapi_durumu([("ruff", True), ("mypy", True)]) == "yesil"\nassert kapi_durumu([]) == "yesil"\nassert kapi_durumu([("tek", False)]) == "kirmizi"\nassert sonuc == "kirmizi"`}
+  hintOnFail={`all(gecti for _, gecti in adimlar) True dönerse 'yesil', aksi halde 'kirmizi' döndür. Boş listede all(...) zaten True'dur.`}
+  solution={`def kapi_durumu(adimlar):\n    if all(gecti for _, gecti in adimlar):\n        return "yesil"\n    return "kirmizi"\n\nsonuc = kapi_durumu([("ruff", True), ("pytest", False)])`}
+/>
+
+## 📝 Özet
+- **CI**, her kod değişikliğini tarafsız bir sunucuda otomatik denetler; "bende çalışıyordu" yerine "kapıdan geçti" güvencesini verir.
+- GitHub Actions yapısı: **workflow** (ne zaman/ne) → **job** (makine) → **step** (komut/eylem).
+- **Matrix** ile aynı testleri birden çok Python sürümünde paralel koşarsın; **cache** ile bağımlılık indirimini hızlandırırsın.
+- Kalite kapısı: ruff + ruff format --check + mypy + pytest adımları yeşil olmadan PR **birleştirilemez**.
+- **Branch protection** kapıyı zorunlu kılar; kırmızı kod ana dala asla giremez.

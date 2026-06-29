@@ -1,0 +1,140 @@
+---
+title: "Trusted Publishing (OIDC)"
+description: "GitHub Actions'tan parolasız PyPI yayını: OIDC ile keysiz Trusted Publishing ve API token güvenliği"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Paketleme dersinde PyPI'a API token ile yükledik. Ama bir token, sızabilen bir **şifredir**. Bu derste modern, **parolasız (keysiz)** yayın standardını öğreneceksin: **Trusted Publishing**. GitHub Actions, kısa ömürlü bir kimlik kanıtıyla (**OIDC**) PyPI'a doğrudan yayın yapar; hiçbir token saklaman, paylaşman ya da döndürmen gerekmez. Komutlar/akış CI'da çalışır; biz mantığını ve güvenlik kazancını öğreneceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otel kartı vs. ana anahtar:** Eski yöntem (API token), binanın **ana anahtarını** birine verip "kaybetme sakın" demek gibidir; çalınırsa her kapı açılır. **OIDC ile Trusted Publishing** ise resepsiyonun sana o anlık, **o odaya, birkaç saatliğine** geçerli bir kart vermesidir. Kart çalınsa bile yarın işe yaramaz, başka odayı açmaz. PyPI, "bu kartı gerçekten benim güvendiğim resepsiyon (GitHub) mu verdi?" diye doğrular ve kapıyı sadece o an için açar. Saklanan kalıcı bir anahtar yoktur — çalınacak bir sır da yoktur.
+</Callout>
+
+## 📖 Kavram
+**API token** ile yayın şöyle çalışır: PyPI'dan uzun ömürlü bir token alırsın, onu CI'ın gizli değişkenlerine (secrets) koyarsın, yayın adımı onu kullanır. Sorun: bu token uzun süre geçerli kalır; loglara sızabilir, yanlışlıkla commit'lenebilir, çalınırsa saldırgan paketini değiştirebilir. Token'ları düzenli **döndürmek** (rotate) gerekir — angarya ve unutmaya açık.
+
+**OIDC** (OpenID Connect: kimlik doğrulama için açık standart) bu problemi kökten çözer. **Trusted Publishing** akışı:
+
+1. PyPI'da paketin için bir **güvenilen yayıncı** tanımlarsın: "şu GitHub deposu, şu workflow dosyası benim adıma yayın yapabilir."
+2. GitHub Actions çalışırken, GitHub kısa ömürlü, imzalı bir **kimlik belirteci** (OIDC token) üretir: "bu koşu gerçekten şu depodan, şu workflow'dan geliyor."
+3. Yayın adımı bu belirteci PyPI'a sunar. PyPI imzayı doğrular, kendi kayıtlarındaki güvenilen yayıncıyla eşleşiyorsa **o an için** geçerli bir yükleme izni verir.
+4. İş biter, belirteç ölür. Saklanan kalıcı bir sır yoktur.
+
+Kazanç: **saklanacak token yok**, **döndürme yok**, **sızacak kalıcı sır yok**. Üstelik izin, belirli bir depoya ve workflow'a bağlıdır; başka bir repo onu kullanamaz.
+
+## 🧾 Örnek: yayın workflow'u
+Trusted Publishing ile `.github/workflows/publish.yml`:
+
+```yaml
+name: Yayınla
+
+on:
+  release:
+    types: [published]    # GitHub'da bir release oluşturulunca tetiklen
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write     # OIDC belirteci üretme izni (ZORUNLU)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: uv kur
+        uses: astral-sh/setup-uv@v3
+
+      - name: Build
+        run: uv build
+
+      - name: Yayınla (token YOK — OIDC ile)
+        run: uv publish
+```
+
+Dikkat: `permissions: id-token: write` satırı, GitHub'ın OIDC belirteci üretmesine izin verir; bu olmadan akış çalışmaz. Ve hiçbir yerde token görmüyorsun — sır yok.
+
+PyPI tarafında (web arayüzünde, bir kez) güvenilen yayıncıyı tanımlarsın:
+
+```text
+Owner:           kullanici-adin
+Repository:      benim-paket
+Workflow name:   publish.yml
+Environment:     pypi
+```
+
+<Callout type="ipucu">
+**Token hâlâ gerekiyorsa, onu sır gibi koru.** Bazı eski kurulumlar token kullanmak zorunda kalabilir. O durumda token'ı asla koda gömme; CI'ın şifreli secrets bölümünde tut, `pypi-` ile başlayan değeri loglara basma ve düzenli döndür. Ama mümkünse Trusted Publishing'e geç — saklanmayan sır, çalınamayan sırdır.
+</Callout>
+
+## ▶️ Canlı Örnek
+Bir güvenlik denetiminin işini taklit edelim: bir yapılandırma metninde sabit gömülü (hardcoded) PyPI token'ı var mı? `pypi-` ile başlayan bir değer sızıntı işaretidir.
+
+<PyCell code={`def token_sizdi_mi(config):
+    # 'pypi-' ile başlayan bir değer gömülü mü?
+    for parca in config.replace("=", " ").replace('"', " ").split():
+        if parca.startswith("pypi-"):
+            return True
+    return False
+
+guvenli = 'permissions = "id-token: write"   # OIDC, token yok'
+sizdiran = 'UV_PUBLISH_TOKEN = "pypi-AgEIcHl0aDEXAMPLE123"'
+
+print("Güvenli config sızdırıyor mu? ", token_sizdi_mi(guvenli))
+print("Riskli config sızdırıyor mu? ", token_sizdi_mi(sizdiran))`} />
+
+OIDC kullanan kurulumda saklanan token olmadığı için bu denetim daima temiz kalır.
+
+## 🔬 Adım Adım
+1. **PyPI'da güvenilen yayıncı tanımla.** Paketin ayarlarında deponu, workflow adını ve environment'ı kaydet.
+2. **Yayın workflow'u yaz.** `on: release: published` ile yeni sürümde tetiklen.
+3. **OIDC iznini ver.** Job'a `permissions: id-token: write` ekle; bu olmadan belirteç üretilemez.
+4. **Build al.** `uv build` ile `dist/` üret.
+5. **Token'sız yayınla.** `uv publish` çalıştır; OIDC belirteci otomatik kullanılır, sen sır girmezsin.
+6. **Release oluştur.** GitHub'da bir release yayınla; workflow tetiklenir ve PyPI'a güvenli yükleme yapılır.
+7. **Eski token'ları temizle.** Trusted Publishing'e geçtikten sonra PyPI'daki eski API token'larını iptal et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`id-token: write` iznini unutmak.** Bu izin olmadan GitHub OIDC belirteci üretemez ve yayın "kimlik doğrulanamadı" diye başarısız olur. Job'a mutlaka ekle.
+</Callout>
+
+<Callout type="uyari">
+**PyPI'da yayıncıyı yanlış tanımlamak.** Depo adı, workflow dosya adı ya da environment PyPI'daki kayıtla birebir eşleşmezse PyPI belirteci reddeder. Adları tam olarak eşleştir.
+</Callout>
+
+<Callout type="uyari">
+**OIDC'ye geçtikten sonra eski token'ı bırakmak.** Saklanan eski bir API token hâlâ çalınabilir bir sırdır. Trusted Publishing'e geçince PyPI'daki eski token'ları iptal et; "kullanılmayan sır" da risktir.
+</Callout>
+
+<Callout type="uyari">
+**Yine de bir token kullanıp koda gömmek.** Token zorunluysa bile asla koda/git'e yazma; şifreli secrets'ta tut, loglara basma, döndür. `pypi-` ile başlayan bir değeri commit'lemek paketini başkasına açık eder.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/trusted-publishing/ex1"
+  prompt="Bir güvenlik denetimi yaz: token_var_mi(kelimeler) fonksiyonu bir kelime listesi alsın ve içlerinden HERHANGI biri 'pypi-' ön ekiyle başlıyorsa True (sızıntı riski), yoksa False döndürsün. Bu, sabit gömülü PyPI token'ı taramasının çekirdeğidir."
+  starterCode={`def token_var_mi(kelimeler):\n    # 'pypi-' ile başlayan bir kelime var mı?\n    return False\n\nsonuc = token_var_mi(["UV_PUBLISH_TOKEN", "pypi-AgEIExample"])`}
+  tests={`assert token_var_mi(["UV_PUBLISH_TOKEN", "pypi-AgEIExample"]) == True\nassert token_var_mi(["id-token", "write"]) == False\nassert token_var_mi([]) == False\nassert token_var_mi(["pypi-XYZ"]) == True\nassert token_var_mi(["mypi-XYZ", "api-key"]) == False\nassert sonuc == True`}
+  hintOnFail={`any(k.startswith("pypi-") for k in kelimeler) ifadesini döndür. Boş listede any(...) zaten False'tur.`}
+  solution={`def token_var_mi(kelimeler):\n    return any(k.startswith("pypi-") for k in kelimeler)\n\nsonuc = token_var_mi(["UV_PUBLISH_TOKEN", "pypi-AgEIExample"])`}
+/>
+
+## 📝 Özet
+- **API token** uzun ömürlü bir şifredir: sızabilir, döndürülmesi gerekir, çalınırsa paketin tehlikeye girer.
+- **Trusted Publishing**, **OIDC** ile parolasız (keysiz) yayın yapar: GitHub kısa ömürlü, imzalı bir kimlik belirteci üretir, PyPI doğrular ve o an için izin verir.
+- Akış: PyPI'da güvenilen yayıncı tanımla → workflow'a `id-token: write` ver → `uv publish` token'sız yayınlar.
+- Kazanç: **saklanacak sır yok, döndürme yok, sızacak kalıcı anahtar yok**; izin belirli depoya/workflow'a bağlıdır.
+- Token zorunlu olduğunda asla koda gömme; şifreli secrets'ta tut ve mümkün olunca OIDC'ye geç.

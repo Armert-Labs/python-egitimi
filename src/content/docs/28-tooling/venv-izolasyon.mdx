@@ -1,0 +1,139 @@
+---
+title: Sanal Ortam ve İzolasyon
+description: "venv nedir, neden her projeye ayrı bir ortam gerekir ve reproducibility ile 'bende çalışıyordu' nasıl çözülür"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **sanal ortam** (virtual environment: her projeye özel, izole bir paket alanı) kavramını öğreneceksin. uv gibi araçlar bunu senin yerine kurar; ama altta yatan fikri anlamadan modern araçların *neden* var olduğunu kavrayamazsın. Asıl öğreneceğin şey: **izolasyon** ve **reproducibility** (yeniden üretilebilirlik) sayesinde "ama bende çalışıyordu!" sorununun kökten nasıl çözüldüğü.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ayrı mutfaklar:** Tek bir mutfakta hem baklava hem acı biber sosu yapmaya çalıştığını düşün. İki tarif aynı tezgahı, aynı kapları paylaşır; biri için kullandığın malzeme diğerini bozar. Çözüm: her tarif için **ayrı bir mutfak**. Sanal ortam tam olarak budur: her projeye kendi tezgahı, kendi malzeme dolabı. A projesinin paketleri B projesinin paketlerine asla dokunamaz. Üstelik dolabın içindekilerin **tam listesini** bir kağıda yazarsan (kilit dosyası), aynı mutfağı başka bir şehirde birebir yeniden kurabilirsin.
+</Callout>
+
+## 📖 Kavram
+Python'u kurduğunda sistemine **tek bir global ortam** gelir: tüm paketler oraya yığılır. Sorun şu ki gerçek hayatta her proje farklı sürümler ister:
+
+- A projesi `requests 2.20` ile çalışıyor.
+- B projesi `requests 2.31` istiyor.
+
+Global ortamda ikisi **aynı anda** olamaz; birini kurarsan diğerini bozarsın. Buna **bağımlılık çakışması** (dependency conflict) denir.
+
+**Sanal ortam** bu sorunu çözer. `python -m venv .venv` komutu, projenin içinde `.venv/` adında küçük, bağımsız bir klasör açar. İçinde:
+
+- Projeye özel bir Python yorumlayıcısına işaret (kopya ya da sembolik bağ),
+- Yalnızca bu projeye ait `site-packages/` klasörü (paketlerin kurulduğu yer)
+
+bulunur. Ortamı **aktifleştirince** (activate), `pip install` ile kurduğun her şey global'e değil, sadece bu klasöre gider. Böylece her projenin paketleri kendi kabuğunda yaşar.
+
+İkinci kritik kavram **reproducibility**: bir kilit dosyası (`uv.lock` ya da `requirements.txt` içinde sabitlenmiş sürümler) tam olarak hangi paketin hangi sürümünün kurulu olduğunu kaydeder. Bu dosya sayesinde senin makinende, arkadaşının makinesinde ve sunucuda **birebir aynı** ortam kurulur. "Bende çalışıyordu" cümlesinin kökü çoğu zaman izolasyon ve sabitlenmiş sürüm eksikliğidir.
+
+<Callout type="ipucu">
+Modern dünyada `venv` komutlarını çoğunlukla **elle yazmazsın**; uv senin için otomatik bir `.venv` oluşturur ve `uv run` ile hep o ortamı kullanır. Ama "uv ne yapıyor?" sorusunun cevabı işte bu derste anlattığımız izolasyon mekanizmasıdır.
+</Callout>
+
+## 🧾 Komut Örneği
+Aşağıdaki komutlar terminalde çalışır (tarayıcıda değil). Klasik `venv` akışı:
+
+```bash
+# Proje klasöründe .venv adında bir sanal ortam oluştur
+python -m venv .venv
+
+# Ortamı aktifleştir (macOS / Linux)
+source .venv/bin/activate
+
+# Windows'ta:  .venv\Scripts\activate
+
+# Artık pip install global'e DEĞİL, sadece bu ortama kurar
+pip install requests==2.31
+
+# Kurulu paketleri tam sürümleriyle bir dosyaya dök (reproducibility)
+pip freeze > requirements.txt
+
+# Ortamdan çık
+deactivate
+```
+
+Aynı işin uv ile kısa hali:
+
+```bash
+# uv her projeye otomatik .venv yönetir; ayrı aktifleştirme gerekmez
+uv add requests
+uv run python main.py
+```
+
+`.venv/` klasörünü **git'e koymazsın**; o makineye özeldir. Onun yerine `pyproject.toml` + `uv.lock` (ya da `requirements.txt`) git'e girer; ortamı bunlardan yeniden kurarsın.
+
+## ▶️ Canlı Örnek
+İzolasyonu kod üzerinde somutlaştıralım. İki projenin istediği sürümleri sözlüklerle modelleyelim ve tek bir global ortamın ikisini birden karşılayıp karşılayamayacağını kontrol edelim.
+
+<PyCell code={`# Her proje, paket -> istenen sürüm eşlemesi
+proje_a = {"requests": "2.20", "urllib3": "1.25"}
+proje_b = {"requests": "2.31", "urllib3": "1.25"}
+
+def cakisma_var_mi(a, b):
+    cakisanlar = []
+    for paket in a:
+        if paket in b and a[paket] != b[paket]:
+            cakisanlar.append(paket)
+    return cakisanlar
+
+cakisanlar = cakisma_var_mi(proje_a, proje_b)
+print("Tek global ortamda çakışan paketler:", cakisanlar)
+print("Çözüm: her projeye AYRI sanal ortam ->", proje_a, "ve", proje_b, "yan yana yaşar")`} />
+
+Gördüğün gibi `requests` iki projede farklı sürümde; tek ortam ikisini barındıramaz. Ayrı sanal ortamlar bu çakışmayı tamamen ortadan kaldırır.
+
+## 🔬 Adım Adım
+1. **Proje klasörüne gir.** Her sanal ortam bir projeye aittir.
+2. **Ortamı oluştur.** `python -m venv .venv` ile izole klasörü aç.
+3. **Aktifleştir.** `source .venv/bin/activate` de; terminalin başında ortam adını görürsün.
+4. **Paket kur.** Artık `pip install` yalnızca bu ortama yazar.
+5. **Sürümleri sabitle.** `pip freeze > requirements.txt` ile tam sürüm listesini kaydet (reproducibility).
+6. **`.venv`'i git'e ekleme.** `.gitignore` içine `.venv/` yaz; onun yerine kilit/gereksinim dosyasını paylaş.
+7. **Başka makinede yeniden kur.** `python -m venv .venv && pip install -r requirements.txt` ile birebir aynı ortamı elde et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sanal ortam kurmadan global'e paket yığmak.** Her şeyi sistem Python'una kurarsan bir süre sonra projeler birbirinin sürümünü bozar ve hangi paketin neden orada olduğunu bilemezsin. Her projeye ayrı bir `.venv` aç.
+</Callout>
+
+<Callout type="uyari">
+**Ortamı aktifleştirmeyi unutmak.** `activate` demeden `pip install` yazarsan paket yine global'e gider. Terminalin başında ortam adını (`(.venv)`) görmüyorsan, ortam aktif değildir.
+</Callout>
+
+<Callout type="uyari">
+**`.venv` klasörünü git'e koymak.** Bu klasör o makineye, hatta o işletim sistemine özeldir; başka makinede çalışmaz ve depoyu şişirir. Git'e giren şey kilit/gereksinim dosyasıdır, ortamın kendisi değil.
+</Callout>
+
+<Callout type="uyari">
+**Sürümleri sabitlememek.** `requests` yazıp sürüm vermezsen, herkes farklı bir sürüm kurar ve "bende çalışıyordu" geri döner. Reproducibility için sürümleri kilit dosyasında sabitle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/venv-izolasyon/ex1"
+  prompt="İki projenin paket-sürüm sözlüğünü alan bir uyumlu_mu(a, b) fonksiyonu yaz. Ortak paketlerden HERHANGI biri farklı sürümdeyse (çakışma) False, hepsi uyuyorsa True döndürsün. Bu, 'tek global ortam ikisini birden karşılayabilir mi?' sorusunun cevabıdır."
+  starterCode={`def uyumlu_mu(a, b):\n    # ortak paketlerin sürümleri eşleşiyorsa True, değilse False\n    return True\n\nsonuc = uyumlu_mu({"requests": "2.31"}, {"requests": "2.20"})`}
+  tests={`assert uyumlu_mu({"requests": "2.31"}, {"requests": "2.20"}) == False\nassert uyumlu_mu({"requests": "2.31"}, {"flask": "3.0"}) == True\nassert uyumlu_mu({"a": "1", "b": "2"}, {"a": "1", "b": "2"}) == True\nassert uyumlu_mu({"a": "1", "b": "2"}, {"a": "1", "b": "9"}) == False\nassert sonuc == False`}
+  hintOnFail={`Ortak paketlerde dolaş: for p in a: if p in b and a[p] != b[p]: return False. Döngü biterse return True.`}
+  solution={`def uyumlu_mu(a, b):\n    for p in a:\n        if p in b and a[p] != b[p]:\n            return False\n    return True\n\nsonuc = uyumlu_mu({"requests": "2.31"}, {"requests": "2.20"})`}
+/>
+
+## 📝 Özet
+- **Sanal ortam (venv)**, her projeye izole bir paket alanı verir; A projesinin paketleri B'yi bozmaz.
+- Global tek ortam, farklı sürüm isteyen projeler arasında **bağımlılık çakışmasına** yol açar.
+- `python -m venv .venv` + `activate` ile ortam kurulur; `pip install` artık yalnızca o ortama yazar.
+- **Reproducibility**, sabitlenmiş sürümlerle (kilit/gereksinim dosyası) her makinede birebir aynı ortamı kurmaktır; "bende çalışıyordu"nun ilacıdır.
+- `.venv` git'e girmez; `pyproject.toml` + `uv.lock` (ya da `requirements.txt`) girer.
+- uv tüm bu işi otomatikleştirir ama altta yatan mekanizma hep bu izolasyondur.

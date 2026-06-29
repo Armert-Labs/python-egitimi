@@ -1,0 +1,148 @@
+---
+title: "Marker ve Test Seçimi"
+description: "skip/skipif/xfail marker'ları, -k ve -m ile test seçimi, flaky testleri işaretleme"
+sidebar:
+  order: 2.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste büyük bir test paketini (test suite) yönetmeyi öğreneceksin: bazı testleri **atlamak** (skip), belirli koşulda atlamak (skipif), bilinen bir hatayı **beklenen başarısızlık** olarak işaretlemek (xfail) ve `-k` / `-m` ile testlerin sadece bir kısmını seçip çalıştırmak. Bunlar yüzlerce testin olduğu gerçek projelerde günlük araçlardır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çamaşırları ayırmak:** Bir sepet dolusu çamaşırın var. Hepsini birden aynı programda yıkamazsın: beyazları ayrı, nazik kumaşları ayrı, "bu lekeli, sonra hallederim" dediklerini bir kenara koyarsın.
+
+Test paketi de böyledir. **Marker** (etiket) testlere takılan renkli mandallardır: "bu yavaş", "bu henüz hazır değil, atla", "bunun bozuk olduğunu biliyorum". Sonra `-k`/`-m` ile "sadece şu mandallı olanları yıka" dersin.
+</Callout>
+
+## 📖 Kavram
+**Marker**, bir teste pytest'in tanıdığı bir etiket yapıştırmaktır: `@pytest.mark.<isim>`. Üç hazır marker çok kullanılır:
+
+- **`skip`** — testi koşulsuz atla. Sebebini yazarsın: `@pytest.mark.skip(reason="API henuz yok")`.
+- **`skipif`** — koşullu atla. Örneğin sadece belirli Python sürümünde anlamlı bir test: `@pytest.mark.skipif(sys.version_info < (3, 11), reason="3.11 gerekiyor")`.
+- **`xfail`** — "expected failure": bu testin şu an **kalacağını biliyorum**. Henüz düzeltmediğin bir hatayı işaretlersin; test kalırsa paket yine de yeşil sayılır, ama beklenmedik şekilde *geçerse* pytest seni uyarır (`xpassed`).
+
+Ayrıca kendi marker'larını tanımlarsın: `@pytest.mark.slow`, `@pytest.mark.db` gibi. Bunları `pytest.ini`/`pyproject.toml`'da kaydedersin.
+
+### Test seçimi: -k ve -m
+- **`-k`** isimle seçer (ifade): `pytest -k "toplama"` → adında "toplama" geçen testleri çalıştırır. `-k "toplama and not negatif"` gibi mantık da yazılır.
+- **`-m`** marker'la seçer: `pytest -m slow` → sadece `slow` işaretli testler. `pytest -m "not slow"` → yavaşları atla (hızlı geri bildirim için günde yüzlerce kez bunu kullanırsın).
+
+### Flaky test
+**Flaky test** (kararsız test), kodda hiçbir değişiklik olmadan bazen geçip bazen kalan testtir; genelde zamanlama, sıralama veya dış dünya yüzünden. Bunlar paketin güvenini çürütür. Geçici olarak `xfail`/`skip` ile işaretleyip *neden* kararsız olduğunu araştırmak, herkesi yanlış kırmızıyla yormaktan iyidir. (Kalıcı çözüm: testi belirlenimci/deterministik hâle getirmek.)
+
+## ▶️ Örnek
+pytest dosyasında marker'lar şöyle görünür:
+
+```python
+# test_ozellikler.py
+import sys
+import pytest
+
+def test_hizli_toplama():
+    assert 2 + 2 == 4
+
+@pytest.mark.skip(reason="Odeme servisi henuz yazilmadi")
+def test_odeme():
+    assert odeme_yap() == "ok"
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="3.11 sozdizimi gerekiyor")
+def test_yeni_sozdizimi():
+    ...
+
+@pytest.mark.xfail(reason="Bilinen yuvarlama hatasi, issue #42")
+def test_bilinen_hata():
+    assert hesapla() == 0.3
+
+@pytest.mark.slow
+def test_buyuk_veri():
+    ...  # dakikalarca surer
+```
+
+Komut satırında seçim:
+
+```bash
+pytest -k "toplama"            # adinda 'toplama' gecen testler
+pytest -m slow                 # sadece 'slow' isaretliler
+pytest -m "not slow"           # yavaslari atla (hizli tur)
+pytest -k "toplama and not negatif"
+```
+
+Çıktı kabaca: geçen `.`, atlanan `s` (skipped), beklenen başarısız `x` (xfailed) harfleriyle gösterilir:
+
+```bash
+test_ozellikler.py .sx.                 [100%]
+2 passed, 1 skipped, 1 xfailed in 0.02s
+```
+
+## ▶️ Canlı Örnek
+"Koşullu atlama" fikrini saf Python ile görelim: bir koşula bakıp testi çalıştırmak ya da atlamak. pytest bunu `skipif` ile otomatik yapar; burada elle simüle ediyoruz.
+
+<PyCell code={`import sys
+
+def test_ozellik():
+    assert (2 ** 10) == 1024
+
+# skipif'in cekirdegi: bir kosula bakip atla ya da calistir
+gerekli_surum = (3, 8)
+if sys.version_info < gerekli_surum:
+    print(f"ATLANDI (skip): Python {gerekli_surum}+ gerekiyor")
+else:
+    test_ozellik()
+    print("GECTI: ozellik testi calisti")
+
+# xfail'in cekirdegi: kalmasini BEKLEDIGIMIZ test
+def bilinen_hatali():
+    return 0.1 + 0.2 == 0.3   # False olacak (yuvarlama)
+
+beklenen_basarisiz = not bilinen_hatali()
+if beklenen_basarisiz:
+    print("xfail: bilinen hata, paket yine de yesil sayilir")
+else:
+    print("xpass: BEKLENMEDIK sekilde gecti -> belki hata duzeldi, isareti kaldir")`} />
+
+## 🔬 Adım Adım
+1. Henüz hazır olmayan ya da geçici olarak çalışmayan testi `@pytest.mark.skip(reason=...)` ile işaretle; **sebebini mutlaka yaz**.
+2. Sadece belirli ortamda anlamlı testleri `@pytest.mark.skipif(kosul, reason=...)` ile koşula bağla.
+3. Bildiğin ama henüz düzeltmediğin bir hatayı `@pytest.mark.xfail(reason=..., issue)` ile işaretle; paket yeşil kalır, hata kayıt altında olur.
+4. Yavaş/dış-bağımlı testleri kendi marker'ınla (`@pytest.mark.slow`) etiketle ve `pyproject.toml`'da kaydet.
+5. Günlük geliştirmede `pytest -m "not slow"` ile hızlı tur at; CI'da tüm paketi çalıştır.
+6. Tek bir özelliğe odaklanırken `pytest -k "isim"` ile sadece ilgili testleri koştur.
+
+<Callout type="ipucu">
+`xfail` ile `skip` farkı önemlidir: `skip` testi **hiç çalıştırmaz**; `xfail` çalıştırır ama "kalması normal" der. Bir hatayı kayıt altına alıp gözlemeye devam etmek istiyorsan `xfail`, testin o an hiç anlamı yoksa (ortam yok, özellik silindi) `skip` kullan.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sebepsiz skip.** `@pytest.mark.skip` yazıp sebep yazmamak, aylar sonra "bu neden atlanıyor?" diye kimsenin bilmediği ölü testler bırakır. Her atlamanın bir `reason`'ı ve tercihen bir issue numarası olsun.
+</Callout>
+
+<Callout type="uyari">
+**Flaky testi kalıcı `xfail` ile gömmek.** İşaretlemek geçici çözümdür, *araştırma süresi kazanmak* içindir. `xfail`'i çözüm sanıp bırakırsan, gerçek hatalar bu kararsızlığın altında saklanır. İşareti bir görev/issue'ya bağla ve kökenini düzelt.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/marker-secim/ex1"
+  prompt="testler sözlüğü verilecek: anahtar test adı, değer (marker, fonksiyon). 'skip' marker'lı olanları çalıştırma, diğerlerini çağır. calisan ve atlanan adlarını iki listeye doldur. skip'liler hiç çağrılmamalı."
+  starterCode={`def t_toplama():\n    assert 1 + 1 == 2\n\ndef t_odeme():\n    raise AssertionError("servis yok")\n\ntestler = {\n    "t_toplama": ("run", t_toplama),\n    "t_odeme": ("skip", t_odeme),\n}\n\ncalisan = []\natlanan = []\n# testler uzerinde don: marker 'skip' ise atlanan'a ekle (cagirma),\n# degilse fonksiyonu cagir ve calisan'a ekle`}
+  tests={`assert calisan == ["t_toplama"]\nassert atlanan == ["t_odeme"]`}
+  hintOnFail={`for ad, (marker, fn) in testler.items(): if marker == "skip": atlanan.append(ad); else: fn(); calisan.append(ad). t_odeme'yi sakin cagirma, yoksa AssertionError firlar.`}
+  solution={`def t_toplama():\n    assert 1 + 1 == 2\n\ndef t_odeme():\n    raise AssertionError("servis yok")\n\ntestler = {\n    "t_toplama": ("run", t_toplama),\n    "t_odeme": ("skip", t_odeme),\n}\n\ncalisan = []\natlanan = []\nfor ad, (marker, fn) in testler.items():\n    if marker == "skip":\n        atlanan.append(ad)\n    else:\n        fn()\n        calisan.append(ad)\n\nassert calisan == ["t_toplama"]\nassert atlanan == ["t_odeme"]\nprint("Secim dogru calisti")`}
+/>
+
+## 📝 Özet
+- **Marker**, testlere yapıştırılan etiketlerdir: `@pytest.mark.<isim>`.
+- `skip` koşulsuz atlar, `skipif` koşula bağlar, `xfail` "kalması beklenen" hatayı kayıt altına alır (geçerse `xpass` uyarısı verir).
+- `-k` isimle, `-m` marker'la test seçer; `pytest -m "not slow"` hızlı tur için günlük araçtır.
+- **Flaky test** kararsız testtir; geçici işaretleme süre kazandırır ama kalıcı çözüm testi belirlenimci yapmaktır.
+- Her `skip`/`xfail`'in bir `reason`'ı olsun; işareti çözüm değil, takip edilen bir görev olarak gör.

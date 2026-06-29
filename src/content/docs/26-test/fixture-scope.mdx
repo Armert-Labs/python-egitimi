@@ -1,0 +1,117 @@
+---
+title: "Fixture Scope ve autouse"
+description: "function/class/module/session scope, autouse fixture'lar ve izolasyon-maliyet dengesi"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **fixture scope**'unu (kapsam: bir fixture'ın ne kadar sık kurulup yıkılacağı) öğreneceksin. Bir fixture her test için mi, yoksa tüm dosya/oturum için bir kez mi hazırlansın? Yanlış kapsam ya **test sızıntısına** (bir testin diğerini kirletmesi) ya da gereksiz yavaşlığa yol açar. Ayrıca `autouse` (test istemeden otomatik çalışan fixture) kavramını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoranda masa kurulumu:** Çatal-bıçak her **müşteri** için yeniden serilir — biri kalkınca temiz takım gelir (function scope: her test taze veri alır). Ama mutfaktaki fırın sabah bir kez ısıtılır, tüm gün açık kalır (session scope: pahalı kurulum bir kez yapılır).
+
+Her müşteriye yeni fırın kurmak saçma (yavaş); ama herkese aynı kirli çatalı vermek tehlikeli (sızıntı). Doğru kapsam, **ne kadar pahalı** ve **ne kadar paylaşılabilir** olduğuna göre seçilir.
+</Callout>
+
+## 📖 Kavram
+pytest fixture'ı bir `scope` parametresi alır: `@pytest.fixture(scope="...")`. Dört değer vardır, dardan genişe:
+
+- **`function`** (varsayılan) — **her test fonksiyonu** için yeniden kurulur ve yıkılır. En güvenli; her test taze ortam alır, izolasyon tam.
+- **`class`** — bir test sınıfındaki tüm testler için **bir kez**.
+- **`module`** — bir test dosyasındaki tüm testler için **bir kez**.
+- **`session`** — tüm test koşusu boyunca **bir kez** (en pahalı kurulumlar için: veritabanı başlatmak, büyük dosya yüklemek).
+
+Kural sezgisi: **Kurulum ucuzsa `function` kullan** (her test taze). **Kurulum pahalıysa ve testler onu değiştirmiyorsa** daha geniş scope ile bir kez kur, paylaş.
+
+### Kurulum ve yıkım: yield
+Fixture içinde `yield` kullanırsan, `yield`'den **önce**ki kısım kurulum, **sonra**ki kısım yıkımdır (temizlik). pytest yield noktasında testi çalıştırır, test bitince yield sonrasını çalıştırır:
+
+```python
+@pytest.fixture(scope="module")
+def baglanti():
+    db = baglan()       # kurulum (modulde 1 kez)
+    yield db            # testler bunu kullanir
+    db.kapat()          # yikim (modul bitince 1 kez)
+```
+
+### autouse
+`@pytest.fixture(autouse=True)` ile işaretlenen fixture, test onu **parametre olarak istemese bile** otomatik çalışır. Her testte gereken ortak kurulum için kullanışlıdır (örneğin her testten önce saati sabitlemek, her testten sonra geçici durumu temizlemek). Ama "görünmez" olduğu için aşırı kullanımı testleri anlaşılmaz yapar.
+
+## ▶️ Canlı Örnek
+Tarayıcı pytest çalıştıramaz; ama scope'un *etkisini* saf Python ile sayaçla görebilirsin: pahalı kurulum kaç kez çalışıyor? `function` her testte, `module`/`session` bir kez.
+
+<PyCell code={`# "Pahali kurulum" kac kez calisti, sayalim
+kurulum_sayaci = {"function": 0, "module": 0}
+
+def pahali_kurulum(scope):
+    kurulum_sayaci[scope] += 1
+    return [1, 2, 3]   # taze veri
+
+testler = ["test_a", "test_b", "test_c"]
+
+# function scope: HER test icin yeniden kur
+print("--- function scope ---")
+for t in testler:
+    veri = pahali_kurulum("function")   # her seferinde calisir
+    veri.append(99)                     # test veriyi kirletse bile...
+    print(f"{t}: veri={veri} (taze, sizinti yok)")
+
+# module scope: bir kez kur, PAYLAS
+print("--- module scope ---")
+paylasilan = pahali_kurulum("module")   # sadece 1 kez
+for t in testler:
+    print(f"{t}: paylasilan={paylasilan}")
+    paylasilan.append(0)                # DIKKAT: kirletirse sonraki test gorur!
+
+print("kurulum sayaclari:", kurulum_sayaci)
+assert kurulum_sayaci["function"] == 3   # her test
+assert kurulum_sayaci["module"] == 1     # bir kez
+print("Gozlem: function izolasyon verir, module hizi verir ama sizinti riski tasir")`} />
+
+## 🔬 Adım Adım
+1. Fixture'ın kurulumu ne kadar **pahalı**? (zaman, kaynak) Ucuzsa `function` bırak.
+2. Testler fixture'ı **değiştiriyor mu**? Değiştiriyorsa paylaşmak tehlikelidir; `function` daha güvenli.
+3. Pahalı ama testler tarafından değiştirilmeyen kurulum (salt-okunur büyük veri, bağlantı) → `module` veya `session`.
+4. Kurulum + temizlik gerekiyorsa `yield` kullan: öncesi kurulum, sonrası yıkım.
+5. Her testte sessizce gereken ortak hazırlık → `autouse=True`, ama ölçülü kullan.
+6. Bir test diğerini etkiliyorsa (sıraya bağlı kalma/geçme) ilk şüphelin: **çok geniş scope**'lu, değiştirilen bir fixture.
+
+<Callout type="ipucu">
+Geniş scope'lu bir fixture'da **değiştirilebilir** veri (liste, sözlük, nesne) paylaşıyorsan, her testin işini bitince eski hâline döndürdüğünden emin ol; ya da o veriyi `function` scope'unda taze üret. "Hız" uğruna izolasyonu kaybetmek, bulması en zor test hatalarını doğurur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hız için her şeyi `session` yapmak.** Pahalı diye tüm fixture'ları `session`'a çekersen, testler ortak değiştirilebilir durumu paylaşır ve **birbirini kirletir**. Sonuç: testler tek başına geçer, birlikte koşunca kalır (ya da sırayı değiştirince sonuç değişir). İzolasyon, hızdan daha değerlidir; sadece gerçekten pahalı ve salt-okunur kurulumları genişlet.
+</Callout>
+
+<Callout type="uyari">
+**Aşırı `autouse`.** Her şeyi otomatik çalışan fixture'a koymak testin "görünmez" yan etkilerle dolmasına yol açar; bir test neden öyle davranıyor anlamak için her autouse fixture'ı tek tek okumak gerekir. Açık (testin parametre olarak istediği) fixture'ı tercih et; autouse'u gerçekten her teste lazım olan azıcık kuruluma sakla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/fixture-scope/ex1"
+  prompt="kur(scope, sayac) fonksiyonu yaz: sayac sözlüğünde scope anahtarını 1 artırsın ve yeni bir liste [1,2,3] döndürsün. Sonra 3 test için function-scope'ta her seferinde kur çağır (sayac['function']==3 olmalı), module-scope'ta bir kez çağır (sayac['module']==1 olmalı)."
+  starterCode={`def kur(scope, sayac):\n    # sayac[scope] += 1 yap, [1, 2, 3] dondur\n    pass\n\nsayac = {"function": 0, "module": 0}\n\n# function: 3 test icin 3 kez kur\nfor _ in range(3):\n    pass\n\n# module: 1 kez kur, paylas\n\n# assert sayac['function'] == 3 ve sayac['module'] == 1`}
+  tests={`assert sayac["function"] == 3\nassert sayac["module"] == 1`}
+  hintOnFail={`kur icinde: sayac[scope] = sayac[scope] + 1; return [1,2,3]. function dongusunde her tur kur('function', sayac) cagir (3 kez). module icin dongu disinda 1 kez kur('module', sayac) cagir.`}
+  solution={`def kur(scope, sayac):\n    sayac[scope] += 1\n    return [1, 2, 3]\n\nsayac = {"function": 0, "module": 0}\n\nfor _ in range(3):\n    veri = kur("function", sayac)\n\npaylasilan = kur("module", sayac)\nfor _ in range(3):\n    _ = paylasilan\n\nassert sayac["function"] == 3\nassert sayac["module"] == 1\nprint("Scope sayaclari dogru")`}
+/>
+
+## 📝 Özet
+- **Scope**, bir fixture'ın ne kadar sık kurulup yıkılacağını belirler: `function` (her test), `class`, `module`, `session` (tüm koşu).
+- Varsayılan `function` en güvenlidir: her test taze ortam alır, izolasyon tamdır.
+- Pahalı **ve** testlerce değiştirilmeyen kurulumları `module`/`session`'a genişlet; ucuz ya da değiştirilen veriyi `function`'da tut.
+- `yield` ile kurulum (öncesi) ve yıkım (sonrası) yazılır; `autouse=True` test istemeden otomatik çalışır.
+- En sinsi test hatası: geniş scope'lu, değiştirilen fixture → test sızıntısı. İzolasyonu hızdan üstün tut.

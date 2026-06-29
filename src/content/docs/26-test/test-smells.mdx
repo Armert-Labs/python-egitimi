@@ -1,0 +1,119 @@
+---
+title: "Test Kokuları ve AAA Deseni"
+description: "Kırılgan, yavaş ve sıraya-bağımlı testler; Arrange-Act-Assert deseniyle temiz test yazma"
+sidebar:
+  order: 4.4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **test kokularını** (test smells: kötü yazılmış testin uyarı işaretleri) tanımayı öğreneceksin: **kırılgan** (fragile: davranış değişmeden kırılan), **yavaş** ve **sıraya-bağımlı** (order-dependent: başka teste göre geçip kalan) testler. Sonra her testi okunur ve sağlam yapan **AAA desenini** (Arrange-Act-Assert: Hazırla-Çalıştır-Doğrula) göreceksin. Amaç: test yazmayı değil, *iyi* test yazmayı öğrenmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yangın alarmı:** İyi bir yangın alarmı, sadece **gerçek yangında** öter ve nerede yandığını gösterir. Kötü alarm ise tost yapınca da, kapı çarpınca da öter (kırılgan); ya da pili bitince susar (yavaş/güvenilmez); ya da sadece komşunun alarmı çaldıysa çalar (sıraya-bağımlı).
+
+Bir süre sonra herkes kötü alarmı **umursamamaya** başlar — asıl tehlike de budur. Kötü testler de aynen güveni öldürür; insanlar kırmızıyı "yine yanlış alarm" diye geçer.
+</Callout>
+
+## 📖 Kavram
+
+### Kırılgan test (fragile)
+Kodun **davranışı** değişmediği halde, iç yapısı azıcık değişince kırılan test. Genelde aşırı-mock'lama, tam metin eşleştirme (`==` ile koca bir HTML), ya da implementasyon detayına bağlanmaktan doğar. Refactor'u cezalandırır.
+
+### Yavaş test
+Her koşuda saniyeler/dakikalar süren test. Genelde gerçek dış dünyaya (ağ, disk, `sleep`, büyük döngü) dokunur. Yavaş test, sık çalıştırılmaz; çalıştırılmayan test koruma sağlamaz.
+
+### Sıraya-bağımlı test (order-dependent)
+Tek başına geçen ama başka bir testten **sonra** koşunca kalan (ya da tersi) test. Sebebi neredeyse her zaman **paylaşılan değiştirilebilir durum** (global değişken, ortak sözlük, temizlenmeyen dosya). En sinsi kokudur: testler "bazen" kalır.
+
+### AAA deseni: Arrange-Act-Assert
+İyi bir test üç net bölümden oluşur:
+
+1. **Arrange (Hazırla):** Girdiyi/ortamı kur. (Veri, nesne, fixture.)
+2. **Act (Çalıştır):** Test edilen **tek** işi yap. (Genelde tek satır/çağrı.)
+3. **Assert (Doğrula):** Sonucu beklenenle karşılaştır.
+
+Bu üçlü, testi okunur yapar: "neyi hazırladık, neyi çalıştırdık, neyi bekledik" bir bakışta görünür. Her test **tek bir şeyi** doğrulamalı; "Act" tek olmalı.
+
+## ▶️ Canlı Örnek
+En sinsi koku olan **sıraya-bağımlı testi** canlı görelim: paylaşılan global yüzünden testler sıraya göre geçip kalıyor. Sonra AAA + izolasyonla düzeltiyoruz.
+
+<PyCell code={`# --- KOTU: paylasilan global durum (sirali-bagimli) ---
+sepet = []   # GLOBAL: testler paylasiyor
+
+def test_ekle():
+    sepet.append("elma")
+    assert len(sepet) == 1     # tek basina dogru
+
+def test_bos_baslar():
+    assert len(sepet) == 0     # 'sepet bos baslamali' varsayiyor
+
+test_ekle()
+try:
+    test_bos_baslar()
+    print("test_bos_baslar gecti")
+except AssertionError:
+    print("KALDI: test_ekle'den sonra sepet bos degil -> sirali-bagimli koku!")
+
+# --- IYI: AAA + her test taze veri (izolasyon) ---
+def yeni_sepet():
+    return []                  # her test kendi verisini kurar
+
+def test_ekle_iyi():
+    s = yeni_sepet()           # Arrange: taze ortam
+    s.append("elma")           # Act
+    assert s == ["elma"]       # Assert
+
+def test_bos_iyi():
+    s = yeni_sepet()           # Arrange: taze, baskasindan etkilenmez
+    assert s == []             # Assert
+
+test_ekle_iyi()
+test_bos_iyi()
+print("Iyi testler sirali-bagimsiz: her biri kendi verisini kurdu (AAA)")`} />
+
+## 🔬 Adım Adım
+1. Testi üç bölüme ayır: **Arrange** (hazırla), **Act** (tek iş), **Assert** (doğrula). Aralarına boş satır koyup görünür yap.
+2. Her test **tek** davranışı doğrulasın; bir testte beş ayrı şeyi assert ediyorsan, muhtemelen beş teste bölmelisin.
+3. **Paylaşılan değiştirilebilir durumu** (global, ortak sözlük) yok et; her test kendi verisini kursun (fixture/taze nesne).
+4. Yavaş kısımları (ağ, disk, uyku) **fake/stub** ile değiştir; testler milisaniyede koşsun.
+5. Kırılgan eşleştirmeleri gevşet: koca metin yerine **anlamlı parçayı** doğrula (örn. "şu alan şu değeri içeriyor mu").
+6. Testleri **rastgele sırada** çalıştırmayı dene (`pytest-randomly`); sıraya-bağımlı kokuları ortaya çıkarır.
+
+<Callout type="ipucu">
+İyi test ismi de AAA kadar önemlidir: `test_3` değil, `test_bos_sepete_eklenince_uzunluk_bir_olur`. İsim, testin **ne doğruladığını** anlatmalı; kaldığında raporda ismi okuyup ne bozulduğunu anlamalısın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bir testte birden çok "Act".** Tek testte önce ekle, sonra sil, sonra güncelle, sonra hepsini assert et... Bu test kalınca **hangi adımda** bozulduğunu bilemezsin. Her testte tek bir Act olsun; çok adım gerekiyorsa ayrı testlere böl.
+</Callout>
+
+<Callout type="uyari">
+**Kalmasın diye testi gevşetmek.** Kırılgan test seni rahatsız edince `assert sonuc == 5`'i silip `assert sonuc is not None` yapmak kolaydır — ama bu testi **yalancı yeşile** çevirir. Kokunun kaynağını (aşırı-mock, paylaşılan durum) düzelt; doğrulamayı zayıflatma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/test-smells/ex1"
+  prompt="Sıraya-bağımlılığı düzelt: yeni_kullanici() her çağrıda taze bir {'puan': 0} sözlüğü döndürsün (global kullanma). Sonra AAA ile test_puan_ekle yaz: Arrange taze kullanıcı al, Act puanını 10 yap, Assert 10 olduğunu doğrula. test_baslangic_sifir ayrı taze kullanıcıyla 0 doğrulasın."
+  starterCode={`def yeni_kullanici():\n    # her cagrida TAZE {'puan': 0} dondur (global yok)\n    pass\n\ndef test_puan_ekle():\n    # Arrange: k = yeni_kullanici()\n    # Act: k['puan'] = 10\n    # Assert: assert k['puan'] == 10\n    pass\n\ndef test_baslangic_sifir():\n    # Arrange + Assert: taze kullanici puani 0 olmali\n    pass\n\ntest_puan_ekle()\ntest_baslangic_sifir()`}
+  tests={`a = yeni_kullanici()\nb = yeni_kullanici()\na["puan"] = 99\nassert b["puan"] == 0\ntest_puan_ekle()\ntest_baslangic_sifir()`}
+  hintOnFail={`yeni_kullanici icinde her seferinde return {'puan': 0} yaz (disarida bir global sozluk PAYLASMA, yoksa testler birbirini etkiler). test_puan_ekle: k = yeni_kullanici(); k['puan'] = 10; assert k['puan'] == 10.`}
+  solution={`def yeni_kullanici():\n    return {"puan": 0}\n\ndef test_puan_ekle():\n    k = yeni_kullanici()\n    k["puan"] = 10\n    assert k["puan"] == 10\n\ndef test_baslangic_sifir():\n    k = yeni_kullanici()\n    assert k["puan"] == 0\n\ntest_puan_ekle()\ntest_baslangic_sifir()\nprint("Izole, AAA duzeninde testler")`}
+/>
+
+## 📝 Özet
+- **Test kokuları**: kırılgan (davranış değişmeden kırılan), yavaş (sık koşulmayan), sıraya-bağımlı (paylaşılan durumdan birbirini etkileyen).
+- **AAA deseni**: Arrange (hazırla) → Act (tek iş) → Assert (doğrula). Her test tek davranışı, okunur biçimde doğrular.
+- Sıraya-bağımlılığın kaynağı genelde paylaşılan değiştirilebilir durumdur; her teste taze veri ver.
+- Yavaşı fake/stub ile hızlandır; kırılganı implementasyondan koparıp davranışa bağla.
+- Testi "kalmasın diye" gevşetme; kokunun kökenini düzelt. İyi isim, kalan testte ne bozulduğunu söyler.

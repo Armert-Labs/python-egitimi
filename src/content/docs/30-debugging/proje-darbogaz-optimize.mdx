@@ -1,0 +1,183 @@
+---
+title: "Proje: Darboğazı Ölç ve Optimize Et"
+description: "Yavaş bir programı profilleyip (ölçerek) optimize etme ve önce/sonra ölçüm projesi"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede yavaş bir programı **disiplinle** hızlandıracaksın: önce ölç, darboğazı bul, optimize et, sonra *tekrar ölç* ve gerçekten hızlandığını kanıtla. Profilleme, örnekleme profiler kavramı, bellek profili ve cache/veri-yapısı derslerini tek bir "önce ölç, sonra optimize et" akışında birleştireceğiz. Altın kural: **tahminle değil, ölçümle.**
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Antrenörün kronometresi.** İyi bir koşu antrenörü "bence bacakların zayıf" deyip rastgele çalıştırmaz. Önce **kronometreyle** koşuyu ölçer, hangi 100 metrede yavaşladığını görür (darboğaz), sadece o bölüme çalışır, sonra **tekrar ölçer**. Gelişmeyi his değil, saniye söyler.
+
+Kodu optimize etmek de budur: önce/sonra ölçümü olmayan bir "iyileştirme", aslında işe yarayıp yaramadığını bilmediğin bir bahistir.
+</Callout>
+
+## 📋 Plan
+Beş adımlı optimizasyon disiplini:
+
+1. **Adım 1 — Taban ölçüm (baseline):** Programın ilk hâlini `timeit` ile ölç. Bu, kıyas noktan.
+2. **Adım 2 — Profil:** `cProfile` ile zamanı *hangi fonksiyonun* yediğini bul (darboğaz).
+3. **Adım 3 — Bellek bak:** `tracemalloc` ile gereksiz bir bellek şişmesi var mı kontrol et.
+4. **Adım 4 — Optimize et:** Darboğaza odaklan — doğru veri yapısı (`set`) ve/veya cache (`lru_cache`).
+5. **Adım 5 — Tekrar ölç:** Aynı `timeit`'i çalıştır; önce/sonra farkını sayıyla kanıtla.
+
+## 🧩 Adım 1 — Taban Ölçüm
+Yavaş bir program: bir listede tekrar eden sayıları, her biri için listeyi baştan tarayarak buluyor. Önce ne kadar sürdüğünü ölçelim:
+
+<PyCell code={`import timeit, random
+
+random.seed(0)
+VERI = [random.randint(0, 500) for _ in range(2000)]
+SORGULAR = [random.randint(0, 500) for _ in range(2000)]
+
+def kac_kez_var_yavas(veri, sorgular):
+    sonuc = []
+    for s in sorgular:
+        sayac = 0
+        for x in veri:          # her sorgu icin TUM listeyi tara -> O(n*m)
+            if x == s:
+                sayac += 1
+        sonuc.append(sayac)
+    return sonuc
+
+taban = timeit.timeit(lambda: kac_kez_var_yavas(VERI, SORGULAR), number=3)
+print("Taban sure:", round(taban, 4), "saniye")`} />
+
+Bu bizim **baseline**'ımız. Henüz hiçbir şey değiştirmedik; sadece kıyas için bir sayı aldık. Optimizasyonun "önce" yarısı.
+
+## 🧩 Adım 2 — Profil ile Darboğazı Bul
+"Yavaş" hissini somutlaştıralım: zaman tam olarak nerede yanıyor?
+
+<PyCell code={`import cProfile, pstats, io
+
+def kac_kez_var_yavas(veri, sorgular):
+    sonuc = []
+    for s in sorgular:
+        sayac = 0
+        for x in veri:
+            if x == s:
+                sayac += 1
+        sonuc.append(sayac)
+    return sonuc
+
+pr = cProfile.Profile()
+pr.enable()
+kac_kez_var_yavas(VERI, SORGULAR)
+pr.disable()
+
+akis = io.StringIO()
+pstats.Stats(pr, stream=akis).sort_stats("tottime").print_stats(2)
+print(akis.getvalue())`} />
+
+Profil, zamanın neredeyse tamamının `kac_kez_var_yavas` içindeki iç içe döngüde geçtiğini gösterir. Sorun açık: her sorgu için tüm listeyi taramak O(n*m) — yani 2000 x 2000 = 4 milyon karşılaştırma. Darboğaz, **yanlış veri yapısı**.
+
+## 🧩 Adım 3 — Belleği Kontrol Et
+Optimize etmeden önce bir de belleğe bakalım; çözümümüz (sayaç sözlüğü) makul bellekte mi?
+
+<PyCell code={`import tracemalloc
+from collections import Counter
+
+tracemalloc.start()
+ilk = tracemalloc.take_snapshot()
+
+sayim = Counter(VERI)        # tek geciste tum sayilari say
+
+son = tracemalloc.take_snapshot()
+fark = son.compare_to(ilk, "lineno")
+current, peak = tracemalloc.get_traced_memory()
+print("Counter tepe bellek:", round(peak / 1024, 1), "KB")
+tracemalloc.stop()
+print("Ornek sayim[0]:", sayim[0])`} />
+
+`Counter` (sözlük tabanlı sayaç) tüm listeyi *bir kez* gezip her sayının kaç kez geçtiğini saklar — bellek maliyeti küçük, getirisi büyük. Bellek tarafı temiz; optimizasyona güvenle geçebiliriz.
+
+## 🧩 Adım 4 — Optimize Et
+Darboğaz "her sorgu için listeyi yeniden tara" idi. Çözüm: listeyi **bir kez** sayıp sözlükte tut, sorguları O(1) ile cevapla:
+
+<PyCell code={`from collections import Counter
+
+def kac_kez_var_hizli(veri, sorgular):
+    sayim = Counter(veri)          # tek gecis: O(n)
+    return [sayim.get(s, 0) for s in sorgular]   # her sorgu O(1)
+
+# Dogrulama: ayni sonucu mu veriyor?
+def kac_kez_var_yavas(veri, sorgular):
+    return [sum(1 for x in veri if x == s) for s in sorgular]
+
+ornek_v = [1, 2, 2, 3, 3, 3]
+ornek_s = [2, 3, 9]
+print("yavas:", kac_kez_var_yavas(ornek_v, ornek_s))
+print("hizli:", kac_kez_var_hizli(ornek_v, ornek_s))
+assert kac_kez_var_hizli(ornek_v, ornek_s) == kac_kez_var_yavas(ornek_v, ornek_s)
+print("Sonuclar ozdes -> optimizasyon davranisi bozmadi")`} />
+
+Kritik nokta: optimize edilen kod **aynı sonucu** vermeli. `assert` ile bunu doğruladık. Hızlı ama yanlış bir cevap, optimizasyon değil regresyondur.
+
+## 🧩 Adım 5 — Tekrar Ölç ve Kanıtla
+Şimdi "sonra" yarısı: aynı `timeit`'i yeni kodla çalıştırıp önce/sonra farkını sayıyla görelim:
+
+<PyCell code={`import timeit, random
+from collections import Counter
+
+random.seed(0)
+VERI = [random.randint(0, 500) for _ in range(2000)]
+SORGULAR = [random.randint(0, 500) for _ in range(2000)]
+
+def yavas(veri, sorgular):
+    return [sum(1 for x in veri if x == s) for s in sorgular]
+
+def hizli(veri, sorgular):
+    sayim = Counter(veri)
+    return [sayim.get(s, 0) for s in sorgular]
+
+t_yavas = timeit.timeit(lambda: yavas(VERI, SORGULAR), number=3)
+t_hizli = timeit.timeit(lambda: hizli(VERI, SORGULAR), number=3)
+print("Once :", round(t_yavas, 4), "saniye")
+print("Sonra:", round(t_hizli, 5), "saniye")
+print("Kazanc:", round(t_yavas / t_hizli), "kat daha hizli")`} />
+
+İşte kanıt: aynı işi yapan iki kod, ama O(n*m) yerine O(n) yaklaşımı onlarca/yüzlerce kat hızlı. "Bence hızlandı" değil, **ölçtük ve gösterdik**. Optimizasyon döngüsü tamamlandı.
+
+## ✅ Kontrol Listesi
+İyi bir optimizasyon turunda şunların hepsi olmalı:
+
+- [ ] **Taban ölçüm aldın:** değişiklikten *önce* bir kıyas sayısı var.
+- [ ] **Profille darboğazı buldun:** tahminle değil, `cProfile` ile zamanı yiyen fonksiyonu gördün.
+- [ ] **Belleği kontrol ettin:** çözüm bellek tarafında bir sorun yaratmıyor.
+- [ ] **Davranışı korudun:** optimize kod, eski kodla *aynı sonucu* veriyor (`assert`).
+- [ ] **Tekrar ölçtün:** önce/sonra farkını sayıyla kanıtladın; gerçekten hızlandı.
+- [ ] **Hızlanmadıysa geri aldın:** her "iyileştirme" işe yaramaz; ölçüm onaylamadıysa değişikliği at.
+
+<Callout type="ipucu">
+**Pro Mod: gerçek üretimde.** Bu projede `cProfile` (deterministik) kullandık çünkü geliştirme ortamındayız. Canlı bir serviste aynı darboğazı `py-spy record` ile flame graph üreterek, sistemi yavaşlatmadan bulurdun. Bellek tarafında ise `scalene` CPU+bellek'i birlikte gösterir. Disiplin aynı: ölç → bul → düzelt → tekrar ölç.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Önce/sonra ölçümü olmadan "optimize ettim" demek.** Taban ölçüm yoksa, hızlandığını da yavaşladığını da bilemezsin. Her optimizasyon bir "önce" sayısıyla başlar, bir "sonra" sayısıyla biter.
+</Callout>
+
+<Callout type="uyari">
+**Davranışı bozarak hızlandırmak.** En hızlı kod, yanlış cevap veren koddur. Optimize ettikten sonra eski ve yeni kodun çıktısını `assert ... == ...` ile karşılaştır; hız asla doğruluktan önce gelmez.
+</Callout>
+
+<Callout type="uyari">
+**Darboğaz olmayan yeri optimize etmek.** Profil "zaman şurada" derken, kodun başka bir köşesini "şıklaştırmak" boşa emektir. Sadece profilin gösterdiği %3'lük kritik koda dokun; gerisini sade bırak.
+</Callout>
+
+## 📝 Özet
+- Optimizasyon bir disiplindir: **taban ölç → profil → (bellek) → optimize → tekrar ölç**.
+- **Baseline olmadan optimizasyon yoktur:** önce bir kıyas sayısı al.
+- Darboğazı **profil** gösterir (tahmin değil); en büyük kazanç genelde **veri yapısı** (O(n*m) → O(n)).
+- Optimize kod eski kodla **aynı sonucu** vermeli — `assert` ile doğrula; hız doğruluktan önce gelmez.
+- Sonunda **tekrar ölç**: hızlanmayı sayıyla kanıtla, kanıtlayamadıysan değişikliği geri al.

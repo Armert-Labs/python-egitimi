@@ -1,0 +1,95 @@
+---
+title: Merge vs Rebase
+description: "Merge ile rebase farkı, lineer tarih, ve altın kural: paylaşılan dalı rebase etme"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir dalı ana hatta katmanın **iki yolu** var: `merge` (birleştir) ve `rebase` (yeniden taban al). İkisi de işi taşır ama tarihi çok farklı gösterir. Bu derste ikisinin farkını, hangisinin ne zaman seçileceğini ve en kritik kural olan **altın kuralı** (paylaşılan dalı asla rebase etme) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki yol günlüğüne yazmak:** Diyelim sen ve arkadaşın ayrı yollardan aynı tepeye tırmandınız.
+
+- **Merge** der ki: "İki yolu da günlüğe çiz, sonunda birleştik" — gerçeği olduğu gibi gösterir, çatallanma ve birleşme noktası görünür.
+- **Rebase** der ki: "Sanki ben de senin yolundan başlamışım gibi günlüğü baştan, tek düz çizgi olarak yeniden yaz" — temiz, düz bir hikâye olur ama olayların gerçek zaman sırasını biraz değiştirir.
+
+Merge dürüst ve dağınık; rebase temiz ama tarihi yeniden yazar. İkisinin de yeri var.
+</Callout>
+
+## 📖 Kavram
+- **Merge** → iki dalı birleştiren, **iki parent'lı** özel bir commit ("merge commit") oluşturur. Tarih çatallanmış ve birleşmiş olarak görünür. Hiçbir mevcut commit değişmez; sadece üste yeni bir commit eklenir.
+- **Rebase** → senin dalındaki commit'leri **alıp**, hedef dalın *en güncel ucuna* sanki baştan oradan başlamışsın gibi tek tek yeniden uygular. Sonuç: düz (lineer) bir tarih, merge commit yok. Ama commit'lerin **hash'leri değişir** — yani bunlar teknik olarak *yeni* commit'lerdir.
+- **Lineer tarih** → rebase'in sonucu: çatal yok, düz bir zincir. `git log` okuması kolay olur.
+- **Altın kural (golden rule)** → **Başkalarının da kullandığı (push edilmiş, paylaşılan) bir dalı asla rebase etme.** Rebase commit hash'lerini değiştirdiği için, o dalı çekmiş olan arkadaşının geçmişiyle seninki çakışır ve büyük karışıklık çıkar.
+
+```bash
+# Merge: ozellik dalini main'e birlestir (cataldan birlesme commit'i olur)
+git checkout main
+git merge ozellik
+
+# Rebase: ozellik dalini main'in ucune tasi (duz tarih)
+git checkout ozellik
+git rebase main
+```
+
+## 💻 Canlı Örnek
+Altın kuralı bir karar fonksiyonuyla modelleyelim: bir dalı rebase etmek güvenli mi?
+
+<PyCell code={`def rebase_guvenli_mi(dal):
+    # dal: {"ad":..., "push_edildi": bool, "baskalari_kullaniyor": bool}
+    if dal["push_edildi"] and dal["baskalari_kullaniyor"]:
+        return (False, "ALTIN KURAL: paylasilan dali rebase etme -> merge kullan")
+    return (True, "Yerel/kisisel dal -> rebase guvenli, tarihi temizleyebilirsin")
+
+dallar = [
+    {"ad": "ozellik-yerel", "push_edildi": False, "baskalari_kullaniyor": False},
+    {"ad": "feature-takim", "push_edildi": True,  "baskalari_kullaniyor": True},
+    {"ad": "deneme", "push_edildi": True, "baskalari_kullaniyor": False},
+]
+for d in dallar:
+    ok, sebep = rebase_guvenli_mi(d)
+    print(d["ad"], "->", "REBASE OK" if ok else "MERGE", "|", sebep)`} />
+
+## 🔬 Adım Adım
+1. **Durumunu belirle** → dalın hâlâ yalnızca senin makinende mi (yerel/kişisel) yoksa push edilip başkalarınca mı kullanılıyor?
+2. **Yerelse → rebase düşün** → PR açmadan önce `git rebase main` ile dalını günceller, düz ve temiz bir tarih elde edersin.
+3. **Paylaşılıyorsa → merge** → `git merge main` ile güncellersin; kimsenin geçmişini bozmazsın.
+4. **Çakışma çıkarsa** → rebase sırasında her commit yeniden uygulanırken çakışma çıkabilir; çöz, `git add`, sonra `git rebase --continue`. Vazgeçmek istersen `git rebase --abort` seni başladığın yere geri döndürür.
+5. **PR akışında karar** → birçok takım: dalı `rebase` ile temizle (yerelken), sonra PR'ı `merge` (ya da squash-merge) ile ana hatta al. İkisi birbirini tamamlar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Push edilmiş dalı rebase edip sonra force-push'lamak.** `git push --force` ile arkadaşlarının üstüne yazarsan, onların commit'leri "kaybolmuş" gibi görünür ve herkes çakışmaya boğulur. Paylaşılan dalda bu felakettir. Mecbur kalırsan `--force-with-lease` görece daha güvenlidir ama yine de paylaşılan dalda kaçın.
+</Callout>
+
+<Callout type="uyari">
+**"Rebase merge'ten iyidir" sanmak.** İkisi rakip değil, farklı araçtır. Rebase tarihi *yeniden yazar* (yeni hash'ler), merge tarihi *olduğu gibi korur*. Yerel temizlik için rebase, paylaşılan birleştirme için merge. Birini diğerine kör tercih etme; bağlama bak.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/merge-vs-rebase/ex1"
+  prompt={`Bir dalı entegre etme stratejisine karar ver. 'durum' sözlüğüne göre: dal push edilmiş VE başkaları kullanıyorsa 'karar' = "merge", aksi halde 'karar' = "rebase" olsun. Bu, altın kuralın koddaki halidir.`}
+  setup={`durum = {"push_edildi": True, "baskalari_kullaniyor": True}`}
+  starterCode={`# Altin kural: paylasilan dal -> merge, yoksa -> rebase\nkarar = ...\n`}
+  tests={`assert karar == "merge"`}
+  hintOnFail={`karar = "merge" if (durum["push_edildi"] and durum["baskalari_kullaniyor"]) else "rebase"`}
+  solution={`karar = "merge" if (durum["push_edildi"] and durum["baskalari_kullaniyor"]) else "rebase"`}
+/>
+
+## 📝 Özet
+- **Merge** iki parent'lı birleşme commit'i oluşturur; tarih çatallı ama dürüst, hiçbir commit değişmez.
+- **Rebase** commit'leri hedefin ucuna yeniden uygular; düz (lineer) tarih ama **hash'ler değişir** (yeni commit'ler).
+- **Altın kural:** paylaşılan/push edilmiş dalı **asla rebase etme** — başkalarının geçmişini bozarsın.
+- Tipik akış: yerel dalı `rebase` ile temizle, paylaşılan birleştirmeyi `merge` ile yap.
+- `git rebase --abort` seni güvenle başa döndürür; takılırsan kullan.

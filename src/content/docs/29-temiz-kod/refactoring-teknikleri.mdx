@@ -1,0 +1,135 @@
+---
+title: Refactoring Teknikleri
+description: "Güvenli refactoring: test kalkanı altında extract function, introduce parameter object ve küçük adımlar disiplini."
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Geçen derste kötü kodu *teşhis* etmeyi öğrendin. Bu derste **refactoring** (kodun *davranışını değiştirmeden* iç yapısını iyileştirme) yapmayı öğreneceksin. En önemli kuralı baştan söyleyelim: refactoring **test kalkanı** (test safety net: değişiklikten önce yazılmış, davranışın bozulmadığını kanıtlayan testler) altında, **küçük adımlarla** yapılır. İki klasik teknik göreceğiz: **extract function** (fonksiyon çıkarma) ve **introduce parameter object** (parametreleri tek nesnede toplama).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dağcının emniyet ipi:** Bir kaya tırmanışçısı her hamleden önce ipini bir sonraki kancaya takar. Düşerse bir metre düşer, ölmez. Refactoring'deki **test kalkanı** o iptir. Her küçük değişiklikten sonra testi çalıştırırsın: yeşilse güvendesin, kırmızıysa *tam o anki* değişiklik bozdu — bir metre geri al, düzelt.
+
+İpsiz tırmanan dağcı gibi "testsiz büyük refactor" yapan kişi bir gün düşer ve nereden düştüğünü bile bilemez.
+</Callout>
+
+## 📖 Kavram
+Refactoring'in tanımındaki kritik kelime: **davranışı değiştirmeden**. Yani dışarıdan bakan biri (kullanıcı, test) hiçbir fark görmemeli; sadece içeride kod daha temiz olmalı. Bunu güvenle yapmanın üç şartı:
+
+**1. Önce test kalkanı.** Refactor edeceğin kodun *mevcut* davranışını yakalayan testlerin olmalı. Test yoksa, önce test yaz ("characterization test": kodun şu anki davranışını fotoğraflayan test).
+
+**2. Küçük adımlar.** Tek seferde her şeyi değiştirme. Bir fonksiyon çıkar → test çalıştır → yeşil. Sonra bir tane daha. Kırmızı görünce *son adımı* geri alırsın; saatlerce çalışmayı değil.
+
+**3. Tek seferde tek tür değişiklik.** Aynı anda hem refactor edip hem yeni özellik eklemeye çalışma. Ya yapıyı düzeltirsin (davranış sabit), ya davranış eklersin (yapı sabit). İkisi karışırsa hatanın kaynağını bulamazsın.
+
+İki sık kullanılan teknik:
+
+- **Extract Function:** uzun bir fonksiyonun bir bloğunu, anlamlı adı olan ayrı bir fonksiyona taşımak.
+- **Introduce Parameter Object:** birlikte dolaşan birçok parametreyi (`baslangic, bitis` gibi) tek bir nesneye toplamak.
+
+## ▶️ Canlı Örnek
+
+Önce **test kalkanını** kuruyoruz, sonra refactor ediyoruz. Aşağıdaki tek hücre, küçük adımlı refactoring'i ve her adımda testin yeşil kaldığını gösteriyor.
+
+<PyCell code={`# 1) Refactor edilecek kod (uzun, iç içe)
+def fis_kes(urunler, indirim_orani):
+    ara_toplam = 0
+    for fiyat in urunler:
+        ara_toplam += fiyat
+    indirim = ara_toplam * indirim_orani
+    kdv = (ara_toplam - indirim) * 0.20
+    return ara_toplam - indirim + kdv
+
+# 2) ÖNCE test kalkanı: mevcut davranışı yakala
+assert fis_kes([100, 200], 0.10) == 324.0  # (300 - 30) + 54
+print("Kalkan kuruldu, test yeşil ✓")`} />
+
+Şimdi **küçük adımlarla** extract function uyguluyoruz. Davranış aynı kalmalı; test hâlâ yeşil olmalı.
+
+<PyCell code={`# 3) Refactor: her mantığı adlandırılmış fonksiyona çıkar (extract function)
+def ara_toplam_hesapla(urunler):
+    return sum(urunler)
+
+def indirim_hesapla(ara_toplam, oran):
+    return ara_toplam * oran
+
+def kdv_hesapla(matrah):
+    return matrah * 0.20
+
+def fis_kes(urunler, indirim_orani):
+    ara_toplam = ara_toplam_hesapla(urunler)
+    indirim = indirim_hesapla(ara_toplam, indirim_orani)
+    matrah = ara_toplam - indirim
+    return matrah + kdv_hesapla(matrah)
+
+# Aynı test — davranış değişmediği için hâlâ yeşil
+assert fis_kes([100, 200], 0.10) == 324.0
+print("Refactor sonrası test yeşil ✓ davranış korundu")`} />
+
+**Introduce parameter object.** Birlikte dolaşan parametreleri tek nesnede topluyoruz.
+
+<PyCell code={`# ÖNCE: birlikte dolaşan parametreler (data clump kokusu)
+def gun_farki(bas_yil, bas_ay, bas_gun, bit_yil, bit_ay, bit_gun):
+    from datetime import date
+    return (date(bit_yil, bit_ay, bit_gun) - date(bas_yil, bas_ay, bas_gun)).days
+
+# SONRA: tek bir Tarih nesnesi (introduce parameter object)
+from datetime import date
+def gun_farki2(bas, bit):
+    return (bit - bas).days
+
+print(gun_farki(2024, 1, 1, 2024, 1, 31))
+print(gun_farki2(date(2024, 1, 1), date(2024, 1, 31)))`} />
+
+## 🔬 Adım Adım
+1. **Test var mı?** Yoksa önce mevcut davranışı yakalayan bir-iki `assert` yaz. Bu senin kalkanın.
+2. **Bir blok seç.** Uzun fonksiyonda yorumla ayırdığın ilk mantığı al.
+3. **Çıkar ve adlandır.** O bloğu `def ...` ile ayrı bir fonksiyona taşı, anlamlı bir ad ver.
+4. **Testi çalıştır.** Yeşilse devam, kırmızıysa *sadece son adımı* geri al.
+5. **Tekrarla.** Bir sonraki bloğa geç. Her adımda kalkan yeşil kalsın.
+6. **Parametreleri topla.** Hep beraber gezen değerleri görürsen bir nesneye (veya `dataclass`) çek.
+
+<Callout type="ipucu">
+"Küçük adım"ın ölçüsü: iki testi çalıştırma arasında en fazla birkaç dakika geçmeli. Bir refactor adımı 20 dakika sürüyorsa, onu daha küçük adımlara bölmüşsündür demektir — bölmediysen, böl.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Testsiz refactor.** Kalkan olmadan yapılan "iyileştirme", aslında sessizce davranışı bozma riskidir. Test yoksa refactor değil, *kumar* oynuyorsundur. Önce karakterizasyon testi yaz.
+</Callout>
+
+<Callout type="uyari">
+**Refactor + yeni özelliği karıştırmak.** Aynı commit'te hem yapıyı değiştirip hem davranış eklersen, bir hata çıktığında hangisinin sebep olduğunu bilemezsin. Önce refactor (test yeşil), *sonra ayrı bir adımda* özellik ekle.
+</Callout>
+
+<Callout type="uyari">
+**Dev adım atmak.** "Hepsini bir seferde düzelteyim" deyip 200 satırı bir oturuşta değiştirmek, kalkanı işe yaramaz hale getirir; kırmızı görünce nereye bakacağını bilemezsin. Küçük kal.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/refactoring-teknikleri/ex1"
+  prompt="Extract function uygula. Aşağıdaki not_ortalamasi fonksiyonu hem toplamı hem ortalamayı tek yerde yapıyor. 'toplam_bul(notlar)' adında ayrı bir fonksiyon çıkar; not_ortalamasi onu çağırsın. Davranış aynı kalmalı (test değişmiyor)."
+  starterCode={`def not_ortalamasi(notlar):\n    t = 0\n    for n in notlar:\n        t += n\n    return t / len(notlar)`}
+  tests={`assert toplam_bul([10, 20, 30]) == 60\nassert not_ortalamasi([10, 20, 30]) == 20`}
+  hintOnFail={`def toplam_bul(notlar): return sum(notlar). not_ortalamasi içinde return toplam_bul(notlar) / len(notlar) yaz.`}
+  solution={`def toplam_bul(notlar):\n    return sum(notlar)\n\ndef not_ortalamasi(notlar):\n    return toplam_bul(notlar) / len(notlar)`}
+/>
+
+## 📝 Özet
+- **Refactoring**, davranışı *değiştirmeden* iç yapıyı iyileştirmektir; dışarıdan fark edilmez.
+- **Test kalkanı şarttır:** refactor öncesi mevcut davranışı yakalayan testler olmalı; yoksa önce yaz.
+- **Küçük adımlar:** her küçük değişiklikten sonra testi çalıştır; kırmızı görünce sadece son adımı geri al.
+- **Extract function:** uzun fonksiyonun her bloğunu adlandırılmış ayrı fonksiyona çıkar.
+- **Introduce parameter object:** birlikte dolaşan parametreleri tek nesnede topla.
+- Refactor ile yeni özelliği **asla** aynı adımda karıştırma.

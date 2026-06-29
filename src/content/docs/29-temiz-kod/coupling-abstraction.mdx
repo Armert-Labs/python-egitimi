@@ -1,0 +1,126 @@
+---
+title: Coupling ve Soyutlama
+description: "Düşük coupling için soyutlama seçimi, premature abstraction maliyeti ve YAGNI/DRY dengesi."
+sidebar:
+  order: 4.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste iyi mimarinin kalbindeki gerilimi öğreneceksin: **coupling** (bağlılık: iki parçanın birbirine ne kadar yapışık olduğu) ve **abstraction** (soyutlama: ayrıntıyı saklayıp sadece "ne yaptığını" gösteren ara katman). Amaç düşük coupling — ama bunu *yanlış* soyutlamayla yapmaya çalışmak, **premature abstraction** (erken/zamansız soyutlama) tuzağına düşürür. Sonunda **YAGNI** (You Aren't Gonna Need It: ihtiyacın olmayacak) ile **DRY** (Don't Repeat Yourself: tekrarlama) arasındaki dengeyi kuracağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Priz ve fiş:** Buzdolabını duvara doğrudan lehimlemezsin; araya bir **priz** koyarsın. Priz bir *soyutlamadır*: buzdolabı "duvarın arkasında elektrik nasıl üretiliyor" bilmez, sadece "fiş takılınca 220V gelir" sözleşmesine güvenir. Böylece buzdolabını taşıyabilir, duvardaki kabloyu değiştirebilirsin — biri diğerini bilmediği için.
+
+Ama her şeye priz takmak da saçmadır: duvardaki *her vidaya* ayrı priz koyan biri, esneklik adına ortalığı karmaşıklaştırır. İşte denge budur: doğru yere, doğru sayıda soyutlama.
+</Callout>
+
+## 📖 Kavram
+**Coupling (bağlılık).** İki modül birbirinin *iç ayrıntısına* dayanıyorsa, **sıkı bağlı** (tight coupling) demektir: birini değiştirince diğeri kırılır. **Gevşek bağlı** (loose coupling) ise sadece bir *sözleşmeye* (arayüz, fonksiyon imzası) dayanır; arkadaki ayrıntı serbestçe değişir.
+
+**Abstraction (soyutlama).** Coupling'i düşürmenin yolu, iki parça arasına "ne yapılacağını söyleyen ama nasıl yapıldığını saklayan" bir katman koymaktır. Python'da bu çoğu zaman bir **fonksiyon parametresi** kadar basittir: bağımlılığı içeride yaratmak yerine dışarıdan al.
+
+**Premature abstraction (erken soyutlama).** Henüz *tek bir* kullanım varken "ileride lazım olur" diye genel, esnek, çok katmanlı bir yapı kurmak. Bu, görünmeyen bir maliyettir: okumak zorlaşır, yanlış soyutlama ileride *daha* pahalı sökülür.
+
+**DRY ve YAGNI gerilimi.** DRY "tekrarı sil" der; YAGNI "lazım olmayanı yapma" der. İkisi çatışır çünkü **erken DRY**, henüz aynı *görünen* ama aslında farklı sebeplerle var olan iki kodu birleştirir — sonra biri değişmek isteyince yanlış soyutlama yolunu tıkar. Kural: **iki tekrar tesadüf, üçüncüsü desen.** Üçüncü tekrara kadar bekle.
+
+## ▶️ Canlı Örnek
+
+**Sıkı bağlı kod:** `Rapor`, doğrudan bir e-posta göndericiyi *içinde yaratıyor*. Test etmek ya da kanalı değiştirmek imkânsız.
+
+<PyCell code={`# SIKI BAĞLI: Rapor, göndericiyi içinde yaratıyor (couple)
+class EpostaGonderici:
+    def gonder(self, mesaj):
+        return "E-POSTA: " + mesaj
+
+class Rapor:
+    def __init__(self):
+        self.gonderici = EpostaGonderici()   # içeride yaratıldı = sıkı bağ
+    def yayinla(self, metin):
+        return self.gonderici.gonder("Rapor: " + metin)
+
+print(Rapor().yayinla("Aylık satış"))`} />
+
+**Gevşek bağlı kod:** göndericiyi *dışarıdan* alıyoruz. Soyutlama, "`gonder(mesaj)` metoduna sahip herhangi bir şey" sözleşmesi. Artık SMS, e-posta, sahte (test) — hepsi takılabilir.
+
+<PyCell code={`# GEVŞEK BAĞLI: gönderici dışarıdan enjekte; soyutlama = "gonder(mesaj) sözleşmesi"
+class Rapor:
+    def __init__(self, gonderici):
+        self.gonderici = gonderici      # dışarıdan geldi = gevşek bağ
+    def yayinla(self, metin):
+        return self.gonderici.gonder("Rapor: " + metin)
+
+class EpostaGonderici:
+    def gonder(self, mesaj):
+        return "E-POSTA: " + mesaj
+
+class SmsGonderici:
+    def gonder(self, mesaj):
+        return "SMS: " + mesaj
+
+# Aynı Rapor, farklı kanallarla çalışır; test için sahte de takılabilir
+print(Rapor(EpostaGonderici()).yayinla("Aylık satış"))
+print(Rapor(SmsGonderici()).yayinla("Aylık satış"))`} />
+
+**Erken soyutlama tuzağı:** iki *benzer görünen* ama farklı amaçlı kuralı zorla birleştirmek.
+
+<PyCell code={`# ERKEN DRY TUZAĞI: iki kural bugün aynı görünüyor ama farklı sebepleri var
+def fiyat_dogrula(deger):
+    return deger > 0      # fiyat pozitif olmalı
+
+def yas_dogrula(deger):
+    return deger > 0      # yaş pozitif olmalı
+
+# "Aynı kod, birleştirelim!" -> ortak_dogrula(deger): deger > 0
+# Ama yarın fiyat için "0'a izin ver" gerekince, yaş kuralı da yanlışlıkla değişir.
+# İki tekrar TESADÜFtür; birleştirmek için ÜÇÜNCÜyü ve aynı SEBEBİ bekle.
+print(fiyat_dogrula(10), yas_dogrula(25))`} />
+
+## 🔬 Adım Adım
+1. **Bağı bul.** Bir sınıf, başka bir somut sınıfı `()` ile *içinde* mi yaratıyor? Bu bir sıkı bağ adayıdır.
+2. **Sözleşmeyi tanımla.** O bağımlılıktan gerçekten *hangi metoda* ihtiyaç var? (Örneğin sadece `gonder(mesaj)`.) Soyutlaman bu kadar küçük olmalı.
+3. **Dışarı çıkar.** Bağımlılığı `__init__` parametresi yap; en dışta (composition root) birleştir.
+4. **Soyutlamayı erken kurma.** Tek kullanım varsa somut kal. İkinci kullanım gelince düşün, üçüncüde soyutla.
+5. **DRY'ı sebeple ölç.** İki kod *aynı sebepten* mi değişiyor? Evetse birleştir. Sadece *bugün benziyor*sa, ayrı bırak.
+
+<Callout type="ipucu">
+İyi soyutlamanın testi: arkadaki gerçeklemeyi tamamen değiştirsen (e-posta → SMS), soyutlamayı *kullanan* kod hiç değişmiyorsa, soyutlama doğru yerdedir. Kullanan kod da değişiyorsa, soyutlama yanlış sınırda çizilmiştir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**DRY'ı dogma sanmak.** Birbirine *benzeyen* her kodu birleştirmek, en sık görülen kötü soyutlama kaynağıdır. Tekrarın bedeli, *yanlış soyutlamanın* bedelinden genelde daha ucuzdur. Sandi Metz'in sözü: "yinelenme, yanlış soyutlamadan çok daha ucuzdur."
+</Callout>
+
+<Callout type="uyari">
+**Gelecek için soyutlamak (YAGNI ihlali).** "İleride beş farklı veritabanı olur" diye bugün tek veritabanı varken beş katmanlı bir soyutlama kurmak. O beş veritabanı çoğu zaman hiç gelmez; geriye sadece anlaması zor kod kalır.
+</Callout>
+
+<Callout type="uyari">
+**Soyutlamayı çok büyük çizmek.** Bağımlılıktan 1 metoda ihtiyacın varken 20 metotlu kocaman bir arayüze bağlanmak, gizli bir sıkı bağdır. Soyutlamayı *kullandığın kadar* küçük tut (ISP — arayüz ayrımı ilkesi).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/coupling-abstraction/ex1"
+  prompt="Coupling'i gevşet. Bildirim sınıfı, gönderme aracını DIŞARIDAN alsın (parametre). 'gonder(metin)' metodu, aracın 'yolla(metin)' metodunu çağırıp sonucunu döndürsün. Test için yolla(metin) -> 'OK:'+metin döndüren bir araç verilecek."
+  starterCode={`class Bildirim:\n    def __init__(self, arac):\n        # aracı sakla\n        pass\n    def gonder(self, metin):\n        # aracın yolla(metin) sonucunu döndür\n        pass`}
+  tests={`class SahteArac:\n    def yolla(self, metin):\n        return "OK:" + metin\n\nb = Bildirim(SahteArac())\nassert b.gonder("merhaba") == "OK:merhaba"`}
+  hintOnFail={`__init__ içinde self.arac = arac de. gonder içinde return self.arac.yolla(metin) yaz.`}
+  solution={`class Bildirim:\n    def __init__(self, arac):\n        self.arac = arac\n    def gonder(self, metin):\n        return self.arac.yolla(metin)`}
+/>
+
+## 📝 Özet
+- **Coupling**, iki parçanın birbirine yapışıklığıdır; iyi mimari *düşük* coupling ister.
+- **Soyutlama**, araya bir sözleşme koyarak coupling'i düşürür; Python'da çoğu zaman "bağımlılığı dışarıdan al" kadar basittir.
+- **Premature abstraction:** tek kullanım varken esneklik kurmak görünmeyen bir maliyettir; yanlış soyutlama söküldüğünde daha pahalıdır.
+- **DRY vs YAGNI:** iki tekrar tesadüf, üçü desen; ayrıca kodlar *aynı sebepten* değişiyorsa birleştir, sadece bugün benziyorsa ayrı bırak.
+- Soyutlamayı *kullandığın kadar* küçük tut; arkayı değiştirince kullanan kod değişmiyorsa sınır doğrudur.

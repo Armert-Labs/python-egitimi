@@ -1,0 +1,111 @@
+---
+title: Interactive Rebase
+description: "git rebase -i ile squash, fixup, reword, reorder ve drop — PR öncesi tarih temizleme"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Çalışırken dağınık commit'ler atarsın: "wip", "deneme", "yazim hatasi", "tekrar dene"... Bunlar sende kalmalı ama takıma sunduğun PR'da olmamalı. **Interactive rebase** (etkileşimli yeniden tabanlama, `git rebase -i`) ile bu dağınık geçmişi PR'dan önce **temiz, atomik** bir hâle getirirsin: commit'leri birleştirir (squash), yeniden adlandırır (reword), sırasını değiştirir veya tamamen silersin. Bu, takım Git hijyeninin merkezindeki senior refleksidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yayınlamadan önce müsveddeyi temize çekmek:** Bir yazı yazarken kâğıda dağınık notlar, çizgiler, "şunu sonra düzelt" işaretleri koyarsın. Ama yazıyı *yayınlamadan önce* temize çekersin: gereksiz notları silersin, dağınık paragrafları birleştirirsin, başlıkları düzeltirsin. Interactive rebase tam olarak budur — kendi çalışma sürecinin dağınıklığını, başkasının okuyacağı temiz bir tarihe çevirmek.
+</Callout>
+
+## 📖 Kavram
+`git rebase -i HEAD~N` çalıştırınca Git, son `N` commit'i bir listede açar ve her birinin yanına bir **komut** yazmanı ister:
+
+- **pick** → commit'i olduğu gibi tut (varsayılan).
+- **reword** → commit'i tut ama **mesajını** yeniden yaz.
+- **squash** → bu commit'i bir öncekiyle **birleştir**, iki mesajı da birleştirme ekranında düzenle.
+- **fixup** → squash gibi birleştir ama bu commit'in mesajını **at** (önceki mesaj kalır). "wip" parçalarını gömmek için ideal.
+- **drop** → commit'i tamamen **sil** (sanki hiç olmamış gibi).
+- **reorder** → satırların **sırasını** değiştirerek commit sırasını değiştir.
+
+```bash
+git rebase -i HEAD~4    # son 4 commit'i etkilesimli duzenle
+```
+
+Açılan listede satırlar **en eski üstte** olacak şekilde sıralanır. Örnek:
+
+```text
+pick   a1b2c3 feat: sepet eklendi
+fixup  d4e5f6 wip
+reword 7a8b9c yazim
+drop   c0ffee gereksiz deneme
+```
+
+## 💻 Canlı Örnek
+Bir interactive rebase planının commit listesine nasıl uygulandığını Python ile canlandıralım — `fixup` bir öncekine gömülür, `drop` silinir, `reword` mesajı değişir.
+
+<PyCell code={`commitler = [
+    {"h": "a1", "msg": "feat: sepet eklendi"},
+    {"h": "d4", "msg": "wip"},
+    {"h": "7a", "msg": "yazim"},
+    {"h": "c0", "msg": "gereksiz deneme"},
+]
+plan = [
+    ("pick",   "a1", None),
+    ("fixup",  "d4", None),                 # a1'e gomulur, mesaji atilir
+    ("reword", "7a", "fix: arayuz yazim hatasi"),
+    ("drop",   "c0", None),                 # tamamen silinir
+]
+
+sonuc = []
+for komut, h, yeni_msg in plan:
+    eski = next(c for c in commitler if c["h"] == h)
+    if komut == "pick":
+        sonuc.append(dict(eski))
+    elif komut == "reword":
+        sonuc.append({"h": h, "msg": yeni_msg})
+    elif komut == "fixup":
+        pass  # onceki commit'e gomulur, ayri satir yok
+    elif komut == "drop":
+        pass  # silinir
+
+print("Temizlenmis tarih:")
+for c in sonuc:
+    print(" ", c["msg"])`} />
+
+## 🔬 Adım Adım
+1. **Kapsamı seç** → kaç commit'i düzenleyeceğine karar ver. `git log --oneline` ile say, sonra `git rebase -i HEAD~N`.
+2. **Komutları yaz** → açılan editörde her satırın başındaki `pick`'i istediğin komutla değiştir (`squash`, `fixup`, `reword`, `drop`). Sırayı satırları taşıyarak değiştirirsin.
+3. **Kaydet ve kapat** → editörü kapatınca Git planı uygular. `reword`/`squash` için mesaj düzenleme ekranları açılır.
+4. **Çakışma çıkarsa çöz** → her commit yeniden uygulanırken çakışma olabilir; düzelt, `git add`, `git rebase --continue`.
+5. **Sonucu doğrula** → `git log --oneline` ile temiz tarihi kontrol et. Beğenmediysen ya da panik olursan `git reflog` + `git reset` ile eski hâle dönebilirsin (sonraki derste).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Paylaşılan dalda rebase yapmak.** Interactive rebase de commit hash'lerini değiştirir — yani altın kural burada da geçerli: başkalarının kullandığı, push edilmiş bir dalı `rebase -i` ile temizleme. Bunu yalnızca *kendi yerel* dalında, PR açmadan önce yap.
+</Callout>
+
+<Callout type="uyari">
+**squash ile fixup'ı karıştırmak.** İkisi de birleştirir ama: `squash` her iki mesajı da düzenleme ekranına getirir; `fixup` ikinci mesajı sessizce atar. "wip", "düzelttim" gibi anlamsız ara commit'leri gömerken `fixup` istersin — yoksa o çöp mesajları temizlemek için fazladan uğraşırsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/interactive-rebase/ex1"
+  prompt={`Bir squash işlemini modelle. 'commitler' listesindeki 'wip' ve 'devam' mesajlı commit'leri, ilk 'feat: profil sayfasi' commit'ine gömülmüş say: sonuçta SADECE temiz mesajlı commit'ler kalsın. 'temiz' adlı listeye, mesajı 'wip' veya 'devam' OLMAYAN commit mesajlarını koy.`}
+  setup={`commitler = ["feat: profil sayfasi", "wip", "devam", "fix: avatar boyutu"]`}
+  starterCode={`# wip ve devam squash/fixup ile gomulur -> temiz tarihte gorunmez\ntemiz = ...\n`}
+  tests={`assert temiz == ["feat: profil sayfasi", "fix: avatar boyutu"]`}
+  hintOnFail={`temiz = [m for m in commitler if m not in ("wip", "devam")]`}
+  solution={`temiz = [m for m in commitler if m not in ("wip", "devam")]`}
+/>
+
+## 📝 Özet
+- **`git rebase -i HEAD~N`** son N commit'i etkileşimli düzenleme listesine açar.
+- **pick** tut, **reword** mesajı değiştir, **squash** birleştir (mesajları düzenle), **fixup** birleştir (mesajı at), **drop** sil, satır sırası = commit sırası.
+- Amaç: dağınık çalışma commit'lerini PR öncesi temiz, atomik bir tarihe çevirmek.
+- **fixup**, "wip" gibi çöp mesajlı ara commit'leri sessizce gömmek için idealdir.
+- Sadece **yerel** dalda yap — paylaşılan dalda altın kural geçerli.

@@ -1,0 +1,127 @@
+---
+title: Cache ve Veri Yapısı Optimizasyonu
+description: "functools.lru_cache/cache, memoization, cache invalidation ve doğru veri yapısı seçimi"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Profilleme darboğazı *bulur*; bu ders darboğazı *çözer*. "Önce ölç, sonra optimize et" kuralının ikinci yarısını öğreneceksin: tekrar eden hesabı **cache**'lemek (`functools.lru_cache`/`cache`, memoization), cache'i ne zaman **geçersiz kılacağın** (invalidation) ve en büyük hızlanmayı veren şeyi — **doğru veri yapısını seçmek** (list mi, set mi, deque mi).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hesabı bir kez yapıp not etmek.** Bir kasiyer aynı müşteriye her seferinde "4 ekmek kaç para?" diye baştan hesap yapmaz; ilk kez hesaplar, bir kenara not eder, sonra nota bakar. **Cache** budur: pahalı bir sonucu *bir kez* hesaplayıp saklarsın; aynı soru gelince hesabı değil notu verirsin.
+
+Ama not eskirse (ekmek zamlandı) yanlış cevap verirsin. İşte bu yüzden notu *ne zaman çöpe atacağını* (cache invalidation) bilmek, cache'in en zor yarısıdır.
+</Callout>
+
+## 📖 Kavram
+**Memoization (anımsama):** Bir fonksiyonun *aynı girdiye aynı çıktıyı* verdiği durumda, sonucu girdiye göre saklayıp tekrar çağrıda yeniden hesaplamamaktır. Python'da hazır gelir:
+- **`@functools.lru_cache(maxsize=N)`:** Son N sonucu tutar. LRU = Least Recently Used; sınır dolunca *en uzun süredir kullanılmayanı* atar. `maxsize=None` sınırsızdır (dikkat: sızıntı riski).
+- **`@functools.cache`:** `lru_cache(maxsize=None)` için kısa ad (Python 3.9+). Sınırsız, basit.
+
+**Cache invalidation (geçersiz kılma):** "Bilgisayar biliminde iki zor şey vardır: cache invalidation ve isimlendirme." Cache'lenen veri *değişirse*, eski sonucu vermeye devam etmek hatadır. `lru_cache`'te `.cache_clear()` ile tümünü temizlersin. Kural: sadece **saf** (pure: aynı girdi → aynı çıktı, yan etkisiz) fonksiyonları cache'le. Zamana/dış duruma bağlı sonucu cache'leme.
+
+**Doğru veri yapısı = en büyük kazanç.** Çoğu zaman algoritmayı değil *yapıyı* değiştirmek 100x hızlandırır:
+- **`list`:** Sıra önemliyse, indeksle erişim gerekiyorsa. Ama `x in liste` araması O(n) — listenin tamamını tarar.
+- **`set`/`dict`:** Üyelik testi (`x in kume`) ve anahtarla erişim O(1) — neredeyse anlık. "Bu eleman var mı?" çok soruluyorsa set kullan.
+- **`collections.deque`:** İki uçtan da O(1) ekleme/çıkarma. Baştan eleman silmek (`list.pop(0)`) O(n) iken `deque.popleft()` O(1).
+
+**Big-O sezgisi:** O(1) sabit (set'te arama), O(n) doğrusal (list'te arama), O(n²) felaket (iç içe döngüyle list arama). Veri büyüdükçe fark uçurum olur.
+
+## ▶️ Canlı Örnek
+Önce memoization: aynı hesabı tekrar eden özyinelemeli (recursive) bir fonksiyonu `lru_cache` ile uçuralım.
+
+<PyCell code={`import functools, timeit
+
+def fib_yavas(n):
+    if n < 2:
+        return n
+    return fib_yavas(n - 1) + fib_yavas(n - 2)
+
+@functools.lru_cache(maxsize=None)
+def fib_hizli(n):
+    if n < 2:
+        return n
+    return fib_hizli(n - 1) + fib_hizli(n - 2)
+
+t1 = timeit.timeit(lambda: fib_yavas(30), number=1)
+t2 = timeit.timeit(lambda: fib_hizli(30), number=1)
+print("yavas :", round(t1, 4), "saniye")
+print("cache :", round(t2, 6), "saniye")
+print("kat   :", round(t1 / t2))
+print("cache durumu:", fib_hizli.cache_info())`} />
+
+`fib_yavas(30)` aynı alt-problemleri milyonlarca kez yeniden hesaplar; `fib_hizli` her sonucu bir kez hesaplayıp not eder. Aradaki fark yüzlerce kat. `cache_info()` kaç kez nottan okunduğunu (`hits`) gösterir.
+
+Şimdi en büyük kazanç: **doğru veri yapısı**. "Bu eleman listede var mı?" sorusunu list yerine set ile sormak:
+
+<PyCell code={`import timeit
+
+n = 10000
+veri_list = list(range(n))
+veri_set = set(range(n))
+aranacak = list(range(0, n, 2))   # yarisini ara
+
+def list_ara():
+    return sum(1 for x in aranacak if x in veri_list)   # her arama O(n)
+
+def set_ara():
+    return sum(1 for x in aranacak if x in veri_set)     # her arama O(1)
+
+t1 = timeit.timeit(list_ara, number=10)
+t2 = timeit.timeit(set_ara, number=10)
+print("list (O(n) arama):", round(t1, 4), "saniye")
+print("set  (O(1) arama):", round(t2, 4), "saniye")
+print("set yaklasik", round(t1 / t2), "kat daha hizli")`} />
+
+Aynı işi yapan iki kod; tek fark veri yapısı. `set` üyelik testini O(1) yaptığı için açık ara önde. Algoritmayı değil, *yapıyı* değiştirdik.
+
+## 🔬 Adım Adım
+1. **Önce ölç:** Profilleme darboğazı gösterdi mi? Optimize etmeden önce sayı görmüş ol; tahminle başlama.
+2. **Tekrar mı var?** Aynı girdi tekrar tekrar hesaplanıyorsa ve fonksiyon *saf* ise `@functools.cache` / `lru_cache` ekle.
+3. **Sınır koy:** Sonsuz büyümeyi önlemek için `maxsize` ver (`lru_cache(maxsize=1000)`); aksi hâlde bellek sızıntısı olur.
+4. **Yapıyı sorgula:** "Sürekli `x in liste` mi yapıyorum?" → `set`. "Baştan mı eleman siliyorum?" → `deque`. Genelde en büyük kazanç burada.
+5. **Tekrar ölç:** Değişiklikten sonra profili/timeit'i yeniden çalıştır; gerçekten hızlandı mı *doğrula*. Hızlanmadıysa geri al.
+
+<Callout type="ipucu">
+**`cache_info()` ile cache'in işe yarayıp yaramadığını gör.** `fonk.cache_info()` `hits` (nottan okunan), `misses` (hesaplanan) sayılarını verir. `hits` düşük, `misses` yüksekse cache neredeyse hiç işe yaramıyor demektir (girdiler hep farklı) — o cache'i kaldır, sadece bellek yiyor.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Saf olmayan fonksiyonu cache'lemek.** Zamana, rastgeleliğe ya da dış duruma (veritabanı, dosya) bağlı bir fonksiyonu `lru_cache`'lersen, ilk sonucu sonsuza dek tekrarlar — veri değişse de eski cevabı verir. Sadece "aynı girdi → hep aynı çıktı" fonksiyonlarını cache'le.
+</Callout>
+
+<Callout type="uyari">
+**`maxsize=None` ile sınırsız cache.** Her farklı girdiyi sonsuza dek saklamak, uzun çalışan bir programda belleği şişirir (bir önceki dersteki sızıntı). Üretimde mutlaka `maxsize` ver; `@cache`'i sadece girdi kümesi küçük ve sabitse kullan.
+</Callout>
+
+<Callout type="uyari">
+**Cache'i optimizasyonun ilk hamlesi yapmak.** Cache karmaşıklık ekler (invalidation derdi). Çoğu zaman *doğru veri yapısı* (list → set/dict) hem daha basit hem daha hızlıdır. Önce yapıyı düzelt; cache'i son çare olarak ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/lru-cache-optimizasyon/ex1"
+  prompt="ortak_eleman_sayisi fonksiyonunu yaz: a ve b iki liste; her ikisinde de bulunan eleman sayısını verimli (set ile, O(n)) hesapla. İpucu: b'yi set'e çevir, a'da o set'te olanları say."
+  starterCode={`def ortak_eleman_sayisi(a, b):\n    # b'yi set yap, a'daki uyeleri say (her arama O(1))\n    pass`}
+  tests={`assert ortak_eleman_sayisi([1, 2, 3, 4], [3, 4, 5]) == 2\nassert ortak_eleman_sayisi([1, 1, 2], [1]) == 2\nassert ortak_eleman_sayisi([], [1, 2]) == 0\nassert ortak_eleman_sayisi([5, 6], [7, 8]) == 0`}
+  hintOnFail={`b_set = set(b); return sum(1 for x in a if x in b_set). a'da tekrar varsa her tekrar sayilir (test 2: iki adet 1 -> 2).`}
+  solution={`def ortak_eleman_sayisi(a, b):\n    b_set = set(b)\n    return sum(1 for x in a if x in b_set)`}
+/>
+
+## 📝 Özet
+- Profilleme bulur, bu ders **çözer**: "önce ölç, sonra optimize et"in ikinci yarısı.
+- **Memoization:** saf fonksiyonun sonucunu sakla — `@functools.cache` ya da `@lru_cache(maxsize=N)`.
+- **Cache invalidation:** sadece *saf* fonksiyonları cache'le; veri değişiyorsa `.cache_clear()`. En zor yarı budur.
+- **Veri yapısı en büyük kazanç:** üyelik testi → `set`/`dict` (O(1)); iki uçtan ekle/çıkar → `deque` (O(1)); `list in` O(n)'dir.
+- `maxsize` ver (sızıntıyı önle), `cache_info()` ile cache'in gerçekten işe yaradığını doğrula.

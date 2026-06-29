@@ -1,0 +1,136 @@
+---
+title: Kademeli Tipleme (Gradual Typing)
+description: "type: ignore disiplini, Any kaçış kapıları ve mevcut bir kod tabanını mypy strict'e kademeli geçirme"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir önceki derste mypy'nin tip hatalarını nasıl yakaladığını gördün. Ama gerçek dünyada genellikle **tip ipucu hiç olmayan**, yıllar önce yazılmış büyük bir kod tabanını devralırsın. Bu derste o kodu bir gecede değil, **kademeli** (gradual) olarak tipli ve `strict` (en sıkı denetim) hale getirmenin stratejisini öğreneceksin: `# type: ignore` disiplini, `Any`'nin (her tür) ne zaman kaçış kapısı olduğu ve modül modül sıkılaştırma.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Eski bir evi oda oda yenilemek:** Koca bir evi tek seferde yıkıp yeniden yapamazsın; içinde yaşamaya devam etmen gerekir. Onun yerine **bir odayı** kapatır, badanasını yapar, biter, sonraki odaya geçersin. Kademeli tipleme de böyle: kodun tamamını bir günde tipleyemezsin. Bir modülü seçer, tiplerini ekler, mypy'yi orada `strict` çalıştırır, yeşile döndürür, sonraki modüle geçersin. `# type: ignore` ise henüz badanaya sıra gelmemiş bir köşeye yapıştırdığın "buraya sonra bakılacak" notudur — ama her köşeye yapıştırırsan evi hiç yenilemiş olmazsın.
+</Callout>
+
+## 📖 Kavram
+Python'un tip sistemi **kademeli** (gradual) olacak şekilde tasarlandı: tip ipuçlu ve ipuçsuz kod **aynı projede yan yana** yaşayabilir. Bu, geçişi mümkün kılan üç araç verir:
+
+- **`Any` (her tür):** Bir değere `Any` tipi verirsen mypy o noktada denetimi bırakır; "buraya her şey girebilir" der. Tiplenmemiş eski kodla yeni kod arasındaki sınırda geçici köprüdür. Faydalıdır ama yayılırsa tip kontrolünü görünmez biçimde öldürür.
+- **`# type: ignore`:** Belirli bir satırdaki tip hatasını susturur. Bilinçli ve gerekçeli kullanılmalı. İyisi sebebi de yazmaktır: `# type: ignore[arg-type]` gibi **kodla daraltmak**, körlemesine susturmaktan iyidir.
+- **Modül bazlı sıkılaştırma:** `pyproject.toml` içinde her modüle ayrı kural koyabilirsin. Yeni modüller `strict`, eski modüller gevşek kalır; zamanla eskileri tek tek sıkılaştırırsın.
+
+Strateji şu: **yeni kod her zaman strict**, eski kod **modül modül** sıkılaştırılır. Bir modül yeşile döndüğünde onu strict listesine ekler, geri kaymasını engellersin. Böylece tip kapsama oranın (typed coverage) sürekli artar, hiç azalmaz.
+
+## 🧾 Komut ve Örnek
+`# type: ignore` ve `Any` kullanımı:
+
+```python
+from typing import Any
+
+def eski_fonksiyon(veri):  # tip ipucu yok: mypy gevşek bakar
+    return veri["ad"]
+
+# Bilinçli susturma — KÖTÜ: sebepsiz, geniş
+x = eski_fonksiyon(5)  # type: ignore
+
+# Bilinçli susturma — İYİ: hata koduyla daraltılmış
+y = eski_fonksiyon(5)  # type: ignore[index]
+
+# Any: sınırda geçici köprü (ama yayılmasına izin verme)
+ham: Any = json_oku()
+```
+
+`pyproject.toml` ile **kademeli** sıkılaştırma — global gevşek, ama olgun modüller strict:
+
+```toml
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true   # gereksiz "# type: ignore"leri uyar
+warn_return_any = true       # Any döndüren fonksiyonları işaretle
+
+# Henüz tiplenmemiş eski modül: geçici olarak gevşek
+[[tool.mypy.overrides]]
+module = "benim_paket.legacy.*"
+disallow_untyped_defs = false
+
+# Olgunlaşmış modül: tam strict
+[[tool.mypy.overrides]]
+module = "benim_paket.core.*"
+strict = true
+```
+
+<Callout type="ipucu">
+**`warn_unused_ignores = true` senin en iyi dostundur.** Bir paket sürümünü güncellediğinde eski bir `# type: ignore` artık gereksiz hale gelmiş olabilir. Bu ayar, "burada susturacak bir hata kalmadı" diye uyarır; böylece köhne susturmaları temizler, kapsamayı yukarı çekersin.
+</Callout>
+
+## ▶️ Canlı Örnek
+"Tip kapsama oranı" (kaç modül tipli) ilerlemeni ölçen basit bir metriktir. Kademeli geçişte bu oranın **arttığını** görmek motive eder.
+
+<PyCell code={`# Her modül: tipli mi? (True/False)
+moduller = {
+    "core.py": True,
+    "utils.py": True,
+    "legacy_db.py": False,
+    "old_api.py": False,
+    "models.py": True,
+}
+
+def kapsama_yuzdesi(m):
+    tipli = sum(1 for v in m.values() if v)
+    return round(100 * tipli / len(m), 1)
+
+print("Tip kapsama oranı: %", kapsama_yuzdesi(moduller))
+kalan = [ad for ad, tipli in moduller.items() if not tipli]
+print("Sıkılaştırılacak modüller:", kalan)`} />
+
+## 🔬 Adım Adım
+1. **Global'i gevşek başlat.** Önce mypy hiç hata vermeden geçsin; yeşil bir temel kur.
+2. **Yeni kodu strict zorla.** Bundan sonra yazılan her modül tam tipli olsun; borç büyümesin.
+3. **Bir eski modül seç.** En çok kullanılan / en kritik olandan başla.
+4. **Tipleri ekle, denetle.** Modülü `strict` çalıştır, hataları gider.
+5. **Gerekirse daraltılmış ignore koy.** Çözülemeyen tek tük satırlara `# type: ignore[kod]` ekle, gerekçesini düşün.
+6. **Modülü kilitle.** `overrides` ile o modülü strict listesine al; geri kaymasın.
+7. **Tekrarla.** Kapsama oranı yükseldikçe global ayarı da sıkılaştır; sonunda proje geneli `strict = true` olur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Çıplak `# type: ignore` serpiştirmek.** Hata kodu yazmadan, sebepsiz susturma, gerçek hataları da gizler. Daima `# type: ignore[hata-kodu]` gibi daralt; mümkünse sebebini düşün. `warn_unused_ignores` ile gereksizleri temizle.
+</Callout>
+
+<Callout type="uyari">
+**`Any`'yi her yere yaymak.** Bir fonksiyon `Any` döndürürse, onu kullanan her yerde denetim sessizce kaybolur. `Any`'yi yalnızca tiplenmemiş kodla sınırda, geçici köprü olarak kullan; `warn_return_any` ile kaçakları yakala.
+</Callout>
+
+<Callout type="uyari">
+**Hepsini bir günde strict yapmaya çalışmak.** Devasa bir kod tabanında `strict = true`'yu bir anda açmak, yüzlerce hatayla seni felç eder ve genelde geri alınır. Modül modül ilerle; her adımda yeşil kal.
+</Callout>
+
+<Callout type="uyari">
+**Sıkılaştırdığın modülü kilitlememek.** Bir modülü tipleyip strict listesine eklemezsen, biri yarın oraya tipsiz kod ekleyebilir ve kapsama geri düşer. `overrides` ile kazanımı sabitle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/gradual-typing/ex1"
+  prompt="Tip geçişi ilerlemeni ölçmek için bir kapsama_yuzdesi(moduller) fonksiyonu yaz. moduller, modül_adı -> tipli_mi (True/False) sözlüğüdür. Tipli modüllerin yüzdesini float olarak, bir ondalık basamağa yuvarlanmış döndür. Boş sözlükte 0.0 döndür."
+  starterCode={`def kapsama_yuzdesi(moduller):\n    # tipli modül sayısı / toplam * 100, 1 ondalık\n    return 0.0\n\nsonuc = kapsama_yuzdesi({"a": True, "b": False})`}
+  tests={`assert kapsama_yuzdesi({"a": True, "b": False}) == 50.0\nassert kapsama_yuzdesi({"a": True, "b": True, "c": True}) == 100.0\nassert kapsama_yuzdesi({"a": False}) == 0.0\nassert kapsama_yuzdesi({}) == 0.0\nassert kapsama_yuzdesi({"a": True, "b": True, "c": False}) == 66.7\nassert sonuc == 50.0`}
+  hintOnFail={`Boşsa 0.0 döndür. Aksi halde tipli = sum(1 for v in moduller.values() if v); return round(100 * tipli / len(moduller), 1).`}
+  solution={`def kapsama_yuzdesi(moduller):\n    if not moduller:\n        return 0.0\n    tipli = sum(1 for v in moduller.values() if v)\n    return round(100 * tipli / len(moduller), 1)\n\nsonuc = kapsama_yuzdesi({"a": True, "b": False})`}
+/>
+
+## 📝 Özet
+- Python'un tip sistemi **kademeli**dir: tipli ve tipsiz kod aynı projede yan yana yaşar.
+- **`Any`** denetimi durdurur; yalnızca tiplenmemiş kodla sınırda geçici köprü olarak kullan.
+- **`# type: ignore[kod]`** belirli bir hatayı susturur; daima daraltarak ve gerekçeyle kullan, `warn_unused_ignores` ile gereksizleri temizle.
+- Strateji: **yeni kod strict**, eski kod **modül modül** sıkılaştırılır; `pyproject.toml` `overrides` ile modül bazlı kural konur.
+- Kazanılan modülü strict listesine **kilitle**; tip kapsama oranı sürekli artsın, hiç azalmasın.

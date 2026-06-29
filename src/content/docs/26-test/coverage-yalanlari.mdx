@@ -1,0 +1,124 @@
+---
+title: "Coverage'ın Yalanları: Satır vs Dal"
+description: "coverage.py/pytest-cov, line vs branch coverage, %100'ün yalanları ve CI gate eşiği"
+sidebar:
+  order: 4.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **coverage**'ı (kapsam: testlerin kodun ne kadarını çalıştırdığını ölçen rakam) doğru okumayı öğreneceksin. **Satır kapsamı** (line coverage) ile **dal kapsamı** (branch coverage) farkını, neden `%100`'ün bile hata gizleyebileceğini ve coverage eşiğini bir **CI kapısı** (gate: belirli orana düşünce yapıyı durduran kontrol) olarak nasıl kullanacağını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yolun her metresinden geçmek vs her kavşakta her yöne dönmek:** Bir haritadaki tüm **yolları** bir kez araçla geçtin diyelim — "tüm yolları gördüm" (satır kapsamı). Ama her **kavşakta** hem sağa hem sola dönmeyi denedin mi? Belki bir sol dönüşte uçurum var ve sen hep sağa döndün.
+
+**Satır kapsamı** "her yoldan geçtim" der; **dal kapsamı** "her kavşakta her yönü denedim" der. Hatalar genelde denenmemiş dönüşlerde (test edilmemiş `if` dallarında) saklanır.
+</Callout>
+
+## 📖 Kavram
+**Satır kapsamı (line coverage):** Kodun kaç satırının en az bir kez çalıştığını sayar. `%100 satır kapsamı`, "her satıra uğradım" demektir.
+
+**Dal kapsamı (branch coverage):** Her karar noktasının (`if`, `while`, `and/or`) **hem doğru hem yanlış** yönünün denendiğini sayar. Bir `if` satırı çalışmış olabilir (satır kapsamı tamam) ama sadece `True` dalı denendiyse, `False` dalı hiç koşmamıştır — dal kapsamı eksiktir.
+
+İşte `%100` satır kapsamının yalanı: bir `if` yazıp sadece koşulun doğru olduğu durumu test edersen, satır kapsaman `%100` olur ama "ya koşul yanlışsa?" hiç sınanmamıştır. Hata tam orada bekler.
+
+### Araçlar
+- **coverage.py** — Python'un standart kapsam ölçüm aracı.
+- **pytest-cov** — pytest eklentisi; `pytest --cov` ile entegre eder.
+
+Komutlar:
+
+```bash
+uv pip install pytest pytest-cov
+
+pytest --cov=src                  # satir kapsami raporu
+pytest --cov=src --cov-branch     # DAL kapsamini da olc
+pytest --cov=src --cov-report=term-missing   # kapsanmayan satirlari yazar
+```
+
+### CI gate: eşik koymak
+Coverage'ı bir **kapı** olarak kullanırsın: belirli oranın altına düşerse yapı (build) kırmızı olsun:
+
+```bash
+pytest --cov=src --cov-fail-under=80   # %80 altinda CI'yi DURDUR
+```
+
+Bu, "kimse testsiz kod eklemesin" demenin otomatik yoludur. Ama eşik bir **taban**dır, hedef değil; `%100` peşinde koşmak ters teper (aşağıya bak).
+
+## ▶️ Canlı Örnek
+`%100 satır` kapsamının nasıl yalan söyleyebileceğini saf Python ile görelim. Bir fonksiyonu test ediyoruz; **her satır** çalışıyor ama bir **dal** hiç denenmiyor — ve hata tam orada.
+
+<PyCell code={`def indirim_uygula(fiyat, vip):
+    if vip:
+        fiyat = fiyat * 0.5     # dal A (vip)
+    else:
+        fiyat = fiyat - 10      # dal B (vip degil)  <-- burada gizli hata olsun
+    return fiyat
+
+# "Iyi gorunen" ama eksik test paketi: sadece vip=True deniyor
+def test_vip():
+    assert indirim_uygula(100, True) == 50
+
+test_vip()
+print("test_vip GECTI. Satir kapsami: if/return calisti gibi gorunuyor...")
+
+# Ama else dali (vip=False) HIC denenmedi. Orada ne oluyor?
+print("vip=False ->", indirim_uygula(5, False))   # 5 - 10 = -5 (negatif fiyat! HATA)
+
+# Dal kapsami bunu yakalardi: 'else dali hic kosmadi' uyarisi verirdi.
+# Eksik test yazinca gorulur:
+def test_normal():
+    sonuc = indirim_uygula(5, False)
+    assert sonuc >= 0, f"Negatif fiyat hatasi: {sonuc}"
+
+try:
+    test_normal()
+    print("test_normal de gecti")
+except AssertionError as e:
+    print("test_normal KALDI ->", e, "(iste dal kapsaminin yakaladigi hata)")`} />
+
+## 🔬 Adım Adım
+1. Testleri kapsam ölçümüyle çalıştır: `pytest --cov=src`.
+2. Sadece satır kapsamına güvenme; **`--cov-branch`** ekleyerek dal kapsamını da ölç.
+3. `--cov-report=term-missing` ile **kapsanmayan satırları** gör; oraya test yaz.
+4. Her `if` için **hem doğru hem yanlış** dalı test ettiğinden emin ol.
+5. CI'da `--cov-fail-under=<eşik>` ile bir taban koy (ör. `80`); altına düşünce yapı kırmızı olsun.
+6. Eşiği makul tut; `%100` yerine "kritik mantık tam kapsanmış mı?" diye bak.
+
+<Callout type="ipucu">
+Kapsam **nerede test eksik** olduğunu gösterir (pusula), kodun **doğru** olduğunu değil (varış belgesi). `--cov-report=term-missing` çıktısındaki kapsanmamış satırlar, "buraya bak" diyen bir yapılacaklar listesidir; en faydalı kullanımı budur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`%100` coverage'ı amaç sanmak.** Yüksek kapsam doğruluğu kanıtlamaz: hiç `assert` içermeyen, sadece fonksiyonu çağıran bir test bile satırları "kapsar". `%100`'e ulaşmak için anlamsız testler yazmak, sayıyı şişirir ama güven üretmez. Kapsam hedef değil, eksikleri gösteren araçtır.
+</Callout>
+
+<Callout type="uyari">
+**Sadece satır kapsamına bakmak.** `if` ve `else`'in ikisi de aynı satırı "kapsamaz"; dal kapsamı ölçmezsen, koşulların yarısı hiç denenmemiş olabilir ve satır kapsaman yine `%100` görünür. Karar yoğun kodda **mutlaka** `--cov-branch` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/coverage-yalanlari/ex1"
+  prompt="mutlak_deger(n) yaz: n<0 ise -n, değilse n. Sonra HEM negatif HEM pozitif dalı test eden iki kontrol yaz (her iki dal da kapsansın). dallar listesine 'negatif' ve 'pozitif' ekle; ikisi de denendiğinde uzunluğu 2 olsun."
+  starterCode={`def mutlak_deger(n):\n    # n < 0 ise -n, degilse n\n    pass\n\ndallar = []\n\n# negatif dali test et, dogruysa dallar'a 'negatif' ekle\n\n# pozitif dali test et, dogruysa dallar'a 'pozitif' ekle\n\n# Iki dal da kapsanmali`}
+  tests={`assert mutlak_deger(-5) == 5\nassert mutlak_deger(5) == 5\nassert mutlak_deger(0) == 0\nassert sorted(dallar) == ["negatif", "pozitif"]`}
+  hintOnFail={`mutlak_deger: if n < 0: return -n; return n. Negatif dal: assert mutlak_deger(-5)==5 sonra dallar.append('negatif'). Pozitif dal: assert mutlak_deger(5)==5 sonra dallar.append('pozitif'). Iki dali da denemen sart.`}
+  solution={`def mutlak_deger(n):\n    if n < 0:\n        return -n\n    return n\n\ndallar = []\n\nassert mutlak_deger(-5) == 5\ndallar.append("negatif")\n\nassert mutlak_deger(5) == 5\ndallar.append("pozitif")\n\nassert mutlak_deger(0) == 0\nassert sorted(dallar) == ["negatif", "pozitif"]\nprint("Her iki dal da kapsandi")`}
+/>
+
+## 📝 Özet
+- **Satır kapsamı** her satırın çalıştığını, **dal kapsamı** her `if`'in hem doğru hem yanlış yönünün denendiğini sayar.
+- `%100` satır kapsamı hata gizleyebilir: bir dalı hiç test etmeden satır kapsamı tam görünebilir.
+- Araçlar: **coverage.py** ve **pytest-cov**; `pytest --cov=src --cov-branch --cov-report=term-missing`.
+- CI gate: `--cov-fail-under=<eşik>` belirli oranın altına düşünce yapıyı durdurur; eşik bir taban, hedef değil.
+- Kapsam doğruluğu kanıtlamaz; "nerede test eksik" diye gösteren bir pusuladır. Karar yoğun kodda dal kapsamı kullan.

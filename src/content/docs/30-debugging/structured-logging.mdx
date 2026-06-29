@@ -1,0 +1,135 @@
+---
+title: Yapılandırılmış Logging
+description: "JSON logging, correlation/request ID, structlog ve PII/secret maskeleme"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki derste `logging` ve seviyeleri öğrendin. Bu derste logların *makinece okunabilir* hâlini göreceksin: her satırı bir **JSON** nesnesi yapmak (yapılandırılmış log), bir isteği baştan sona izlemek için **correlation/request ID** (her kayda eklenen ortak izleme kimliği), `structlog` kütüphanesinin yaklaşımı ve loglardan **hassas veriyi maskeleme** (PII, parola, token). Bu, gerçek üretim sistemlerinin standardıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo takip numarası:** Bir kargo şubeden çıkar, dağıtım merkezine gider, kuryeye verilir, teslim edilir. Her durakta ayrı bir kayıt tutulur ama hepsinin başında **aynı takip numarası** vardır. Sen tek numarayı girince, paketin tüm yolculuğu sırayla önüne dökülür.
+
+**Correlation ID** budur: bir kullanıcı isteği on farklı fonksiyondan geçse de, her log satırına aynı `request_id`'yi koyarsın. Sonra o tek kimliği aratıp isteğin *tüm* hikâyesini bir arada görürsün.
+</Callout>
+
+## 📖 Kavram
+**Düz log vs yapılandırılmış log.** Düz log bir cümledir: `INFO: kullanici 42 giris yapti`. İnsan okur ama makine zor ayrıştırır. Yapılandırılmış log ise bir nesnedir: `{"level":"INFO","event":"giris","user_id":42}`. Log toplama sistemleri (Elasticsearch, Loki, CloudWatch) bunu *alanlarına göre* arar: "user_id=42 olan tüm hatalar".
+
+**Correlation / request ID.** Dağıtık bir sistemde tek bir istek birçok servise dağılır. Her log satırına ortak bir `request_id` (genelde bir `uuid`) eklersen, sonradan o kimliği aratıp parçaları birleştirebilirsin. Python'da bunu `logging` filtreleri ya da `contextvars` ile her kayda otomatik enjekte edersin.
+
+**PII ve secret maskeleme.** Loglara *asla* parola, kredi kartı, API anahtarı, kimlik numarası gibi hassas veri yazma. **PII** = Personally Identifiable Information (kişisel tanımlayıcı bilgi). Bunları ya hiç loglamaz ya da maskelersin: `parola=***`, e-postayı `a***@site.com` gibi. Bir kez sızan log, sonsuza dek sızmıştır.
+
+**`structlog`** bu işi kolaylaştıran üçüncü taraf bir kütüphanedir: anahtar-değer çiftleriyle log yazarsın (`log.info("giris", user_id=42)`) ve çıktıyı JSON'a ya da renkli konsola çevirir. Tarayıcıda kurulu değildir; aşağıda kavramını gösterip standart `logging` ile aynı sonucu üreteceğiz.
+
+## ▶️ Canlı Örnek
+Standart `logging` ile JSON formatlı, request_id ve maskeleme içeren bir kurulum yapalım — hepsi tarayıcıda çalışır:
+
+<PyCell code={`import logging, json, sys, io, uuid
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        govde = {
+            "level": record.levelname,
+            "event": record.getMessage(),
+            "request_id": getattr(record, "request_id", None),
+        }
+        # Mesaja iliştirilen ekstra alanlari da kat:
+        for k, v in getattr(record, "extra_alanlar", {}).items():
+            govde[k] = v
+        return json.dumps(govde, ensure_ascii=False)
+
+def maskele(deger):
+    s = str(deger)
+    if len(s) <= 2:
+        return "***"
+    return s[0] + "***" + s[-1]
+
+cikti = io.StringIO()
+handler = logging.StreamHandler(cikti)
+handler.setFormatter(JsonFormatter())
+log = logging.getLogger("uygulama")
+log.handlers = [handler]
+log.setLevel(logging.INFO)
+
+rid = str(uuid.uuid4())[:8]
+log.info("giris denemesi", extra={
+    "request_id": rid,
+    "extra_alanlar": {"user_id": 42, "parola": maskele("gizli123")},
+})
+
+print(cikti.getvalue().strip())`} />
+
+Çıktı tek satırlık bir JSON: `level`, `event`, `request_id`, `user_id` ve **maskelenmiş** `parola` alanlarıyla. Bir log toplayıcıya verince `user_id=42` ya da `request_id=...` diye aratabilirsin.
+
+## 💻 structlog (Pro Mod)
+`structlog` aynı işi çok daha az kodla yapar. **Tarayıcıda kurulu değildir**, kavram gösterimi:
+
+```python
+import structlog
+
+structlog.configure(
+    processors=[
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.JSONRenderer(),
+    ]
+)
+log = structlog.get_logger()
+
+# request_id'yi tum sonraki loglara baglar:
+log = log.bind(request_id="ab12cd34")
+log.info("giris", user_id=42)
+# -> {"event":"giris","user_id":42,"request_id":"ab12cd34","level":"info",...}
+```
+
+<Callout type="ipucu">
+**Pro Mod kurulum.** Kendi makinende `uv add structlog` ile ekle. `bind()` ile bir kez request_id bağlarsın; o context'teki *tüm* loglar kimliği otomatik taşır — her çağrıda elle yazmana gerek kalmaz.
+</Callout>
+
+## 🔬 Adım Adım
+1. **JSON formatter kur:** `logging.Formatter`'dan türeyip `format` içinde `json.dumps(...)` döndür. Artık her satır makinece okunur.
+2. **request_id üret:** İstek başında `uuid.uuid4()` ile bir kimlik üret, `extra={"request_id": ...}` ile loglara geçir (ya da `contextvars` ile otomatikleştir).
+3. **Ekstra alan ekle:** `user_id`, `path`, `duration_ms` gibi alanları string'e gömmek yerine ayrı alanlar olarak ver; aranabilir olurlar.
+4. **Maskele:** Loglamadan önce hassas alanları (`parola`, `token`, `tc_no`, kart) bir maskeleme fonksiyonundan geçir.
+5. **Toplayıcıya gönder:** Üretimde bu JSON satırları bir log toplayıcıya (Loki, ELK, CloudWatch) akar; orada alanlara göre sorgularsın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hassas veriyi loglamak.** `log.info("giris: %s / %s", email, parola)` bir felakettir — parola artık disk loglarında, yedeklerde, toplayıcıda kalıcıdır. Parolayı *hiç* loglama; e-posta gibi PII'yi maskele. Bir kez sızan log geri alınamaz.
+</Callout>
+
+<Callout type="uyari">
+**Değişkenleri mesaj string'ine gömmek.** `f"user {uid} failed"` yerine ayrı alan ver: `event="failed", user_id=uid`. Gömülü değer aranamaz; ayrı alan `user_id=42` diye filtrelenebilir. Yapılandırmanın bütün amacı budur.
+</Callout>
+
+<Callout type="uyari">
+**request_id'yi unutmak.** Correlation ID olmadan, dağıtık bir sistemde tek bir isteğin loglarını binlerce satır arasından ayıklamak imkânsızdır. İstek girişinde bir kez üret, her şeye bağla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/structured-logging/ex1"
+  prompt="log_kaydi fonksiyonunu yaz: event, user_id ve parola al; bir dict döndür. dict şu alanları içersin: 'event', 'user_id' ve maskelenmiş 'parola' (ilk karakter + '***' + son karakter; parola 2 karakter veya kısaysa sadece '***')."
+  starterCode={`def log_kaydi(event, user_id, parola):\n    # event, user_id aynen; parola maskelenecek\n    pass`}
+  tests={`r = log_kaydi("giris", 42, "gizli123")\nassert r == {"event": "giris", "user_id": 42, "parola": "g***3"}\nassert log_kaydi("x", 1, "ab")["parola"] == "***"\nassert log_kaydi("x", 1, "a")["parola"] == "***"`}
+  hintOnFail={`Maskeleme: if len(parola) <= 2: m = '***' else: m = parola[0] + '***' + parola[-1]. Sonra return {'event': event, 'user_id': user_id, 'parola': m}.`}
+  solution={`def log_kaydi(event, user_id, parola):\n    if len(parola) <= 2:\n        m = "***"\n    else:\n        m = parola[0] + "***" + parola[-1]\n    return {"event": event, "user_id": user_id, "parola": m}`}
+/>
+
+## 📝 Özet
+- **Yapılandırılmış log** = her satır bir JSON nesnesi; alanlara göre aranabilir (`user_id=42`).
+- **Correlation/request ID:** istek başında üret, tüm loglara bağla; isteğin tüm yolculuğunu tek kimlikle izle.
+- Değerleri mesaj string'ine gömme; **ayrı alan** olarak ver.
+- **PII/secret maskele:** parola asla loglanmaz; e-posta/kimlik gibi veriler maskelenir. Sızan log geri alınamaz.
+- **`structlog`** anahtar-değer + `bind()` ile bu işi sadeleştirir (Pro Mod: `uv add structlog`).

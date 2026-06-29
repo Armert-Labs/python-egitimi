@@ -1,0 +1,131 @@
+---
+title: "Proje: Bug Avı"
+description: "Tarihte gizli bir regresyonu git bisect + reflog ile bulup güvenle düzeltme"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir hata avı yaşayacaksın: bir hesaplama fonksiyonu *bir yerde* bozulmuş, ama aradan onlarca commit geçmiş ve kimse hangisinin bozduğunu bilmiyor. **git bisect** ile suçlu commit'i ikili aramayla bulacak, düzeltmeyi yazacak, bu sırada yanlışlıkla kaybettiğin bir commit'i **reflog** ile kurtaracak ve düzeltmeyi **atomik bir commit** olarak sunacaksın. Bisect + kurtarma + commit disiplinini tek senaryoda birleştiriyoruz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su borusundaki kaçağı bulmak:** Evin bir yerinde su kaçağı var ama duvarın neresinde belli değil. Tüm duvarı yıkmak yerine, tesisatçı vanaları sırayla kapatıp **yarıya bölerek** kaçağın hangi bölümde olduğunu daraltır. **git bisect** o tesisatçıdır: "hangi commit aralığında bozuldu?" diye yarıya bölerek tek suçluya iner. **reflog** ise tamir sırasında yanlışlıkla söktüğün parçayı geri takmana yarayan yedek kutusudur.
+</Callout>
+
+## 📋 Plan
+1. **Belirti:** Hata net mi? Onu yakalayan tek bir test/kontrol yaz (good/bad kararını netleştirir).
+2. **Sınırları koy:** Çalıştığını bildiğin eski commit = `good`; bozuk olan şimdiki = `bad`.
+3. **Bisect:** İkili aramayla suçlu commit'i bul (gerekirse `git bisect run` ile otomatik).
+4. **Kurtarma:** Düzeltme sırasında bir commit'i kaybedersen `git reflog` ile geri getir.
+5. **Düzelt ve sun:** Atomik bir `fix:` commit'i yaz, açıklayıcı mesaj ekle.
+
+## 🧩 Parça 1 — Hatayı Yakalayan Testi Yaz
+Bisect'in işe yaraması için "iyi mi kötü mü" sorusuna *kesin* cevap veren bir teste ihtiyacın var.
+
+<PyCell code={`def ortalama(sayilar):
+    # Bir yerde bozuldu: bos liste artik patliyor (eskiden 0 donuyordu)
+    return sum(sayilar) / len(sayilar)
+
+def test_ortalama():
+    # Bu test bizim good/bad olcumuzdur
+    try:
+        assert ortalama([2, 4]) == 3
+        assert ortalama([]) == 0          # REGRESYON: bu satir artik patlar
+        return True                       # iyi (good)
+    except Exception:
+        return False                      # bozuk (bad)
+
+print("Test sonucu:", "GOOD" if test_ortalama() else "BAD")
+print("-> BAD: bos liste durumu bir commit'te bozulmus. Bisect zamani.")`} />
+
+## 🧩 Parça 2 — Bisect ile Suçluyu Bul
+Commit geçmişini ikili aramayla tarayıp regresyonu getiren ilk commit'i bulalım.
+
+<PyCell code={`# Her commit'te testin durumu (gercekte: checkout + test calistir)
+# bir noktaya kadar GOOD, sonra hep BAD.
+commit_durumu = ["good", "good", "good", "good", "bad", "bad", "bad"]
+mesajlar = ["ilk surum", "refactor", "tip ipucu", "dokuman",
+            "bos liste kontrolu kaldirildi", "stil", "test"]
+
+def bad_mi(i):
+    return commit_durumu[i] == "bad"
+
+def bisect(n):
+    iyi, kotu, adim = 0, n - 1, 0
+    while kotu - iyi > 1:
+        orta = (iyi + kotu) // 2
+        adim += 1
+        if bad_mi(orta):
+            kotu = orta
+        else:
+            iyi = orta
+    return kotu, adim
+
+suclu, adim = bisect(len(commit_durumu))
+print(f"{adim} denemede bulundu.")
+print(f"Suclu commit #{suclu}: '{mesajlar[suclu]}'")
+print("-> Iste regresyonu getiren commit. Diff'ine bakip duzeltelim.")`} />
+
+Gerçek komutlar (terminalde, otomatik mod):
+
+```bash
+git bisect start
+git bisect bad                       # su an bozuk
+git bisect good v1.0                 # bu surum calisiyordu
+git bisect run python -m pytest test_ortalama.py   # her adimi otomatik test et
+# Git: "abc123 is the first bad commit" der
+git bisect reset                     # avi bitir, dalina don
+```
+
+## 🧩 Parça 3 — Kaybolan Commit'i reflog ile Kurtar
+Diyelim düzeltmeyi yazdın, commit'ledin, sonra yanlışlıkla `git reset --hard HEAD~1` ile sildin. Panik yok — reflog'da duruyor.
+
+<PyCell code={`# reflog: HEAD'in son hareketleri (en yeni ustte)
+reflog = [
+    {"hash": "f1x999", "islem": "commit: fix: bos listede 0 don"},   # kaybettigimiz duzeltme
+    {"hash": "abc123", "islem": "reset --hard HEAD~1"},
+    {"hash": "f1x999", "islem": "commit: fix: bos listede 0 don"},
+]
+# Kayip duzeltmeyi reflog'da 'fix:' iceren ilk commit satirindan bul
+kayip = next(r["hash"] for r in reflog if r["islem"].startswith("commit:") and "fix:" in r["islem"])
+print("Kayip commit reflog'da bulundu:", kayip)
+print("Kurtarma komutu: git checkout -b kurtarma", kayip)
+print("(ya da: git reset --hard", kayip + ")")`} />
+
+## ✅ Kontrol Listesi
+- [ ] Hatayı yakalayan **tek, kesin** bir test/kontrol yazdım (good/bad netleşti).
+- [ ] `git bisect start` + `bad` (şimdi) + `good` (çalışan eski sürüm) ile sınırları koydum.
+- [ ] Suçlu commit'i ikili aramayla buldum (mümkünse `git bisect run` ile otomatik).
+- [ ] `git bisect reset` ile avı bitirip dalıma döndüm.
+- [ ] Düzeltmeyi yazdım; bir commit kaybolduysa `git reflog` ile geri getirdim.
+- [ ] Düzeltmeyi **atomik** bir `fix:` commit'i olarak, regresyonu açıklayan mesajla sundum.
+
+<Callout type="ipucu">
+Düzeltmeni yazarken, mümkünse **önce regresyonu yakalayan testi** kalıcı olarak ekle (`test:` veya aynı `fix:` commit'i içinde). Böylece aynı hata bir daha sızarsa CI onu yakalar — avı bir kez yap, kapıyı sonsuza dek kapat.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/proje-bug-avi/ex1"
+  prompt={`Bisect sonucunu ve reflog kurtarmasını birleştir. 'commit_durumu' listesinde ilk 'bad' commit'in indeksini bul ve 'suclu' değişkenine ata. Ayrı olarak, 'reflog' listesinde işlemi 'fix:' içeren ilk commit'in hash'ini 'kurtarilan' değişkenine ata.`}
+  setup={`commit_durumu = ["good", "good", "good", "bad", "bad"]\nreflog = [{"hash":"r1","islem":"reset --hard"}, {"hash":"f9","islem":"commit: fix: hata"}]`}
+  starterCode={`suclu = ...\nkurtarilan = ...\n`}
+  tests={`assert suclu == 3\nassert kurtarilan == "f9"`}
+  hintOnFail={`suclu = commit_durumu.index("bad"); kurtarilan = next(r["hash"] for r in reflog if "fix:" in r["islem"])`}
+  solution={`suclu = commit_durumu.index("bad")\nkurtarilan = next(r["hash"] for r in reflog if "fix:" in r["islem"])`}
+/>
+
+## 📝 Özet
+- Bug avı akışı: **kesin test yaz → bisect ile sınırları koy → suçlu commit'i ikili aramayla bul → düzelt**.
+- `git bisect start/bad/good`, otomatik için `git bisect run <komut>`; bitince `git bisect reset`.
+- Düzeltme sırasında commit kaybolursa **`git reflog`** ile hash'i bulup `checkout -b`/`reset` ile geri getir.
+- Düzeltmeyi **atomik `fix:` commit'i** olarak sun; mümkünse regresyonu yakalayan testi de ekle.
+- Senior refleksi: hatayı bir kez avla, sonra testle kapıyı kalıcı kapat.

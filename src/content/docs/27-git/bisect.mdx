@@ -1,0 +1,110 @@
+---
+title: Git Bisect ile Regresyon Avı
+description: "git bisect ile ikili arama: hangi commit bir hatayı (regresyon) getirdi"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Geçen hafta çalışıyordu, bugün bozuk — ama aradan 200 commit geçmiş, hangisi bozdu?" Bu derste **git bisect** ile bu soruyu dakikalar içinde cevaplamayı öğreneceksin. Bisect, **regresyonu** (regression: önceden çalışan bir şeyin sonradan bozulması) getiren commit'i **ikili arama** (binary search) ile otomatik bulur. 200 commit'i tek tek denemek yerine ~8 denemede sonuca varırsın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sözlükte kelime aramak:** Sözlükte "kanguru"yu ararken sayfa sayfa baştan gitmezsin. Ortadan açarsın: "M" gördün, "K" geride, demek ki ilk yarıdayım — o yarının ortasını açarsın, böyle yarıya bölerek saniyeler içinde bulursun. **Bisect** tam bunu commit geçmişinde yapar: "iyi" bilinen bir commit ile "bozuk" bir commit arasındaki ortayı dener, cevabına göre arama alanını yarıya indirir, ta ki suçlu tek commit kalana dek.
+</Callout>
+
+## 📖 Kavram
+Bisect'e iki uç nokta verirsin: hatanın **olmadığı** eski bir commit (`good`) ve hatanın **olduğu** güncel bir commit (`bad`). Git aradaki ortanca commit'e geçer; sen test eder, "iyi mi kötü mü" dersin; Git aralığı yarıya indirir ve tekrar eder.
+
+```bash
+git bisect start
+git bisect bad                 # su anki hali bozuk
+git bisect good v1.2           # bu eski surum/commit calisiyordu
+# Git ortadaki commit'e gecer; test et, sonra:
+git bisect good                # bu commit iyi
+# ya da
+git bisect bad                 # bu commit bozuk
+# ... birkac adim sonra Git suclu commit'i soyler
+git bisect reset               # bisect'i bitir, basladigin yere don
+```
+
+**N commit için yaklaşık `log2(N)` deneme** yeterlidir: 1000 commit → ~10 adım. Daha da güçlüsü: testi bir script yapabilirsen, **otomatik** çalışır:
+
+```bash
+git bisect run pytest test_ozellik.py   # her commit'te testi calistirir, suclu commit'i kendi bulur
+```
+
+`git bisect run` çalıştırdığın komutun **çıkış kodunu** kullanır: 0 = iyi, sıfırdan farklı = kötü.
+
+## 💻 Canlı Örnek
+Bisect'in kalbindeki ikili aramayı Python ile yazalım: hangi commit'te değer ilk kez "bozuk" oluyor?
+
+<PyCell code={`# Commit'ler 0..N-1; bir noktadan sonra hepsi BOZUK (False).
+# Amac: ilk bozuk commit'in indeksini en az denemeyle bulmak.
+durum = [True, True, True, True, False, False, False]  # 4. commit regresyonu getirdi
+
+def test_et(i):
+    # gercekte: o commit'e checkout + test calistir
+    return durum[i]
+
+def bisect(durum_test, n):
+    iyi, kotu = 0, n - 1          # iyi = bilinen calisan, kotu = bilinen bozuk
+    deneme = 0
+    while kotu - iyi > 1:
+        orta = (iyi + kotu) // 2
+        deneme += 1
+        if durum_test(orta):
+            iyi = orta            # orta iyi -> suclu daha ileride
+        else:
+            kotu = orta           # orta bozuk -> suclu burada veya geride
+    print(f"{deneme} denemede bulundu")
+    return kotu                   # ilk bozuk commit
+
+suclu = bisect(test_et, len(durum))
+print("Regresyonu getiren commit indeksi:", suclu)`} />
+
+## 🔬 Adım Adım
+1. **İki ucu belirle** → şu anki hâlin bozuk: `git bisect bad`. Çalıştığını *bildiğin* eski bir commit/sürüm: `git bisect good <hash|etiket>`.
+2. **Git ortaya atlar** → otomatik olarak aradaki ortanca commit'e checkout yapar; çalışma alanın o commit'in hâlini alır.
+3. **Test et ve karar ver** → uygulamayı/testi çalıştır. Çalışıyorsa `git bisect good`, bozuksa `git bisect bad`. Git aralığı yarıya indirip bir sonraki ortaya atlar.
+4. **Tekrarla** → birkaç adım sonra Git "şu commit ilk bozuk olan" der ve suçlu commit'i (hash + mesaj + yazar) gösterir.
+5. **Bitir** → `git bisect reset` ile başladığın dala dönersin. Suçlu commit'in diff'ine bakarak hatayı anlar, düzeltmeni yazarsın.
+
+<Callout type="ipucu">
+**Otomatikleştir:** Hatayı yakalayan bir test yazabiliyorsan `git bisect run <komut>` ile tüm süreci Git'e bırak. Sen kahveni içerken Git her adımı kendi test edip suçluyu bulur. Bu, senior'ların "bir saatlik avı beş dakikaya indiren" reflexidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**good/bad'i ters söylemek.** `good` = hatanın *olmadığı* (genelde eski) commit, `bad` = hatanın *olduğu* (genelde yeni) commit. Yanlış verirsen bisect alakasız bir commit'i suçlar. Başlarken "şu an bozuk = bad, en son çalıştığını hatırladığım sürüm = good" diye netleştir.
+</Callout>
+
+<Callout type="uyari">
+**Tutarsız test etmek.** Bir adımda dikkatsizce "good" deyip aslında bozuk bir commit'i iyi işaretlersen, bisect yanlış sonuca koşar. Her adımda *aynı* net testi uygula. Kararsız (bazen geçen bazen kalan) bir hata bisect'i zorlar; önce testi güvenilir hâle getir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/bisect/ex1"
+  prompt={`İkili arama ile ilk bozuk commit'i bul. 'durum' listesi her commit için True (iyi) / False (bozuk); bir noktadan sonra hepsi False. İlk False'un indeksini 'ilk_bozuk' değişkenine ata (ikili arama ya da basit tarama olabilir). git bisect'in bulduğu şey budur.`}
+  setup={`durum = [True, True, True, True, True, False, False, False]`}
+  starterCode={`ilk_bozuk = ...\n`}
+  tests={`assert ilk_bozuk == 5`}
+  hintOnFail={`ilk_bozuk = durum.index(False)  # ilk False'un indeksi`}
+  solution={`ilk_bozuk = durum.index(False)`}
+/>
+
+## 📝 Özet
+- **git bisect** regresyonu getiren commit'i **ikili arama** ile bulur: N commit ≈ `log2(N)` deneme.
+- `git bisect start` → `git bisect bad` (bozuk) → `git bisect good <eski>` (çalışan) → her adımda good/bad de.
+- `git bisect run <komut>` çıkış koduyla (0 iyi, ≠0 kötü) tüm süreci **otomatikleştirir**.
+- Bitince `git bisect reset` ile başladığın dala dön; suçlu commit'in diff'inden hatayı çöz.
+- En kritik kural: good/bad'i doğru yön ver ve her adımda tutarlı test et.

@@ -1,0 +1,126 @@
+---
+title: Warnings ve Savunmacı Programlama
+description: "warnings modülü, deprecation yönetimi, assert vs exception ve savunmacı programlama dengesi"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste hata ile uyarı arasındaki farkı öğreneceksin. `warnings` modülüyle programı durdurmadan **uyarı** vermeyi, eski bir özelliği yumuşakça emekliye ayırmayı (**deprecation**), `assert` ile gerçek `exception` arasında nasıl seçim yapacağını ve **savunmacı programlamanın** ne zaman fayda, ne zaman gürültü olduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Arabadaki gösterge ışıkları:** Bazı ışıklar **kırmızıdır** — yağ basıncı düştü, *hemen dur*. Bazıları **sarıdır** — lastik biraz inik, sürebilirsin ama yakında ilgilen. Bir de "bu model artık üretilmiyor, parça bulmak zorlaşacak" gibi *bilgi* notları vardır.
+
+`raise` kırmızı ışıktır: program durur. `warnings.warn` sarı ışıktır: program devam eder ama "dikkat" der. **Deprecation uyarısı** ise "bu özellik yakında kalkacak, alternatife geç" notudur.
+</Callout>
+
+## 📖 Kavram
+**Exception mı, warning mı?**
+- **Exception (`raise`):** Devam *edilemez*. Sıfıra bölme, eksik dosya, geçersiz girdi. Programı durdurur.
+- **Warning (`warnings.warn`):** Devam *edilebilir* ama bir sorun var. "Bu fonksiyon yakında kalkacak", "verinin %2'si eksik, atladım". Program akışı kesilmez.
+
+**Deprecation (kullanımdan kaldırma):** Bir API'yi (fonksiyon/parametre) bir anda silmek, ona bağlı herkesi kırar. Bunun yerine `DeprecationWarning` ile önce *uyarırsın*: "bu hâlâ çalışıyor ama gelecekte kalkacak, şuna geç". Kullanıcılara geçiş için zaman tanırsın. Buna **kademeli (graceful) geçiş** denir.
+
+**`assert` vs `exception`:**
+- `assert` bir **iç tutarlılık** kontrolüdür: "buraya geldiğimde liste *asla* boş olmamalı". Geliştirici hatasını yakalar. Önemli: Python `-O` (optimize) modunda `assert`'ler **tamamen atlanır**.
+- `exception` ise **dış girdiyi** doğrular: kullanıcının yazdığı yaş negatifse `raise ValueError`. Bu, üretimde de çalışmak *zorundadır*.
+
+Kural: kullanıcı verisini `assert` ile kontrol etme (üretimde kapanır); bunun için `raise` kullan. `assert`'i sadece "bu kod doğruysa bu hiç olmamalı" türü iç varsayımlar için sakla.
+
+## ▶️ Canlı Örnek
+Bir fonksiyonu emekliye ayıralım: hâlâ çalışsın ama uyarsın. Sonra uyarıyı yakalayıp görelim.
+
+<PyCell code={`import warnings
+
+def eski_topla(a, b):
+    warnings.warn(
+        "eski_topla yakinda kalkacak, 'topla' kullan",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return a + b
+
+def topla(a, b):
+    return a + b
+
+# Uyarilar normalde sessiz olabilir; hepsini yakalayalim:
+with warnings.catch_warnings(record=True) as kayit:
+    warnings.simplefilter("always")
+    sonuc = eski_topla(2, 3)
+    print("sonuc:", sonuc)                       # 5 -> calismaya devam etti
+    print("uyari tipi:", kayit[0].category.__name__)
+    print("uyari mesaji:", str(kayit[0].message))`} />
+
+`eski_topla` hâlâ doğru sonucu (5) verdi — program durmadı. Ama bir `DeprecationWarning` da bıraktı: kullanıcı kodunu kırmadan "geçiş zamanı" dedin.
+
+Şimdi `assert` ile `raise` farkını görelim:
+
+<PyCell code={`def ortalama(notlar):
+    # DIS girdi dogrulamasi -> exception (uretimde de calismali)
+    if not notlar:
+        raise ValueError("notlar bos olamaz")
+
+    ort = sum(notlar) / len(notlar)
+
+    # IC tutarlilik -> assert (gelistirici varsayimi)
+    assert 0 <= ort <= 100, f"ortalama mantiksiz: {ort}"
+    return ort
+
+print(ortalama([80, 90, 100]))   # 90.0
+try:
+    ortalama([])
+except ValueError as e:
+    print("Beklenen hata:", e)`} />
+
+Boş liste *dış* bir sorundur → `raise ValueError`. Ortalamanın 0-100 arasında olması ise kodun *kendi* varsayımıdır → `assert`.
+
+## 🔬 Adım Adım
+1. **Sınıflandır:** Sorun "devam edilemez" mi (exception) yoksa "devam edilir ama dikkat" mi (warning)? Buna göre `raise` ya da `warnings.warn` seç.
+2. **Deprecation'da tip ver:** `warnings.warn("...", DeprecationWarning, stacklevel=2)`. `stacklevel=2` uyarının *çağıran* satırı göstermesini sağlar, senin kütüphane satırını değil.
+3. **Girdi mi, varsayım mı?** Dış girdi doğrulaması → `raise` (her zaman çalışır). İç tutarlılık → `assert` (üretimde `-O` ile kapanabilir).
+4. **Uyarıları test ederken yakala:** `with warnings.catch_warnings(record=True)` + `simplefilter("always")` ile uyarıyı listeye al, tipini ve mesajını doğrula.
+5. **Dengeyi koru:** Her satıra `assert` koyma; sadece "burada yanlışsa kod baştan bozuktur" dediğin kritik varsayımlara koy.
+
+<Callout type="ipucu">
+**Uyarıları hataya çevirmek (CI'da faydalı).** Test ortamında `warnings.simplefilter("error")` dersen, her uyarı bir exception olur. Böylece bir bağımlılığın `DeprecationWarning`'ı sessizce birikmez; testin kırılır ve sen erkenden görürsün. Üretimde ise uyarıları açık (sarı ışık) bırakırsın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kullanıcı girdisini `assert` ile doğrulama.** `assert yas >= 0` yazarsan, kod `python -O` ile çalıştırıldığında bu satır *tamamen silinir* ve doğrulama kaybolur. Dış girdi için her zaman `if ...: raise ValueError(...)` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye `warnings.warn` atma.** Devam edilemeyen bir durumu warning ile geçiştirirsen, program bozuk veriyle ilerler ve hata çok daha sonra, anlaşılmaz bir yerde patlar. "Devam edilemez" ise `raise` et.
+</Callout>
+
+<Callout type="uyari">
+**Aşırı savunmacı programlama.** Her fonksiyonun başına 10 satır tip/None kontrolü koymak kodu okunmaz yapar ve gerçek mantığı boğar. Sınırda (girdi noktasında) bir kez doğrula; iç fonksiyonlarda verinin temiz geldiğine güven.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/warnings-deprecation/ex1"
+  prompt="kok fonksiyonunu yaz: negatif sayı gelirse ValueError fırlat (dış girdi). Sayı 0 ise warnings.warn ile UserWarning bas ama yine de 0.0 döndür. Pozitifse karekökü (sayi ** 0.5) döndür."
+  setup={`import warnings`}
+  starterCode={`def kok(sayi):\n    # negatif -> ValueError\n    # 0 -> UserWarning uyarisi + 0.0 dondur\n    # pozitif -> karekok\n    pass`}
+  tests={`assert kok(9) == 3.0\nassert kok(0) == 0.0\nwith warnings.catch_warnings(record=True) as w:\n    warnings.simplefilter("always")\n    kok(0)\n    assert len(w) == 1 and issubclass(w[0].category, UserWarning)\ntry:\n    kok(-1)\n    raise AssertionError("ValueError bekleniyordu")\nexcept ValueError:\n    pass`}
+  hintOnFail={`Once if sayi < 0: raise ValueError(...). Sonra if sayi == 0: warnings.warn('kok(0)=0', UserWarning); return 0.0. En son return sayi ** 0.5.`}
+  solution={`def kok(sayi):\n    if sayi < 0:\n        raise ValueError("negatif sayinin karekoku yok")\n    if sayi == 0:\n        warnings.warn("kok(0) = 0", UserWarning)\n        return 0.0\n    return sayi ** 0.5`}
+/>
+
+## 📝 Özet
+- **Exception** = devam edilemez (`raise`); **warning** = devam edilir ama dikkat (`warnings.warn`).
+- **Deprecation:** eski API'yi silmeden önce `DeprecationWarning` ile uyar; kademeli geçiş tanı. `stacklevel=2` çağıran satırı gösterir.
+- **`assert`** iç varsayımlar içindir ve `-O` ile kapanır; **dış girdi** doğrulaması için daima `raise`.
+- Test/CI'da `simplefilter("error")` ile uyarıları hataya çevirip erken yakala.
+- Savunmacı programlamayı sınırda (girdi noktasında) bir kez yap; aşırıya kaçma, kodu boğma.

@@ -1,0 +1,147 @@
+---
+title: Tedarik Zinciri Güvenliği
+description: "pip-audit/Safety (SCA), Bandit (SAST), lockfile + hash ve Dependabot/Renovate ile bağımlılık güvenliği"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste modern bir senior'ın sorumluluğunu öğreneceksin: **tedarik zinciri güvenliği** (supply-chain security). Projen onlarca paket kullanır, onlar da başka paketler kullanır; bu zincirin herhangi bir halkasındaki güvenlik açığı (CVE) ya da kötü niyetli paket seni de vurur. Öğreneceğin araçlar: **pip-audit/Safety** (bilinen açık taraması), **Bandit** (kodundaki güvensiz desenler), **lockfile + hash** (paketin değişmediğini kanıtlama) ve **Dependabot/Renovate** (otomatik güncelleme). Komutlar terminalde/CI'da çalışır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran ve malzeme tedarikçisi:** Harika bir aşçı olabilirsin ama bozuk bir tedarikçiden gelen kıyma bütün restoranı zehirler. Üstelik o tedarikçi de etini başka birinden alır — zincir uzar. **pip-audit** son kullanma tarihi geçmiş (bilinen açıklı) malzemeleri ayıklayan müfettiştir. **Bandit** senin mutfağındaki tehlikeli alışkanlıkları (açık bıçak, kapalı kapı) denetler. **Lockfile + hash**, her kutunun mührüdür: kutu yolda değiştirilmediyse mühür tutar. **Dependabot** ise "yeni ve güvenli parti geldi" diye seni otomatik uyaran tedarik sorumlusudur.
+</Callout>
+
+## 📖 Kavram
+Tehdit gerçektir ve birkaç biçimi vardır:
+
+- **CVE** (Common Vulnerabilities and Exposures: bilinen güvenlik açıklarının numaralı kaydı): Kullandığın bir paketin belirli sürümünde keşfedilmiş açık. Çözüm: yama içeren sürüme yükselmek.
+- **Typosquatting:** Saldırgan, popüler bir paketin adına çok benzeyen (`reqeusts`, `python-dateutil` yerine `python-dateutils`) kötü niyetli bir paket yayınlar; yanlış yazan kurar.
+- **Dependency confusion:** Şirket içi özel bir paket adının aynısını saldırgan halka açık PyPI'a yükler; araç yanlışlıkla halka açık (sahte) olanı çeker.
+
+Savunma katmanları:
+
+- **SCA** (Software Composition Analysis: bağımlılıklarını bilinen açıklara karşı tarama): **pip-audit** veya **Safety**, kurulu paketlerini bir açık veritabanıyla karşılaştırır ve "şu sürümde şu CVE var, şuna yükselt" der.
+- **SAST** (Static Application Security Testing: kendi kodunu güvensiz desenler için tarama): **Bandit**, `eval`, sabit gömülü parola, güvensiz `subprocess` çağrısı gibi riskli kalıpları yakalar.
+- **Lockfile + hash:** `uv.lock` her paketin yanına bir **kriptografik hash** (içeriğin parmak izi) yazar. Kurulumda hash tutmazsa (paket yolda değiştirilmişse) kurulum durur.
+- **Dependabot / Renovate:** Bağımlılıklarını izleyen botlar. Yeni bir güvenlik yaması çıkınca otomatik bir pull request açar; sen sadece gözden geçirip birleştirirsin.
+
+## 🧾 Komut Örneği
+Güvenlik taramaları (terminalde / CI adımı olarak):
+
+```bash
+# SCA: bilinen açıkları tara (kurulu bağımlılıklar)
+uv run pip-audit
+
+# Alternatif SCA aracı
+uv run safety check
+
+# SAST: kendi kodundaki güvensiz desenleri tara
+uv add --dev bandit
+uv run bandit -r src/
+
+# Kilit dosyasını hash doğrulamasıyla kur (CI'da)
+uv sync --locked
+```
+
+`.github/dependabot.yml` ile otomatik güncelleme:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"     # haftalık güvenlik/güncelleme PR'ları
+    open-pull-requests-limit: 5
+```
+
+CI'ya bir güvenlik kapısı eklemek:
+
+```yaml
+      - name: Güvenlik taraması (SCA)
+        run: uv run pip-audit
+
+      - name: Kod güvenlik taraması (SAST)
+        run: uv run bandit -r src/
+```
+
+<Callout type="ipucu">
+**Önce kır, sonra uyar — eşiği ayarla.** Yeni bir projede her uyarıyı "build kır" yaparsan akış tıkanır. Önce raporla (uyarı), kritik (high/critical) açıkları kapı yap. Olgunlaştıkça eşiği sıkılaştır. pip-audit ve Bandit, önem derecesine göre filtrelenebilir.
+</Callout>
+
+## ▶️ Canlı Örnek
+Bir SCA aracının çekirdek mantığını taklit edelim: kurulu sürümleri, "bu sürümden öncesi açıklı" diyen bir veritabanıyla karşılaştır ve yükseltilmesi gerekenleri listele.
+
+<PyCell code={`def surum_t(s):
+    return tuple(int(p) for p in s.split("."))
+
+# Açık veritabanı: paket -> ilk GÜVENLI sürüm (bu sürüm ve üstü güvenli)
+guvenlik_db = {"requests": "2.31.0", "urllib3": "1.26.18", "jinja2": "3.1.4"}
+
+# Kurulu sürümler
+kurulu = {"requests": "2.20.0", "urllib3": "1.26.18", "jinja2": "3.0.0"}
+
+def acikli_paketler(kurulu, db):
+    sonuc = []
+    for paket, surum in kurulu.items():
+        if paket in db and surum_t(surum) < surum_t(db[paket]):
+            sonuc.append((paket, surum, db[paket]))
+    return sonuc
+
+for paket, mevcut, guvenli in acikli_paketler(kurulu, guvenlik_db):
+    print(f"AÇIK: {paket} {mevcut} -> {guvenli} sürümüne yükselt")`} />
+
+`urllib3` zaten güvenli sürümde olduğu için listede yok; `requests` ve `jinja2` yükseltilmeli.
+
+## 🔬 Adım Adım
+1. **SCA ekle.** `pip-audit`'i CI'da çalıştır; bilinen açıklı bağımlılıkları yakala.
+2. **SAST ekle.** `bandit -r src/` ile kendi kodundaki güvensiz desenleri tara.
+3. **Hash'le kur.** CI'da `uv sync --locked` ile kilit dosyasındaki hash'leri doğrula; değiştirilmiş paketi reddet.
+4. **Dependabot'u aç.** `.github/dependabot.yml` ekle; haftalık otomatik güncelleme PR'ları gelsin.
+5. **Eşiği ayarla.** Önce raporla, kritik açıkları "build kır" yap; olgunlaştıkça sıkılaştır.
+6. **Yükselt ve doğrula.** Açık çıkınca yamalı sürüme yükselt, testleri çalıştırıp bir şeyin bozulmadığını gör.
+7. **Yanlış yazımı kontrol et.** Paket eklerken adını resmi kaynaktan doğrula; typosquatting tuzağına düşme.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Taramayı sadece bir kez yapmak.** Bugün güvenli bir paketin yarın CVE'si açıklanabilir. SCA, tek seferlik değil; CI'da **her koşuda** ve Dependabot ile **sürekli** çalışmalı.
+</Callout>
+
+<Callout type="uyari">
+**Paket adını dikkatsizce yazmak.** `pip install` ile yanlış yazılmış bir ad (typosquatting) kötü niyetli paket kurabilir. Adı resmi PyPI sayfasından doğrula; kopyala-yapıştır yerine güvenilir kaynaktan al.
+</Callout>
+
+<Callout type="uyari">
+**Hash doğrulamasını kapatmak.** `uv sync --locked` yerine gevşek kurulum yaparsan, kilit dosyasındaki hash kontrolünü atlarsın ve değiştirilmiş bir paketi fark etmeden kurabilirsin. CI'da daima `--locked` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Dependabot PR'larını biriktirmek.** Otomatik PR'ları aylarca açık bırakırsan güvenlik yamaları uygulanmaz ve PR'lar çatışır. Düzenli gözden geçirip birleştir; küçük ve sık güncelleme, büyük ve riskli sıçramadan iyidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/supply-chain/ex1"
+  prompt="Bir SCA aracının özünü yaz: yukseltilecekler(kurulu, db) fonksiyonu. kurulu = paket -> sürüm sözlüğü; db = paket -> ilk güvenli sürüm sözlüğü (bu sürüm ve üstü güvenli). Kurulu sürümü güvenli sürümden DÜŞÜK olan paketlerin adlarını (sıralı liste) döndür. Sürümler 'MAJOR.MINOR.PATCH' biçiminde."
+  starterCode={`def yukseltilecekler(kurulu, db):\n    # kurulu sürümü, güvenli sürümden küçük olan paket adlarını döndür\n    return []\n\nsonuc = yukseltilecekler({"requests": "2.20.0"}, {"requests": "2.31.0"})`}
+  tests={`assert yukseltilecekler({"requests": "2.20.0"}, {"requests": "2.31.0"}) == ["requests"]\nassert yukseltilecekler({"requests": "2.31.0"}, {"requests": "2.31.0"}) == []\nassert yukseltilecekler({"a": "1.0.0", "b": "2.0.0"}, {"a": "1.5.0", "b": "1.0.0"}) == ["a"]\nassert yukseltilecekler({"x": "3.0.0"}, {}) == []\nassert sonuc == ["requests"]`}
+  hintOnFail={`def t(s): return tuple(int(p) for p in s.split(".")). Sonra paket db'de varsa ve t(kurulu) < t(guvenli) ise listeye ekle; sorted(...) ile sıralı döndür.`}
+  solution={`def yukseltilecekler(kurulu, db):\n    def t(s):\n        return tuple(int(p) for p in s.split("."))\n    acik = []\n    for paket, surum in kurulu.items():\n        if paket in db and t(surum) < t(db[paket]):\n            acik.append(paket)\n    return sorted(acik)\n\nsonuc = yukseltilecekler({"requests": "2.20.0"}, {"requests": "2.31.0"})`}
+/>
+
+## 📝 Özet
+- **Tedarik zinciri güvenliği**, kullandığın paketlerin ve onların bağımlılıklarının riskini yönetmektir; CVE, typosquatting ve dependency confusion başlıca tehditlerdir.
+- **SCA** (pip-audit/Safety) bağımlılıklarını bilinen açıklara karşı; **SAST** (Bandit) kendi kodunu güvensiz desenlere karşı tarar.
+- **Lockfile + hash** (`uv sync --locked`) paketin yolda değiştirilmediğini kanıtlar.
+- **Dependabot/Renovate** güvenlik yamalarını otomatik PR olarak getirir; düzenli birleştir.
+- Taramalar tek seferlik değildir; CI'da her koşuda sürekli çalışmalıdır.

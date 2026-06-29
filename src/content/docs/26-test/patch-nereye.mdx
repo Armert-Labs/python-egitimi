@@ -1,0 +1,143 @@
+---
+title: "patch'i Doğru Yere Uygulamak"
+description: "Mock'u tanımlandığı değil, kullanıldığı yere patch'leme; junior'ların 1 numaralı mock hatası"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste mocking'in en sık yapılan junior hatasını çözeceksin: **patch'i yanlış yere uygulamak**. Kural tek cümleyle şudur: mock'u fonksiyonun *tanımlandığı* yere değil, *kullanıldığı* yere uygula (patch where it is used, not where it is defined). Yanlış hedefe yamanan mock sessizce devreye girmez; gerçek kod çalışır ama test yine "yeşil" görünür — en tehlikeli durum.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefon rehberindeki numara:** Bir arkadaşının numarasını rehberine **kopyaladın**. Şimdi arkadaşın numarasını değiştirdi ama *kendi telefon şirketinin kayıtlarında*. Senin rehberindeki kopya hâlâ eski numara. Onu aradığında eski numarayı ararsın.
+
+`from modul import fonksiyon` da böyle bir **kopyalamadır**: fonksiyon nesnesinin referansını senin modülüne kopyalar. Sonradan asıl modüldeki ismi değiştirsen (mock'lasan), senin kopyan değişmez. Doğru olan: **senin rehberindeki** numarayı (yani kullanıldığı modüldeki ismi) güncellemek.
+</Callout>
+
+## 📖 Kavram
+Diyelim iki dosyan var:
+
+```python
+# hava.py
+def sicaklik():
+    return gercek_internet_cagrisi()   # yavas, internet
+
+# rapor.py
+from hava import sicaklik              # <-- isim BURAYA kopyalandi
+
+def gunluk_rapor():
+    return "Bugun " + str(sicaklik()) + " derece"
+```
+
+`rapor.py`, `from hava import sicaklik` yazınca, `sicaklik` ismi artık **rapor modülünde** de yaşar; o, `hava.sicaklik`'in işaret ettiği fonksiyon nesnesine bağlanmış ayrı bir isimdir.
+
+Şimdi testte `gunluk_rapor`'u mock'lamak istiyorsun. İki seçenek:
+
+- `patch("hava.sicaklik", ...)` → **YANLIŞ.** `hava` modülündeki ismi değiştirir; ama `rapor.gunluk_rapor` kendi `sicaklik` ismini okur, o değişmez. Mock devreye girmez, gerçek kod çalışır.
+- `patch("rapor.sicaklik", ...)` → **DOĞRU.** Kodun ismi *okuduğu* yer (rapor modülü) değişir; mock devreye girer.
+
+Kural: **"Bu ismi kim, nereden okuyor?"** Cevap neresiyse, patch'i oraya uygula.
+
+### İstisna: import modülü, sonra modul.fonksiyon çağır
+Eğer `rapor.py` şöyle yazsaydı:
+
+```python
+import hava
+def gunluk_rapor():
+    return str(hava.sicaklik())   # her seferinde hava modulunden okur
+```
+
+O zaman `patch("hava.sicaklik")` **doğru olur** — çünkü kod ismi çağrı anında `hava` modülünden okuyor, kopya yok. Bu yüzden `import modul` + `modul.fonksiyon()` biçimi mock'lamayı kolaylaştırır.
+
+## ▶️ Canlı Örnek
+İki modülü saf Python ile sözlük olarak taklit edip "kopyalanan isim" sorununu **gözünle** göreceksin: yanlış yere mock devreye girmez, doğru yere girer.
+
+<PyCell code={`# "hava modulu" -> bir sozluk gibi dusunelim
+def gercek_sicaklik():
+    return "GERCEK (internet, yavas)"
+
+hava = {"sicaklik": gercek_sicaklik}
+
+# "rapor modulu" -> 'from hava import sicaklik' yapti:
+# fonksiyon NESNESINI kendi adina kopyaladi
+rapor_sicaklik = hava["sicaklik"]      # <-- kopya referans
+
+def gunluk_rapor():
+    return "Bugun " + rapor_sicaklik() + " derece"
+
+def sahte_sicaklik():
+    return "25"
+
+# YANLIS YER: hava'daki ismi degistir (kullanildigi yeri degil)
+hava["sicaklik"] = sahte_sicaklik
+print("Yanlis patch ->", gunluk_rapor())   # hala GERCEK! mock girmedi
+
+# DOGRU YER: kodun OKUDUGU ismi degistir (rapor_sicaklik)
+rapor_sicaklik = sahte_sicaklik
+print("Dogru patch  ->", gunluk_rapor())   # artik 25! mock girdi
+
+assert "25" in gunluk_rapor()
+print("Ders: ismi kim okuyorsa, mock'u ORAYA koy")`} />
+
+## 💻 pytest/mock Karşılığı
+Gerçek testte `unittest.mock.patch` ile (string hedefi kritik):
+
+```python
+# test_rapor.py
+from unittest.mock import patch
+import rapor
+
+def test_gunluk_rapor():
+    # rapor.py 'from hava import sicaklik' yaptiysa:
+    with patch("rapor.sicaklik", return_value=25):   # DOGRU hedef
+        assert rapor.gunluk_rapor() == "Bugun 25 derece"
+
+    # patch("hava.sicaklik", ...) olsaydi mock devreye GIRMEZDI
+```
+
+<Callout type="ipucu">
+Pratik kural: patch hedefini yazarken **kodun import satırına bak.** `from X import f` görüyorsan, f'i kullanan modülü hedefle (`patch("kullanan_modul.f")`). `import X` görüp `X.f()` çağrılıyorsa kaynağı hedefle (`patch("X.f")`). Şüphe varsa `import X; X.f()` biçimini tercih et — mock'lamayı netleştirir.
+</Callout>
+
+## 🔬 Adım Adım
+1. Mock'lamak istediğin fonksiyonun **kullanıldığı** dosyayı aç.
+2. O dosyada ismin nasıl geldiğine bak: `from kaynak import f` mi, `import kaynak` + `kaynak.f()` mi?
+3. `from kaynak import f` ise → `patch("kullanan_modul.f")`. İsim kullanan modüle kopyalanmıştır.
+4. `import kaynak` + `kaynak.f()` ise → `patch("kaynak.f")`. İsim her çağrıda kaynaktan okunur.
+5. Testi çalıştır ve mock'un **gerçekten** çağrıldığını doğrula (örn. `mock.assert_called()` ya da sahte dönüşün sonuçta görünmesi).
+6. Mock devreye girmiyor gibiyse (gerçek kod çalışıyorsa), neredeyse her zaman hedef yanlıştır; 2. adıma dön.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yalancı yeşil.** En tehlikeli senaryo: mock yanlış yere yamandı, gerçek kod çalıştı ama test yine de geçti (çünkü gerçek kod o an doğru sonuç verdi). Test "geçiyor" diye güvenirsin; oysa hiçbir izolasyon yok. Mock'un *çağrıldığını* açıkça doğrula (`assert_called_once()`), sadece sonuca bakma.
+</Callout>
+
+<Callout type="uyari">
+**Kaynağı hedefleme refleksi.** "Fonksiyon `hava.py`'de tanımlı, öyleyse `patch('hava.sicaklik')`" en sık yapılan yanlıştır. Tanımlandığı yer değil, **okunduğu yer** önemlidir. Önce import biçimine bak, sonra hedefi yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/patch-nereye/ex1"
+  prompt="hava sözlüğünde 'sicaklik' fonksiyonu var. uyari_ver, kopyaladığı referansı (rapor_oku) kullanıyor. Doğru patch'i uygula: rapor_oku'yu sahte_oku ile değiştir ki uyari_ver çıktısı 'YUKSEK' içersin. Yanlış yer (hava sözlüğü) çıktıyı değiştirmemeli."
+  starterCode={`def gercek_oku():\n    return 10\n\nhava = {"sicaklik": gercek_oku}\nrapor_oku = hava["sicaklik"]   # kopyalanan referans\n\ndef uyari_ver():\n    return "YUKSEK" if rapor_oku() > 30 else "NORMAL"\n\ndef sahte_oku():\n    return 99\n\n# DOGRU patch'i uygula: rapor_oku'yu sahte_oku yap (hava'yi degil)\n# Sonra sonuc = uyari_ver()\nsonuc = None`}
+  tests={`assert sonuc == "YUKSEK"\nassert hava["sicaklik"] is gercek_oku`}
+  hintOnFail={`Kodun okudugu isim rapor_oku. Onu degistir: rapor_oku = sahte_oku (global oldugu icin fonksiyon disinda yaz). Sonra sonuc = uyari_ver(). hava sozlugune dokunma; o yanlis hedef.`}
+  solution={`def gercek_oku():\n    return 10\n\nhava = {"sicaklik": gercek_oku}\nrapor_oku = hava["sicaklik"]\n\ndef uyari_ver():\n    return "YUKSEK" if rapor_oku() > 30 else "NORMAL"\n\ndef sahte_oku():\n    return 99\n\nrapor_oku = sahte_oku\nsonuc = uyari_ver()\n\nassert sonuc == "YUKSEK"\nassert hava["sicaklik"] is gercek_oku\nprint("Dogru yere patch: mock devreye girdi")`}
+/>
+
+## 📝 Özet
+- Mocking'in 1 numaralı junior hatası: patch'i **tanımlandığı** yere uygulamak.
+- Doğru kural: **kullanıldığı yere** patch'le (patch where it is used).
+- `from kaynak import f` ismi kullanan modüle **kopyalar** → `patch("kullanan_modul.f")`.
+- `import kaynak` + `kaynak.f()` ismi her çağrıda kaynaktan okur → `patch("kaynak.f")`.
+- Yanlış hedef mock'u sessizce etkisizleştirir ve **yalancı yeşil** üretir; mock'un çağrıldığını açıkça doğrula.

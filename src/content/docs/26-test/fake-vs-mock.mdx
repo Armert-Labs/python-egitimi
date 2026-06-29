@@ -1,0 +1,115 @@
+---
+title: "Fake mi Mock mu? (Test İkizleri)"
+description: "Fakes, Mocks ve Stubs ayrımı; in-memory fake repo ne zaman mock'a tercih edilir"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste gerçek nesnenin yerine geçen **test ikizlerini** (test doubles) ayırt etmeyi öğreneceksin: **stub** (hep sabit cevap veren), **mock** (çağrıldı mı/nasıl çağrıldı diye doğrulanan) ve **fake** (gerçek gibi *davranan* ama hafif çalışan, örn. in-memory veritabanı). En önemlisi: aşırı-mock'lama tuzağından kaçıp ne zaman **fake** seçeceğini bileceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Film çekiminde dublörler:** Üç tür "yerine geçen" vardır.
+
+- **Stub** — vitrindeki **mankendir**: hareketsiz, hep aynı pozda. Sahnede "arka planda biri dursun" yeter; konuşmaz, davranmaz.
+- **Mock** — yönetmenin **gizli gözlemcisidir**: "oyuncu repliğini tam 2 kez, doğru tonda söyledi mi?" diye *kontrol eder*. Davranıştan çok **çağrının kendisini** denetler.
+- **Fake** — gerçek **dublördür**: gerçekten koşar, atlar, dövüşür — sadece asıl oyuncudan daha ucuza. Gerçek gibi *davranır*, ama hafiftir (in-memory veritabanı gibi).
+</Callout>
+
+## 📖 Kavram
+Hepsi "gerçek bağımlılığın yerine geçen sahte"dir ama amaçları farklıdır:
+
+### Stub (sabit cevap)
+Sadece "çağrılınca şunu döndür" der. Mantığı yoktur, durumu yoktur. "Kullanıcı bulundu mu?" sorusuna hep `True` dedirtirsin. **Dönüş değeri** önemliyken kullanılır.
+
+### Mock (etkileşimi doğrula)
+Stub gibi cevap verebilir ama asıl işi **çağrının olduğunu doğrulamaktır**: "`gonder_email` tam 1 kez ve doğru adresle çağrıldı mı?" Yani sonucu değil, **etkileşimi** test edersin. Bu güçlüdür ama tehlikelidir: testi *implementasyona* (kodun nasıl yazıldığına) bağlar.
+
+### Fake (gerçek davranışlı, hafif)
+Gerçek bileşenin **çalışan ama basit** bir sürümüdür. Klasik örnek: gerçek veritabanı yerine **in-memory fake repo** (verileri bir sözlük/listede tutan, ekle/bul/sil yapabilen sahte repo). Gerçek gibi davranır: eklediğini geri bulursun, silmeyince orada kalır. Ama disk/ağ yoktur, milisaniyede çalışır.
+
+### Aşırı-mock'lama anti-pattern'i
+Her bağımlılığı mock'larsan testin, kodun **nasıl yazıldığını** test eder hâle gelir, **ne yaptığını** değil. Sonuç: kodu refactor edince (davranış aynı kalsa bile) onlarca mock testi kırılır. Senior yaklaşım: implementasyon detayına bağlanmayı reddet, mümkünse **gerçek davranışlı bir fake** kullan; mock'u yan etkileri (e-posta, ödeme) doğrulamak için sakla.
+
+## ▶️ Canlı Örnek
+**In-memory fake repo**'yu canlı görelim. `Service`, bir "repo" üzerinden çalışır. Gerçek veritabanı yerine bir sözlükle çalışan fake repo veriyoruz — gerçek gibi davranır: eklediğini bulur, çift kayda izin vermez.
+
+<PyCell code={`# Service, bir "repo" arayuzune (ekle/bul) ihtiyac duyar.
+# Gercekte bu repo veritabanidir; testte FAKE veriyoruz.
+
+class FakeKullaniciRepo:
+    """In-memory (bellekte) fake repo: gercek gibi davranir, hafif calisir."""
+    def __init__(self):
+        self._veri = {}            # id -> isim (gercek tabloyu taklit eder)
+    def ekle(self, kid, isim):
+        if kid in self._veri:
+            raise ValueError("zaten var")
+        self._veri[kid] = isim
+    def bul(self, kid):
+        return self._veri.get(kid)
+
+class KayitService:
+    def __init__(self, repo):       # bagimlilik disaridan verilir (DI)
+        self.repo = repo
+    def kaydet(self, kid, isim):
+        if self.repo.bul(kid) is not None:
+            return "zaten kayitli"
+        self.repo.ekle(kid, isim)
+        return "kaydedildi"
+
+# Test: gercek DB yok, fake repo ile gercek davranisi dogruluyoruz
+repo = FakeKullaniciRepo()
+svc = KayitService(repo)
+
+assert svc.kaydet(1, "Ada") == "kaydedildi"
+assert repo.bul(1) == "Ada"              # gercekten eklendi (davranis!)
+assert svc.kaydet(1, "Ada") == "zaten kayitli"   # ikinci kez: fake hatirliyor
+print("Fake repo gercek gibi davrandi: ekledi, hatirladi, cifti engelledi")
+print("Mock olsaydi sadece 'bul cagrildi mi' bakardik; davranisi kacirirdik")`} />
+
+## 🔬 Adım Adım
+1. Sahte yerine ne koyacağını **amacına** göre seç:
+2. Sadece bir dönüş değeri lazımsa → **stub** (en basit).
+3. "Bu yan etki gerçekten yapıldı mı?" sorusu kritikse (e-posta gönderildi mi, ödeme çağrıldı mı) → **mock** ve `assert_called...`.
+4. Bağımlılığın *davranışı* testin parçasıysa (eklediğini bulmalı, durumu hatırlamalı) → **fake** (in-memory).
+5. Kodunu, bağımlılığı **dışarıdan alacak** şekilde tasarla (Dependency Injection); böylece testte fake'i kolayca geçirirsin.
+6. Refactor sonrası kırılan testlere bak: çok mock testi kırıldıysa, muhtemelen davranış yerine implementasyon test ediliyordu — fake'e geçmeyi düşün.
+
+<Callout type="ipucu">
+Pratik tercih sırası: **gerçek nesne > fake > stub > mock.** Gerçek nesne hızlı ve yan etkisizse onu kullan (en gerçekçi test). Değilse hafif bir fake yaz. Sadece sabit cevap yetiyorsa stub. Mock'u en sona, "etkileşimin kendisini doğrulamam şart" durumuna sakla.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aşırı-mock'lama.** Her bağımlılığı mock'layıp her çağrıyı `assert_called_with` ile sabitlersen, test kodun *iç yapısının* fotoğrafını çeker. Davranış değişmeden kodu sadeleştirdiğinde bu testler kırılır — yani sana yardım etmek yerine refactor'u cezalandırırlar. Davranışı test et, çağrı sırasını değil.
+</Callout>
+
+<Callout type="uyari">
+**Fake'i fazla "akıllı" yapmak.** In-memory fake gerçeğe yakın davranmalı ama tüm uç durumları taklit etmeye çalışırsan fake'in kendisi hata kaynağı olur ve onu da test etmen gerekir. Fake'i basit tut; karmaşık/kritik entegrasyonu ayrıca gerçek bağımlılıkla (entegrasyon testi) doğrula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/fake-vs-mock/ex1"
+  prompt="FakeStok adında in-memory bir fake yaz: ekle(urun, adet) ve adet(urun) (yoksa 0). Sonra SatisServis(stok).sat(urun, n): stokta yeterli varsa düşüp 'satildi', yoksa 'yetersiz' döndürsün. Fake ile davranışı doğrula."
+  starterCode={`class FakeStok:\n    def __init__(self):\n        self._d = {}\n    def ekle(self, urun, adet):\n        # mevcut + adet olarak guncelle\n        pass\n    def adet(self, urun):\n        # yoksa 0 dondur\n        pass\n\nclass SatisServis:\n    def __init__(self, stok):\n        self.stok = stok\n    def sat(self, urun, n):\n        # yeterli stok varsa dus ve 'satildi', yoksa 'yetersiz'\n        pass\n\n# Test: stok = FakeStok(); stok.ekle('elma', 5); svc = SatisServis(stok)`}
+  tests={`stok = FakeStok()\nstok.ekle("elma", 5)\nsvc = SatisServis(stok)\nassert svc.sat("elma", 3) == "satildi"\nassert stok.adet("elma") == 2\nassert svc.sat("elma", 10) == "yetersiz"\nassert stok.adet("elma") == 2\nassert svc.sat("armut", 1) == "yetersiz"`}
+  hintOnFail={`ekle: self._d[urun] = self._d.get(urun, 0) + adet. adet: return self._d.get(urun, 0). sat: if self.stok.adet(urun) >= n: self.stok.ekle(urun, -n); return 'satildi' else return 'yetersiz'.`}
+  solution={`class FakeStok:\n    def __init__(self):\n        self._d = {}\n    def ekle(self, urun, adet):\n        self._d[urun] = self._d.get(urun, 0) + adet\n    def adet(self, urun):\n        return self._d.get(urun, 0)\n\nclass SatisServis:\n    def __init__(self, stok):\n        self.stok = stok\n    def sat(self, urun, n):\n        if self.stok.adet(urun) >= n:\n            self.stok.ekle(urun, -n)\n            return "satildi"\n        return "yetersiz"\n\nstok = FakeStok()\nstok.ekle("elma", 5)\nsvc = SatisServis(stok)\nassert svc.sat("elma", 3) == "satildi"\nassert stok.adet("elma") == 2\nassert svc.sat("elma", 10) == "yetersiz"\nassert svc.sat("armut", 1) == "yetersiz"\nprint("Fake ile davranis dogrulandi")`}
+/>
+
+## 📝 Özet
+- **Stub** hep sabit cevap verir (dönüş değeri önemliyken); **mock** çağrının/etkileşimin olduğunu doğrular; **fake** gerçek gibi davranan hafif sürümdür (in-memory repo).
+- **Aşırı-mock'lama** kodun *nasıl yazıldığını* test eder; refactor'da kırılır. Davranışı test et.
+- Tercih sırası: **gerçek nesne > fake > stub > mock.**
+- Yan etki doğrulaması (e-posta, ödeme) gerektiğinde mock; bağımlılığın davranışı testin parçasıysa fake seç.
+- Kodu Dependency Injection ile yaz; böylece testte fake'i kolayca geçirirsin. Fake'i basit tut.

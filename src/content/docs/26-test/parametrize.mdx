@@ -1,0 +1,122 @@
+---
+title: "Veri Tabanlı Test: parametrize"
+description: "@pytest.mark.parametrize ile kopyala-yapıştır testten kurtulma, ids ve indirect parametrization"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **veri tabanlı testi** (data-driven testing: aynı testi farklı girdi-çıktı çiftleriyle otomatik tekrarlatmak) öğreneceksin. Aynı testi kopyala-yapıştır çoğaltmak yerine pytest'in `@pytest.mark.parametrize` aracıyla tek testi bir veri listesi üzerinde döndürmeyi, `ids` ile okunur isimler vermeyi ve `indirect` ile parametreleri fixture'dan geçirmeyi göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı kalıp, farklı hamur:** Bir kurabiye kalıbın var. On farklı kurabiye yapmak için on ayrı kalıp oymazsın; **aynı kalıbı** on hamur parçasına bastırırsın. Kalıp (test mantığı) bir tane, hamurlar (girdi-çıktı çiftleri) çok.
+
+`parametrize` tam budur: test mantığını bir kez yazarsın, pytest onu listedeki her veri çifti için ayrı ayrı çalıştırır. Bir çift kalırsa, pytest sana *hangi* çiftin kaldığını söyler.
+</Callout>
+
+## 📖 Kavram
+Diyelim `ciftmi(n)` fonksiyonunu test ediyorsun. Acemi yaklaşım her durum için ayrı test yazmaktır:
+
+```python
+def test_4_cift(): assert ciftmi(4) == True
+def test_3_tek():  assert ciftmi(3) == False
+def test_0_cift(): assert ciftmi(0) == True
+```
+
+Üç fonksiyon, neredeyse aynı satırlar. Yeni durum eklemek için yine kopyala-yapıştır... Bu, **kopyala-yapıştır test** kokusudur.
+
+`@pytest.mark.parametrize`, girdi ve beklenen çıktıyı bir **liste** olarak verir; pytest testi listedeki her satır için ayrı bir test olarak çalıştırır:
+
+```python
+import pytest
+
+@pytest.mark.parametrize("sayi, beklenen", [
+    (4, True),
+    (3, False),
+    (0, True),
+    (-2, True),
+])
+def test_ciftmi(sayi, beklenen):
+    assert ciftmi(sayi) == beklenen
+```
+
+Artık 4 ayrı test çalışır ama mantık tek yerde. Yeni durum eklemek = listeye bir satır eklemek.
+
+### ids: okunur test isimleri
+Varsayılan olarak pytest test isimlerini parametre değerinden üretir (`test_ciftmi[4-True]`). `ids` ile her çifte konuşan bir ad verirsin: `ids=["pozitif-cift", "tek", "sifir", "negatif-cift"]`. Bir test kalınca raporda `test_ciftmi[sifir]` görmek, `test_ciftmi[0-True]`'dan çok daha anlaşılırdır.
+
+### indirect: parametreyi fixture'dan geçirmek
+Bazen parametre ham bir değer değil, **kurulması gereken bir nesnedir** (örneğin farklı türde veritabanı bağlantıları). `indirect=True` dersen, pytest parametreyi doğrudan teste değil, **aynı isimli fixture'a** verir; fixture o değerden gerçek nesneyi hazırlar ve testi onunla besler. Yani "ham değer listesi" ile "kurulum mantığı"nı ayırırsın.
+
+## ▶️ Canlı Örnek
+pytest tarayıcıda koşmaz, ama `parametrize`'ın *çekirdek fikrini* saf Python ile görebilirsin: test mantığını bir kez yaz, veri listesi üzerinde döndür ve hangi durumun kaldığını raporla.
+
+<PyCell code={`def ciftmi(n):
+    return n % 2 == 0
+
+# pytest'in parametrize ile yaptigi sey: ayni testi veri listesi uzerinde dondurmek
+durumlar = [
+    ("pozitif-cift", 4, True),
+    ("tek",          3, False),
+    ("sifir",        0, True),
+    ("negatif-cift", -2, True),
+]
+
+kalan = []
+for ad, sayi, beklenen in durumlar:
+    sonuc = ciftmi(sayi)
+    if sonuc == beklenen:
+        print(f"GECTI  [{ad}] ciftmi({sayi}) == {beklenen}")
+    else:
+        print(f"KALDI  [{ad}] ciftmi({sayi}) -> {sonuc}, beklenen {beklenen}")
+        kalan.append(ad)
+
+assert not kalan, f"Kalan durumlar: {kalan}"
+print("Tum durumlar gecti! (pytest de boyle, ama her satir AYRI test sayilir)")`} />
+
+## 🔬 Adım Adım
+1. Tekrarlayan testlerini bul: aynı mantık, farklı girdi-çıktı.
+2. Girdi ve beklenen değeri **çiftler listesi** hâline getir.
+3. Test fonksiyonunun üstüne `@pytest.mark.parametrize("ad1, ad2", [...])` yaz; parametre adlarını fonksiyon imzasına ekle.
+4. Her çift için pytest testi **ayrı** çalıştırır; biri kalsa bile diğerleri çalışır ve sadece kalan raporlanır.
+5. `ids=[...]` ekleyerek her duruma okunur bir ad ver; rapor netleşir.
+6. Parametre kurulum gerektiren bir nesneyse `indirect=True` ile aynı isimli fixture'a geçir.
+
+<Callout type="ipucu">
+İki `parametrize` üst üste konursa pytest **kartezyen çarpım** üretir: `[a, b]` ve `[1, 2]` birlikte 4 test verir (a-1, a-2, b-1, b-2). Tablo halinde girdi kombinasyonlarını test etmenin pratik yoludur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tek testin içinde döngüyle kontrol etmek.** `def test_hepsi(): for x in durumlar: assert ...` yazarsan, ilk kalan durumda test çöker ve **geri kalanları hiç görmezsin**. Üstelik hepsi tek test sayılır. `parametrize` her durumu ayrı test yapar; biri kalsa diğerleri yine çalışır.
+</Callout>
+
+<Callout type="uyari">
+**Beklenen değeri girdiden hesaplamak.** `parametrize`'da beklenen sonucu test ederken yine `ciftmi`'yi (ya da onu taklit eden mantığı) kullanırsan, testin kendini doğrular hâle gelir. Beklenen değeri **elle**, sabit olarak yaz; "doğru cevabı" sen bilmelisin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/parametrize/ex1"
+  prompt="not_harfi(puan) fonksiyonu yaz: 90+ 'A', 80+ 'B', 70+ 'C', altı 'F' döndürsün. Sonra durumlar listesini (ad, puan, beklenen harf) kullanarak hepsini döngüyle kontrol et; kalan olursa ad'larını topla ve assert ile kalan olmadığını doğrula."
+  starterCode={`def not_harfi(puan):\n    # 90+ 'A', 80+ 'B', 70+ 'C', digerleri 'F'\n    pass\n\ndurumlar = [\n    ("yuksek-A", 95, "A"),\n    ("sinir-B", 80, "B"),\n    ("orta-C", 72, "C"),\n    ("dusuk-F", 50, "F"),\n]\n\n# durumlar uzerinde don, kalanlari topla, assert et`}
+  tests={`assert not_harfi(95) == "A"\nassert not_harfi(80) == "B"\nassert not_harfi(72) == "C"\nassert not_harfi(50) == "F"\nkalan = [ad for ad, p, b in durumlar if not_harfi(p) != b]\nassert kalan == []`}
+  hintOnFail={`not_harfi icinde sirayla kontrol et: if puan >= 90: return "A"; elif puan >= 80: return "B"; elif puan >= 70: return "C"; else: return "F". Sonra kalan = [ad for ad,p,b in durumlar if not_harfi(p)!=b] yaz, assert kalan == [].`}
+  solution={`def not_harfi(puan):\n    if puan >= 90:\n        return "A"\n    elif puan >= 80:\n        return "B"\n    elif puan >= 70:\n        return "C"\n    else:\n        return "F"\n\ndurumlar = [\n    ("yuksek-A", 95, "A"),\n    ("sinir-B", 80, "B"),\n    ("orta-C", 72, "C"),\n    ("dusuk-F", 50, "F"),\n]\n\nkalan = [ad for ad, p, b in durumlar if not_harfi(p) != b]\nassert kalan == []\nprint("Tum durumlar gecti")`}
+/>
+
+## 📝 Özet
+- **Veri tabanlı test**, aynı test mantığını bir girdi-çıktı listesi üzerinde tekrarlatır; kopyala-yapıştır testi ortadan kaldırır.
+- pytest'te araç `@pytest.mark.parametrize("ad1, ad2", [...])`'dir; her çift **ayrı** bir test olarak çalışır.
+- `ids=[...]` her duruma okunur ad verir; kalan testi raporda anında tanırsın.
+- `indirect=True`, parametreyi aynı isimli fixture'a geçirir; ham veri ile kurulum mantığını ayırır.
+- Tek testin içinde `for` döngüsüyle kontrol etme; ilk kalan diğerlerini gizler. Beklenen değeri elle, sabit yaz.

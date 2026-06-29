@@ -1,0 +1,170 @@
+---
+title: "Proje: Kütüphaneyi PyPI'a Yayınla"
+description: "Küçük bir kütüphaneyi SemVer, CHANGELOG ve OIDC Trusted Publishing ile TestPyPI'dan PyPI'a yayınlamak"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede küçük ama gerçek bir kütüphaneyi **baştan sona yayınlayacaksın**: paketleme, anlamlı sürümleme (SemVer), CHANGELOG, CI doğrulaması ve **OIDC Trusted Publishing** ile parolasız PyPI yayını. Önce **TestPyPI**'da prova, sonra gerçek PyPI'da yayın. Sonuç: dünyanın herhangi bir yerinden biri `pip install senin-paketin` diyebilir — ve sen bunu tek bir token bile saklamadan, güvenli bir akışla yapmış olursun.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir kitabı yayınlamak:** Bir kitabı (kütüphane) raflara koymadan önce; baskıya hazırlarsın (build), kapağına baskı numarası yazarsın (sürüm), arkasına "bu baskıda neler değişti" notu koyarsın (CHANGELOG) ve önce birkaç **deneme baskısı** (TestPyPI) basıp hata var mı bakarsın. Her şey tamamsa matbaa (GitHub Actions), yayınevinin (PyPI) güvendiği bir kimlikle (OIDC) kitabı resmen basar. Artık kitap her kütüphanede; ama sen matbaaya kalıcı bir anahtar vermedin — sadece o baskı için geçerli bir yetki verdin.
+</Callout>
+
+## 📋 Plan
+Yayını yedi adımda yapacağız:
+
+1. **Paketle:** Yayınlanabilir `pyproject.toml` (ad, sürüm, açıklama, build-system).
+2. **Sürümle:** SemVer'e göre doğru sürüm; `CHANGELOG.md`.
+3. **Doğrula:** CI ile lint + tip + test yeşil.
+4. **Güvenilen yayıncı:** PyPI ve TestPyPI'da OIDC tanımı.
+5. **Prova:** TestPyPI'a yayınla, kurulup çalıştığını dene.
+6. **Yayınla:** Gerçek PyPI'a OIDC ile, token'sız.
+7. **Etiketle:** git tag + GitHub release.
+
+## 🧩 Parçalar ve Kod
+
+### 1) `pyproject.toml` — yayınlanabilir
+```toml
+[project]
+name = "selamla-tr"           # PyPI'da BENZERSIZ olmalı
+version = "0.1.0"
+description = "Türkçe selamlama yardımcıları"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Adın", email = "ad@ornek.com" }]
+license = "MIT"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+```
+
+### 2) Kütüphane kodu + CHANGELOG
+```python
+# src/selamla_tr/__init__.py
+def selamla(isim: str) -> str:
+    return f"Merhaba {isim}!"
+```
+```markdown
+## [0.1.0] - 2026-06-29
+### Added
+- selamla() fonksiyonu eklendi
+```
+
+### 3) `.github/workflows/publish.yml` — OIDC ile yayın
+```yaml
+name: Yayınla
+on:
+  release:
+    types: [published]
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write          # OIDC için ZORUNLU
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv build
+      - run: uv publish         # token YOK — Trusted Publishing
+```
+
+### 4) Prova: TestPyPI (terminalde / ayrı bir workflow)
+```bash
+# Önce TEST deposunda dene (gerçek PyPI'ı kirletmeden)
+uv build
+uv publish --publish-url https://test.pypi.org/legacy/
+
+# Başka bir ortamda kurup çalıştığını doğrula
+pip install --index-url https://test.pypi.org/simple/ selamla-tr
+```
+
+<Callout type="ipucu">
+**Önce TestPyPI, her zaman.** Gerçek PyPI bir sürüm numarasını **yalnızca bir kez** kabul eder; `0.1.0`'ı yükleyip hata fark edersen o numarayı "harcamış" olursun ve `0.1.1`'e geçmen gerekir. TestPyPI bu yüzden vardır: aynı akışı risksizce prova edersin. Hem PyPI hem TestPyPI için ayrı birer güvenilen yayıncı (OIDC) tanımlayabilirsin.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Paketi hazırla.** `pyproject.toml`'a benzersiz `name`, doğru `version`, açıklama ve `[build-system]` ekle; `README.md` yaz.
+2. **Sürümle.** İlk yayın `0.1.0`; sonraki yayınlarda SemVer kuralıyla artır ve `CHANGELOG.md`'yi güncelle.
+3. **CI'da doğrula.** Yayından önce lint + tip + test yeşil olmalı; bozuk kod yayınlanmaz.
+4. **OIDC tanımla.** PyPI (ve TestPyPI) ayarlarında deponu/workflow'unu güvenilen yayıncı olarak kaydet.
+5. **TestPyPI'da prova yap.** Yükle, başka bir ortamda `pip install` ile kurup çalıştır.
+6. **Release oluştur.** GitHub'da `v0.1.0` etiketiyle bir release yayınla; publish workflow'u tetiklenir ve PyPI'a token'sız yükler.
+7. **Doğrula.** `pip install selamla-tr` ile gerçek PyPI'dan kurulduğunu gör.
+
+## ▶️ Canlı Örnek
+Yayına basmadan önce "hazır mıyım?" kontrolünü otomatikleştirelim. Tüm ön koşullar sağlanmadan yayın yapılmamalı.
+
+<PyCell code={`def yayina_hazir_mi(durum):
+    gerekli = ["testler_yesil", "surum_artti", "changelog_guncel", "oidc_tanimli"]
+    eksik = [k for k in gerekli if not durum.get(k, False)]
+    return (len(eksik) == 0, eksik)
+
+durum = {
+    "testler_yesil": True,
+    "surum_artti": True,
+    "changelog_guncel": False,   # unutulmuş!
+    "oidc_tanimli": True,
+}
+
+hazir, eksik = yayina_hazir_mi(durum)
+print("Yayına hazır mı?", hazir)
+print("Eksik ön koşullar:", eksik)`} />
+
+Bir tek `changelog_guncel` eksik olduğu için yayın durur; kontrol listesi seni sürpriz hatalardan korur.
+
+## ✅ Kontrol Listesi
+- [ ] `name` PyPI'da benzersiz ve `version` doğru mu?
+- [ ] `README.md` ve `CHANGELOG.md` güncel mi?
+- [ ] CI yeşil mi (lint + tip + test)?
+- [ ] PyPI ve TestPyPI'da OIDC güvenilen yayıncı tanımlı mı?
+- [ ] Publish workflow'unda `permissions: id-token: write` var mı?
+- [ ] Önce TestPyPI'da yüklenip kurulduğu doğrulandı mı?
+- [ ] git tag + GitHub release oluşturuldu mu?
+- [ ] Hiçbir yerde sabit gömülü token YOK mu?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Doğrudan gerçek PyPI'da denemek.** İlk yüklemeyi gerçek PyPI'da yapıp hata görürsen sürümü harcarsın. Her zaman önce **TestPyPI**.
+</Callout>
+
+<Callout type="uyari">
+**Aynı sürümü iki kez yüklemeye çalışmak.** PyPI bir sürüm numarasını yalnızca bir kez kabul eder. Küçük bir düzeltme bile olsa `version`'ı artır (SemVer'e göre) ve CHANGELOG'a işle.
+</Callout>
+
+<Callout type="uyari">
+**`id-token: write` iznini unutmak.** Trusted Publishing'in çalışması için job'da bu izin şart; yoksa "kimlik doğrulanamadı" hatası alırsın.
+</Callout>
+
+<Callout type="uyari">
+**CHANGELOG ve sürümü güncellemeden yayınlamak.** Kullanıcı neyin değiştiğini CHANGELOG'dan okur; sürüm ile tutmazsa güven sarsılır. Yayından önce ikisini de güncelle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="28-tooling/proje-kutuphane-yayinla/ex1"
+  prompt="Yayın öncesi bir 'gate' yaz: yayina_hazir_mi(durum) fonksiyonu bir sözlük alsın. Şu dört anahtarın HEPSI True ise True döndür, aksi halde False: 'testler_yesil', 'surum_artti', 'changelog_guncel', 'oidc_tanimli'. Eksik anahtarı False say (durum.get ile)."
+  starterCode={`def yayina_hazir_mi(durum):\n    gerekli = ["testler_yesil", "surum_artti", "changelog_guncel", "oidc_tanimli"]\n    # gerekli anahtarların HEPSI True mu?\n    return False\n\nsonuc = yayina_hazir_mi({"testler_yesil": True, "surum_artti": True, "changelog_guncel": True, "oidc_tanimli": True})`}
+  tests={`assert yayina_hazir_mi({"testler_yesil": True, "surum_artti": True, "changelog_guncel": True, "oidc_tanimli": True}) == True\nassert yayina_hazir_mi({"testler_yesil": True, "surum_artti": True, "changelog_guncel": False, "oidc_tanimli": True}) == False\nassert yayina_hazir_mi({}) == False\nassert yayina_hazir_mi({"testler_yesil": True}) == False\nassert sonuc == True`}
+  hintOnFail={`all(durum.get(k, False) for k in gerekli) ifadesini döndür; eksik anahtar get sayesinde False sayılır.`}
+  solution={`def yayina_hazir_mi(durum):\n    gerekli = ["testler_yesil", "surum_artti", "changelog_guncel", "oidc_tanimli"]\n    return all(durum.get(k, False) for k in gerekli)\n\nsonuc = yayina_hazir_mi({"testler_yesil": True, "surum_artti": True, "changelog_guncel": True, "oidc_tanimli": True})`}
+/>
+
+## 📝 Özet
+- Bir kütüphaneyi yayınlamak; paketleme + **SemVer** + **CHANGELOG** + **CI** + **OIDC** akışının birleşimidir.
+- Her zaman önce **TestPyPI**'da prova yap; gerçek PyPI bir sürümü yalnızca bir kez kabul eder.
+- **Trusted Publishing (OIDC)** ile yayın token'sızdır; job'da `permissions: id-token: write` zorunludur.
+- Yayından önce CI yeşil, sürüm artmış ve CHANGELOG güncel olmalı; bir "gate" ile bunu kontrol et.
+- Yayını bir git tag + GitHub release ile işaretle; geçmiş izlenebilir kalsın.

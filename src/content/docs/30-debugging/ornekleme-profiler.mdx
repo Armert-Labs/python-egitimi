@@ -1,0 +1,143 @@
+---
+title: Örnekleme Tabanlı Profiler'lar
+description: "py-spy (üretimde), scalene (CPU+bellek), snakeviz görselleştirme ve line_profiler"
+sidebar:
+  order: 4.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`cProfile` her fonksiyon çağrısını sayar (deterministik) ama programı yavaşlatır ve canlı sistemde kullanılmaz. Bu derste **örnekleme tabanlı** (sampling) profiler'ları öğreneceksin: `py-spy` (çalışan üretim programına kod değiştirmeden bağlanır), `scalene` (CPU + bellek birlikte), `snakeviz` (cProfile çıktısını görselleştirir) ve `line_profiler` (satır satır zaman). Bunlar canlı sistemi neredeyse yavaşlatmadan profillemenin yoludur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sayım vs anket.** Bir şehirde "insanlar zamanını nerede geçiriyor?" sorusunu iki türlü cevaplarsın. **Tam sayım**: herkesin her dakikasını kaydedersin — kusursuz ama imkânsız ve hayatı yavaşlatır (bu `cProfile`). **Anket/örnekleme**: rastgele anlarda "şu an neredesin?" diye sorarsın; 1000 kişiye sorunca "%40 işte, %30 evde" gibi doğru bir resim çıkar — üstelik kimseyi yavaşlatmadan (bu `py-spy`).
+
+Örnekleme profiler'ı saniyede yüzlerce kez "şu an hangi satırdasın?" diye bakar. Çok bakınca, en sık görülen satır darboğazdır — programı neredeyse hiç yavaşlatmadan.
+</Callout>
+
+## 📖 Kavram
+**Deterministik (cProfile) vs örnekleme (sampling):**
+- **Deterministik:** Her çağrıyı kaydeder. Kesindir ama her fonksiyon çağrısına ek yük bindirir; programı 2-10x yavaşlatabilir. Üretimde kullanılmaz.
+- **Örnekleme:** Belirli aralıklarla (örn. saniyede 100 kez) yığını "fotoğraflar". Çok düşük ek yük (~%1); **canlı üretim** sistemine bile uygulanır. İstatistiksel olarak doğru resmi verir.
+
+**Araçlar:**
+- **`py-spy`:** En güçlü özelliği — *çalışan* bir Python sürecine **dışarıdan**, kodu değiştirmeden, hatta yeniden başlatmadan bağlanır. `py-spy dump --pid 1234` ile donmuş bir sürecin o anki yığınını görürsün ("neden takıldı?"). `py-spy top` ile canlı, `htop` benzeri görünüm; `py-spy record` ile **flame graph** (alev grafiği) üretir.
+- **`scalene`:** CPU *ve* belleği birlikte profiller; üstelik zamanın Python'da mı yoksa C/yerel kodda mı geçtiğini ayırır. Modern ve hızlıdır.
+- **`snakeviz`:** Bir görselleştiricidir. `cProfile` çıktısını tarayıcıda interaktif "sunburst"/buz saçağı (icicle) grafiğine çevirir; en geniş blok darboğazdır.
+- **`line_profiler`:** Bir fonksiyona `@profile` koyarsın; *her satırın* kaç kez çalıştığını ve toplam süresini verir. "Fonksiyon yavaş ama hangi satır?" sorusunu cevaplar.
+
+**Flame graph (alev grafiği):** Yatay genişlik = harcanan zaman, dikey = çağrı derinliği. En geniş kutuyu ararsın; zaman orada yanıyor demektir. Üretim profillemesinin standart görselidir.
+
+## 💻 Komutlar (Pro Mod)
+Bu araçlar **tarayıcıda çalışmaz** (çalışan sürece işletim sistemi seviyesinde bağlanırlar). Kendi makinende:
+
+```bash
+# py-spy: CALISAN bir surece bagil, kod degistirme yok
+uv tool install py-spy
+py-spy top --pid 1234            # canli, en sicak fonksiyonlar
+py-spy dump --pid 1234           # donmus surecin o anki yigini
+py-spy record -o profil.svg --pid 1234   # flame graph uret
+```
+
+```bash
+# scalene: CPU + bellek birlikte
+uv tool install scalene
+scalene program.py               # tarayicida zengin rapor acar
+```
+
+```bash
+# snakeviz: cProfile ciktisini gorsellestir
+uv tool install snakeviz
+python -m cProfile -o profil.prof program.py
+snakeviz profil.prof             # tarayicida interaktif grafik
+```
+
+```python
+# line_profiler: satir satir zaman
+# fonksiyona @profile koy, sonra:
+# kernprof -l -v program.py
+@profile
+def yavas():
+    toplam = 0
+    for i in range(1000000):     # bu satir suren cogunu yer
+        toplam += i % 7
+    return toplam
+```
+
+<Callout type="ipucu">
+**Pro Mod: donmuş üretim süreci.** Bir servisin "takıldı, cevap vermiyor" durumunda, `py-spy dump --pid <PID>` çalıştır. Süreci durdurmadan, kodu değiştirmeden, o anda *hangi satırda beklediğini* görürsün. Bu, üretim olaylarında en hızlı teşhis aracıdır — programı yeniden başlatırsan kanıtı kaybedersin.
+</Callout>
+
+## ▶️ Çalışan Örnek: Neden Örnekleme Gerekir?
+Tarayıcıda `cProfile` çalışır (deterministik). Aynı işi ölçüp, neden üretimde örneklemeye geçtiğimizi sayılarla hissedelim:
+
+<PyCell code={`import cProfile, pstats, io
+
+def parca_isle(n):
+    toplam = 0
+    for i in range(n):
+        toplam += (i * i) % 7
+    return toplam
+
+def program():
+    s = 0
+    for _ in range(5):
+        s += parca_isle(200000)
+    return s
+
+pr = cProfile.Profile()
+pr.enable()
+program()
+pr.disable()
+
+akis = io.StringIO()
+pstats.Stats(pr, stream=akis).sort_stats("cumtime").print_stats(3)
+print(akis.getvalue())`} />
+
+`cProfile` her çağrıyı saydığı için en yavaş fonksiyonu (`parca_isle`) net gösterir — ama bu yük programı yavaşlatır. Üretimde, saniyede on binlerce istek alan canlı bir serviste bu yükü göze alamazsın; işte orada `py-spy` gibi örnekleme profiler'ı devreye girer: aynı resmi ~%1 yükle verir.
+
+## 🔬 Adım Adım
+1. **Ortamı seç:** Geliştirme/test ise `cProfile` (kesin) yeter. **Canlı üretim** ise örnekleme (`py-spy`) kullan — yavaşlatmaz.
+2. **Sıcak fonksiyonu bul:** `py-spy top` ya da `cProfile` ile zamanı en çok yiyen fonksiyonu belirle.
+3. **Satıra in:** Fonksiyon içinde hangi satır? `line_profiler` (`@profile` + `kernprof`) ile satır satır kır.
+4. **Görselleştir:** Karmaşık çağrı ağacında `snakeviz` ya da `py-spy record` flame graph üret; en geniş blok darboğaz.
+5. **Donmuş süreç:** Bir servis takıldıysa `py-spy dump --pid <PID>` ile o anki yığını al — yeniden başlatmadan teşhis et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Üretimde `cProfile` çalıştırmak.** Deterministik profiler her çağrıya yük bindirir; canlı, yüksek trafikli serviste gecikmeyi katlar ve kullanıcıyı etkiler. Üretimde **örnekleme** (`py-spy`) kullan — düşük yük, kod değişikliği yok.
+</Callout>
+
+<Callout type="uyari">
+**Donmuş süreci hemen yeniden başlatmak.** Bir servis takıldığında refleksle "restart" demek, sorunun kanıtını silmektir. Önce `py-spy dump --pid <PID>` ile o anki yığını al; *hangi satırda beklediğini* kaydet, sonra yeniden başlat. Yoksa aynı sorunu tekrar tekrar yaşarsın.
+</Callout>
+
+<Callout type="uyari">
+**Tek bir araca takılmak.** `py-spy` (üretim, dışarıdan), `scalene` (CPU+bellek), `snakeviz` (görsel), `line_profiler` (satır) farklı sorulara cevap verir. "Hangi fonksiyon?" ile "hangi satır?" ile "bellek mi CPU mu?" ayrı sorulardır; doğru soruya doğru aracı seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/ornekleme-profiler/ex1"
+  prompt="en_sicak_fonksiyon fonksiyonunu yaz: verilen fn'i cProfile ile profille ve tottime'a göre en çok zaman harcayan fonksiyonun adını (string) döndür. İpucu: pstats.Stats(...).sort_stats('tottime') sonrası .stats sözlüğünün anahtarları (dosya, satir, fonk_adi) demetidir."
+  setup={`import cProfile, pstats`}
+  starterCode={`def en_sicak_fonksiyon(fn):\n    # fn'i profille; en yuksek tottime'li fonksiyonun adini dondur\n    pass`}
+  tests={`def yavas_dongu():\n    t = 0\n    for i in range(300000):\n        t += i % 5\n    return t\ndef sarmal():\n    return yavas_dongu()\nad = en_sicak_fonksiyon(sarmal)\nassert ad == "yavas_dongu"`}
+  hintOnFail={`pr = cProfile.Profile(); pr.enable(); fn(); pr.disable(); st = pstats.Stats(pr); en cok tottime'li anahtari bul: max(st.stats.items(), key=lambda kv: kv[1][2]); anahtar[2] fonksiyon adidir (kv[1][2] tottime).`}
+  solution={`def en_sicak_fonksiyon(fn):\n    pr = cProfile.Profile()\n    pr.enable()\n    fn()\n    pr.disable()\n    st = pstats.Stats(pr)\n    anahtar, _ = max(st.stats.items(), key=lambda kv: kv[1][2])\n    return anahtar[2]`}
+/>
+
+## 📝 Özet
+- **Deterministik (`cProfile`):** her çağrıyı sayar, kesin ama yavaşlatır → geliştirme/test.
+- **Örnekleme (`py-spy`):** yığını periyodik fotoğraflar, ~%1 yük → **canlı üretim**; kod değişikliği yok.
+- **`py-spy dump --pid`:** donmuş üretim sürecinin o anki yığınını yeniden başlatmadan verir (en hızlı incident teşhisi).
+- **`scalene`** CPU+bellek, **`snakeviz`** flame/sunburst görsel, **`line_profiler`** satır satır zaman.
+- Doğru soruya doğru araç: hangi fonksiyon / hangi satır / CPU mu bellek mi / canlı mı.

@@ -1,0 +1,143 @@
+---
+title: Ne Zaman Kullanmamalı
+description: "Mühendislik yargısı: metaclass/descriptor/decorator over-engineering; Pythonic > clever; yapabilmek != yapmalı."
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar hep "nasıl yapılır" öğrendin: desenler, soyutlamalar, metaclass'lar. Bu derste bir üst katman var — **mühendislik yargısı**: "yapabilirim" ile "yapmalıyım" arasındaki fark. Güçlü araçların (metaclass, descriptor, ağır decorator, soyut katmanlar) *ne zaman kullanılmaması* gerektiğini öğreneceksin. Senior'ı junior'dan ayıran şey araç bilgisi değil, **araçtan kaçınma** disiplinidir: en sade çözümü seçebilme cesareti.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yetişkin için Lego ile ev:** Bir çocuğun oyuncağını tamir etmen gerekiyor. Elinde tornavida da var, profesyonel kaynak makinesi de. Kaynak makinesiyle de yapabilirsin — ama bir vida yeterken kaynak çekmek hem tehlikeli hem gülünçtür. Usta, *işin gerektirdiği kadar* alet kullanır.
+
+Kodda da "bunu metaclass ile çözebilirim" demek, çözmen *gerektiği* anlamına gelmez. En güçlü aleti çıkarmak ustalık değil; doğru aleti seçmek ustalıktır. Çoğu zaman doğru alet, en sıkıcı ve en sade olandır.
+</Callout>
+
+## 📖 Kavram
+**"Yapabilirim" tuzağı.** Yeni bir güçlü özellik öğrenince (metaclass, descriptor, dinamik kod üretimi) onu kullanmak için bahane ararsın. Bu doğal ama tehlikelidir: her güçlü araç, okunabilirliği ve hata ayıklanabilirliği düşüren gizli bir maliyet taşır.
+
+**Clever (zekice) vs Pythonic (sade).** "Zekice" kod, yazanı gururlandıran ama okuyanı yoran koddur. **Pythonic** kod, sıkıcı derecede açıktır; herkes ilk okuyuşta anlar. Kural (Zen of Python): *"Okunabilirlik önemlidir"*, *"Açık, kapalıdan iyidir"*. Altı ay sonra kodu okuyacak kişi muhtemelen sensin — ve eski sen, yeni senden daha aptal görünecek.
+
+**Aşırı mühendisliğin (over-engineering) belirtileri:**
+- Tek bir kullanım için kurulan "esnek" eklenti sistemi.
+- `if` ile çözülecek şeyi metaclass'a taşımak.
+- İki satırlık veriyi yöneten beş katman soyutlama.
+- "İleride lazım olur" diye eklenen, bugün kullanılmayan parametreler (YAGNI ihlali).
+
+**Güçlü araçlar ne zaman *meşru*?** Metaclass/descriptor gibi araçlar kütüphane/framework yazarken (örneğin bir ORM'in alan tanımları) gerçekten değer katar. *Uygulama* kodunda ise neredeyse her zaman daha sade bir yol vardır. Soru basit: "Bu aracı kaldırırsam çözüm daha mı anlaşılır olur?" Cevap "evet"se, kaldır.
+
+## ▶️ Canlı Örnek
+
+**Aşırı mühendislik vs sade.** Aynı iş: bir alanı yalnızca pozitif değer kabul edecek şekilde korumak. Önce "zekice" descriptor çözümü, sonra Python'ın sade yolu.
+
+<PyCell code={`# AŞIRI: bir alan için descriptor sınıfı (çoğu durumda fazlalık)
+class Pozitif:
+    def __set_name__(self, owner, name):
+        self.name = "_" + name
+    def __get__(self, obj, objtype=None):
+        return getattr(obj, self.name)
+    def __set__(self, obj, value):
+        if value < 0:
+            raise ValueError("negatif olamaz")
+        setattr(obj, self.name, value)
+
+class UrunA:
+    fiyat = Pozitif()
+    def __init__(self, fiyat):
+        self.fiyat = fiyat
+
+# SADE: property yeter, herkes ilk bakışta anlar
+class UrunB:
+    def __init__(self, fiyat):
+        self.fiyat = fiyat            # setter çağrılır
+    @property
+    def fiyat(self):
+        return self._fiyat
+    @fiyat.setter
+    def fiyat(self, value):
+        if value < 0:
+            raise ValueError("negatif olamaz")
+        self._fiyat = value
+
+print(UrunA(10).fiyat, UrunB(10).fiyat)`} />
+
+**"Zekice" tek satır vs okunur kod.** İkisi de çalışır; ikincisini gece yarısı bile anlarsın.
+
+<PyCell code={`veri = [("Ada", 85), ("Boran", 42), ("Cem", 90), ("Derya", 55)]
+
+# CLEVER: tek satıra sıkıştırılmış, çözmesi yorucu
+gecenler = dict(filter(lambda kv: kv[1] >= 50, veri))
+
+# PYTHONIC: niyet apaçık
+gecenler2 = {ad: notu for ad, notu in veri if notu >= 50}
+
+print(gecenler)
+print(gecenler2)`} />
+
+**Metaclass yerine basit kontrol.** Sınıfların belli bir metoda sahip olmasını metaclass ile zorlamak yerine, çoğu zaman bir test ya da Protocol yeter.
+
+<PyCell code={`from typing import Protocol
+
+# AŞIRI: metaclass ile "bu metot olmalı" zorlaması (uygulama kodunda nadir gerekir)
+# SADE: Protocol + tip denetimi yeterli, çalışma anında da duck typing var
+class Calisan(Protocol):
+    def calis(self) -> str: ...
+
+class Isci:
+    def calis(self): return "çalışıyor"
+
+def baslat(c: Calisan):
+    return c.calis()
+
+print(baslat(Isci()))   # metaclass tören yok, sade ve yeterli`} />
+
+## 🔬 Adım Adım
+1. **En sıkıcı çözümle başla.** `if`, fonksiyon, sözlük, `dataclass`. Sorun bunlarla çözülüyorsa, dur. İşin bitti.
+2. **Acıyı bekle.** Gerçek bir tekrar/esneklik *acısı* doğmadan soyutlama ekleme. Acı, doğru soyutlamayı da gösterir.
+3. **"Kaldırırsam ne olur?" testi.** Eklediğin güçlü aracı zihinsel olarak sök. Kod daha anlaşılır oluyorsa, aracı gerçekten kaldır.
+4. **Okuyucuyu düşün.** "Bunu altı ay sonra ben/ekip ilk okuyuşta anlar mı?" Hayırsa sadeleştir.
+5. **Yeri varsa kabul et.** Framework/kütüphane yazıyorsan metaclass/descriptor meşru olabilir. Uygulama kodunda kanıt yükü sende: neden sade yol yetmiyor?
+
+<Callout type="ipucu">
+Faydalı bir refleks: bir güçlü özellik kullanmadan önce yüksek sesle gerekçeni söyle. "Bunu metaclass ile yapıyorum çünkü ___." Boşluğu somut bir ihtiyaçla dolduramıyorsan (sadece "şık olur" diyorsan), sade yola dön.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yeni öğrendiğini her yere uygulamak.** Metaclass'ı yeni öğrendin diye sıradaki üç sınıfta kullanmak ("öğrendim, kullanayım"), klasik bir junior tuzağıdır. Araç, *problem* çağırınca gelir; vitrin olsun diye değil.
+</Callout>
+
+<Callout type="uyari">
+**Esnekliği erken satın almak.** "İleride beş farklı davranış lazım olabilir" diye bugün soyut bir eklenti çerçevesi kurmak. O beş davranış çoğu zaman gelmez; geriye sadece anlaşılması zor kod ve gereksiz testler kalır (YAGNI).
+</Callout>
+
+<Callout type="uyari">
+**Zekiliği kalite sanmak.** Tek satıra sıkıştırılmış, iç içe lambda dolu kod *etkileyici* görünür ama bakım kâbusudur. Senior'ın yazdığı kod genelde sıkıcı derecede açıktır — ve bu bir övgüdür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/ne-zaman-kullanmamali/ex1"
+  prompt="Sadeleştir. Aşağıdaki 'clever' fonksiyon, bir sayı listesindeki çift sayıların karelerini döndürmeyi iç içe map/filter ile yapıyor. Aynı işi yapan, okunur bir liste üreteci (comprehension) ile 'cift_kareler(sayilar)' yaz."
+  starterCode={`def cift_kareler(sayilar):\n    # clever: list(map(lambda x: x*x, filter(lambda x: x % 2 == 0, sayilar)))\n    # bunu okunur bir comprehension ile yaz\n    pass`}
+  tests={`assert cift_kareler([1, 2, 3, 4, 5, 6]) == [4, 16, 36]\nassert cift_kareler([1, 3, 5]) == []\nassert cift_kareler([2]) == [4]`}
+  hintOnFail={`return [x * x for x in sayilar if x % 2 == 0] yaz.`}
+  solution={`def cift_kareler(sayilar):\n    return [x * x for x in sayilar if x % 2 == 0]`}
+/>
+
+## 📝 Özet
+- Mühendislik yargısı = "yapabilirim" ile "yapmalıyım" arasındaki farkı görmek; senior'ı ayıran şey *araçtan kaçınma* disiplinidir.
+- **Clever değil Pythonic:** en sade, en açık çözümü seç; "okunabilirlik önemlidir", "açık kapalıdan iyidir".
+- **Over-engineering belirtileri:** tek kullanım için esnek çerçeve, `if` yerine metaclass, iki satır veri için beş katman, kullanılmayan "ileride lazım" parametreler.
+- Metaclass/descriptor framework/kütüphane yazımında meşru olabilir; *uygulama* kodunda kanıt yükü sende.
+- Refleks: "Bu güçlü aracı kaldırırsam kod daha anlaşılır mı olur?" Evetse kaldır.

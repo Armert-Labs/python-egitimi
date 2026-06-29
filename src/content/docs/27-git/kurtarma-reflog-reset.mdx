@@ -1,0 +1,90 @@
+---
+title: "Kurtarma: reflog & reset"
+description: "git reflog ile kayıp commit'i bulma; reset (soft/mixed/hard), revert, restore, cherry-pick"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Git'te yaptığın işin neredeyse hiçbir şeyi gerçekten kaybolmaz — yeter ki nasıl geri getireceğini bilesin. Bu derste en çok korku veren ama en çok kurtaran becerileri öğreneceksin: **reflog** ile "kayıp" commit'i bulma, **reset**'in üç modu (soft/mixed/hard), tehlikesiz geri alma için **revert**, dosya geri yükleme için **restore**, ve tek bir commit'i başka dala taşıyan **cherry-pick**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Silinmiş dosya çöp kutusunda:** Yanlışlıkla bir dosya sildiğinde panik yaparsın — ama dosya genelde çöp kutusundadır, kalıcı gitmemiştir. Git'te **reflog** o çöp kutusudur: HEAD'in her hareketini ("şu commit'e geçtin", "şunu sıfırladın") bir deftere kaydeder. "Commit'imi kaybettim!" dediğin anda reflog'a bakar, o commit'in hash'ini bulur ve geri getirirsin. Git'te asıl beceri, bir şey kaybetmemek değil — kaybedileni geri bulabilmektir.
+</Callout>
+
+## 📖 Kavram
+- **reflog** → HEAD'in (ve dalların) geçmişteki her konumunu kaydeden günlük. Rebase, reset, checkout sonrası "kaybolmuş" görünen commit'leri burada bulursun:
+
+```bash
+git reflog            # HEAD'in son hareketleri: her satirda bir hash
+git checkout abc123   # kayip commit'e geri don (hash reflog'dan)
+```
+
+- **reset** → HEAD'i (ve dalı) başka bir commit'e taşır. Üç modu, *çalışma alanı ve staging'e ne olacağıyla* ayrılır:
+  - `--soft` → sadece dalı geri al; değişiklikler **staging'de** kalır. (Birkaç commit'i tek commit'e toplamak için ideal.)
+  - `--mixed` (varsayılan) → dalı geri al; değişiklikler **çalışma alanında** kalır ama staging'den çıkar.
+  - `--hard` → dalı geri al **ve** çalışma alanını da siler. **Tehlikeli:** commit'lenmemiş işin gider.
+
+- **revert** → bir commit'i *geri almak* için, onun **tersini yapan yeni bir commit** ekler. Tarihi yeniden yazmaz — bu yüzden **paylaşılan dallarda güvenlidir**.
+- **restore** → dosyaları geri yükler: `git restore dosya` (çalışma alanı değişikliğini at), `git restore --staged dosya` (staging'den çıkar).
+- **cherry-pick** → başka bir daldaki *tek bir commit'i* alıp bulunduğun dala uygular. "Şu hata düzeltmesini de buraya istiyorum" demektir.
+
+## 💻 Canlı Örnek
+reset modlarının staging ve çalışma alanına etkisini bir tabloyla canlandıralım.
+
+<PyCell code={`def reset_etkisi(mod):
+    # her mod: dal geri alinir; fark staging ve calisma alaninda ne olur?
+    tablo = {
+        "soft":  {"dal": "geri", "staging": "korunur", "calisma_alani": "korunur"},
+        "mixed": {"dal": "geri", "staging": "temizlenir", "calisma_alani": "korunur"},
+        "hard":  {"dal": "geri", "staging": "temizlenir", "calisma_alani": "SILINIR"},
+    }
+    return tablo[mod]
+
+for mod in ("soft", "mixed", "hard"):
+    e = reset_etkisi(mod)
+    print(f"reset --{mod:5s} | dal:{e['dal']} | staging:{e['staging']:11s} | calisma:{e['calisma_alani']}")
+
+print("\\nKural: --hard commit'lenmemis isi kalici siler. Once 'git status' ile kontrol et!")`} />
+
+## 🔬 Adım Adım
+1. **"Commit'im kayboldu" anı** → panik yapma. `git reflog` çalıştır; en üstte HEAD'in son hareketleri, her birinde bir hash var.
+2. **Kayıp commit'i bul** → mesajından/sırasından tanı, hash'ini al. `git checkout <hash>` ile o ana git, ya da `git branch kurtarma <hash>` ile bir dal yaratıp güvene al.
+3. **Yanlış commit attıysan** → henüz paylaşılmadıysa `git reset --soft HEAD~1` ile commit'i geri al (değişiklik staging'de kalır, düzelt yeniden commit'le).
+4. **Paylaşılmış bir commit'i geri al** → `git reset` kullanma; `git revert <hash>` ile tersini yapan yeni commit ekle — kimsenin geçmişini bozmazsın.
+5. **Tek commit'i taşı** → başka daldaki bir düzeltmeyi buraya istiyorsan `git cherry-pick <hash>`.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`git reset --hard`'ı düşünmeden çalıştırmak.** Bu komut commit'lenmemiş tüm değişikliklerini *geri dönüşsüz* siler — reflog bile commit'lenmemiş işi tutmaz. Çalıştırmadan önce mutlaka `git status` ile kayıtsız işin olmadığından emin ol; kuşkudaysan önce `git stash` ile yedekle.
+</Callout>
+
+<Callout type="uyari">
+**Paylaşılan dalda `reset` ile tarihi yeniden yazmak.** Push edilmiş commit'leri `reset` ile silip force-push yaparsan, takımın geçmişiyle çakışırsın (altın kuralın ihlali). Paylaşılan bir şeyi geri almanın doğru yolu `revert`'tir — ileri ekleyen, kimseyi bozmayan bir geri alma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/kurtarma-reflog-reset/ex1"
+  prompt={`reset modunun etkisini döndüren bir fonksiyon yaz. 'reset_sonuc(mod)' fonksiyonu "soft" için "staging", "mixed" için "calisma_alani", "hard" için "silindi" döndürsün (değişikliklerin nerede kaldığı). Sonra mod="hard" için çağırıp 'durum' değişkenine ata.`}
+  starterCode={`def reset_sonuc(mod):\n    ...\n\ndurum = ...\n`}
+  tests={`assert reset_sonuc("soft") == "staging"\nassert reset_sonuc("mixed") == "calisma_alani"\nassert reset_sonuc("hard") == "silindi"\nassert durum == "silindi"`}
+  hintOnFail={`Bir sozluk dondur: {"soft":"staging","mixed":"calisma_alani","hard":"silindi"}[mod]; sonra durum = reset_sonuc("hard").`}
+  solution={`def reset_sonuc(mod):\n    return {"soft": "staging", "mixed": "calisma_alani", "hard": "silindi"}[mod]\n\ndurum = reset_sonuc("hard")`}
+/>
+
+## 📝 Özet
+- **reflog** = HEAD'in hareket günlüğü; "kayıp" commit'leri buradan bulup geri getirirsin.
+- **reset --soft** değişikliği staging'de, **--mixed** çalışma alanında bırakır, **--hard** her şeyi siler (tehlikeli).
+- **revert** bir commit'in tersini yapan yeni commit ekler — paylaşılan dallarda **güvenli** geri alma.
+- **restore** dosyaları geri yükler/staging'den çıkarır; **cherry-pick** tek bir commit'i başka dala taşır.
+- Reflex: bir şey kaybolduğunda önce `git reflog`; `--hard` öncesi her zaman `git status`.

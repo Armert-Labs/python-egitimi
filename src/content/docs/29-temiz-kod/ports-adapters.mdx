@@ -1,0 +1,170 @@
+---
+title: Ports ve Adapters
+description: "Hexagonal mimari (ports & adapters), dependency injection ve composition root ile bootstrapping."
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste gevşek bağlı mimarinin çerçevesini öğreneceksin: **hexagonal mimari** (altıgen mimari), namıdiğer **ports & adapters** (bağlantı noktaları ve adaptörler). Çekirdek fikir: domain (iş kuralları) ortada durur; dış dünya (veritabanı, web, e-posta) onun *etrafında* yer alır ve içeriye **port** (sözleşme) üzerinden bağlanır. Yanında **dependency injection** (bağımlılık enjeksiyonu) ve **composition root** (bileşim kökü — parçaların en dışta birleştirildiği tek nokta) kavramlarını netleştireceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bilgisayarın USB portları:** Bilgisayarın iç işlemcisi, klavyenin hangi marka olduğunu bilmez. Sadece bir **USB portu** (standart sözleşme) sunar. Klavye, fare, disk — hepsi bu porta uyan birer **adaptör**tür. Yarın başka bir klavye takarsın; bilgisayarın içi hiç değişmez.
+
+Hexagonal mimaride **domain** o işlemcidir: ortada, korunaklı. **Port** USB soketidir: "benimle şöyle konuşacaksın" sözleşmesi. **Adapter** ise o sokete takılan gerçek cihazdır: SQL veritabanı, sahte test deposu, web API... Domain hangisinin takılı olduğunu bilmez, umursamaz.
+</Callout>
+
+## 📖 Kavram
+**Domain çekirdeği ortada.** Hexagonal mimarinin altın kuralı: **bağımlılıklar hep içeriye doğru akar.** Domain hiçbir dış şeye (DB, framework, ağ) bağlı değildir; dış katmanlar domain'e bağlıdır. Böylece çekirdek saf, test edilebilir ve teknolojiden bağımsız kalır.
+
+**Port (bağlantı noktası).** Domain'in dış dünyayla konuşmak için tanımladığı *soyut sözleşme*. İki tür:
+- **Driven port (giden):** domain'in bir şeye ihtiyacı (örn. `Depo` arayüzü — "nesneleri sakla/getir").
+- **Driving port (gelen):** dış dünyanın domain'i tetiklediği giriş (örn. servis arayüzü).
+
+Python'da port genelde bir **Protocol** (yapısal sözleşme — "şu metotlara sahip her şey") veya soyut sınıf ile ifade edilir.
+
+**Adapter (adaptör).** Bir port'un *somut gerçeklemesi*. `Depo` portu için: `SqlDepo` (üretim), `BellekDepo` (test) birer adaptördür. Aynı sokete farklı adaptörler takılır.
+
+**Composition root (bileşim kökü).** Tüm somut adaptörlerin seçilip parçaların birbirine bağlandığı **tek nokta** — genellikle programın en dışı (`main`). DI burada gerçekleşir: "bugün `SqlDepo` mu `BellekDepo` mu kullanacağız" kararı sadece burada verilir; domain bu kararı hiç görmez.
+
+## ▶️ Canlı Örnek
+
+Port'u bir `Protocol` ile, adaptörleri somut sınıflarla yazıyoruz. Domain servisi sadece port'a bağlı; composition root somut adaptörü seçiyor.
+
+<PyCell code={`from typing import Protocol
+
+# PORT: domain'in beklediği sözleşme (driven port)
+class MesajPort(Protocol):
+    def yolla(self, metin: str) -> str: ...
+
+# DOMAIN: yalnızca port'a bağlı, somut adaptörü tanımaz
+class Bildirimci:
+    def __init__(self, port: MesajPort):
+        self.port = port                  # DI ile port enjekte
+    def uyar(self, kullanici, olay):
+        return self.port.yolla(f"{kullanici}: {olay}")
+
+# ADAPTER 1: gerçek e-posta (taklit)
+class EpostaAdapter:
+    def yolla(self, metin: str) -> str:
+        return "EPOSTA -> " + metin
+
+# ADAPTER 2: test için sahte (kayıt tutar)
+class SahteAdapter:
+    def __init__(self):
+        self.gonderilenler = []
+    def yolla(self, metin: str) -> str:
+        self.gonderilenler.append(metin)
+        return "KAYIT -> " + metin
+
+# COMPOSITION ROOT: parçaları EN DIŞTA birleştir (somut seçim burada)
+def main():
+    bildirimci = Bildirimci(EpostaAdapter())     # adaptör burada seçildi
+    print(bildirimci.uyar("Ada", "giriş yaptı"))
+
+main()`} />
+
+**Test:** aynı domain'e *sahte* adaptör takıp, gerçek e-posta sistemi olmadan doğrularız.
+
+<PyCell code={`from typing import Protocol
+
+class MesajPort(Protocol):
+    def yolla(self, metin: str) -> str: ...
+
+class Bildirimci:
+    def __init__(self, port):
+        self.port = port
+    def uyar(self, kullanici, olay):
+        return self.port.yolla(f"{kullanici}: {olay}")
+
+class SahteAdapter:
+    def __init__(self):
+        self.gonderilenler = []
+    def yolla(self, metin):
+        self.gonderilenler.append(metin)
+        return "KAYIT -> " + metin
+
+# Testin composition root'u: sahte adaptör enjekte
+sahte = SahteAdapter()
+bildirimci = Bildirimci(sahte)
+bildirimci.uyar("Test", "kayıt oldu")
+
+assert sahte.gonderilenler == ["Test: kayıt oldu"]
+print("Domain doğrulandı, gerçek e-posta gerekmedi ✓")`} />
+
+## 🔬 Adım Adım
+1. **Çekirdeği belirle.** Asıl iş kuralı (domain) nedir? Onu hiçbir dış teknolojiye bağlamadan yaz.
+2. **Port'u tanımla.** Domain dışarıdan neye ihtiyaç duyuyor? Onu küçük bir `Protocol`/arayüz olarak yaz (örn. `yolla(metin)`).
+3. **Adaptörleri yaz.** Port'u gerçekleyen somut sınıflar: biri üretim (`EpostaAdapter`), biri test (`SahteAdapter`).
+4. **DI ile bağla.** Domain, port'u `__init__` parametresi olarak alır; içinde somut sınıf *yaratmaz*.
+5. **Composition root'ta birleştir.** `main` (veya test kurulumu) hangi adaptörün takılacağına karar verir. Tek karar noktası burasıdır.
+
+<Callout type="ipucu">
+Hexagonal'ın "altıgen" çizimi bir metafordur: çekirdeğin etrafında *birden çok* kenar (port) olduğunu, her kenara farklı adaptör takılabildiğini anlatır. Kenar sayısının altı olması önemli değil; önemli olan "içeri bağımlılık akar, port'lar dışa açılır" fikridir.
+</Callout>
+
+## 🧰 Yerel Geliştirme Notu
+
+Gerçek projede port'lar ve adaptörler ayrı dosyalarda yaşar; composition root genelde `bootstrap.py` ya da `main.py`'dir (bu blok tarayıcıda **çalışmaz**, yapıyı gösterir):
+
+```
+uygulama/
+├── domain/            # çekirdek: saf iş kuralları, dış bağımlılık YOK
+├── ports.py           # MesajPort, DepoPort (Protocol'ler)
+├── adapters/
+│   ├── eposta.py      # EpostaAdapter (üretim)
+│   └── sql_depo.py    # SqlDepo (üretim)
+└── bootstrap.py       # composition root: adaptörleri seçip enjekte eder
+```
+
+<Callout type="ipucu">
+**Yerel kurulum (Pro Mod):** Adaptörleri gerçek teknolojilere bağlamak için sanal ortam kur:
+
+```bash
+uv init uygulama
+cd uygulama
+uv add sqlalchemy pytest
+uv run pytest
+```
+
+Testlerde sahte adaptör, üretimde gerçek adaptör enjekte edersin; domain ikisini de fark etmez.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Domain'e dış teknoloji sızdırmak.** Domain sınıfının içinde `import sqlalchemy` veya `requests` görüyorsan, çekirdek kirlenmiştir. Bağımlılık içeriye akmalı: domain port'u tanımlar, teknolojiyi *adaptör* getirir.
+</Callout>
+
+<Callout type="uyari">
+**Composition root'u dağıtmak.** Adaptör seçimini (`SqlDepo()` yaratmayı) kodun her yerine serpiştirirsen, "ne nereye bağlı" izlenemez olur ve test için sahte takamazsın. Bağlama kararını *tek bir* en dış noktada topla.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye port açmak.** Tek, sabit, hiç değişmeyecek bir yardımcı için bile soyut port tanımlamak gereksiz katman üretir. Port'u, gerçekten *değişebilen/test için takas edilen* sınırlara (DB, dış servis, bildirim) ayır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/ports-adapters/ex1"
+  prompt="Ports & adapters uygula. Kaydedici sınıfı, depo port'unu DIŞARIDAN alsın. 'kaydet(x)' metodu, port'un 'sakla(x)' metodunu çağırsın. Test için sakla(x) çağrılarını bir listeye ekleyen sahte adaptör verilecek; kaydet sonrası listede x olmalı."
+  starterCode={`class Kaydedici:\n    def __init__(self, depo):\n        # depo port'unu sakla\n        pass\n    def kaydet(self, x):\n        # port'un sakla(x) metodunu çağır\n        pass`}
+  tests={`class SahteDepo:\n    def __init__(self):\n        self.kayitlar = []\n    def sakla(self, x):\n        self.kayitlar.append(x)\n\nd = SahteDepo()\nk = Kaydedici(d)\nk.kaydet("v1")\nk.kaydet("v2")\nassert d.kayitlar == ["v1", "v2"]`}
+  hintOnFail={`__init__ içinde self.depo = depo de. kaydet içinde self.depo.sakla(x) çağır.`}
+  solution={`class Kaydedici:\n    def __init__(self, depo):\n        self.depo = depo\n    def kaydet(self, x):\n        self.depo.sakla(x)`}
+/>
+
+## 📝 Özet
+- **Hexagonal (ports & adapters):** domain çekirdeği ortada, korunaklı; bağımlılıklar hep *içeriye* akar.
+- **Port:** domain'in dış dünyayla konuşma sözleşmesi (Python'da çoğu zaman bir `Protocol`).
+- **Adapter:** port'un somut gerçeklemesi; aynı sokete üretim (`SqlDepo`) ve test (`SahteDepo`) adaptörleri takılır.
+- **Composition root:** somut adaptörlerin seçilip DI ile bağlandığı *tek* en dış nokta (`main`/`bootstrap`).
+- Domain'e teknoloji sızdırma; port'ları yalnızca gerçekten değişebilen sınırlara aç.

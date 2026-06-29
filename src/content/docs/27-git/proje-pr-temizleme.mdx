@@ -1,0 +1,142 @@
+---
+title: "Proje: PR Temizleme"
+description: "Dağılmış WIP commit'leri temiz, atomik bir PR'a dönüştürme: rebase + commit disiplini + self-review"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir senaryoyu uçtan uca yaşayacaksın: bir özelliği bitirdin ama geçmişin dağınık — "wip", "deneme", "yazim", yanlış sırada commit'ler, bir de ilgisiz bir değişiklik karışmış. Bunu takıma sunulabilecek **temiz, atomik, iyi mesajlı** bir PR'a dönüştüreceksin. **interactive rebase**, **commit disiplini** ve **self-review** (kendi PR'ını gözden geçirme) derslerini tek senaryoda birleştiriyoruz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Misafir gelmeden önce toparlanmak:** Gün boyu çalışırken ev dağılır — bu normaldir, üretkenliğin izi. Ama misafir (takım/reviewer) gelmeden önce toparlarsın: çöpü atarsın (drop), dağınık eşyaları gruplarsın (squash), yanlış yere koyduklarını yerine koyarsın (reorder), etiketleri düzeltirsin (reword). PR temizleme tam budur — sürecinin dağınıklığı sende kalsın, takıma temiz hikâye gitsin.
+</Callout>
+
+## 📋 Plan
+1. **Tarihi gör:** `git log --oneline` ile dağınık commit listesini çıkar; ne, ne kadar dağınık?
+2. **Plan yap:** Hangi commit squash, hangi fixup, hangi drop, hangi reword, sıra nasıl olmalı?
+3. **Interactive rebase:** `git rebase -i` ile planı uygula.
+4. **Self-review:** `git diff main...HEAD` ile sanki başkasının PR'ıymış gibi kendi değişikliğini incele.
+5. **Sun:** Temiz dalı force-push'la (yalnız kendi dalın!) ve PR'ı aç.
+
+## 🧩 Parça 1 — Dağınık Tarihi Tanı
+Önce ne ile uğraştığımızı modelleyelim. Tipik dağınık bir dal:
+
+<PyCell code={`dagINIK = [
+    {"h": "a1", "msg": "feat: sepet ekrani"},
+    {"h": "b2", "msg": "wip"},
+    {"h": "c3", "msg": "yazim"},
+    {"h": "d4", "msg": "debug print eklendi"},     # ilgisiz, drop edilecek
+    {"h": "e5", "msg": "feat: kupon indirimi"},
+    {"h": "f6", "msg": "duzelttim"},               # e5'e fixup
+]
+print("Dagilmis tarih (", len(dagINIK), "commit):")
+for c in dagINIK:
+    print(" ", c["h"], c["msg"])
+print("\\nSorunlar: 'wip','yazim','duzelttim' anlamsiz; 'debug print' ilgisiz.")`} />
+
+## 🧩 Parça 2 — Rebase Planını Kur
+Her commit'e bir komut atayalım: `pick`, `fixup` (mesajsız birleştir), `reword`, `drop`. Sonra planın temiz tarihi nasıl ürettiğini görelim.
+
+<PyCell code={`dagINIK = [
+    {"h": "a1", "msg": "feat: sepet ekrani"},
+    {"h": "b2", "msg": "wip"},
+    {"h": "c3", "msg": "yazim"},
+    {"h": "d4", "msg": "debug print eklendi"},
+    {"h": "e5", "msg": "feat: kupon indirimi"},
+    {"h": "f6", "msg": "duzelttim"},
+]
+plan = {
+    "a1": ("pick", None),
+    "b2": ("fixup", None),                  # a1'e gomulur
+    "c3": ("fixup", None),                  # a1'e gomulur
+    "d4": ("drop", None),                   # ilgisiz -> sil
+    "e5": ("reword", "feat: sepete kupon indirimi uygula"),
+    "f6": ("fixup", None),                  # e5'e gomulur
+}
+
+temiz = []
+for c in dagINIK:
+    komut, yeni = plan[c["h"]]
+    if komut == "pick":
+        temiz.append(c["msg"])
+    elif komut == "reword":
+        temiz.append(yeni)
+    # fixup ve drop -> ayri satir yok
+
+print("Temizlenmis PR tarihi:")
+for m in temiz:
+    print(" -", m)
+assert temiz == ["feat: sepet ekrani", "feat: sepete kupon indirimi uygula"]
+print("\\n2 atomik commit kaldi. Iste boyle bir PR sunulur.")`} />
+
+Gerçek komut (kendi dalında çalıştırırsın — bu tarayıcıda değil terminalde):
+
+```bash
+git rebase -i main        # ya da HEAD~6
+# acilan editorde:
+#   pick   a1 feat: sepet ekrani
+#   fixup  b2 wip
+#   fixup  c3 yazim
+#   drop   d4 debug print eklendi
+#   reword e5 feat: kupon indirimi
+#   fixup  f6 duzelttim
+```
+
+## 🧩 Parça 3 — Self-Review (Kendi PR'ını İncele)
+Rebase'den sonra, PR'ı açmadan önce kendi diff'ini *yabancı gözüyle* oku. Basit bir kontrol: değişiklikte unutulmuş debug izi kalmış mı?
+
+<PyCell code={`# PR'a girecek satirlari tarayip "kokmus" (kalmamasi gereken) izleri yakala
+diff_satirlari = [
+    "+def kupon_uygula(sepet, kod):",
+    "+    indirim = sepet.toplam * 0.1",
+    "+    print('DEBUG', indirim)",          # unutulmus debug -> yakalanmali
+    "+    return sepet.toplam - indirim",
+]
+kokmus_isaretler = ("print(", "TODO", "FIXME", "import pdb")
+uyarilar = [s.strip() for s in diff_satirlari
+            if s.startswith("+") and any(k in s for k in kokmus_isaretler)]
+
+print("Self-review bulgulari:")
+for u in uyarilar:
+    print("  TEMIZLE ->", u)
+print("Toplam uyari:", len(uyarilar))`} />
+
+## ✅ Kontrol Listesi
+- [ ] `git log --oneline` ile dağınık tarihi gördüm, bir rebase planı çıkardım.
+- [ ] `git rebase -i` ile `wip`/`yazim`/`duzelttim` commit'lerini **fixup** ile gömdüm.
+- [ ] İlgisiz commit'i (`debug print`) **drop** ettim.
+- [ ] Belirsiz mesajları **reword** ile anlamlı, emir kipinde Conventional Commits hâline getirdim.
+- [ ] Sonuçta her commit **atomik**: tek bir mantıklı değişiklik.
+- [ ] `git diff main...HEAD` ile self-review yaptım; debug/TODO izi bırakmadım.
+- [ ] Yalnızca **kendi dalımda** `git push --force-with-lease` ile temiz tarihi yükledim, PR açtım.
+
+<Callout type="uyari">
+Force-push'u **sadece kendine ait, kimsenin üstüne çalışmadığı** dalda yap. Paylaşılan dalda altın kural geçerli: tarihi yeniden yazma. `--force-with-lease`, sen bakarken birileri push etmişse seni durdurur — düz `--force`'tan güvenlidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/proje-pr-temizleme/ex1"
+  prompt={`Rebase planını uygula. 'commitler' (mesaj listesi) ve 'plan' (mesaj -> komut) verildi. 'pick' ve 'reword' commit'leri temiz tarihte kalsın ('reword' için yeni mesaj 'yeni_mesajlar' sözlüğünden gelsin); 'fixup' ve 'drop' kaybolsun. Sonucu 'temiz' listesine koy.`}
+  setup={`commitler = ["feat: liste", "wip", "debug", "feat: filtre", "fix typo"]\nplan = {"feat: liste":"pick", "wip":"fixup", "debug":"drop", "feat: filtre":"reword", "fix typo":"fixup"}\nyeni_mesajlar = {"feat: filtre": "feat: listeye filtre ekle"}`}
+  starterCode={`temiz = []\n# her commit icin plan[komut]'a gore karar ver\n`}
+  tests={`assert temiz == ["feat: liste", "feat: listeye filtre ekle"]`}
+  hintOnFail={`pick ise mesaji ekle; reword ise yeni_mesajlar[mesaj] ekle; fixup/drop ise atla.`}
+  solution={`temiz = []\nfor m in commitler:\n    k = plan[m]\n    if k == "pick":\n        temiz.append(m)\n    elif k == "reword":\n        temiz.append(yeni_mesajlar[m])`}
+/>
+
+## 📝 Özet
+- Dağınık geliştirme tarihi normaldir; **PR'dan önce** temizlenir.
+- Akış: `git log --oneline` ile tanı → rebase planı → `git rebase -i` ile `fixup`/`drop`/`reword` → self-review → force-with-lease.
+- **fixup** anlamsız ara commit'leri gömer, **drop** ilgisizleri siler, **reword** mesajları düzeltir; sonuç atomik commit'ler.
+- Self-review: kendi diff'ini yabancı gözüyle oku, debug/TODO izlerini temizle.
+- Force-push yalnız **kendi** dalında, tercihen `--force-with-lease` ile.

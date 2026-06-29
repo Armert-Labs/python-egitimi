@@ -1,0 +1,164 @@
+---
+title: Pythonic Desenler
+description: "GoF deseni yerine Python yolu: modül-singleton, fonksiyon-strategy, Protocol ve registry/entry_points."
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tasarım desenleri dersinde GoF (Gang of Four) kalıplarını öğrendin. O kalıpların çoğu **Java/C++ dünyasında** doğdu; Python'ın dinamik doğasında daha sade karşılıkları vardır. Bu derste "şu GoF deseni yerine Python'da ne yaparız?" yargısını kazanacaksın: **Singleton yerine modül**, **Strategy yerine fonksiyon**, arayüz/ABC yerine **Protocol**, ve **registry / entry_points** ile eklenti kaydı. Amaç: deseni körü körüne kopyalamak (cargo-cult) yerine, dilin sunduğu en sade çözümü seçmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yabancı dilde düşünmek:** İngilizce öğrenirken başta Türkçe cümleyi kurup kelime kelime çeviririsin; sonuç tuhaf ve dolambaçlı olur. Akıcı olunca *doğrudan* İngilizce düşünmeye başlarsın, cümle kısalır ve doğallaşır.
+
+GoF desenlerini Python'a *kelime kelime* çevirmek de öyle: Java'daki "Singleton sınıfı + private constructor + getInstance" kalıbını Python'a aynen taşımak tuhaf durur. Çünkü Python zaten bir **modülü** doğal singleton yapar. Akıcı Python'cu deseni değil, *çözmek istediği problemi* düşünür ve dilin en kısa yolunu seçer.
+</Callout>
+
+## 📖 Kavram
+**Singleton → Modül.** GoF Singleton, "bu nesneden tek bir tane olsun" der. Python'da bir **modül** zaten programda *bir kez* yüklenir; içine koyduğun değişkenler tek bir paylaşılan örnektir. "getInstance" makinesine gerek yok: modülü import edersin, o kadar.
+
+**Strategy → Fonksiyon.** GoF Strategy, "davranışı bir nesneye sar, dışarıdan geç" der. Python'da fonksiyonlar **birinci sınıf nesnedir** (değişkene atanır, parametre geçilir). Tek metotlu bir strateji sınıfı yerine *fonksiyonun kendisini* geçmek genelde yeter.
+
+**Arayüz/ABC → Protocol.** Strategy'lerin "aynı arayüze" uymasını istiyorsan, ağır bir soyut taban sınıf (ABC) yerine **Protocol** kullanırsın. Protocol *yapısal* tiptir: "şu metoda sahip her şey uyar" — sınıfların ondan açıkça türemesi gerekmez (duck typing'in tip kontrollü hali).
+
+**Factory → registry / entry_points.** Büyüyen `if/elif` factory'si yerine bir **registry** (kayıt defteri — ad → üretici eşlemesi olan sözlük) kullanırsın. Yeni tür eklemek = sözlüğe bir satır. Paketler arası eklenti için Python'ın **entry_points** mekanizması (kurulu paketlerin kendini "kaydettirdiği" standart yol) aynı fikri ölçeklendirir.
+
+## ▶️ Canlı Örnek
+
+**Strategy → fonksiyon.** Sınıf yığını yerine sade fonksiyonlar; istersen `Protocol` ile sözleşmeyi belirt.
+
+<PyCell code={`from typing import Protocol, Callable
+
+# Java tarzı: her strateji bir sınıf (gereksiz tören)
+class ToplamStratejisi:
+    def hesapla(self, sayilar): return sum(sayilar)
+
+# Pythonic: strateji = sadece bir fonksiyon
+def toplam(sayilar): return sum(sayilar)
+def en_buyuk(sayilar): return max(sayilar)
+
+def uygula(sayilar, strateji: Callable):
+    return strateji(sayilar)     # fonksiyonu doğrudan çağır
+
+print(uygula([3, 1, 4], toplam))
+print(uygula([3, 1, 4], en_buyuk))
+print(uygula([3, 1, 4], lambda s: sum(s) / len(s)))   # anonim strateji`} />
+
+**Protocol → hafif sözleşme.** Strateji nesneleri istiyorsan, ABC yerine Protocol yapısal uyum sağlar.
+
+<PyCell code={`from typing import Protocol
+
+class Indirim(Protocol):
+    def uygula(self, fiyat: float) -> float: ...
+
+# Bu sınıflar Indirim'den TÜREMİYOR ama metodu var -> Protocol'e uyar
+class Ogrenci:
+    def uygula(self, fiyat): return fiyat * 0.8
+class Uye:
+    def uygula(self, fiyat): return fiyat * 0.9
+
+def odeme(fiyat, indirim: Indirim):
+    return indirim.uygula(fiyat)
+
+print(odeme(100, Ogrenci()))
+print(odeme(100, Uye()))`} />
+
+**Factory → registry.** `if/elif` yerine ad → üretici sözlüğü; yeni tür eklemek tek satır.
+
+<PyCell code={`# REGISTRY: ad -> üretici eşlemesi
+KAYIT = {}
+
+def kaydet(ad):
+    def sarmalayici(fn):
+        KAYIT[ad] = fn         # dekoratörle kendini kaydeder
+        return fn
+    return sarmalayici
+
+@kaydet("json")
+def json_yazici(veri):
+    return "JSON: " + str(veri)
+
+@kaydet("csv")
+def csv_yazici(veri):
+    return "CSV: " + ",".join(map(str, veri))
+
+def yazici_uret(ad):
+    if ad not in KAYIT:
+        raise ValueError("Bilinmeyen biçim: " + ad)
+    return KAYIT[ad]
+
+print(yazici_uret("json")({"a": 1}))
+print(yazici_uret("csv")([1, 2, 3]))
+# Yeni biçim eklemek = yeni @kaydet("...") fonksiyonu; mevcut kod değişmez`} />
+
+## 🔬 Adım Adım
+1. **Singleton mı gerekiyor?** Çoğu zaman bir modül seviyesi nesne yeter: `config.py` içine ayarları koy, `from config import ayarlar` ile her yerde aynı örneği kullan.
+2. **Strategy mi?** Davranış tek metotsa, sınıf yerine fonksiyon geç. Çağıran kod `strateji(...)` der, o kadar.
+3. **Sözleşme lazımsa Protocol kullan.** Türetme zorunluluğu olmadan "şu metoda sahip olan uyar" demek için `Protocol` yaz; tip denetçileri (mypy) yine de kontrol eder.
+4. **Factory büyüyorsa registry'e geç.** `if/elif` zinciri yerine bir sözlük + dekoratörle kayıt. Yeni tür = yeni satır, mevcut kod sabit (OCP).
+5. **Paketler arası eklenti istiyorsan entry_points.** Üçüncü parti paketlerin senin uygulamana eklenti tanıtması için `pyproject.toml`'da entry_points ilan edilir (Pro Mod).
+
+<Callout type="ipucu">
+Karar kuralı: "Bu deseni neden yazıyorum?" sorusuna cevabın "kitapta öyle yazıyordu" ise dur. Cevabın "şu *somut* esnekliğe ihtiyacım var" ise, o esnekliği veren *en kısa* Python yapısını seç — genelde bir fonksiyon, bir sözlük veya bir Protocol yeter.
+</Callout>
+
+## 🧰 Yerel Geliştirme Notu
+
+`entry_points` tarayıcıda gösterilemez ama fikri şudur: bir paket, kurulduğunda kendini bir "grup"a kaydeder; ana uygulama o grubu okuyup eklentileri bulur (bu blok tarayıcıda **çalışmaz**):
+
+```toml
+# pyproject.toml (eklenti paketinde)
+[project.entry-points."benim_app.yazicilar"]
+yaml = "benim_eklenti:yaml_yazici"
+```
+
+```python
+# ana uygulamada keşif
+from importlib.metadata import entry_points
+for ep in entry_points(group="benim_app.yazicilar"):
+    KAYIT[ep.name] = ep.load()   # kurulu her eklenti otomatik kaydolur
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Kendi eklenti sistemini denemek için iki küçük paket oluştur (`uv init`), birinde `entry_points` ilan et, diğerinde `importlib.metadata.entry_points` ile keşfet. Böylece "registry"yi tek dosyadan tüm pakete ölçeklendirmiş olursun.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Java'yı Python'a kelime kelime çevirmek.** "private constructor + getInstance" Singleton'ını Python'a taşımak, `__new__` ile uğraşmak çoğu zaman gereksizdir. Modül zaten tek örnektir. Deseni değil, *problemi* çevir.
+</Callout>
+
+<Callout type="uyari">
+**Tek metotlu sınıf şişkinliği.** Sadece `uygula()` metodu olan bir strateji sınıfı, çoğunlukla gizlenmiş bir fonksiyondur. Sınıf gerçek *durum* (state) tutmuyorsa, fonksiyon kullan.
+</Callout>
+
+<Callout type="uyari">
+**Modül-singleton'ı global çöplüğe çevirmek.** "Modül singleton" pratik ama her değişkeni oraya doldurursan gizli, test edilmesi zor global durum üretirsin. Modül seviyesinde sadece gerçekten *paylaşılması gereken*, değişmeyen yapıları tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="29-temiz-kod/pythonic-desenler/ex1"
+  prompt="Registry deseni yaz. KAYIT sözlüğü ve kaydet(ad) dekoratörü olsun; dekoratör verilen fonksiyonu KAYIT[ad] olarak saklasın ve fonksiyonu geri döndürsün. Test, 'kare' adıyla bir fonksiyon kaydedip KAYIT['kare'](5) == 25 bekliyor."
+  starterCode={`KAYIT = {}\n\ndef kaydet(ad):\n    def sarmalayici(fn):\n        # fn'i KAYIT[ad] olarak sakla ve fn'i döndür\n        pass\n    return sarmalayici`}
+  tests={`@kaydet("kare")\ndef kare(x):\n    return x * x\n\nassert KAYIT["kare"](5) == 25\nassert kare(4) == 16`}
+  hintOnFail={`sarmalayici içinde: KAYIT[ad] = fn; return fn yaz.`}
+  solution={`KAYIT = {}\n\ndef kaydet(ad):\n    def sarmalayici(fn):\n        KAYIT[ad] = fn\n        return fn\n    return sarmalayici`}
+/>
+
+## 📝 Özet
+- GoF desenleri çoğunlukla statik dillerde doğdu; Python'da daha sade karşılıkları vardır.
+- **Singleton → modül:** modül zaten tek kez yüklenir; "getInstance" makinesine gerek yok.
+- **Strategy → fonksiyon:** fonksiyonlar birinci sınıf nesnedir; tek metotlu strateji sınıfı yerine fonksiyonu geç.
+- **ABC → Protocol:** türetme zorunluluğu olmadan "şu metoda sahip olan uyar" sözleşmesi; yapısal tip.
+- **Factory → registry / entry_points:** `if/elif` yerine ad→üretici sözlüğü; paketler arası eklenti için entry_points.
+- Deseni değil *problemi* çöz; "kitapta vardı" değil, "şu somut esneklik lazım" diye seç.

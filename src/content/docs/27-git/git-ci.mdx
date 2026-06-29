@@ -1,0 +1,108 @@
+---
+title: Git ve CI
+description: "Branch protection, required checks ve GitHub Actions tetikleyicileri (on: push / pull_request)"
+sidebar:
+  order: 4.1
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+PR açmayı öğrendin. Ama bir senior, "lütfen testleri çalıştırmayı unutmayın" demez — bunu **otomatik kapılara** bağlar. Bu derste **CI** (Continuous Integration: sürekli entegrasyon) ile Git'in nasıl bağlandığını öğreneceksin: her push/PR'da otomatik çalışan kontroller (**GitHub Actions**), ve bu kontroller geçmeden `main`'e birleşmeyi engelleyen **branch protection** (dal koruması) + **required checks** (zorunlu kontroller).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havaalanı güvenlik kapısı:** Uçağa binmeden önce herkes aynı güvenlik kapısından geçmek zorundadır — kimse "bugün acelem var, atlayayım" diyemez. **Required checks** o güvenlik kapısıdır: bir PR ana hatta birleşmeden önce testler, lint, derleme gibi kontrollerden *otomatik* geçmek zorundadır. **Branch protection** ise "bu kapıyı kimse atlayamaz, hatta yöneticiler bile" kuralını koyar. İnsan iradesine değil, otomatik kurala güvenirsin.
+</Callout>
+
+## 📖 Kavram
+- **CI (sürekli entegrasyon)** → her kod değişikliğinde otomatik olarak testlerin/kontrollerin çalışması. Amaç: hatayı `main`'e ulaşmadan, daha PR aşamasında yakalamak.
+- **GitHub Actions** → GitHub'ın CI aracı. Depodaki `.github/workflows/` klasörüne koyduğun bir **YAML** dosyasıyla "şu olayda şu adımları çalıştır" dersin.
+- **Tetikleyici (`on:`)** → workflow'u ne başlatır? En yaygını `push` (bir dala kod itildiğinde) ve `pull_request` (PR açıldığında/güncellendiğinde).
+- **Branch protection (dal koruması)** → `main` gibi dallara doğrudan push'u yasaklayan, değişikliği yalnızca PR + geçen kontrollerle kabul eden kural.
+- **Required checks (zorunlu kontroller)** → "şu CI işleri yeşil olmadan merge butonu açılmaz" ayarı. Hepsi geçmeden PR birleşemez.
+
+Basit bir GitHub Actions workflow (statik dosya — bu tarayıcıda çalışmaz, depona koyarsın):
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [ main ]
+  pull_request:          # her PR'da da calis
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -q          # cikis kodu 0 degilse CI KIRMIZI, merge engellenir
+```
+
+`pytest` başarısız olursa adım sıfırdan farklı bir **çıkış kodu** döndürür → CI kırmızı olur → required check geçmez → PR birleşemez.
+
+## 💻 Canlı Örnek
+Required checks kapısını modelleyelim: bir PR'ın birleşip birleşemeyeceğine, tüm zorunlu kontrollerin geçip geçmediğine göre karar verelim.
+
+<PyCell code={`def merge_edilebilir_mi(pr):
+    zorunlu = {"test", "lint", "build"}        # gecmesi sart olan kontroller
+    gecenler = {k for k, v in pr["checks"].items() if v == "pass"}
+    eksik = zorunlu - gecenler
+    if not pr["onayli"]:
+        return (False, "En az bir onay (review) gerekli")
+    if eksik:
+        return (False, f"Gecmeyen zorunlu kontrol: {sorted(eksik)}")
+    return (True, "Merge edilebilir")
+
+prler = [
+    {"ad": "PR-101", "onayli": True,  "checks": {"test": "pass", "lint": "pass", "build": "pass"}},
+    {"ad": "PR-102", "onayli": True,  "checks": {"test": "fail", "lint": "pass", "build": "pass"}},
+    {"ad": "PR-103", "onayli": False, "checks": {"test": "pass", "lint": "pass", "build": "pass"}},
+]
+for pr in prler:
+    ok, sebep = merge_edilebilir_mi(pr)
+    print(pr["ad"], "->", "MERGE OK" if ok else "ENGELLI", "|", sebep)`} />
+
+## 🔬 Adım Adım
+1. **Workflow yaz** → depona `.github/workflows/ci.yml` ekle; `on: [push, pull_request]` ve test/lint adımları koy.
+2. **Push et** → dosyayı `main`'e koyunca GitHub her push ve PR'da workflow'u otomatik çalıştırır. Actions sekmesinden yeşil/kırmızı sonucu görürsün.
+3. **Branch protection aç** → GitHub repo ayarlarında `main` için "Require a pull request before merging" ve "Require status checks to pass" kurallarını etkinleştir.
+4. **Zorunlu kontrolleri seç** → CI işini (örn. `test`) required check olarak işaretle. Artık geçmeyen PR'da merge butonu kilitlenir.
+5. **Akış tamam** → bundan sonra her PR otomatik test edilir; kırmızıysa birleşemez. Kalite, kişilerin hatırlamasına değil, kapıya bağlanmıştır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CI'yı kurup branch protection'ı açmamak.** Sadece workflow eklersen testler çalışır ama kimse onları geçmeye *zorunlu* değildir — kırmızı CI'lı bir PR yine de merge edilebilir. Gerçek koruma, required checks + branch protection ile gelir. CI'nın yeşil olması değil, kırmızının **birleşmeyi engellemesi** önemlidir.
+</Callout>
+
+<Callout type="uyari">
+**Yavaş ya da kararsız (flaky) CI.** 30 dakika süren ya da rastgele kalan testler, ekibi "tekrar çalıştır" demeye veya kontrolü kapatmaya iter — koruma çöker. CI'yı hızlı (önce hızlı testler) ve güvenilir tut; kararsız testleri düzelt, görmezden gelme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="27-git/git-ci/ex1"
+  prompt={`Bir PR'ın merge edilip edilemeyeceğine karar ver. Tüm zorunlu kontroller {"test","lint","build"} 'pass' VE 'onayli' True ise 'merge_ok' = True, aksi halde False olsun. Verilen 'pr' sözlüğüne uygula.`}
+  setup={`pr = {"onayli": True, "checks": {"test": "pass", "lint": "pass", "build": "fail"}}`}
+  starterCode={`zorunlu = {"test", "lint", "build"}\nmerge_ok = ...\n`}
+  tests={`assert merge_ok is False`}
+  hintOnFail={`gecenler = {k for k,v in pr["checks"].items() if v=="pass"}; merge_ok = pr["onayli"] and zorunlu.issubset(gecenler)`}
+  solution={`gecenler = {k for k, v in pr["checks"].items() if v == "pass"}\nmerge_ok = pr["onayli"] and zorunlu.issubset(gecenler)`}
+/>
+
+## 📝 Özet
+- **CI** her push/PR'da kontrolleri otomatik çalıştırır; hatayı `main`'e ulaşmadan yakalar.
+- **GitHub Actions**: `.github/workflows/*.yml` dosyası; `on: push` / `on: pull_request` tetikler; adım sıfırdan farklı çıkış kodu = CI kırmızı.
+- **Branch protection** doğrudan push'u yasaklar; **required checks** geçmeyen PR'ın birleşmesini engeller.
+- Senior PR'ı insan hatırasına değil **otomatik kapıya** güvenir: kırmızı CI = merge yok.
+- CI'yı **hızlı ve güvenilir** tut; yoksa ekip korumayı atlamaya çalışır.

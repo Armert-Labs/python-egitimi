@@ -1,0 +1,142 @@
+---
+title: Gözlemlenebilirlik (Observability)
+description: "Üç ayak: log, metrik, trace; golden signals ve OpenTelemetry/Sentry kavramsal giriş"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste "neden yavaş?", "neden patladı?" sorularını üretimde cevaplamanın yolunu öğreneceksin: **gözlemlenebilirlik** (observability). Üç ayağını göreceksin — **log** (ne oldu), **metrik** (ne kadar/ne sıklıkta), **trace** (bir istek hangi yollardan geçti) — artı **golden signals** (altın sinyaller) ve `OpenTelemetry`/`Sentry` araçlarının ne işe yaradığı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane izleme cihazları:** Bir hastayı izlemenin üç yolu vardır. **Hasta dosyası** (log): "saat 14:00'te ateş çıktı, ilaç verildi" — tekil olaylar. **Monitör** (metrik): nabız, tansiyon, ateş — sürekli akan sayılar ve grafikler. **Hasta yolu** (trace): acilden başlayıp röntgen, tahlil, yoğun bakım... hangi birimden geçtiği ve her durakta ne kadar beklediği.
+
+Doktor üçünü birden kullanır: monitör bir anormallik gösterir (metrik), dosyaya bakıp o anda ne olduğunu okur (log), hastanın yolunu izleyip darboğazı bulur (trace).
+</Callout>
+
+## 📖 Kavram
+**Üç ayak (three pillars):**
+- **Loglar:** Tekil olaylar. "Şu an şu oldu." Detaylıdır ama tek başına "sistem genel olarak iyi mi?" sorusunu cevaplamaz. (Önceki derste işledik.)
+- **Metrikler:** Zaman içinde toplanan sayılar. İstek sayısı, hata oranı, gecikme. Ucuzdur, grafiklenir, alarm kurulur. "Hata oranı %1'in üstüne çıktı" → uyarı.
+- **Trace'ler (izler):** Tek bir isteğin servisler/fonksiyonlar arası yolculuğu. Her durak bir **span**'dır (süreli bir adım). "İstek 800ms sürdü; 750ms'i veritabanı sorgusundaydı" → darboğazı *isteğin içinde* gösterir.
+
+**Monitoring vs observability.** *Monitoring* önceden bildiğin soruları izler ("CPU %80'i geçti mi?"). *Observability* ise önceden *bilmediğin* soruları sorabilmektir ("neden sadece İstanbul'daki Android kullanıcılarının ödemesi yavaş?"). Yeterince zengin log+metrik+trace varsa, sistemi yeniden dağıtmadan yeni sorular sorabilirsin.
+
+**Golden signals (Google SRE'nin dört altın sinyali):**
+1. **Latency (gecikme):** İstekler ne kadar sürüyor? (Başarılı/başarısız ayrı bak.)
+2. **Traffic (trafik):** Saniyede kaç istek?
+3. **Errors (hata):** İsteklerin yüzde kaçı başarısız?
+4. **Saturation (doyum):** Kaynaklar ne kadar dolu? (CPU, bellek, kuyruk.)
+
+Bir servisin sağlığını bu dörtle özetlersin. Çoğu üretim sorununu bunlara bakarak yakalarsın.
+
+## ▶️ Canlı Örnek
+"Metrik" fikrini kendi elimizle kuralım: istekleri sayan, süreleri ve hataları toplayan minik bir toplayıcı. Bu, gerçek metrik sistemlerinin (Prometheus) çekirdek fikridir.
+
+<PyCell code={`import time, random
+from collections import defaultdict
+
+class Metrikler:
+    def __init__(self):
+        self.sayac = defaultdict(int)
+        self.sureler = []
+
+    def istek(self, basarili, sure_ms):
+        self.sayac["toplam"] += 1
+        self.sayac["hata" if not basarili else "ok"] += 1
+        self.sureler.append(sure_ms)
+
+    def golden_signals(self):
+        n = self.sayac["toplam"]
+        self.sureler.sort()
+        p95 = self.sureler[int(0.95 * (n - 1))]
+        return {
+            "traffic": n,
+            "errors_pct": round(100 * self.sayac["hata"] / n, 1),
+            "latency_p95_ms": p95,
+        }
+
+m = Metrikler()
+random.seed(0)
+for _ in range(200):
+    sure = random.randint(10, 300)
+    basarili = random.random() > 0.05      # ~%5 hata
+    m.istek(basarili, sure)
+
+print(m.golden_signals())`} />
+
+Tek tek loglara boğulmadan, 200 isteği üç sayıyla özetledin: trafik, hata yüzdesi ve **p95 gecikme** (isteklerin %95'inin altında kaldığı süre — ortalamadan daha dürüst bir ölçüdür). İşte metriklerin gücü: binlerce olayı birkaç sağlık sayısına indirger.
+
+## 💻 OpenTelemetry / Sentry (Pro Mod)
+Gerçekte bu üç ayağı elle yazmazsın; standart araçlar kullanırsın. **Tarayıcıda kurulu değiller**, kavramsal gösterim:
+
+```python
+# OpenTelemetry: trace'leri standart bicimde uretir (span = bir adim)
+from opentelemetry import trace
+tracer = trace.get_tracer(__name__)
+
+def odeme_al(siparis):
+    with tracer.start_as_current_span("odeme_al") as span:
+        span.set_attribute("siparis.id", siparis["id"])
+        with tracer.start_as_current_span("db_sorgu"):
+            ...   # bu alt-span'in suresi ayri olcuulur
+        with tracer.start_as_current_span("banka_cagrisi"):
+            ...
+```
+
+```python
+# Sentry: hatalari otomatik yakalar, traceback + baglamla panele yollar
+import sentry_sdk
+sentry_sdk.init(dsn="https://...@sentry.io/123")
+# Bundan sonra yakalanmamis her exception otomatik Sentry'e gider
+```
+
+<Callout type="ipucu">
+**Pro Mod.** Kendi servisinde `uv add opentelemetry-sdk sentry-sdk` ile ekle. **OpenTelemetry** üç ayağı *standart* biçimde üretip herhangi bir toplayıcıya (Jaeger, Grafana) gönderir — araç bağımsızdır. **Sentry** ise hataları otomatik yakalayıp traceback, kullanıcı, request_id ile birlikte gruplar; "bu hata 412 kez, ilk şu zaman" der.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Üç ayağı ayır:** Sorun "ne oldu?" ise loga, "ne kadar/ne sıklıkta?" ise metriğe, "istek nerede takıldı?" ise trace'e bak.
+2. **Golden signals kur:** Her servis için latency, traffic, errors, saturation ölç. Çoğu olay bu dörtte görünür.
+3. **Alarmı metriğe bağla:** "Hata oranı 5 dk boyunca %2'yi geçerse uyar." Loglara değil, metriklere alarm kurulur (loglar çok gürültülü).
+4. **Trace ile darboğazı bul:** Yavaş bir istekte span'lara bak; süre nerede yandıysa (db? dış API?) orayı optimize et.
+5. **Standart araç kullan:** Elle yazma; OpenTelemetry ile üret, Sentry ile hata yakala, bir panelde (Grafana) izle.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her şeyi loglayıp metriği atlamak.** Milyonlarca log satırı "sistem genel olarak iyi mi?" sorusuna cevap vermez ve pahalıdır. Sağlık için **metrik** (ucuz, toplanmış sayılar) kullan; logu *belirli bir olayın detayını* görmek için sakla.
+</Callout>
+
+<Callout type="uyari">
+**Ortalama gecikmeye güvenmek.** Ortalama, birkaç çok yavaş isteği gizler. **p95/p99** (yüzdelik dilimler) gerçeği söyler: "kullanıcıların %5'i 2 saniyeden fazla bekliyor". Latency'yi yüzdelikle ölç, ortalamayla değil.
+</Callout>
+
+<Callout type="uyari">
+**Correlation ID olmadan trace beklemek.** Üç ayağı birbirine bağlayan şey ortak kimliktir (request_id / trace_id). Onsuz log, metrik ve trace ayrı ayrı durur; "bu yavaş istek hangi hataya denk geliyor?" diye birleştiremezsin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="30-debugging/observability/ex1"
+  prompt="hata_orani fonksiyonunu yaz: istekler listesi (her eleman True=başarılı / False=hata) al; hata yüzdesini float olarak döndür (yüzde, 0-100). Liste boşsa 0.0 döndür."
+  starterCode={`def hata_orani(istekler):\n    # False olanlarin yuzdesini dondur; bos liste -> 0.0\n    pass`}
+  tests={`assert hata_orani([True, True, True, True]) == 0.0\nassert hata_orani([True, False, True, False]) == 50.0\nassert hata_orani([]) == 0.0\nassert hata_orani([False]) == 100.0`}
+  hintOnFail={`Bos liste kontrolu once: if not istekler: return 0.0. Hata sayisi = istekler.count(False). Yuzde = 100 * hata / len(istekler).`}
+  solution={`def hata_orani(istekler):\n    if not istekler:\n        return 0.0\n    hata = istekler.count(False)\n    return 100.0 * hata / len(istekler)`}
+/>
+
+## 📝 Özet
+- **Gözlemlenebilirlik** = log + metrik + trace ile sistemin *neden* öyle davrandığını sorabilmek.
+- **Log** = tekil olay, **metrik** = zaman içinde sayılar, **trace** = bir isteğin span span yolculuğu.
+- **Golden signals:** latency, traffic, errors, saturation — bir servisin sağlığını dört sayıyla özetler.
+- Sağlık ve alarm için **metrik** kullan; latency'yi **p95/p99** ile ölç (ortalama yalan söyler).
+- Üretimde elle yazma: **OpenTelemetry** (standart üretim) + **Sentry** (otomatik hata yakalama). Hepsini **correlation ID** birbirine bağlar.

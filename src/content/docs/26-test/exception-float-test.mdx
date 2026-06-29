@@ -1,0 +1,134 @@
+---
+title: "Hata ve Ondalık Testi: raises ve approx"
+description: "pytest.raises ile beklenen hatayı, pytest.approx ile ondalık (float) karşılaştırmasını test etme"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste iki sık karşılaşılan test durumunu öğreneceksin: **beklenen hatayı test etmek** (kodun yanlış girdide gerçekten hata fırlattığını doğrulamak) ve **ondalık sayıları test etmek** (bilgisayarın `0.1 + 0.2` gibi kesirleri tam tutamamasıyla baş etmek). pytest'in `pytest.raises` ve `pytest.approx` araçlarını ve bunların saf Python karşılıklarını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sigortanın atması ve terazinin hassasiyeti:** İki ayrı fikir var.
+
+Birincisi: Evdeki **sigorta** (devre kesici), aşırı akımda *atmalıdır*. "Sigorta atıyor mu?" diye test etmek için bilerek fazla yük bindirip atışını beklersin. Atması iyi haberdir; atmaması arızadır. Kodda da bazı durumlarda fonksiyonun **hata fırlatması** doğru davranıştır; bunu test ederiz.
+
+İkincisi: Mutfak **terazisi** "100 gram" derken aslında 99.98 gramdır. Pastayı bozmaz çünkü "yeterince yakın"dır. Ondalık sayılarda da tam eşitlik aramak yerine "yeterince yakın mı?" diye bakarız.
+</Callout>
+
+## 📖 Kavram
+
+### Beklenen hatayı test etmek
+İyi bir fonksiyon, anlamsız girdiyle karşılaşınca sessizce yanlış sonuç üretmek yerine **hata fırlatır** (örneğin negatif yaşa `ValueError`). Bunu test etmek istersin: "bu fonksiyon negatif sayı görünce gerçekten `ValueError` veriyor mu?"
+
+pytest'te bunu `pytest.raises` ile yaparsın. Saf Python'da karşılığı `try/except` ile hatayı yakalamaktır.
+
+### Ondalık (float) karşılaştırması
+Bilgisayar kesirli sayıları ikilik (binary) tabanda yaklaşık tutar. Bu yüzden `0.1 + 0.2` sonucu tam `0.3` değil, `0.30000000000000004`'tür. `assert 0.1 + 0.2 == 0.3` **kalır**, halbuki matematik doğrudur. Çözüm: tam eşitlik yerine **yaklaşık eşitlik** (belirli bir tolerans içinde) kontrol etmektir.
+
+pytest'te bunun aracı `pytest.approx`'tur. Saf Python'da karşılığı standart kütüphanedeki `math.isclose`'dur.
+
+## ▶️ Canlı Örnek
+Tarayıcı pytest çalıştıramaz ama her iki fikrin **çekirdeğini** saf Python ile görebilirsin: hatayı `try/except` ile yakalamak ve ondalıkları `math.isclose` ile karşılaştırmak.
+
+<PyCell code={`import math
+
+# --- 1) Beklenen hatayi test etmek ---
+def yas_dogrula(yas):
+    if yas < 0:
+        raise ValueError("yas negatif olamaz")
+    return yas
+
+# pytest.raises'in saf Python karsiligi: try/except
+hata_firladi = False
+try:
+    yas_dogrula(-5)
+except ValueError:
+    hata_firladi = True
+
+assert hata_firladi, "Negatif yasta ValueError beklenmisti ama firlamadi!"
+print("Tamam: negatif yas dogru sekilde hata firlatti.")
+
+# --- 2) Ondalik karsilastirmasi ---
+toplam = 0.1 + 0.2
+print("0.1 + 0.2 =", toplam)           # 0.30000000000000004
+print("Tam esit mi? ", toplam == 0.3)  # False! (sasirtici)
+
+# pytest.approx'in saf Python karsiligi: math.isclose
+print("Yakin mi?   ", math.isclose(toplam, 0.3))  # True
+assert math.isclose(toplam, 0.3)
+print("Tamam: yaklasik esitlik dogrulandi.")`} />
+
+## 💻 pytest Karşılığı
+Gerçek pytest dosyasında aynı iki fikir şöyle yazılır:
+
+```python
+# test_dogrulama.py
+import pytest
+
+def yas_dogrula(yas):
+    if yas < 0:
+        raise ValueError("yas negatif olamaz")
+    return yas
+
+def test_negatif_yas_hata_firlatir():
+    with pytest.raises(ValueError):
+        yas_dogrula(-5)
+
+def test_hata_mesaji_eslesir():
+    # match: hata mesajini regex ile dogrular
+    with pytest.raises(ValueError, match="negatif"):
+        yas_dogrula(-1)
+
+def test_ondalik_yakin():
+    assert 0.1 + 0.2 == pytest.approx(0.3)
+    # tolerans da verilebilir:
+    assert 0.1 + 0.2 == pytest.approx(0.3, abs=1e-9)
+```
+
+<Callout type="ipucu">
+`pytest.raises` bir **bağlam yöneticisidir** (`with` bloğu). Hatayı bekleyen kodu bloğun *içine* yazarsın. Blok biterken pytest "bu hata gerçekten fırladı mı?" diye bakar; fırlamadıysa testi kırmızıya çevirir. Fırlatılan hatayı incelemek istersen `as e` ile yakalarsın: `with pytest.raises(ValueError) as e:`.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Beklenen hata:** Fonksiyonun anlamsız girdide hata fırlatması gereken durumları belirle (negatif değer, sıfıra bölme, boş girdi).
+2. pytest'te `with pytest.raises(HataTipi):` bloğu aç, hatayı tetikleyen çağrıyı içine koy. Saf Python'da `try/except` ile aynı şeyi yaparsın.
+3. İstersen `match="..."` ile hata mesajının doğru olduğunu da kontrol et.
+4. **Ondalık:** İki ondalık sonucu karşılaştırırken `==` yerine yaklaşık eşitlik kullan.
+5. pytest'te `pytest.approx(beklenen)`, saf Python'da `math.isclose(a, b)`.
+6. Gerektiğinde tolerans ver: çok küçük farkları önemsemeyeceğin eşiği `abs` veya `rel` ile belirle.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hatayı `pytest.raises` bloğunun dışında çağırmak.** Hatayı tetikleyen satır `with` bloğunun *içinde* olmalı. Bloğun dışında çağırırsan hata test çökerek kalır (yakalanmaz) ve `pytest.raises` hiçbir işe yaramaz.
+</Callout>
+
+<Callout type="uyari">
+**Ondalıkları `==` ile karşılaştırmak.** `assert 0.1 + 0.2 == 0.3` masum görünür ama kalır. Para, ölçüm, ortalama gibi her ondalık sonuçta yaklaşık karşılaştırma kullan. (Para için en doğrusu ise `Decimal` veya tam sayı kuruş tutmaktır.)
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="26-test/exception-float-test/ex1"
+  prompt="bol(a, b) fonksiyonu yaz: b sıfırsa ValueError fırlatsın, değilse a/b döndürsün. Sonra (1) sıfıra bölmede ValueError fırladığını try/except ile doğrula, (2) bol(1, 3) * 3 sonucunun math.isclose ile 1.0'a yakın olduğunu doğrula."
+  starterCode={`import math\n\ndef bol(a, b):\n    # b == 0 ise raise ValueError(...)\n    # degilse a / b dondur\n    pass\n\n# 1) Sifira bolmede ValueError firladigini try/except ile dogrula\n\n# 2) bol(1, 3) * 3 sonucunun 1.0'a yakin oldugunu math.isclose ile dogrula`}
+  tests={`hata = False\ntry:\n    bol(5, 0)\nexcept ValueError:\n    hata = True\nassert hata\nassert math.isclose(bol(1, 3) * 3, 1.0)\nassert bol(6, 2) == 3`}
+  hintOnFail={`bol icinde: if b == 0: raise ValueError("sifira bolme"). Sonra return a / b. Sifira bolmeyi try/except ValueError ile yakala. Ondalik icin math.isclose(bol(1,3)*3, 1.0) kullan, == kullanma.`}
+  solution={`import math\n\ndef bol(a, b):\n    if b == 0:\n        raise ValueError("sifira bolme")\n    return a / b\n\nhata = False\ntry:\n    bol(5, 0)\nexcept ValueError:\n    hata = True\nassert hata\n\nassert math.isclose(bol(1, 3) * 3, 1.0)\nassert bol(6, 2) == 3\nprint("Hepsi gecti")`}
+/>
+
+## 📝 Özet
+- Bazı durumlarda doğru davranış **hata fırlatmaktır**; bunu test etmek için pytest'te `with pytest.raises(HataTipi):`, saf Python'da `try/except` kullanılır.
+- `match="..."` ile hata mesajının da doğru olduğunu kontrol edebilirsin.
+- Ondalık sayılar bilgisayarda yaklaşık tutulur; `0.1 + 0.2 == 0.3` kalır.
+- Ondalıkları `==` yerine **yaklaşık eşitlik** ile karşılaştır: pytest'te `pytest.approx`, saf Python'da `math.isclose`.
+- Hatayı tetikleyen çağrı `pytest.raises` bloğunun **içinde** olmalı; aksi halde araç işe yaramaz.

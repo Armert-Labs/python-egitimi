@@ -1,0 +1,117 @@
+---
+title: "Geleceğin Python'u: Free-Threading ve JIT"
+description: "PEP 703 free-threading (3.13t/3.14), PEP 744 JIT ve PEP 659 specializing interpreter"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'ın **2026'da değişen eşzamanlılık ve hız gerçeğini** tanıyacaksın: **PEP 703 free-threading** (GIL'siz Python, 3.13t/3.14), **PEP 744 JIT** (çalışma anında makine kodu derleme) ve **PEP 659 specializing interpreter** (uyarlanan yorumlayıcı). Bu bir **farkındalık ve karar** dersidir: senior bir ekip, teknoloji seçerken bunların risk-faydasını (tek-thread cezası, C-extension uyumu) değerlendirebilmeli.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek kasalı süpermarket vs çok kasa.** Yıllarca Python tek kasa gibiydi: 8 çekirdekli (kasa açabilecek) bir bilgisayarın olsa da, **GIL** (Global Interpreter Lock: aynı anda tek thread'in Python çalıştırmasına izin veren kilit) yüzünden sadece **bir kasa** açıktı. Müşteriler (thread'ler) sırayla bekliyordu — diğer kasalar boştu.
+
+**Free-threading** o kilidi kaldırıp **tüm kasaları** açar: çekirdek sayısı kadar thread *gerçekten* aynı anda çalışır. **JIT** ise farklı bir iyileştirme: sık kullanılan kasiyere "bu müşteri hep aynı şeyi alıyor, ezberle" deyip işi hızlandırmaktır — tekrar eden kodu makine koduna çevirir.
+</Callout>
+
+## 📖 Kavram
+Üç ayrı gelişme, üç ayrı dert:
+
+**PEP 703 — Free-threading (GIL'siz Python):** Python 3.13 ile **deneysel**, 3.14 ile daha olgun gelen, `python3.13t` gibi ayrı bir derleme. GIL kalkınca CPU-bound (işlemci yoğun) işler `threading` ile **gerçekten paralel** koşar — eskiden `multiprocessing` gerekiyordu. **Bedeli:** tek-thread kodu, GIL'in sağladığı optimizasyon kalktığı için biraz **yavaşlayabilir** (single-thread cezası); ve bazı C-extension'lar (NumPy gibi paketlerin alt katmanı) uyumlu olmayabilir.
+
+**PEP 744 — JIT (Just-In-Time derleyici):** Python 3.13 ile gelen deneysel **kopyala-yapıştır (copy-and-patch) JIT**. Sık çalışan **sıcak** (hot) kod yollarını çalışma anında makine koduna çevirir. Şimdilik kazanç küçük; gelecekte büyümesi bekleniyor. Varsayılan kapalı, özel derlemede açılır.
+
+**PEP 659 — Specializing Adaptive Interpreter:** Python 3.11'den beri **aktif ve varsayılan** (Faster CPython projesi). Yorumlayıcı, sık çalışan komutları **gözlemleyip özelleştirir**: örneğin `a + b` hep tamsayıysa, genel toplama yerine "tamsayı toplama" özel komutuna geçer. Sen hiçbir şey yapmazsın; 3.11+ kullanıyorsan zaten bundan faydalanıyorsun.
+
+**Senior kararı:** Bir projede free-threading'e geçmek "bedava paralellik" demek değildir. Soru zinciri: İşim gerçekten CPU-bound mu? Bağımlılıklarım (C-extension'lar) GIL'siz derlemeyi destekliyor mu? Tek-thread cezasını paralellik kazancı telafi ediyor mu? Hepsini **ölçerek** karar verirsin.
+
+## 📄 Örnek (kavramsal, statik)
+Bu kodlar tarayıcıda çalışmaz; GIL durumu ve free-threading özel Python derlemesi ister. Fikri gör.
+
+**GIL'siz derlemede gerçek paralellik (Pro Mod):**
+
+```python
+# Pro Mod: python3.13t (free-threading derlemesi) gerekir
+# uv python install 3.13t  ->  uv run --python 3.13t betik.py
+import sys
+import threading
+
+# 3.13t'de GIL kapali mi diye sorabilirsin (yeni API)
+print("GIL aktif mi:", sys._is_gil_enabled())   # free-threading'de False
+
+def agir_hesap(n):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+# GIL'siz: bu 4 thread 4 cekirdekte GERCEKTEN paralel kosar
+isler = [threading.Thread(target=agir_hesap, args=(10_000_000,)) for _ in range(4)]
+for t in isler:
+    t.start()
+for t in isler:
+    t.join()
+# GIL'li klasik Python'da bu hic hizlanmaz; 3.13t'de ~cekirdek sayisi kadar hizlanir
+```
+
+**JIT'i açık derlemede çalıştırma (Pro Mod):**
+
+```bash
+# Pro Mod: JIT'li ozel derleme gerekir (varsayilan dagitimlarda kapali olabilir)
+# Ortam degiskeniyle JIT davranisini kontrol et
+PYTHON_JIT=1 python betik.py     # JIT acik
+PYTHON_JIT=0 python betik.py     # JIT kapali (kiyas icin)
+```
+
+**PEP 659 zaten çalışıyor (statik, kavram):**
+
+```python
+# 3.11+ kullaniyorsan BU OPTIMIZASYON ZATEN AKTIF, hicbir sey yapmana gerek yok.
+# Yorumlayici asagidaki donguyu gozlemler ve 'a + b' hep int oldugunu gorunce
+# genel BINARY_OP yerine ozel BINARY_OP_ADD_INT komutuna gecer (specialization).
+def topla(veri):
+    a = 0
+    for b in veri:        # b hep int ise: yorumlayici tamsayi-ozel yola gecer
+        a = a + b
+    return a
+```
+
+<Callout type="ipucu">
+**Pro Mod kurulum:** Free-threading'i denemek için `uv python install 3.13t` ile özel derlemeyi kur, `uv run --python 3.13t betik.py` ile çalıştır. Bu derste "Çalıştır" düğmesi yoktur çünkü tarayıcı tek bir standart Python (Pyodide) sürümü kullanır; free-threading/JIT ayrı derleme ve çok çekirdek gerektirir.
+</Callout>
+
+## 🔬 Adım Adım (free-threading'e geçiş kararı)
+1. **Darboğazı sınıfla:** İş CPU-bound mu, IO-bound mu? IO-bound ise free-threading'e gerek yok, `asyncio`/threading zaten yeter.
+2. **Bağımlılıkları kontrol et:** Kullandığın C-extension'lar (NumPy, pandas, vb.) GIL'siz derlemeyi destekliyor mu? Desteklemiyorsa risk yüksek.
+3. **Tek-thread cezasını ölç:** Kodu hem normal hem `3.13t` ile çalıştır; tek-thread yavaşlaması kabul edilebilir mi?
+4. **Paralel kazancı ölç:** Çok çekirdekte gerçek hızlanma var mı? `multiprocessing`'e göre daha mı iyi?
+5. **Olgunluğu tart:** 2026'da hâlâ "yeni" — üretime almadan önce ekip riski ve geri dönüş planını değerlendir.
+6. **PEP 659'a güven:** 3.11+ kullan; specializing interpreter zaten bedava hız veriyor, hiçbir şey yapma.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Free-threading'i "bedava hız" sanmak.** GIL'i kaldırmak tek-thread kodunu hızlandırmaz, hatta **biraz yavaşlatabilir**. Kazanç sadece *gerçekten* CPU-bound ve *gerçekten* paralelleşebilen işlerde, çok çekirdekte ortaya çıkar. Önce darboğazın türünü doğru sınıfla.
+</Callout>
+
+<Callout type="uyari">
+**C-extension uyumunu atlamak.** Free-threading derlemesinde bazı paketler ya hiç çalışmaz ya da GIL'i tekrar açtırır (kazancı sıfırlar). Üretim kararından önce **tüm bağımlılık zincirinin** GIL'siz uyumunu doğrula — sadece kendi kodun yetmez.
+</Callout>
+
+<Callout type="uyari">
+**Deneyseli üretime acele taşımak.** PEP 703/744, 2026'da hâlâ olgunlaşıyor; varsayılan dağıtımlarda kapalı/opsiyonel. "Yeni ve parlak" diye üretime koymak risktir. Farkında ol, küçük ölç, sonra karar ver — körü körüne geçme.
+</Callout>
+
+## 📝 Özet
+- **PEP 703 free-threading (3.13t/3.14):** GIL'siz Python; CPU-bound işler `threading` ile **gerçekten paralel**. Bedeli: tek-thread cezası + C-extension uyum riski.
+- **PEP 744 JIT (3.13):** sıcak kodu çalışma anında makine koduna çevirir; şimdilik küçük kazanç, deneysel, varsayılan kapalı.
+- **PEP 659 specializing interpreter (3.11+):** **zaten aktif ve varsayılan**; yorumlayıcı sık kodu özelleştirir, sen hiçbir şey yapmazsın.
+- **Senior kararı:** CPU-bound mu? Bağımlılıklar GIL'siz uyumlu mu? Tek-thread cezasını paralellik telafi ediyor mu? → hepsini **ölçerek** karar ver.
+- Bunlar **Pro Mod**: `uv python install 3.13t` ile dene; tarayıcıda çalışmaz.

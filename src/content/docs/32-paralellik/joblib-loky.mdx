@@ -1,0 +1,126 @@
+---
+title: joblib ve loky - Dayanıklı Paralellik
+description: "joblib Parallel/delayed, loky backend, ProcessPoolExecutor deadlock senaryoları ve batch_size ayarı"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veri bilimi ve makine öğrenmesi (DS/ML) iş yüklerinde çok yaygın olan **joblib** ve onun varsayılan motoru **loky**'yi öğreneceksin. Standart `ProcessPoolExecutor`'ın hangi durumlarda **kilitlenebildiğini** (deadlock) ve loky'nin neden daha **dayanıklı** olduğunu anlayacaksın. Ayrıca `batch_size` ile küçük işleri toplayıp ek yükü azaltmayı göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İşçilerden biri bayılırsa ne olur?** `ProcessPoolExecutor` nazik bir ekip şefidir: işçilerden biri çökerse ya da bir iş gönderilirken sorun çıkarsa, bazen tüm ekip **sessizce donar** (kimse "bir sorun var" demez). **loky** ise dayanıklı bir şeftir: çöken işçinin yerine **yenisini başlatır**, ekibi ayakta tutar. joblib bu dayanıklı şefi varsayılan kullanır; bu yüzden scikit-learn'ün `n_jobs` paralelliği onun üstünde döner.
+</Callout>
+
+## 📖 Kavram
+**joblib**, paralel döngüleri çok sade yazmanı sağlayan bir kütüphanedir (scikit-learn ile birlikte gelir):
+
+- **`Parallel(n_jobs=...)`** → kaç işçi kullanılacağını belirler. `n_jobs=-1` = tüm çekirdekler, `n_jobs=1` = sıralı (tek süreç).
+- **`delayed(fn)(arg)`** → "bu işi şimdi çalıştırma, paralel için **paketle**" der. Çağrıyı erteleyip bir görev nesnesine çevirir.
+- **backend** → işi nerede çalıştıracağı: **`loky`** (varsayılan, ayrı süreç, dayanıklı), `threading` (I/O için), `multiprocessing` (eski).
+
+**loky**, joblib'in `ProcessPoolExecutor`'a göre geliştirilmiş, **dayanıklı** süreç havuzudur. Standart `ProcessPoolExecutor`'ın bilinen sorunlarını çözer: çöken işçiyi yeniden başlatır, pickle'lanamayan bazı nesneleri (cloudpickle ile) gönderebilir.
+
+<Callout type="uyari">
+**ProcessPoolExecutor deadlock senaryoları:** (1) **İç içe havuz** — bir havuz işçisi içinde yeni havuz açmak; (2) **fork + thread'li kütüphane** (NumPy/BLAS) sessiz donma; (3) **pickle'lanamayan sonuç/argüman** gönderiminde havuzun bozulması; (4) bir işçi çökünce havuzun **`BrokenProcessPool`** ile kalıcı bozulması. loky bu durumların çoğunu kurtarır.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek çok-çekirdekli paralellik (`n_jobs=-1`) tarayıcıda çalışmaz. Aşağıdaki PyCell güvenli olsun diye `n_jobs=1` kullanır (sıralı). Kendi bilgisayarında `uv run python dosya.py` ile `n_jobs=-1` dene; kurulum: `uv add joblib`.
+</Callout>
+
+joblib ile paralel döngü (gerçek makinede tüm çekirdekler):
+
+```python
+from joblib import Parallel, delayed
+
+def agir_hesap(n):
+    return sum(i * i for i in range(n))
+
+# n_jobs=-1 -> tüm çekirdekleri kullan; backend varsayılan 'loky'
+sonuclar = Parallel(n_jobs=-1)(
+    delayed(agir_hesap)(10_000) for _ in range(8)
+)
+print(sonuclar[0])
+```
+
+ProcessPoolExecutor'da iç içe havuz **deadlock** üretir; loky bunu daha iyi yönetir:
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+def isci_ic_havuz(x):
+    # TEHLİKE: işçi içinde yeni havuz açmak deadlock'a yol açabilir
+    with ProcessPoolExecutor() as ic:        # <-- iç içe havuz, kaçın!
+        return list(ic.map(abs, [x, -x]))
+
+# Bunun yerine: tek seviye paralellik kullan, ya da joblib/loky tercih et.
+```
+
+`batch_size` ile küçük işleri topla (ek yükü azalt):
+
+```python
+# Binlerce küçük iş varsa, her birini tek tek göndermek pahalıdır.
+# batch_size işleri gruplar; 'auto' joblib'in akıllı tahminidir.
+sonuclar = Parallel(n_jobs=-1, batch_size="auto")(
+    delayed(agir_hesap)(1000) for _ in range(100_000)
+)
+```
+
+Aşağıdaki PyCell joblib API'sini **gerçekten çalıştırır** (`n_jobs=1`, güvenli):
+
+<PyCell packages={['joblib']} code={`from joblib import Parallel, delayed
+
+def kare(x):
+    return x * x
+
+# n_jobs=1 -> tek süreç, sıralı (tarayıcıda güvenli).
+# Gerçek makinede n_jobs=-1 ile tüm çekirdekler kullanılır; API aynı kalır.
+sonuc = Parallel(n_jobs=1)(delayed(kare)(i) for i in range(8))
+
+print("delayed ile paketlenen işler çalıştı:")
+print(sonuc)   # [0, 1, 4, 9, 16, 25, 36, 49]
+print()
+print("Tek değişiklik: n_jobs=1 -> n_jobs=-1 yapınca aynı kod")
+print("tüm CPU çekirdeklerinde paralel çalışır (loky backend).")`} />
+
+## 🔬 Adım adım
+1. `delayed(kare)(i)` → `kare(i)`'yi **hemen çağırmaz**; "şu işi sonra çalıştır" diye paketler. Bir üreteç (generator) içinde bunlardan çok sayıda üretirsin.
+2. `Parallel(n_jobs=...)` → bu paketlenmiş işleri alır ve işçilere dağıtır. `n_jobs=1` sıralı, `-1` tüm çekirdekler.
+3. Varsayılan **loky** backend her işi ayrı süreçte çalıştırır; bir işçi çökerse yenisini başlatır → **dayanıklılık**.
+4. `ProcessPoolExecutor` ile iç içe havuz, fork+BLAS veya pickle hatası **deadlock**/`BrokenProcessPool` üretebilir; loky çoğunu kurtarır.
+5. `batch_size` çok sayıda küçük işi gruplayıp gönderim ek yükünü azaltır; `"auto"` iyi bir başlangıçtır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **İç içe paralellik:** joblib `Parallel` içinde tekrar `Parallel` ya da `ProcessPoolExecutor` açmak çekirdekleri tüketir ve deadlock riski doğurur. Paralelliği **tek seviyede** tut.
+- **Çok küçük işlerde `n_jobs=-1`:** İş başına milisaniye sürerken süreç ek yükü hesaptan büyük olur; paralellik **yavaşlatır**. `batch_size` ayarla veya sıralı bırak.
+- **scikit-learn + joblib iç içe `n_jobs`:** Hem dış döngüde hem model içinde `n_jobs=-1` verirsen çekirdekleri ikiye katlayıp şişirirsin. Birini 1 yap.
+- **`ProcessPoolExecutor`'a güvenip deadlock'a şaşırmak:** İç içe havuz/fork+BLAS senaryolarında stdlib havuzu sessizce donar. DS/ML iş yüklerinde **loky/joblib** daha güvenlidir.
+- **Pickle'lanamayan nesne göndermek:** Stdlib havuzu pickle ister; loky cloudpickle ile bazılarını kurtarsa da, mümkünse modül seviyesinde sade fonksiyonlar gönder.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/joblib-loky/ex1"
+  prompt="batch_size mantığını kur: çok sayıda küçük işi gruplara böl. 'is_sayisi' kadar işi 'batch' boyutunda gruplara ayır ve her grubun boyutunu 'gruplar' listesine yaz. Son grup eksik kalabilir."
+  starterCode={`is_sayisi = 10\nbatch = 3\n# 10 isi 3'lu gruplara bol: [3, 3, 3, 1] gibi boyutlari 'gruplar'a yaz\ngruplar = []\n`}
+  tests={`assert gruplar == [3, 3, 3, 1]`}
+  hintOnFail={`for bas in range(0, is_sayisi, batch):\n    gruplar.append(min(batch, is_sayisi - bas))`}
+  solution={`is_sayisi = 10\nbatch = 3\ngruplar = []\nfor bas in range(0, is_sayisi, batch):\n    gruplar.append(min(batch, is_sayisi - bas))`}
+/>
+
+## 📝 Özet
+- **joblib** paralel döngüyü sade yazdırır: `Parallel(n_jobs=...)` + `delayed(fn)(arg)`; `n_jobs=-1` tüm çekirdekler, `1` sıralı.
+- Varsayılan motor **loky**, `ProcessPoolExecutor`'a göre **dayanıklıdır**: çöken işçiyi yeniden başlatır, bazı pickle sorunlarını cloudpickle ile aşar.
+- `ProcessPoolExecutor` **iç içe havuz**, **fork+BLAS** ve **pickle** senaryolarında deadlock/`BrokenProcessPool` yapabilir → DS/ML'de loky/joblib tercih et.
+- Çok sayıda küçük işte **`batch_size`** ile grupla; paralelliği **tek seviyede** tut, iç içe `n_jobs` şişmesinden kaçın.

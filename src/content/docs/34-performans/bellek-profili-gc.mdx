@@ -1,0 +1,187 @@
+---
+title: "Bellek Profili ve Çöp Toplama (GC)"
+description: "Reference counting, cyclic GC, tracemalloc, memray, __slots__ ve OOM/sızıntı tespiti"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste Python'ın belleği nasıl yönettiğini ve **bellek profilini** öğreneceksin: **reference counting** (referans sayma), **cyclic GC** (döngüsel çöp toplayıcı), `tracemalloc` ile sızıntı avı, `memray` farkındalığı, ve `__slots__` ile bellek tasarrufu. Production'da en sık ölüm **OOM** (Out Of Memory: bellek bitmesi) ve yavaş **sızıntı**dır (memory leak: kullanılmayan belleğin bırakılmaması). Çoğu kurs CPU'ya odaklanır; senior belleği de bilir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphaneden kitap ödünç alma defteri.** Her kitabın yanında "şu an kaç kişide?" sayacı var. Biri kitabı alınca sayaç +1, iade edince -1. Sayaç **0 olunca** kitap rafa geri konabilir (bellek serbest). Python'da nesneler böyle: kaç yerden işaret ediliyorsa o kadar "referans" sayılır; **0 olunca** bellekten silinir. Buna **reference counting** denir.
+
+Sorun şu: A kitabı B'yi, B de A'yı "ödünç almış" gösteriyorsa, ikisi de kimsede olmasa bile sayaçları asla 0 olmaz — raf hep dolu kalır. İşte bu **döngü** (cycle); onları yakalamak için ayrı bir **döngü temizleyici** (cyclic GC) gezip kontrol eder.
+</Callout>
+
+## 📖 Kavram
+Python belleği **iki mekanizma** ile yönetir:
+
+**1) Reference counting:** Her nesne kaç referansla işaret edildiğini sayar. Sayaç **0 olur olmaz** nesne *anında* silinir. Hızlı ve öngörülebilir — ama tek başına döngüleri çözemez.
+
+**2) Cyclic GC (`gc` modülü):** A→B→A gibi birbirini işaret eden, dışarıdan erişilemeyen **referans döngülerini** bulup temizler. Periyodik çalışır; `gc.collect()` ile elle de tetiklenebilir.
+
+Araçlar:
+- **`sys.getrefcount(x)`** — bir nesnenin anlık referans sayısı (çağrının kendi geçici referansı yüzünden 1 fazla görünür).
+- **`tracemalloc`** — Python'a gömülü bellek izleyici. "Hangi satır ne kadar bellek ayırdı?" sorusunu yanıtlar; iki anlık görüntü (**snapshot**) arasındaki **farkı** alarak sızıntı bulursun.
+- **`memray`** (Pro Mod) — Bloomberg'in yaptığı, satır bazlı, çok ayrıntılı bellek profilcisi; flame graph üretir. Linux/macOS, yerel kurulum.
+- **`__slots__`** — bir sınıfta hangi özniteliklerin olacağını sabitler; her örnek için ayrı `__dict__` (sözlük) ayırmaz, bu da **örnek başına ciddi bellek** tasarrufu sağlar (çok sayıda küçük nesnede kritik).
+
+**OOM vs sızıntı:** OOM = bellek bir anda bitti (genelde devasa veriyi tek seferde yüklemek). Sızıntı = bellek yavaş yavaş, sürekli artar (genelde bir liste/dict'e ekleyip hiç temizlememek; ya da kapanmayan döngüler).
+
+## ▶️ Canlı Örnek
+Referans sayma canlı: bir nesneye referans ekledikçe sayaç artar, sildikçe düşer.
+
+<PyCell code={`import sys
+
+veri = [1, 2, 3]
+print("Baslangic refcount:", sys.getrefcount(veri))   # getrefcount kendi gecici ref'i yuzunden +1
+
+baska = veri          # ayni listeye ikinci isim
+print("Bir ref ekledik :", sys.getrefcount(veri))
+
+del baska             # referansi sildik
+print("Ref silindi     :", sys.getrefcount(veri))`} />
+
+Döngüsel referans: refcount tek başına yetmez, `gc` devreye girer.
+
+<PyCell code={`import gc
+
+class Dugum:
+    def __init__(self, ad):
+        self.ad = ad
+        self.komsu = None
+
+# A ve B birbirini isaret ediyor: bir dongu
+a = Dugum("A")
+b = Dugum("B")
+a.komsu = b
+b.komsu = a           # A->B->A dongusu olustu
+
+del a, b              # disaridan erisim kalmadi ama sayaclari 0 degil (birbirini tutuyorlar)
+
+gc.collect()          # dongu temizleyiciyi elle calistir
+toplanan = gc.collect()
+print("Dongu GC calisti, kalan toplanabilir:", toplanan)
+print("GC dongu olmadan bu bellegi geri alamazdi.")`} />
+
+`tracemalloc` ile sızıntı avı: iki snapshot arasındaki **fark** suçlu satırı gösterir.
+
+<PyCell code={`import tracemalloc
+
+tracemalloc.start()
+anlik1 = tracemalloc.take_snapshot()      # baslangic fotografi
+
+# Bilerek "sizinti": buyuyen bir liste
+birikim = []
+for i in range(100000):
+    birikim.append(str(i) * 5)
+
+anlik2 = tracemalloc.take_snapshot()      # sonraki fotograf
+fark = anlik2.compare_to(anlik1, 'lineno')  # iki fotograf farki
+
+print("En cok bellek ayiran 3 satir:")
+for istat in fark[:3]:
+    print(" ", istat)
+
+simdi, tepe = tracemalloc.get_traced_memory()
+print(f"Anlik: {simdi/1024:.0f} KB, tepe: {tepe/1024:.0f} KB")
+tracemalloc.stop()`} />
+
+`__slots__` ile bellek tasarrufu: çok sayıda küçük nesnede `__dict__`'i kaldırmak ölçülebilir kazanç.
+
+<PyCell code={`import tracemalloc
+
+class NormalNokta:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+class SlotNokta:
+    __slots__ = ('x', 'y')        # her ornek icin __dict__ ayirma
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+def bellek_olc(sinif, n=100000):
+    tracemalloc.start()
+    a = tracemalloc.take_snapshot()
+    nesneler = [sinif(i, i) for i in range(n)]
+    b = tracemalloc.take_snapshot()
+    fark = sum(s.size_diff for s in b.compare_to(a, 'lineno'))
+    tracemalloc.stop()
+    return fark / 1024 / 1024, nesneler
+
+m_normal, _ = bellek_olc(NormalNokta)
+m_slot, _   = bellek_olc(SlotNokta)
+print(f"Normal (dict ile): {m_normal:.1f} MB")
+print(f"__slots__ ile     : {m_slot:.1f} MB")
+print(f"Tasarruf: ~%{(1 - m_slot / m_normal) * 100:.0f}")`} />
+
+## 📄 memray (Pro Mod, Komut)
+Tarayıcıda çalışmaz; yerelde satır bazlı, en ayrıntılı bellek profilini verir.
+
+```bash
+# Pro Mod: uv pip install memray  (Linux/macOS)
+# 1) Programi izle, bellek kayit dosyasi uret
+memray run betik.py
+
+# 2) Flame graph (HTML) uret: en genis kutu = en cok bellek ayiran cagri
+memray flamegraph memray-betik.bin
+
+# 3) Bellegi en cok tutan satirlari ozetle
+memray stats memray-betik.bin
+```
+
+<Callout type="ipucu">
+**Sızıntıyı nasıl avlarsın?** Sızıntı = bellek **zamanla durmadan artar**. Yöntem: programın iki farklı anında `tracemalloc` snapshot al, `compare_to` ile farkı gör. Sürekli büyüyen satır suçludur — genelde bir global liste/dict'e ekleyip hiç boşaltmamak ya da kapanmayan bir önbellek. `gc.collect()` sonrası bile düşmüyorsa gerçek sızıntıdır.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Belirti:** Program zamanla yavaşlıyor/şişiyor mu (sızıntı), yoksa bir anda mı çöküyor (OOM)?
+2. **`tracemalloc` başlat:** Şüpheli bölgenin başında ve sonunda snapshot al.
+3. **Farkı oku:** `compare_to(..., 'lineno')[:5]` — en çok bellek ayıran satırları gör.
+4. **Döngü mü?** `gc.collect()` sonrası bellek düşmüyorsa referans döngüsü olabilir; `gc.garbage`'a bak.
+5. **Çok küçük nesne mi?** Milyonlarca minik nesne varsa `__slots__` ekle.
+6. **Derin profil:** Yetmezse yerelde `memray` ile satır bazlı flame graph al.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tüm dosyayı/sorguyu belleğe yüklemek (OOM).** `satirlar = dosya.readlines()` ya da `tum_kayitlar = sorgu.fetchall()` devasa veride belleği patlatır. Bunun yerine **akış** (streaming) işle: satır satır oku, `chunk`'la — sonraki ders bunu derinleştirir.
+</Callout>
+
+<Callout type="uyari">
+**Global koleksiyona ekleyip hiç temizlememek.** Modül seviyesinde `önbellek = {}` ya da `gecmis = []` tutup sürekli eklersen bu klasik sızıntıdır; bellek hiç düşmez. Önbelleğe **boyut sınırı** koy (`lru_cache(maxsize=...)`) ya da periyodik temizle.
+</Callout>
+
+<Callout type="uyari">
+**`__slots__`'u her sınıfa koymak.** `__slots__` esnekliği kaldırır: çalışma anında yeni öznitelik ekleyemezsin, bazı durumlarda kalıtım/`__dict__` beklentisini bozar. Sadece **çok sayıda** oluşturulan küçük nesnelerde, ölçüp kazandığını gördüğünde kullan — her yere koyma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="34-performans/bellek-profili-gc/ex1"
+  prompt="tracemalloc ile ölç. tracemalloc'u başlat, 50000 elemanlı bir liste oluştur (her eleman 'x'*10), sonra get_traced_memory ile anlık bellek baytını oku ve 'kullanilan' değişkenine ata (ilk dönen değer). kullanilan pozitif bir sayı olmalı. Sonunda tracemalloc.stop() çağır."
+  setup={`import tracemalloc`}
+  starterCode={`import tracemalloc\ntracemalloc.start()\nbirikim = ['x' * 10 for _ in range(50000)]\n# kullanilan = ... (get_traced_memory ilk deger)\nkullanilan = None\ntracemalloc.stop()`}
+  tests={`assert isinstance(kullanilan, int)\nassert kullanilan > 0`}
+  hintOnFail={`kullanilan, tepe = tracemalloc.get_traced_memory()  # iki deger doner, ilkini al`}
+  solution={`import tracemalloc\ntracemalloc.start()\nbirikim = ['x' * 10 for _ in range(50000)]\nkullanilan, tepe = tracemalloc.get_traced_memory()\ntracemalloc.stop()`}
+/>
+
+## 📝 Özet
+- Python belleği **reference counting** (sayaç 0 → anında sil) + **cyclic GC** (döngüleri temizle) ile yönetir.
+- **`sys.getrefcount`** referans sayısını, **`gc.collect()`** döngü temizliğini elle gösterir.
+- **`tracemalloc`** tarayıcıda çalışır: iki snapshot **farkı** ile sızıntı satırını bulursun.
+- **`memray`** (Pro Mod) en ayrıntılı, satır bazlı bellek flame graph'ı verir.
+- **`__slots__`** çok sayıda küçük nesnede `__dict__`'i kaldırıp belleği ciddi düşürür — ama esnekliği azaltır.
+- Production'da en sık ölüm **OOM** (her şeyi belleğe yüklemek) ve **sızıntı** (temizlenmeyen koleksiyon); ikisini de tanı.

@@ -1,0 +1,174 @@
+---
+title: "Profiling Araçları: cProfile, py-spy, scalene"
+description: "Tahmin etme, ölç: cProfile/pstats ile hotspot bulma, line_profiler, py-spy, scalene ve flame graph okuma"
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **profiling** (kodun hangi parçasının ne kadar sürdüğünü ölçme) araçlarını öğreneceksin. `timeit` küçük bir parçayı kıyaslar; ama gerçek programda "asıl zamanı yiyen yer neresi?" sorusuna **profiler** cevap verir. Tarayıcıda çalışan `cProfile` ve `pstats` ile **hotspot** (en çok zaman harcanan satır/fonksiyon) bulmayı; ayrıca yerelde kullanılan `line_profiler`, `py-spy`, `scalene` araçlarını ve **flame graph** (alev grafiği) okumayı tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Elektrik faturası yüksek geldi.** "Kesin buzdolabıdır" deyip yeni buzdolabı almak en pahalı tahmindir. Akıllısı priz priz **ölçüm cihazı** takmaktır: hangi cihaz kaç watt çekiyor görürsün. Çoğu zaman suçlu hiç beklemediğin eski bir su ısıtıcısı çıkar.
+
+Profiler tam olarak o ölçüm cihazıdır: kodun **her fonksiyonuna** sanal bir sayaç takar, "bu fonksiyon toplam şu kadar saniye yedi, şu kadar kez çağrıldı" der. Optimize etmeden önce suçluyu **görürsün**, tahmin etmezsin.
+</Callout>
+
+## 📖 Kavram
+Profiling'in iki büyük türü vardır:
+
+**1) Deterministik profiling (`cProfile`):** Her fonksiyon çağrısını ve dönüşünü tek tek sayar. Çok hassastır ama ölçüm kendisi de biraz yavaşlatır (overhead). Tarayıcıda çalışır, Python'a gömülüdür.
+
+**2) Örnekleme (sampling) profiling (`py-spy`, `scalene`):** Programı durdurmadan, saniyede yüzlerce kez "şu an hangi satırdasın?" diye **fotoğraf** çeker. Overhead'i çok düşüktür, çalışan üretim programına dışarıdan bağlanabilir.
+
+Önemli `cProfile`/`pstats` sütunları:
+- **ncalls** — fonksiyon kaç kez çağrıldı.
+- **tottime** (total time) — *sadece* o fonksiyonun içinde geçen süre (çağırdığı alt fonksiyonlar hariç). **Hotspot avında en önemli sütun budur.**
+- **cumtime** (cumulative time) — o fonksiyon + içinden çağrılan her şey toplam süresi.
+
+Ek araçlar:
+- **`line_profiler`** — fonksiyon değil, **satır satır** süre verir ("13. satır toplam sürenin %70'ini yiyor"). `@profile` dekoratörü ile.
+- **`py-spy`** — çalışan bir Python sürecine **dışarıdan** bağlanır (kodu durdurmadan), canlı tablo veya flame graph üretir.
+- **`scalene`** — hem **CPU** hem **bellek** hem **GPU** profilini birlikte verir; satır bazlı, çok düşük overhead.
+- **Flame graph** — yatay genişlik = harcanan süre. **Geniş** kutu = çok zaman yiyen fonksiyon; üst üste kutular çağrı zincirini gösterir. Suçluyu "en geniş kutu" olarak gözle bulursun.
+
+## ▶️ Canlı Örnek
+`cProfile`'ı çalıştırıp `pstats` ile **tottime**'a göre sıralayalım. Bilerek yavaş bir fonksiyon (`yavas_is`) koyduk; profiler onu yakalayacak mı?
+
+<PyCell code={`import cProfile, pstats, io
+
+def yavas_is():
+    toplam = 0
+    for i in range(300000):       # asil zaman burada
+        toplam += i * i
+    return toplam
+
+def hizli_is():
+    return sum(range(1000))       # cok kucuk
+
+def ana():
+    for _ in range(5):
+        yavas_is()
+    for _ in range(5):
+        hizli_is()
+
+# Profille ve sonucu bir metin tamponuna yaz
+pr = cProfile.Profile()
+pr.enable()
+ana()
+pr.disable()
+
+buf = io.StringIO()
+ps = pstats.Stats(pr, stream=buf).sort_stats('tottime')  # tottime'a gore sirala
+ps.print_stats(5)                                         # ilk 5 hotspot
+print(buf.getvalue())`} />
+
+Çıktıda en üstte `yavas_is` görünür: `tottime` sütununda en büyük değer odur. Suçluyu **tahmin etmedik, ölçtük.** `ncalls` da 5 yazar — beklediğimiz gibi.
+
+`cProfile.run` ile tek satırlık hızlı kullanım da var:
+
+<PyCell code={`import cProfile
+
+def faktoryel(n):
+    sonuc = 1
+    for i in range(2, n + 1):
+        sonuc *= i
+    return sonuc
+
+def hepsi():
+    return [faktoryel(k) for k in range(1, 2000)]
+
+# Dogrudan calistir ve cumtime'a gore sirala
+cProfile.run('hepsi()', sort='cumtime')`} />
+
+## 📄 Yerel Araçlar (Komut, Pro Mod)
+Aşağıdakiler tarayıcıda çalışmaz — kendi makinende kurulur. Kavramı ve komutu tanı.
+
+**line_profiler** (satır satır süre):
+
+```python
+# Pro Mod: uv pip install line_profiler
+# Olcmek istedigin fonksiyonun basina @profile koy (import gerekmez, arac enjekte eder)
+@profile
+def yavas_is():
+    toplam = 0
+    for i in range(300000):   # bu satir sürenin cogunu yiyecek
+        toplam += i * i
+    return toplam
+```
+
+```bash
+# Calistirma: cikti satir-satir yuzde verir
+kernprof -l -v betik.py
+```
+
+**py-spy** (çalışan sürece dışarıdan bağlanır, durdurmadan):
+
+```bash
+# Pro Mod: uv pip install py-spy
+# 1) Canli tablo (htop gibi): hangi fonksiyon su an cok zaman yiyor
+py-spy top --pid 12345
+
+# 2) Flame graph uret (SVG dosyasi): tarayicida ac, en genis kutu = suclu
+py-spy record -o profil.svg --pid 12345
+```
+
+**scalene** (CPU + bellek birlikte, satır bazlı):
+
+```bash
+# Pro Mod: uv pip install scalene
+scalene betik.py        # HTML raporu acar: her satirin CPU% ve bellek% degeri
+```
+
+<Callout type="ipucu">
+**Flame graph nasıl okunur?** Yatay eksen alfabetik DEĞİL, **süre**dir: kutu ne kadar geniş, o kadar çok zaman. Dikey eksen çağrı yığınıdır (alttaki üsttekini çağırdı). Optimize ederken **en geniş kutuyu** ara; dar kutularla uğraşmak boşa emektir. Renkler genelde anlamsızdır, sadece kutuları ayırt etmek için.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Önce `cProfile`:** Tüm programı `cProfile` ile çalıştır, suçlu fonksiyonu bul.
+2. **`tottime`'a göre sırala:** `sort_stats('tottime')` — alt çağrılar hariç, asıl zamanı yiyen fonksiyon.
+3. **Daralt:** Suçlu fonksiyonu bulunca `line_profiler` ile **hangi satır** olduğunu gör.
+4. **Üretimde mi?** Çalışan, durduramadığın bir süreç varsa `py-spy` ile dışarıdan bağlan.
+5. **Bellek de şüpheliyse:** `scalene` hem CPU hem belleği birlikte gösterir.
+6. **Düzelt ve TEKRAR ölç:** Optimizasyondan sonra aynı profili tekrar al; gerçekten düzeldi mi kanıtla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`cumtime`'a bakıp yanlış yeri suçlamak.** `ana`/`main` fonksiyonun `cumtime`'ı her zaman en büyüktür — çünkü her şeyi o çağırır. Bu seni yanıltmasın; **kendi içinde** zaman yiyen yeri bulmak için **`tottime`**'a bak.
+</Callout>
+
+<Callout type="uyari">
+**Profiler overhead'ini gerçek hız sanmak.** `cProfile` her çağrıyı saydığı için programı yavaşlatır; çıkan saniyeler "gerçek" süreden büyüktür. Profiler sana **oranları** (hangi fonksiyon ağır) gösterir; mutlak saniyeyi `timeit` veya `time.perf_counter` ile ölç.
+</Callout>
+
+<Callout type="uyari">
+**Çok ufak ölçekte profillemek.** 10 elemanlık girdide her şey hızlıdır, suçlu görünmez. Profili **gerçekçi büyüklükte** veriyle çalıştır; hotspot ancak iş büyüyünce ortaya çıkar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="34-performans/profiling-araclari/ex1"
+  prompt="cProfile ile profille. Verilen kodu cProfile.Profile() ile profille, pstats.Stats nesnesini 'tottime'a göre sırala ve sonucu io.StringIO tamponuna yazıp 'rapor' değişkenine string olarak ata. rapor içinde 'yavas' fonksiyonunun adı geçmeli."
+  setup={`import cProfile, pstats, io`}
+  starterCode={`import cProfile, pstats, io\n\ndef yavas():\n    return sum(i*i for i in range(200000))\n\npr = cProfile.Profile()\npr.enable()\nyavas()\npr.disable()\n\n# rapor = ... (tottime'a gore sirali metin)\nrapor = None`}
+  tests={`assert isinstance(rapor, str)\nassert 'yavas' in rapor`}
+  hintOnFail={`buf = io.StringIO(); pstats.Stats(pr, stream=buf).sort_stats('tottime').print_stats(); rapor = buf.getvalue()`}
+  solution={`import cProfile, pstats, io\n\ndef yavas():\n    return sum(i*i for i in range(200000))\n\npr = cProfile.Profile()\npr.enable()\nyavas()\npr.disable()\n\nbuf = io.StringIO()\npstats.Stats(pr, stream=buf).sort_stats('tottime').print_stats()\nrapor = buf.getvalue()`}
+/>
+
+## 📝 Özet
+- **Tahmin etme, ölç:** Senior'ın birinci kuralı. `timeit` kıyaslar, **profiler** suçluyu bulur.
+- **`cProfile` + `pstats`** tarayıcıda çalışır; `tottime`'a göre sırala — hotspot avında en kritik sütun.
+- **`tottime`** = fonksiyonun kendi içi; **`cumtime`** = o + alt çağrılar; **`ncalls`** = çağrı sayısı.
+- **`line_profiler`** satır satır, **`py-spy`** çalışan sürece dışarıdan, **`scalene`** CPU + bellek birlikte.
+- **Flame graph**: en geniş kutu = en çok zaman yiyen yer; optimizasyonu oradan başlat.
+- Düzelttikten sonra **tekrar profille** — kazancı kanıtla.

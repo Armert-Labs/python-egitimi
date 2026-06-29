@@ -1,0 +1,133 @@
+---
+title: "Structured Concurrency (TaskGroup)"
+description: "TaskGroup (3.11+), cancellation ve CancelledError, asyncio.timeout, ExceptionGroup ve except* ile modern eşzamanlılık"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste `gather`'ın modern ve **daha güvenli** halefini öğreneceğiz: **structured concurrency** (yapılandırılmış eşzamanlılık) ve onun aracı **`asyncio.TaskGroup`** (Python 3.11+). Yolda **cancellation** (iptal) ile **`CancelledError`**'ı, zaman sınırı için **`asyncio.timeout`**'u ve birden çok eşzamanlı hatayı yakalayan **`ExceptionGroup`** / **`except*`**'ı göreceğiz. Amaç: hiçbir görevi başıboş bırakmamak, kaynak sızıntısını ve sessiz hataları engellemek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Takım lideri ve dağ yürüyüşü:** Bir takımı dağa çıkarıyorsun. **`gather`** yöntemi herkese "haydi tepeye" deyip salmaktır - biri ayağını burkarsa diğerleri farkına bile varmadan tırmanmaya devam edebilir; akşam birinin dağda kaldığını anlarsın (**sızıntı**).
+
+**`TaskGroup`** ise sorumlu bir **takım liderindir**: herkesi tek bir bloğun içinde toplar. Biri düşerse (hata atarsa) lider **anında** kalanlara "durun, geri dönüyoruz" der (hepsini iptal eder). Blok bitmeden **kimse yalnız bırakılmaz** - ya hep birlikte iner, ya hep birlikte döner. Kimse dağda unutulmaz.
+</Callout>
+
+## 📖 Kavram
+**`TaskGroup`**, görevleri bir `async with` bloğunun içine bağlar. Blok bittiğinde **tüm** görevlerin tamamlanması garanti edilir:
+
+```python
+import asyncio
+
+async def is_yap(ad, saniye):
+    await asyncio.sleep(saniye)
+    return ad
+
+async def main():
+    async with asyncio.TaskGroup() as tg:
+        g1 = tg.create_task(is_yap("A", 1))
+        g2 = tg.create_task(is_yap("B", 2))
+    # blok BURADA biter; ikisi de kesinlikle tamamlanmistir
+    print(g1.result(), g2.result())
+```
+
+`gather`'a göre üç büyük avantaj:
+
+- **Hata yayılması doğru:** Bir görev hata atarsa, `TaskGroup` **kalan görevleri iptal eder** ve hataları toplayıp blok çıkışında fırlatır. `gather` ise (varsayılan) sadece ilk hatayı verir, diğerlerini sessizce ortada bırakabilir.
+- **Sızıntı yok:** Blok bitmeden hiçbir görev "kaçık" kalmaz.
+- **Çoklu hata = `ExceptionGroup`:** Aynı anda birden çok görev patlarsa hepsi bir **`ExceptionGroup`** içinde gelir; `except*` ile türüne göre ayıklarsın.
+
+```python
+try:
+    async with asyncio.TaskGroup() as tg:
+        tg.create_task(patla_value())   # ValueError atar
+        tg.create_task(patla_type())    # TypeError atar
+except* ValueError as eg:
+    print("ValueError grubu:", eg.exceptions)
+except* TypeError as eg:
+    print("TypeError grubu:", eg.exceptions)
+```
+
+## 📖 Cancellation ve CancelledError
+İptal, async'in **kalbidir**. Bir görevi `task.cancel()` ile iptal edersin; bu, görevin bir sonraki `await` noktasında **`CancelledError`** fırlatması demektir.
+
+Kritik kural: **`CancelledError` bir `BaseException`'dır, `Exception` değildir.** Yani:
+
+```python
+async def temizle():
+    try:
+        await uzun_is()
+    except asyncio.CancelledError:
+        await baglantiyi_kapat()   # temizligi YAP
+        raise                       # sonra MUTLAKA yeniden firlat!
+```
+
+**`raise`'i unutursan iptali yutmuş olursun**: event loop görevin iptal olduğunu sanır ama görev aslında bitmez → **sessiz kaynak sızıntısı** (açık soket, kilit, bellek). Temizlik yap, sonra her zaman yeniden fırlat.
+
+## 📖 asyncio.timeout
+Python 3.11 ile gelen **`asyncio.timeout`**, bir blok için zaman sınırı koymanın modern yoludur (eski `asyncio.wait_for`'un yerine):
+
+```python
+async def main():
+    try:
+        async with asyncio.timeout(5):       # en fazla 5 saniye
+            await yavas_servis()
+    except TimeoutError:
+        print("Servis cok yavas, vazgectik")
+```
+
+Süre dolunca içerideki görevde `CancelledError` tetiklenir ve dışarıya **`TimeoutError`** olarak çıkar. İçerideki kod (yukarıdaki `temizle` gibi) temizliğini doğru yaparsa kaynak sızmaz.
+
+<Callout type="ipucu">
+**Hangi yol?** Yeni kod yazıyorsan ve Python 3.11+ kullanıyorsan: birden çok eşzamanlı iş için **`TaskGroup`**, zaman sınırı için **`asyncio.timeout`**. `gather`'ı yalnızca basit, "hepsi başarılı olacak" senaryolarda veya 3.11 öncesinde tut.
+</Callout>
+
+## 🔬 Adım Adım
+1. `async with asyncio.TaskGroup() as tg:` → bir grup açılır.
+2. `tg.create_task(...)` → her görev hemen başlar (tıpkı `create_task` gibi), ama gruba **bağlıdır**.
+3. Bir görev hata atarsa → `TaskGroup` **kalan tüm görevleri iptal eder** (`CancelledError` gönderir).
+4. İptal edilen görevler `try/except CancelledError` ile temizlik yapar ve `raise` ile devam ettirir.
+5. Blok çıkışında tüm görevler tamamlanmıştır; biriken hatalar bir **`ExceptionGroup`** olarak fırlatılır.
+6. Dışarıda `except* ValueError` / `except* TypeError` ile her hata türünü ayrı ayrı ele alırsın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`CancelledError`'ı yutmak.** `try: ... except Exception: pass` aslında `CancelledError`'ı yakalamaz (o bir `BaseException`'dır) - bu iyi. Ama `except BaseException:` ya da çıplak `except:` yazıp `raise` etmezsen iptali **yutarsın**; görev durması gerekirken durmaz, kaynak sızar. Kural: iptali yakaladıysan temizlik yap, **mutlaka `raise` et**.
+</Callout>
+
+<Callout type="uyari">
+**`gather(return_exceptions=True)` ile hataları görmezden gelmek.** Bu seçenek hataları istisna fırlatmak yerine **sonuç listesine** koyar; kontrol etmeyi unutursan patlamış bir görevi başarılı sanırsın. `TaskGroup` bu tuzağı en baştan kapatır - hata varsa blok çıkışında yüzüne fırlar.
+</Callout>
+
+<Callout type="uyari">
+**`except ExceptionGroup` yazmak.** `TaskGroup`'tan gelen çoklu hatayı türüne göre ayıklamak için normal `except` değil, yeni **`except*`** sözdizimini kullanmalısın: `except* ValueError as eg`. Düz `except ValueError`, grubun **içindeki** ValueError'ı görmez.
+</Callout>
+
+## ✏️ Alıştırma
+
+`TaskGroup`'un altın kuralı "**ya hep birlikte, ya hiç**"tır: bir görev hata atarsa grup iptal olur. Bunu sade Python ile modelleyelim. Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/structured-concurrency/ex1"
+  prompt="Bir gorev grubunun sonucunu belirleyen 'grup_sonuc' fonksiyonunu yaz. Girdi 'durumlar': her gorevin durumunu tutan, 'ok' veya 'hata' degerlerinden olusan bir liste. Eger listede en az bir 'hata' varsa 'iptal' don (grup geri cekildi); yoksa 'tamam' don."
+  starterCode={`def grup_sonuc(durumlar):\n    # en az bir 'hata' varsa 'iptal', yoksa 'tamam'\n    pass`}
+  tests={`assert grup_sonuc(["ok", "ok", "ok"]) == "tamam"\nassert grup_sonuc(["ok", "hata", "ok"]) == "iptal"\nassert grup_sonuc([]) == "tamam"\nassert grup_sonuc(["hata"]) == "iptal"`}
+  hintOnFail={`if "hata" in durumlar: return "iptal" ; return "tamam"`}
+  solution={`def grup_sonuc(durumlar):\n    if "hata" in durumlar:\n        return "iptal"\n    return "tamam"`}
+/>
+
+## 📝 Özet
+- **`TaskGroup`** (3.11+) görevleri bir `async with` bloğuna bağlar; blok bitmeden hiçbiri başıboş kalmaz - sızıntı yok.
+- Bir görev hata atarsa **kalanlar iptal edilir**; çoklu hata bir **`ExceptionGroup`** olur, **`except*`** ile türüne göre ayıklanır.
+- **`CancelledError`** bir `BaseException`'dır; yakalarsan temizlik yap ama **mutlaka `raise` et**, yoksa sessiz sızıntı olur.
+- **`asyncio.timeout(saniye)`** bir bloğa zaman sınırı koyar; süre dolunca `TimeoutError` çıkar (modern `wait_for`).
+- Yeni 3.11+ kodda: çoklu iş için `TaskGroup`, zaman sınırı için `asyncio.timeout`; `gather`'ı sadece basit durumlarda kullan.

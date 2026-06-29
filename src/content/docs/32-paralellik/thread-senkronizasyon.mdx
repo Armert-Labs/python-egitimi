@@ -1,0 +1,154 @@
+---
+title: Thread Senkronizasyonu - Paylaşılan Veriyi Güvenle Yönetmek
+description: "Lock, RLock, Semaphore, Event, Condition ve queue.Queue ile thread'ler arası güvenli paylaşım ve producer-consumer deseni"
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Birden çok thread aynı veriye (sayaç, liste, sözlük) dokunduğunda neden **sessizce bozulduğunu** anlayacaksın. Bunu önlemek için kullanılan kilitleri öğreneceksin: `Lock`, `RLock`, `Semaphore`, `Event`, `Condition` ve hepsinin yerine geçen güvenli kuyruk `queue.Queue` ile **producer-consumer** (üretici-tüketici) desenini kuracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek kişilik tuvaletin kapı kilidi:** Bir tuvalet, iki kişi aynı anda girerse kaos olur. Çözüm basit: kapıda bir **kilit** (lock) vardır. İçeri giren kilitler, işi bitince açar. Sıradaki bekler. Thread'lerin ortak veriye erişimi de tam olarak böyledir: kritik bölgeye (paylaşılan veri) **aynı anda yalnızca bir thread** girmeli. Kilit, "şu an meşgul" tabelasıdır.
+</Callout>
+
+## 📖 Kavram
+İki thread aynı sayacı `sayac += 1` ile artırırsa sorun çıkar, çünkü bu **tek bir işlem değildir**: aslında üç adımdır → **OKU** (değeri al), **+1** (artır), **YAZ** (geri koy). Tam ortada işletim sistemi sırayı diğer thread'e verirse, ikisi de *eski* değeri okuyup yazar ve bir artış **kaybolur**. Buna **race condition** (yarış durumu) denir.
+
+`threading` modülü bu yarışı önleyen araçları sunar:
+
+- **`Lock`** → en temel kilit. `acquire()` (kilitle) / `release()` (aç). Aynı anda tek thread içeri girer.
+- **`RLock`** (reentrant lock, *yeniden girilebilir kilit*) → **aynı** thread'in kilidi birden çok kez almasına izin verir. İç içe kilit alan fonksiyonlarda kendini kilitlemekten kurtarır.
+- **`Semaphore`** → "en fazla N thread aynı anda girebilir" sayacı. Örnek: en çok 3 eşzamanlı indirme.
+- **`Event`** → bir bayrak. Thread'ler `wait()` ile bekler, başka biri `set()` deyince hepsi devam eder. "Hazır olunca herkes başlasın" sinyali.
+- **`Condition`** → "şu koşul oluşana kadar bekle, oluşunca haber ver" mekanizması. Producer-consumer'ın klasik aracı.
+- **`queue.Queue`** → **kendi içinde kilitli** (thread-safe) bir kuyruk. Çoğu zaman elle `Lock` yazmana gerek bırakmaz; producer-consumer için en temiz yoldur.
+
+<Callout type="ipucu">
+**Altın kural:** Elle `Lock` yönetmek yerine **veriyi `queue.Queue` üzerinden taşı.** Kuyruk kilitlemeyi senin yerine yapar; kodun hem kısa hem güvenli olur.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Tarayıcıdaki Python (Pyodide) **gerçek thread oluşturamaz**, bu yüzden aşağıdaki gerçek-thread kodları bu sayfada paralel çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene.
+</Callout>
+
+Kilitli sayaç — yarışı `Lock` ile keser:
+
+```python
+import threading
+
+sayac = 0
+kilit = threading.Lock()
+
+def artir():
+    global sayac
+    for _ in range(100_000):
+        with kilit:            # kritik bölge: aynı anda tek thread
+            sayac += 1         # OKU + 1 + YAZ artık bölünmez
+
+threadler = [threading.Thread(target=artir) for _ in range(4)]
+for t in threadler:
+    t.start()
+for t in threadler:
+    t.join()
+
+print(sayac)   # tam 400_000 — kilit olmasaydı daha az çıkardı
+```
+
+Producer-consumer (`queue.Queue` ile, elle kilit yok):
+
+```python
+import threading
+import queue
+
+isler = queue.Queue()
+
+def uretici():
+    for i in range(5):
+        isler.put(i)        # kuyruğa iş koy
+    isler.put(None)         # "bitti" işareti (sentinel)
+
+def tuketici():
+    while True:
+        is_no = isler.get()         # kuyruktan al (boşsa bekler)
+        if is_no is None:
+            isler.task_done()
+            break
+        print("islendi:", is_no)
+        isler.task_done()
+
+threading.Thread(target=uretici).start()
+threading.Thread(target=tuketici).start()
+```
+
+`Semaphore` ile eşzamanlılığı sınırlama:
+
+```python
+import threading
+
+# Aynı anda en fazla 3 thread indirebilsin
+limit = threading.Semaphore(3)
+
+def indir(url):
+    with limit:                 # 3 dolu ise 4.'sü burada bekler
+        ...                     # gerçek indirme
+```
+
+Aşağıdaki PyCell **gerçek thread değil**; yarışın *neden* olduğunu adımları elle iç içe geçirerek gösterir ve bu sayfada gerçekten çalışır:
+
+<PyCell code={`# Kilit OLMADAN ne olur? İki thread'in adımlarını elle iç içe çalıştıralım.
+# Her artırma 3 adımdır: OKU -> +1 -> YAZ. Araya başka thread girerse kayıp olur.
+sayac = 0
+
+t1_okudu = sayac          # T1 değeri okudu: 0
+# Tam burada işletim sistemi sırayı T2'ye verdi.
+t2_okudu = sayac          # T2 de okudu: 0
+sayac = t2_okudu + 1      # T2 yazdı -> sayac = 1
+# Şimdi T1 kaldığı yerden devam ediyor ama elinde ESKİ değer (0) var:
+sayac = t1_okudu + 1      # T1 yazdı -> sayac = 1   (2 olmalıydı!)
+
+print("İki artırma yapıldı ama sayac:", sayac, "-> beklenen 2")
+print("Bir güncelleme KAYBOLDU. İşte race condition budur.")
+print("Lock kullansaydık T2, T1 işini bitirene kadar OKU yapamazdı.")`} />
+
+## 🔬 Adım adım
+1. `kilit = threading.Lock()` → bir kilit nesnesi yaratır. Başlangıçta açıktır.
+2. `with kilit:` → bloğa girerken `acquire()`, çıkarken `release()` otomatik yapılır. `with` sayesinde hata olsa bile kilit açık kalır, **kilitte takılı kalmazsın**.
+3. Kritik bölge (`sayac += 1`) artık **bölünmez**: bir thread bitirmeden diğeri giremez, yarış biter.
+4. `queue.Queue` örneğinde üretici `put` ile iş koyar, tüketici `get` ile alır. Kuyruk boşsa `get` **bekler** (bloklar); yani elle "var mı?" diye yoklamana gerek kalmaz.
+5. `None` (sentinel = "bitti işareti") tüketiciye durmasını söyler. `task_done()` her alınan işin bittiğini kuyruğa bildirir.
+6. `Semaphore(3)` içeride bir sayaç tutar; her `acquire` 1 azaltır, 0'a inince yeni gelen bekler. Böylece eşzamanlı iş sayısını sınırlarsın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Kilit almayı unutmak:** Paylaşılan sayaca/listeye kilitsiz dokunursan veri *bazen* bozulur. En kötü hata budur, çünkü genelde çalışır, ara sıra sessizce yanlış sonuç verir.
+- **`release()` etmemek:** Elle `acquire()` yapıp hata sonrası `release()` etmezsen kilit sonsuza dek kapalı kalır. **Her zaman `with kilit:` kullan.**
+- **Normal `Lock`'u aynı thread'de iki kez almak:** `Lock` yeniden girilemez; aynı thread ikinci `acquire`'da kendi kendini kilitler (deadlock). İç içe kilit gerekiyorsa `RLock` kullan.
+- **`Queue` yerine global liste + `append`:** Liste işlemleri çoğu durumda atomik *görünse* de buna güvenme. Producer-consumer için `queue.Queue` kullan, kilitlemeyi o halletsin.
+- **Sentinel (bitiş işareti) koymayı unutmak:** Tüketici sonsuz `get` döngüsündeyse, "bitti" işareti gelmezse sonsuza dek bekler.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/thread-senkronizasyon/ex1"
+  prompt="queue.Queue thread-safe bir kuyruktur ve tek thread'de de çalışır. Bir 'q' kuyruğu oluştur, içine sırayla 'a', 'b', 'c' koy, sonra hepsini çekip 'islenen' adlı listeye al (kuyruk boşalana kadar)."
+  starterCode={`import queue\nq = queue.Queue()\n# 'a', 'b', 'c' ekle, sonra 'islenen' listesine al\nislenen = []\n`}
+  tests={`assert islenen == ['a', 'b', 'c']`}
+  hintOnFail={`for x in ['a', 'b', 'c']:\n    q.put(x)\nislenen = []\nwhile not q.empty():\n    islenen.append(q.get())`}
+  solution={`import queue\nq = queue.Queue()\nfor x in ['a', 'b', 'c']:\n    q.put(x)\nislenen = []\nwhile not q.empty():\n    islenen.append(q.get())`}
+/>
+
+## 📝 Özet
+- Birden çok thread aynı veriye dokununca **race condition** olur: `x += 1` aslında OKU+1+YAZ olduğu için araya başka thread girip güncelleme kaybolabilir.
+- **`Lock`** kritik bölgeyi korur; her zaman `with kilit:` ile kullan. Aynı thread iç içe kilit alacaksa **`RLock`**.
+- **`Semaphore(N)`** eşzamanlı iş sayısını sınırlar; **`Event`** "herkes başlasın" sinyali; **`Condition`** "koşul oluşunca haber ver".
+- En temiz çözüm: veriyi **`queue.Queue`** üzerinden taşı (producer-consumer). Kuyruk thread-safe'tir, elle kilit yazmaktan kurtarır; bitişi **sentinel** (`None`) ile bildir.

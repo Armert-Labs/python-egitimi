@@ -1,0 +1,118 @@
+---
+title: "Async Test ve anyio"
+description: "pytest-asyncio ile async test yazma, AsyncMock ile sahteleme ve anyio/Trio ile taşınabilir structured concurrency"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Async kodu **test edemeyen** geliştirici güvenilir servis yazamaz. Bu derste async testin üç parçasını öğreneceğiz: **pytest-asyncio** (async test fonksiyonları çalıştırma), **`AsyncMock`** (gerçek ağ/DB yerine sahte `await` edilebilir nesne) ve **anyio/Trio** (asyncio'ya taşınabilir, structured concurrency'yi zorunlu kılan alternatif). Amaç: testleri **hızlı, deterministik** ve gerçek dış servislerden **bağımsız** yapmak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçuş simülatörü:**
+
+Bir pilotu eğitmek için her seferinde gerçek uçağı (gerçek ağ, gerçek veritabanı) havalandırmazsın - pahalı, yavaş ve riskli. **Simülatör** kullanırsın: motorlar **sahtedir** (`AsyncMock`), "gaz verince şu tepkiyi ver" diye önceden ayarlarsın. Pilotun kararları gerçekçi test edilir ama hiçbir gerçek uçak riske girmez.
+
+**anyio** ise hem Airbus hem Boeing'de çalışan **ortak bir kokpittir**: aynı kollar, aynı göstergeler; altta asyncio da olsa Trio da olsa kodun değişmeden çalışır.
+</Callout>
+
+## 📖 pytest-asyncio: async test çalıştırma
+Normal pytest, `async def test_...` fonksiyonunu **çalıştıramaz** - onu sadece bir coroutine olarak görür ve sessizce atlar (tehlikeli "yeşil" test!). **pytest-asyncio** bu boşluğu doldurur:
+
+```python
+import pytest
+
+@pytest.mark.asyncio          # bu testi event loop icinde calistir
+async def test_kahve_hazir():
+    sonuc = await kahve_yap()
+    assert sonuc == "hazir"
+```
+
+`pyproject.toml`'a `asyncio_mode = "auto"` yazarsan `@pytest.mark.asyncio` işaretini her teste koymana gerek kalmaz - tüm `async def test_` fonksiyonları otomatik async çalışır.
+
+## 📖 AsyncMock: dış servisi sahtele
+Gerçek API'yi test içinde çağırmak istemezsin (yavaş, kırılgan, bazen ücretli). **`unittest.mock.AsyncMock`** `await` edilebilen sahte bir nesne üretir; ne döneceğini sen ayarlarsın:
+
+```python
+from unittest.mock import AsyncMock
+
+async def test_kullanici_getir():
+    sahte_istemci = AsyncMock()
+    sahte_istemci.get.return_value = {"id": 1, "ad": "Ada"}   # canli cevap
+
+    sonuc = await kullanici_getir(sahte_istemci, 1)   # gercek client yerine sahte
+
+    assert sonuc["ad"] == "Ada"
+    sahte_istemci.get.assert_awaited_once()           # gercekten await edildi mi?
+```
+
+Buradaki sır **bağımlılık enjeksiyonudur** (dependency injection): test edilen fonksiyon istemciyi **dışarıdan parametre** olarak alır; böylece testte gerçek yerine sahteyi geçirebilirsin.
+
+## 📖 anyio ve Trio
+**asyncio** tek async dünya değildir. **Trio**, structured concurrency'yi en baştan **zorunlu** kılan (her görev bir "nursery"/kreş içinde doğar, başıboş görev olamaz) alternatif bir kütüphanedir. **anyio** ise ikisinin üstünde çalışan **taşınabilir** bir API'dir; kodunu hem asyncio hem Trio üstünde çalıştırabilirsin:
+
+```python
+import anyio
+
+async def main():
+    async with anyio.create_task_group() as tg:   # TaskGroup'a benzer
+        tg.start_soon(is_yap, "A")
+        tg.start_soon(is_yap, "B")
+
+# anyio ile testte:
+# @pytest.mark.anyio
+# async def test_...(): ...
+```
+
+<Callout type="ipucu">
+**anyio neden değerli?** `asyncio.TaskGroup` (3.11+) ile gelen structured concurrency fikrini anyio **yıllar önce** ve **3.11 öncesi sürümlerde de** sunar. Kütüphane yazıyorsan anyio kullanmak, kodunu hem asyncio hem Trio kullanıcılarına **tek seferde** açar.
+</Callout>
+
+## 🔬 Adım Adım
+1. **pytest-asyncio kur:** `uv add --dev pytest pytest-asyncio`; `pyproject.toml`'a `asyncio_mode = "auto"` ekle.
+2. Test fonksiyonunu `async def test_...` yaz; içinde `await` ile gerçek kodunu çağır.
+3. Dış servisi **enjeksiyonla** al (fonksiyon parametresi olarak istemci/repo geç).
+4. Testte gerçek istemci yerine **`AsyncMock`** geçir; `return_value` ile cevabını ayarla.
+5. Sonucu `assert` et; ayrıca `assert_awaited_once()` ile çağrının gerçekten yapıldığını doğrula.
+6. Taşınabilirlik istiyorsan **anyio** kullan (`@pytest.mark.anyio`, `create_task_group`) - kodun asyncio ve Trio'da çalışır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`async def test_` yazıp pytest-asyncio'yu kurmamak/işaretlememek.** Düz pytest async testi **çalıştırmaz**; testi "geçti" sanırsın ama aslında hiç koşmaz (yanlış güven, gerçek bug'lar saklanır). pytest-asyncio'yu kur ve `asyncio_mode = "auto"` ya da `@pytest.mark.asyncio` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Normal `Mock`'u `await` etmek.** Sıradan `unittest.mock.Mock` **awaitable değildir**; `await sahte.get()` deyince `TypeError: object Mock can't be used in 'await' expression` alırsın. Async metotları sahtelemek için **`AsyncMock`** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Testler arası event loop/state sızdırmak.** Bir testte açtığın bağlantıyı/görevi kapatmazsan sonraki teste sızar ve testler birbirini etkiler (kırılgan, sıraya bağımlı testler). Her testte kaynakları `async with`/fixture ile aç-kapat; testleri **birbirinden bağımsız** tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+Async mock'un özü **bağımlılık enjeksiyonudur**: test edilen fonksiyon, veriyi getiren nesneyi dışarıdan alır; biz de sahtesini geçeriz. Bunu sade Python ile modelleyelim. Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/async-test-anyio/ex1"
+  prompt="Bir siparisin tutarini hesaplayan 'siparis_tutari' fonksiyonunu yaz. 'fiyat_getir' bir fonksiyondur (gercekte async bir servis olabilir, testte sahtesini gececegiz); urun adini alip fiyatini doner. 'urunler' urun adlarindan olusan bir listedir. Her urunun fiyatini fiyat_getir ile alip toplami don."
+  starterCode={`def siparis_tutari(fiyat_getir, urunler):\n    # her urun icin fiyat_getir(urun) cagir, toplami don\n    pass`}
+  tests={`fiyatlar = {"elma": 5, "armut": 7, "muz": 3}\ndef sahte_getir(urun):\n    return fiyatlar[urun]\nassert siparis_tutari(sahte_getir, ["elma", "armut"]) == 12\nassert siparis_tutari(sahte_getir, ["elma", "elma", "muz"]) == 13\nassert siparis_tutari(sahte_getir, []) == 0`}
+  hintOnFail={`return sum(fiyat_getir(urun) for urun in urunler)`}
+  solution={`def siparis_tutari(fiyat_getir, urunler):\n    return sum(fiyat_getir(urun) for urun in urunler)`}
+/>
+
+## 📝 Özet
+- Düz pytest `async def test_`'i **çalıştırmaz**; **pytest-asyncio** + `asyncio_mode = "auto"` (ya da `@pytest.mark.asyncio`) gerekir.
+- **`AsyncMock`** gerçek ağ/DB yerine `await` edilebilen sahte üretir; `return_value` ile cevabı, `assert_awaited_once()` ile çağrıyı doğrularsın.
+- Bağımlılığı **enjeksiyonla** (parametre olarak) al ki testte sahtesini geçebilesin - testler hızlı ve deterministik olur.
+- **Trio** structured concurrency'yi zorunlu kılar; **anyio** asyncio + Trio üstünde **taşınabilir** API sunar (3.11 öncesinde bile TaskGroup benzeri).
+- Testleri birbirinden bağımsız tut; normal `Mock`'u `await` etme (`AsyncMock` kullan).

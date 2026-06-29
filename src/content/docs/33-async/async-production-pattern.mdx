@@ -1,0 +1,149 @@
+---
+title: "Production Async Kalıpları"
+description: "Connection pool (httpx/asyncpg), Semaphore ile rate limiting, retry/backoff ve backpressure ile dayanıklı dış servis çağrıları"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Teorik `asyncio` production'da tek başına yetmez. Bu derste gerçek sistemlerin olmazsa olmaz dört kalıbını öğreneceğiz: **connection pool** (bağlantı havuzu - tek paylaşılan istemci), **`Semaphore`** (eşzamanlılık sınırı / rate limiting), **retry/backoff** (geçici hatada artan beklemeyle tekrar deneme) ve **backpressure** (sistemi boğmadan akış kontrolü). Bunlarla dış servisleri (HTTP API, veritabanı) **dayanıklı** biçimde çağırırsın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otoyol gişeleri:**
+
+**Connection pool:** Her araç için **yeni bir gişe inşa etmek** delilik olurdu (her TCP bağlantısı, TLS el sıkışması maliyetlidir). Bunun yerine birkaç gişe kurar, hepsi **paylaşırsın** - tek bir `httpx.AsyncClient`'ı tüm istekler kullanır.
+
+**Semaphore:** Aynı anda kaç araç geçebileceğini gişe sayısı belirler. Sınırsız araç salarsan hem gişe çöker (karşı sunucu seni banlar) hem yol tıkanır (yerel soketlerin tükenir). `Semaphore(10)` = "aynı anda en çok 10".
+
+**Retry/backoff:** Gişe geçici kapalıysa hemen tekrar denersin; ama her denemede **biraz daha** beklersin ki herkes aynı anda kapıya yüklenip ezişmesin.
+</Callout>
+
+## 📖 Connection pool: tek istemciyi paylaş
+En sık yapılan hata: **her istek için yeni istemci** açmak. Bu, havuzu yok eder; her seferinde yeni bağlantı kurulur (yavaş) ve soketler sızar. Doğrusu: istemciyi **bir kez** aç, paylaş, sonunda kapat.
+
+```python
+import asyncio
+import httpx
+
+async def main():
+    # TEK istemci - dahili baglanti havuzunu paylasir
+    async with httpx.AsyncClient(timeout=10) as istemci:
+        urller = [f"https://ornek/api/{i}" for i in range(100)]
+        sonuclar = await asyncio.gather(
+            *(istemci.get(u) for u in urller)
+        )
+        print([r.status_code for r in sonuclar][:5])
+```
+
+Veritabanı tarafında **`asyncpg`** havuzu aynı fikirdir:
+
+```python
+import asyncpg
+
+async def main():
+    havuz = await asyncpg.create_pool(dsn="postgresql://...", min_size=2, max_size=10)
+    async with havuz.acquire() as baglanti:        # havuzdan bir baglanti odunc al
+        satir = await baglanti.fetchrow("SELECT 1")
+    await havuz.close()
+```
+
+## 📖 Semaphore: eşzamanlılığı sınırla
+100 isteği `gather` ile **aynı anda** atmak, karşı sunucuyu boğar ve rate-limit (429) yersin. **`Semaphore`** aynı anda kaç işin koşacağını sınırlar; aynı zamanda **backpressure** sağlar (havuz dolunca yeni işler bekler):
+
+```python
+import asyncio
+import httpx
+
+sem = asyncio.Semaphore(10)   # ayni anda en fazla 10 istek
+
+async def getir(istemci, url):
+    async with sem:                       # sira gelene kadar bekle
+        cevap = await istemci.get(url)
+        return cevap.status_code
+
+async def main():
+    async with httpx.AsyncClient() as istemci:
+        urller = [f"https://ornek/api/{i}" for i in range(1000)]
+        kodlar = await asyncio.gather(
+            *(getir(istemci, u) for u in urller)
+        )
+```
+
+## 📖 Retry + exponential backoff
+Geçici hatalar (timeout, 503, ağ titremesi) olur. Bunlarda **tekrar dene**; ama her denemede beklemeyi **katlayarak artır** (exponential backoff) ve biraz **rastgelelik** (jitter) ekle ki tüm istemciler aynı anda saldırmasın (thundering herd):
+
+```python
+import asyncio
+import random
+import httpx
+
+async def dayanikli_getir(istemci, url, en_fazla=4):
+    for deneme in range(en_fazla):
+        try:
+            cevap = await istemci.get(url)
+            if cevap.status_code < 500:        # 4xx kalicidir, tekrar deneme
+                return cevap
+        except (httpx.TimeoutException, httpx.TransportError):
+            pass
+        bekle = min(2 ** deneme, 30) + random.random()   # 1,2,4,8... + jitter
+        await asyncio.sleep(bekle)
+    raise RuntimeError(f"{url} icin {en_fazla} deneme de basarisiz")
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu örnekler tarayıcıda çalışmaz: Pyodide kendi event loop'unu çalıştırır (`asyncio.run` hata verir) ve gerçek ağ/DB erişimi yoktur. Kendi bilgisayarında dene:
+
+```
+uv add httpx asyncpg
+uv run python servis.py
+```
+</Callout>
+
+## 🔬 Adım Adım
+1. **Tek `AsyncClient`** aç (`async with`); tüm istekler onun bağlantı havuzunu paylaşır.
+2. Bir **`Semaphore(N)`** kur; her isteği `async with sem:` ile sarmala → aynı anda en çok N istek.
+3. Her isteği **retry sarmalına** koy: geçici hatada tekrar dene, kalıcı (4xx) hatada hemen vazgeç.
+4. Beklemeyi **exponential backoff + jitter** ile artır (`2 ** deneme` + rastgele küçük ek).
+5. Tümünü `gather`/`TaskGroup` ile başlat; Semaphore sayesinde fazlası kuyrukta bekler (**backpressure**).
+6. İş bitince istemciyi/havuzu **kapat** (`async with` çıkışı bunu otomatik yapar).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her istekte yeni `AsyncClient` açmak.** `async with httpx.AsyncClient() as c:`'yi her fonksiyon çağrısında açmak, bağlantı havuzunu işe yaramaz hale getirir: her seferinde yeni TCP/TLS kurulur, çok yavaşlar ve soket sızdırırsın. İstemciyi **bir kez** aç, paylaş.
+</Callout>
+
+<Callout type="uyari">
+**Semaphore'suz binlerce eşzamanlı istek.** Sınır koymadan `gather(*[1000 istek])` atmak: karşı sunucudan **429/ban** yersin ve yerel **soket/dosya tanıtıcıların tükenir**. Daima bir `Semaphore` ile eşzamanlılığı sınırla.
+</Callout>
+
+<Callout type="uyari">
+**Kalıcı hatada sonsuz retry ve backoff'suz tekrar.** 404/401 gibi **kalıcı** hatalarda tekrar denemek anlamsızdır - sadece sunucuyu yorar. Ayrıca backoff olmadan hemen tekrar denemek "retry fırtınası" yaratır. Sadece **geçici** (5xx, timeout) hatalarda, **artan beklemeyle** tekrar dene.
+</Callout>
+
+## ✏️ Alıştırma
+
+Dayanıklı retry'ın kalbi **exponential backoff** hesabıdır: bekleme süresi her denemede katlanır ama bir tavanı geçemez. Bunu sade Python ile yazalım. Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/async-production-pattern/ex1"
+  prompt="Exponential backoff bekleme suresini hesaplayan 'backoff' fonksiyonunu yaz. Formul: taban * (2 ** deneme), ama sonuc 'tavan' degerini gecemez (min ile sinirla). deneme 0'dan baslar. Imza: backoff(deneme, taban=1, tavan=30)."
+  starterCode={`def backoff(deneme, taban=1, tavan=30):\n    # taban * 2**deneme, ama en fazla tavan\n    pass`}
+  tests={`assert backoff(0) == 1\nassert backoff(1) == 2\nassert backoff(2) == 4\nassert backoff(3) == 8\nassert backoff(10) == 30\nassert backoff(2, taban=3, tavan=100) == 12`}
+  hintOnFail={`return min(taban * (2 ** deneme), tavan)`}
+  solution={`def backoff(deneme, taban=1, tavan=30):\n    return min(taban * (2 ** deneme), tavan)`}
+/>
+
+## 📝 Özet
+- **Connection pool:** istemciyi (`httpx.AsyncClient`/`asyncpg` havuzu) **bir kez** aç, paylaş; her istekte yenisini açmak yavaşlık + sızıntıdır.
+- **`Semaphore(N)`** aynı anda en çok N işi koşturur; karşı sunucuyu boğmaz, soket tüketmez ve **backpressure** sağlar.
+- **Retry + exponential backoff (+ jitter):** geçici hatada artan beklemeyle tekrar dene; kalıcı (4xx) hatada hemen vazgeç.
+- Bu kalıplar gerçek ağ/DB ister; **yerelde (Pro Mod)** `uv add httpx asyncpg` ile dene.
+- Production async = doğru havuz + sınırlı eşzamanlılık + akıllı retry; "sadece `gather`" yetmez.

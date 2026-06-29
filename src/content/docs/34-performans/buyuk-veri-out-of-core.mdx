@@ -1,0 +1,171 @@
+---
+title: "Büyük Veri ve Out-of-Core İşleme"
+description: "Chunk'lama, generator lazy değerlendirme, np.memmap ile belleğe sığmayan veriyi işleme"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **belleğe sığmayan** veriyi nasıl işleyeceğini öğreneceksin: **chunk'lama** (parça parça okuma), **generator** ile **lazy** (tembel: gerektiğinde üret) değerlendirme, ve `np.memmap` ile diskteki diziyi belleğe yüklemeden kullanma. Buna **out-of-core** (bellek dışı) işleme denir: 10 GB veriyi 1 GB makinede işlemek. Senior gerçeği budur — generator/memory-map ile belleği patlatmadan ölçeklenirsin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Devasa bir kitabı okumak.** 10.000 sayfalık kitabı okumak için onu **tek seferde havaya kaldırman gerekmez** — taşıyamazsın zaten (OOM). Sayfa sayfa okursun: elinde her an **tek sayfa** vardır, okuyup geçersin. Tüm kitabı hiç "belleğe" almadan baştan sona bitirirsin.
+
+Generator tam bu: `list` tüm kitabı masaya yığar (hepsi bellekte); generator ise sana **bir sayfa** verir, sen okuyunca **bir sonrakini** üretir. Veri 10 GB de olsa, bellekte hep tek parça durur. Chunk'lama ise "sayfa sayfa" yerine "10'ar sayfa" okumaktır — denge noktası.
+</Callout>
+
+## 📖 Kavram
+**Eager (hevesli) vs Lazy (tembel):**
+- **Eager:** `[x*2 for x in veri]` — *tüm* sonucu hemen üretip listede tutar. Veri büyükse bellek patlar.
+- **Lazy:** `(x*2 for x in veri)` — generator; eleman **istendikçe** üretir, hiçbir an tümü bellekte değildir.
+
+**Generator:** `yield` içeren fonksiyon ya da `(...)` parantezli üreteç ifadesi. Tek seferde dolaşılır, durumunu hatırlar, **sabit bellek** kullanır (`O(1)` bellek, veri boyutundan bağımsız).
+
+**Chunk'lama:** Veriyi `N`'lik bloklar halinde okumak. Tek satır (çok yavaş I/O) ile tüm dosya (OOM) arasında **denge**. pandas'ta `pd.read_csv(..., chunksize=10000)` her seferinde 10.000 satırlık bir parça verir.
+
+**`np.memmap` (memory-map):** Diskteki büyük bir ikili (binary) diziyi, RAM'e **kopyalamadan**, sanki bellekteymiş gibi indekslemeni sağlar. İşletim sistemi sadece eriştiğin parçayı belleğe getirir. Belleğe sığmayan NumPy dizileriyle çalışmanın yolu.
+
+**Pipeline (boru hattı):** Generator'ları zincirleyip her adımda sadece bir eleman akıtmak: oku → filtrele → dönüştür → topla. Hiçbir ara adım tüm veriyi bellekte tutmaz.
+
+## ▶️ Canlı Örnek
+List (eager) tüm sonucu bellekte tutar; generator (lazy) tutmaz. `tracemalloc` ile farkı görelim.
+
+<PyCell code={`import tracemalloc
+
+def bellek_olc(uretici):
+    tracemalloc.start()
+    toplam = 0
+    for x in uretici():
+        toplam += x
+    tepe = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return toplam, tepe / 1024
+
+N = 500000
+def liste_ile():
+    return [i * i for i in range(N)]        # eager: hepsi bellekte (liste)
+
+def generator_ile():
+    return (i * i for i in range(N))        # lazy: eleman istendikce uretilir
+
+t1, m1 = bellek_olc(liste_ile)
+t2, m2 = bellek_olc(generator_ile)
+print(f"Liste  : sonuc={t1}, tepe bellek ~{m1:.0f} KB")
+print(f"Generator: sonuc={t2}, tepe bellek ~{m2:.0f} KB")
+print(f"Generator yaklasik {m1 / max(m2, 1):.0f}x daha az bellek")`} />
+
+Aynı sonuç, ama generator belleği neredeyse hiç kullanmaz. Şimdi büyük bir "CSV"yi (bellekte simüle) **chunk'layarak** işleyelim — tüm dosyayı bir kerede okumadan.
+
+<PyCell packages={['pandas']} code={`import pandas as pd
+import io
+
+# Buyuk bir CSV'yi simule edelim (gercek dosya yerine StringIO)
+satirlar = "deger\\n" + "\\n".join(str(i) for i in range(200000))
+sahte_dosya = io.StringIO(satirlar)
+
+# chunksize: her seferinde 20000 satir oku, hepsini ayni anda bellege ALMA
+toplam = 0
+adet = 0
+parca_sayisi = 0
+for parca in pd.read_csv(sahte_dosya, chunksize=20000):
+    toplam += parca['deger'].sum()      # sadece bu parca bellekte
+    adet += len(parca)
+    parca_sayisi += 1
+
+print("Islenen parca sayisi:", parca_sayisi)
+print("Toplam satir:", adet)
+print("Toplam deger:", toplam)
+print("Ortalama:", round(toplam / adet, 1))`} />
+
+Generator **pipeline**: oku → filtrele → dönüştür, her adım tek eleman akıtır, hiçbir ara liste yok.
+
+<PyCell code={`def kaynak(n):
+    for i in range(n):
+        yield i                       # tek tek uret
+
+def ciftleri_sec(akis):
+    for x in akis:
+        if x % 2 == 0:
+            yield x                   # sadece ciftler aksin
+
+def kareye_al(akis):
+    for x in akis:
+        yield x * x                   # her elemani kareye al
+
+# Zincirle: hicbir adim tum veriyi bellekte tutmaz
+boru = kareye_al(ciftleri_sec(kaynak(1000000)))
+
+# Sadece ilk 5 sonucu cek (1 milyonun hepsini hesaplamadan!)
+ilk_bes = [next(boru) for _ in range(5)]
+print("Ilk 5 sonuc:", ilk_bes)
+print("1.000.000 eleman tanimlandi ama sadece gerekenler uretildi (lazy).")`} />
+
+## 📄 np.memmap (Pro Mod, kavramsal)
+Belleğe sığmayan NumPy dizisini diskten haritalama. Yerelde gerçek dosyayla çalışır.
+
+```python
+# Pro Mod: yerelde calistir; gercek dosya gerekir
+import numpy as np
+
+# 1) Cok buyuk bir diziyi diske yaz (RAM'e sigmasa bile)
+buyuk = np.memmap('veri.dat', dtype='float64', mode='w+', shape=(10_000_000,))
+buyuk[:] = np.arange(10_000_000)       # diske yazilir, RAM'e degil
+buyuk.flush()
+
+# 2) Sonra: RAM'e KOPYALAMADAN ac, sadece eristigin parca bellege gelir
+harita = np.memmap('veri.dat', dtype='float64', mode='r', shape=(10_000_000,))
+print(harita[5_000_000])               # sadece bu deger okunur
+print(harita[:1000].mean())            # sadece ilk 1000 bellege gelir
+```
+
+<Callout type="ipucu">
+**Hangisini ne zaman?** Veri **satır temelli** (CSV/log/JSON) ise → generator + chunk'lama (pandas `chunksize`). Veri **sayısal dizi** (görüntü, sinyal, matris) ve diske sığıyor ama RAM'e sığmıyorsa → `np.memmap`. Çok büyük tablolar için (Pro Mod) Dask veya Polars'ın "lazy" modu out-of-core'u otomatik yapar.
+</Callout>
+
+## 🔬 Adım Adım
+1. **"Hepsini yükleme" refleksi kır:** `readlines()`, `fetchall()`, dev list comprehension → OOM riski.
+2. **Lazy'ye çevir:** `[...]` yerine `(...)` generator; fonksiyonda `return liste` yerine `yield`.
+3. **Chunk seç:** Dosya/sorgu için parça boyutu belirle (örn. 10.000 satır); her parçayı işle, bırak.
+4. **Pipeline kur:** oku → filtrele → dönüştür → topla; her adım generator, ara liste yok.
+5. **Sayısal devasa dizi:** `np.memmap` ile diskten haritala, sadece gereken parçaya eriş.
+6. **Ölç:** `tracemalloc` ile tepe belleği kontrol et — sabit mi kalıyor, yoksa veriyle mi büyüyor?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Generator'ı kazara listeye çevirmek.** `list(generator)` ya da `sorted(generator)` tüm elemanları belleğe alır — lazy avantajı yok olur, OOM döner. Sadece *gerçekten* hepsi aynı anda gerekiyorsa listele; yoksa akışta kal.
+</Callout>
+
+<Callout type="uyari">
+**Generator tek seferliktir.** Bir generator'ı bir kez dolaştıktan sonra tekrar dolaşamazsın (boşalır). İki kez gerekiyorsa ya yeniden üret ya `itertools.tee` kullan ya da (küçükse) listele. Bunu unutmak "ikinci döngü boş çıktı" hatası verir.
+</Callout>
+
+<Callout type="uyari">
+**Çok küçük chunk = yavaş I/O.** `chunksize=1` her satır için ayrı okuma yapar, korkunç yavaştır. Çok büyük chunk = OOM. Denge bul: genelde 10.000–100.000 satır. Doğru chunk boyutunu ölçerek seç.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="34-performans/buyuk-veri-out-of-core/ex1"
+  prompt="Lazy pipeline. 1'den 1.000.000'a kadar sayılardan SADECE 3'e bölünenlerin karesini üreten bir generator zinciri kur, sonra ilk 4 sonucu 'ilk_dort' listesine al. Belleğe milyon eleman ALMA; generator/next kullan. (3'ün karesi=9, 6=36, 9=81, 12=144)"
+  starterCode={`def sayilar(n):\n    for i in range(1, n + 1):\n        yield i\n\n# 3'e bolunenleri sec, kareye al, ilk 4'u cek\nuc_kat = (x for x in sayilar(1000000) if x % 3 == 0)\nkareler = (x * x for x in uc_kat)\nilk_dort = None`}
+  tests={`assert ilk_dort == [9, 36, 81, 144]`}
+  hintOnFail={`ilk_dort = [next(kareler) for _ in range(4)]`}
+  solution={`def sayilar(n):\n    for i in range(1, n + 1):\n        yield i\n\nuc_kat = (x for x in sayilar(1000000) if x % 3 == 0)\nkareler = (x * x for x in uc_kat)\nilk_dort = [next(kareler) for _ in range(4)]`}
+/>
+
+## 📝 Özet
+- **Out-of-core:** belleğe sığmayan veriyi, hepsini yüklemeden parça parça işlemek.
+- **Generator (lazy):** `(...)` / `yield` — eleman istendikçe üretir, **sabit bellek**; `[...]` (eager) tümünü tutar.
+- **Chunk'lama:** `pd.read_csv(..., chunksize=N)` — tek satır (yavaş) ile tüm dosya (OOM) arası denge.
+- **Pipeline:** generator'ları zincirle (oku→filtrele→dönüştür); hiçbir ara adım tüm veriyi tutmaz.
+- **`np.memmap`** (Pro Mod): diskteki devasa sayısal diziyi RAM'e kopyalamadan indeksle.
+- Tuzaklar: generator'ı `list()`'lemek, tek-seferlik olduğunu unutmak, çok küçük chunk seçmek.

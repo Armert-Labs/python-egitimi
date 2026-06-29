@@ -1,0 +1,191 @@
+---
+title: "Mini Proje: İş Yükü Sınıflandırıcı"
+description: "Bir işin I/O-bound mu CPU-bound mu olduğunu ölçerek teşhis eden ve doğru eşzamanlılık modelini öneren bir laboratuvar"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track'te öğrendiğin her şeyi tek bir araçta birleştireceksin: bir işin **I/O-bound mu CPU-bound mu** olduğunu *ölçerek* teşhis eden, sonra **karar tablosuna** göre doğru modeli (`threading` / `async` / `multiprocessing` / NumPy) öneren bir **iş yükü sınıflandırıcı**. Tahminle değil, somut benchmark'la karar vermeyi pratik edeceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doktorun teşhisi:** İyi bir doktor ilacı *tahminle* yazmaz; önce **ateş ölçer, tahlil ister**. Eşzamanlılıkta da öyle: "galiba yavaş, thread ekleyeyim" demek, hastayı muayene etmeden ilaç yazmaktır.
+
+Bizim "ateş ölçerimiz" şu olacak: bir işi çalıştırırken hem **duvar saati süresini** (wall time — gerçekte geçen zaman) hem **CPU süresini** (process time — işlemcinin gerçekten meşgul olduğu zaman) ölçeriz.
+
+- CPU süresi ≈ duvar süresi → işlemci hep meşguldü → **CPU-bound** (ilaç: `multiprocessing` / NumPy).
+- CPU süresi ≪ duvar süresi → çoğu zaman *beklendi* → **I/O-bound** (ilaç: `threading` / `async`).
+</Callout>
+
+## 📖 Plan
+
+Sınıflandırıcıyı üç parçada kuracağız:
+
+1. **Teşhis (`siniflandir`):** Bir fonksiyonu çalıştırıp wall ve CPU sürelerini ölç; oranına göre "cpu-bound" / "io-bound" etiketi ver.
+2. **Reçete (`arac_sec`):** Türe ve iş sayısına göre karar tablosundan doğru aracı öner.
+3. **Kanıt (benchmark):** CPU-bound bir işte "önce vektörleştir" kuralını NumPy ile somut ölçerek doğrula.
+
+İlkeler:
+- **Önce ölç, sonra seç.** Araç seçimi veriyle yapılır.
+- **CPU-bound + sayısal → önce NumPy.** Process'e geçmeden algoritmayı/C katmanını dene.
+- **I/O-bound → thread/async; az iş thread, çok iş async.**
+
+## 🧩 Parça 1 — Teşhis: `siniflandir`
+
+Bir işi çalıştırıp CPU/wall oranını ölçen teşhis fonksiyonu. Ağır bir saf-Python hesabıyla deneyince "cpu-bound" demeli (oran ~1.0). Tarayıcıda çalışır:
+
+<PyCell code={`import time
+
+def siniflandir(fn, *args):
+    wall0 = time.perf_counter()      # duvar saati: gercek gecen zaman
+    cpu0 = time.process_time()       # CPU saati: islemci mesgul oldugu zaman
+    fn(*args)
+    wall = time.perf_counter() - wall0
+    cpu = time.process_time() - cpu0
+    # CPU suresi olculemezse (cpu=0) varsayilan olarak hesap kabul et
+    oran = cpu / wall if (wall > 0 and cpu > 0) else 1.0
+    tur = "cpu-bound" if oran > 0.7 else "io-bound"
+    return tur, round(oran, 2)
+
+def agir_hesap(n=2_000_000):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+tur, oran = siniflandir(agir_hesap)
+print("Teshis:", tur, "| CPU/wall orani:", oran)
+print("Hep mesgul oldugundan (oran ~1.0) -> CPU-bound")`} />
+
+<Callout type="ipucu">
+Mantık: bir iş *beklerken* (ağ/disk/uyku) CPU saati ilerlemez ama duvar saati ilerler. Bu yüzden `cpu / wall` oranı küçükse iş çoğunlukla beklemiştir → I/O-bound. Oran 1'e yakınsa işlemci hiç boş kalmamıştır → CPU-bound.
+</Callout>
+
+## 🧩 Parça 2 — Reçete: `arac_sec`
+
+Teşhis "cpu" mu "io" mu dedikten sonra, karar tablosundan aracı öneren saf mantık. Tarayıcıda çalışır:
+
+<PyCell code={`def arac_sec(tur, is_sayisi):
+    if tur == "cpu":
+        return "multiprocessing"          # gercek paralellik (GIL asilir)
+    # tur == "io":
+    if is_sayisi >= 100:
+        return "async"                    # binlerce beklemeyi tek thread'de
+    return "threading"                    # az sayida bekleme
+
+ornekler = [
+    ("cpu", 4),     ("io", 5),
+    ("io", 500),    ("cpu", 64),
+]
+for tur, n in ornekler:
+    print(f"tur={tur:>3}  is_sayisi={n:>3}  ->  {arac_sec(tur, n)}")`} />
+
+## 🧩 Parça 3 — Kanıt: "önce vektörleştir"
+
+CPU-bound bir iş bulduğunda ilk refleks `multiprocessing` değil, mümkünse **NumPy ile vektörleştirmek** olmalı; C katmanı çoğu zaman process açmaya gerek bırakmadan kazandırır. Ölçelim (tarayıcıda çalışır):
+
+<PyCell code={`import numpy as np
+import timeit
+
+def saf_python():
+    return sum(i * i for i in range(300_000))
+
+def numpy_vektorel():
+    a = np.arange(300_000)
+    return int((a * a).sum())
+
+t_py = timeit.timeit(saf_python, number=20) / 20
+t_np = timeit.timeit(numpy_vektorel, number=20) / 20
+
+print(f"Saf Python: {t_py*1000:.1f} ms")
+print(f"NumPy     : {t_np*1000:.1f} ms")
+print(f"Hizlanma  : ~{t_py/t_np:.0f}x")
+print("Ders: CPU-bound'da once vektorlestir; cogu zaman process'e gerek kalmaz.")`} packages={['numpy']} />
+
+Gerçek `threading` vs `multiprocessing` farkını CPU-bound işte ölçmek için tarayıcı yetmez (gerçek thread/process yok). Aşağıdaki kıyaslamayı yerel makinende çalıştır:
+
+```python
+import time
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+
+def agir_hesap(n):
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+N = 20_000_000
+isler = [N, N, N, N]
+
+# 1) Sirali
+t0 = time.perf_counter()
+[agir_hesap(n) for n in isler]
+print("Sirali         :", round(time.perf_counter() - t0, 2), "sn")
+
+# 2) Thread havuzu (CPU-bound -> GIL yuzunden HIZLANMAZ)
+t0 = time.perf_counter()
+with ThreadPoolExecutor(max_workers=4) as ex:
+    list(ex.map(agir_hesap, isler))
+print("ThreadPool     :", round(time.perf_counter() - t0, 2), "sn")
+
+# 3) Process havuzu (CPU-bound -> GERCEKTEN hizlanir)
+t0 = time.perf_counter()
+with ProcessPoolExecutor(max_workers=4) as ex:
+    list(ex.map(agir_hesap, isler))
+print("ProcessPool    :", round(time.perf_counter() - t0, 2), "sn")
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Bu kıyaslamayı `uv run python dosya.py` ile çalıştır. ThreadPool'un sıralıyla **neredeyse aynı** (GIL), ProcessPool'un ise **~çekirdek katı** hızlandığını kendi gözünle ölç. Sonra `agir_hesap`'ı bir NumPy vektör işlemiyle değiştirip ThreadPool'un *bu sefer* hızlandığını gör (NumPy C'de GIL'i bırakır).
+</Callout>
+
+## 🔬 Adım adım
+1. **Teşhis et:** İşi `siniflandir` ile çalıştır; CPU/wall oranına bak. Yüksekse CPU-bound, düşükse I/O-bound.
+2. **Türü ve ölçeği belirle:** İş sayısı kaç? Birkaç tane mi, binlerce mi?
+3. **Reçeteyi uygula:** `arac_sec` ile aracı seç. CPU → `multiprocessing`; I/O + az → `threading`; I/O + çok → `async`.
+4. **CPU-bound ise önce vektörleştir:** NumPy ile dene; çoğu zaman process açmaya gerek kalmaz.
+5. **Doğrula:** Seçtiğin modeli uygulayıp tekrar ölç. Beklediğin hızlanma geldi mi? Gelmediyse teşhise geri dön.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçmeden araç seçmek.** "Galiba I/O" deyip async'e sarılmak, aslında CPU-bound bir işte hiçbir şey kazandırmaz. Önce `siniflandir` ile teşhis koy, sonra reçete yaz.
+</Callout>
+
+<Callout type="uyari">
+**CPU-bound görünce hemen `multiprocessing`'e atlamak.** Sayısal bir işse önce NumPy vektörleştirmesini dene; process başlatma ve veri taşıma maliyetinden kaçınırsın. Process, vektörleştirme yetmediğinde devreye girer.
+</Callout>
+
+<Callout type="uyari">
+**Tek ölçümle karar vermek.** Tek çalıştırma yanıltıcı olabilir (ısınma, arka plan yükü). `timeit` ile birden çok kez ölç, ortalamaya bak. Küçük farklara değil, kat farklarına güven.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/mini-proje-yuk-siniflandirici/ex1"
+  prompt="Karar motorunu yaz: arac_sec(tur, is_sayisi). tur 'cpu' ise 'multiprocessing'; tur 'io' ve is_sayisi 100 veya daha fazlaysa 'async'; tur 'io' ve is_sayisi 100'den azsa 'threading' döndür."
+  starterCode={`def arac_sec(tur, is_sayisi):\n    # tur: 'cpu' veya 'io'; is_sayisi: kac is var\n    ...`}
+  tests={`assert arac_sec("cpu", 4) == "multiprocessing"\nassert arac_sec("cpu", 64) == "multiprocessing"\nassert arac_sec("io", 5) == "threading"\nassert arac_sec("io", 99) == "threading"\nassert arac_sec("io", 100) == "async"\nassert arac_sec("io", 5000) == "async"`}
+  hintOnFail={`def arac_sec(tur, is_sayisi):\n    if tur == "cpu":\n        return "multiprocessing"\n    return "async" if is_sayisi >= 100 else "threading"`}
+  solution={`def arac_sec(tur, is_sayisi):\n    if tur == "cpu":\n        return "multiprocessing"\n    if is_sayisi >= 100:\n        return "async"\n    return "threading"`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] `siniflandir` ağır hesabı **cpu-bound** olarak etiketliyor (oran ~1.0).
+- [ ] `arac_sec` dört durumu da doğru veriyor (cpu, io-az, io-çok).
+- [ ] NumPy benchmark'ı saf Python'a göre belirgin hızlanma gösteriyor.
+- [ ] Yerelde ThreadPool'un CPU-bound'da hızlandırmadığını, ProcessPool'un hızlandırdığını ölçtüm.
+- [ ] Karar mantığını "önce ölç, sonra seç" ilkesiyle kurdum (tahminle değil).
+
+## 📝 Özet
+- **İş yükü sınıflandırıcı** = teşhis (`siniflandir`) + reçete (`arac_sec`) + kanıt (benchmark).
+- Teşhis aracı **CPU/wall oranı**na bakar: ~1.0 → CPU-bound, düşük → I/O-bound.
+- Reçete karar tablosudur: CPU → `multiprocessing`; I/O az → `threading`; I/O çok → `async`.
+- **CPU-bound + sayısal** ilk refleks: NumPy ile vektörleştir; çoğu zaman process'e gerek kalmaz.
+- Altın kural: **önce ölç, sonra seç** — ve seçtikten sonra tekrar ölçerek doğrula.

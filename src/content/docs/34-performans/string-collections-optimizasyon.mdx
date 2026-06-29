@@ -1,0 +1,136 @@
+---
+title: "String ve Koleksiyon Optimizasyonu"
+description: "join vs += tuzağı, Counter/defaultdict, lru_cache memoization ve kopyalama maliyeti"
+sidebar:
+  order: 1.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste senior'ın **otomatik** uyguladığı günlük algoritmik kazanımları öğreneceksin: string birleştirmede `+=` yerine `"".join` (klasik `O(n²)` tuzağı), sayım için `Counter`, gruplama için `defaultdict`, tekrarlı hesabı saklamak için `lru_cache` **memoization** (sonucu hatırlama), ve gereksiz **kopyalama** maliyetinden kaçınma. Bunlar büyük kütüphane değil; doğru standart araçla doğru işi yapmak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tuğla tuğla duvar mı, hazır panel mi?** Bir duvar öreceksin. `+=` ile string birleştirmek şuna benzer: her yeni tuğlada **tüm duvarı yıkıp** baştan, bir tuğla fazlasıyla yeniden örersin. 1000 tuğla için 1+2+3+...+1000 hareket — devasa israf.
+
+`"".join(parcalar)` ise: önce tüm tuğlaları yere dizersin, sonra **tek seferde** duvarı kurarsın. Toplam tuğla sayısı kadar hareket, fazlası yok. Aynı duvar, ama biri `O(n²)` diğeri `O(n)`. String'ler Python'da **değişmez** (immutable) olduğu için `+=` her seferinde yeni string kopyalar — tuzak buradadır.
+</Callout>
+
+## 📖 Kavram
+**String `+=` tuzağı:** Python string'leri **değişmezdir**; `s += parca` her seferinde yeni bir string yaratıp eskisini kopyalar. Döngüde yaparsan toplam iş `O(n²)` olur. Doğrusu: parçaları bir listede topla, sonunda **`"".join(liste)`** ile tek hamlede birleştir → `O(n)`.
+
+**`collections.Counter`** — bir dizideki elemanları saymak için hazır araç. Elle `dict` tutup `if key in d: d[key]+=1 else ...` yazmak yerine `Counter(veri)`. Hem kısa hem hızlı; `most_common(k)` ile en sık k elemanı verir.
+
+**`collections.defaultdict`** — olmayan anahtara erişince otomatik varsayılan değer üretir. Gruplama için ideal: `d = defaultdict(list); d[anahtar].append(x)` — anahtar yoksa boş liste açar, `KeyError` yok.
+
+**`functools.lru_cache` (memoization):** Aynı argümanla tekrar tekrar çağrılan pahalı bir fonksiyonun sonucunu **saklar**; ikinci çağrıda hesaplamadan hazır sonucu döndürür. Fonksiyonun başına `@lru_cache` koyarsın. "Tahtaya yazıp bir daha hesaplamamak."
+
+**Kopyalama maliyeti:** `yeni = liste[:]`, `sorted(buyuk)`, `list(buyuk)` gibi işlemler tüm veriyi **kopyalar** (`O(n)` bellek + zaman). Gerek yoksa yerinde çalış (`liste.sort()`), gereksiz `list(...)` sarmalamalarından kaçın.
+
+## ▶️ Canlı Örnek
+`+=` ile `join` farkını ölçelim — fark büyük veride şoke eder.
+
+<PyCell code={`import timeit
+
+kur = "parcalar = [str(i) for i in range(20000)]"
+
+arti_esit = """
+s = ""
+for p in parcalar:
+    s += p
+"""
+join_ile = 's = "".join(parcalar)'
+
+t_arti = timeit.timeit(arti_esit, setup=kur, number=50)
+t_join = timeit.timeit(join_ile, setup=kur, number=50)
+print("+= ile birlestirme (O(n^2)):", round(t_arti, 4), "s")
+print("join ile (O(n))           :", round(t_join, 4), "s")
+print("join yaklasik", round(t_arti / t_join, 0), "kat hizli")`} />
+
+`Counter` ve `defaultdict` ile temiz, hızlı sayım/gruplama:
+
+<PyCell code={`from collections import Counter, defaultdict
+
+kelimeler = "elma armut elma kiraz armut elma kiraz muz".split()
+
+# Sayma: Counter tek satir
+sayim = Counter(kelimeler)
+print("Sayim:", dict(sayim))
+print("En sik 2:", sayim.most_common(2))
+
+# Gruplama: uzunluga gore grupla
+gruplar = defaultdict(list)
+for k in kelimeler:
+    gruplar[len(k)].append(k)     # anahtar yoksa otomatik bos liste
+print("Uzunluga gore:", dict(gruplar))`} />
+
+`lru_cache` ile memoization — tekrarlı çağrı patlamasını önler. Önbelleksiz Fibonacci `O(2^n)`, önbellekli `O(n)`:
+
+<PyCell code={`import timeit
+from functools import lru_cache
+
+def fib_yavas(n):
+    if n < 2:
+        return n
+    return fib_yavas(n - 1) + fib_yavas(n - 2)   # ayni n'ler tekrar tekrar hesaplanir
+
+@lru_cache(maxsize=None)
+def fib_hizli(n):
+    if n < 2:
+        return n
+    return fib_hizli(n - 1) + fib_hizli(n - 2)   # her n bir kez hesaplanir, sonra hatirlanir
+
+t_yavas = timeit.timeit(lambda: fib_yavas(30), number=5)
+t_hizli = timeit.timeit(lambda: fib_hizli(30), number=5)
+print("Onbeleksiz fib(30):", round(t_yavas, 4), "s")
+print("lru_cache ile      :", round(t_hizli, 6), "s")
+print("Onbellek bilgisi   :", fib_hizli.cache_info())`} />
+
+## 🔬 Adım Adım
+1. **String döngüsü gördün mü?** Döngüde `s += ...` varsa → parçaları listeye topla, sonunda `"".join(...)`.
+2. **Sayım mı?** Elle `dict` ile saymak yerine `Counter(veri)`; en sıklar için `most_common`.
+3. **Gruplama mı?** `if key in d` kontrolü yerine `defaultdict(list)` + `append`.
+4. **Aynı argümanla tekrar çağrı mı?** Pahalı saf fonksiyona `@lru_cache` koy.
+5. **Kopyalama gerekli mi?** `sorted`/`[:]`/`list(...)` bellek + zaman yer; gerekmiyorsa yerinde çalış.
+
+<Callout type="ipucu">
+**`lru_cache` sadece "saf" fonksiyonlarda güvenli.** Fonksiyon aynı girdiye hep aynı çıktıyı vermeli ve yan etkisi olmamalı (dosya yazma, rastgele sayı, zaman okuma içermemeli). Ayrıca argümanlar **hashlenebilir** olmalı (liste/dict argüman veremezsin; tuple'a çevir). `maxsize` ile önbellek boyutunu sınırla, `None` sınırsızdır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Döngüde `+=` ile string büyütmek.** Klasik gizli `O(n²)`. Küçük metinde fark edilmez, log/CSV üretirken büyük metinde program kilitlenir. Her zaman listeye topla + `"".join`.
+</Callout>
+
+<Callout type="uyari">
+**Değiştirilebilir argümana `lru_cache` koymak.** `@lru_cache`'li fonksiyona liste/dict geçirirsen `TypeError: unhashable` alırsın. Ayrıca yan etkili (rastgele, tarih, I/O) fonksiyonu önbelleğe almak **yanlış sonuç** verir — önbellek eski değeri döndürür.
+</Callout>
+
+<Callout type="uyari">
+**Gereksiz kopyalama.** Sadece dolaşmak için `for x in list(buyuk_set):` yazmak boş yere kopya üretir; doğrudan `for x in buyuk_set:` yeter. Büyük listeyi `sorted` ile kopyalamak yerine sırası önemsizse hiç sıralama, gerekiyorsa `liste.sort()` ile yerinde sırala.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="34-performans/string-collections-optimizasyon/ex1"
+  prompt="Verimli birleştirme. sayilar = list(range(1, 101)) var. Her sayıyı stringe çevirip aralarına '-' koyarak tek bir string yap ('1-2-3-...-100') ve 'metin' değişkenine ata. Döngüde += KULLANMA; join kullan."
+  starterCode={`sayilar = list(range(1, 101))\n# metin = '-'.join(...) ile birlestir\nmetin = None`}
+  tests={`assert metin.startswith('1-2-3')\nassert metin.endswith('99-100')\nassert metin.count('-') == 99`}
+  hintOnFail={`metin = '-'.join(str(s) for s in sayilar)`}
+  solution={`sayilar = list(range(1, 101))\nmetin = '-'.join(str(s) for s in sayilar)`}
+/>
+
+## 📝 Özet
+- **String `+=` döngüde `O(n²)`:** parçaları listeye topla, `"".join(liste)` ile tek hamlede birleştir (`O(n)`).
+- **`Counter(veri)`** sayım için; **`most_common(k)`** en sık k eleman.
+- **`defaultdict(list)`** gruplama için; olmayan anahtara otomatik varsayılan, `KeyError` yok.
+- **`@lru_cache`** memoization: aynı argümanlı pahalı saf fonksiyonun sonucunu hatırlar (Fibonacci `O(2^n)` → `O(n)`).
+- **Kopyalamadan kaçın:** gereksiz `list(...)`/`[:]`/`sorted` bellek + zaman yer; yerinde çalış.
+- Bunlar büyük kütüphane değil — doğru **standart araçla** doğru işi yapmak.

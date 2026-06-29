@@ -1,0 +1,150 @@
+---
+title: "Mini Proje: Paralel İndirici ve İşleyici"
+description: "ThreadPoolExecutor ile paralel indirme, ProcessPoolExecutor ile CPU işleme, as_completed ve ilerleme gösterimi"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek bir projede paralelliğin **iki yüzünü** birleştireceksin: çok sayıda dosyayı/URL'yi **`ThreadPoolExecutor`** ile (I/O-bound = indirme) paralel indirmek, sonra her dosyayı **`ProcessPoolExecutor`** ile (CPU-bound = hash/işleme) paralel işlemek. Aradaki köprü `as_completed` ile **ilk biteni hemen işlemek** ve bir **ilerleme çubuğu** göstermek olacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo deposu:** İndirme aşaması, kamyonların depoya kutu **getirmesidir** (çoğunlukla yolda beklenir = I/O → thread'ler). İşleme aşaması, depoda her kutuyu **açıp tartmaktır** (saf kas gücü = CPU → süreçler). Akıllı depo, kamyon gelir gelmez kutuyu **hemen işleme bandına** koyar (as_completed); tüm kamyonların gelmesini beklemez.
+</Callout>
+
+## 🗺️ Plan
+1. **Girdi:** İndirilecek kaynakların listesi (URL'ler veya dosya adları).
+2. **İndirme (I/O):** `ThreadPoolExecutor` ile paralel indir; her indirme bir `Future`.
+3. **İlk biteni yakala:** `as_completed` ile indirilen veriyi **biter bitmez** işleme kuyruğuna ver.
+4. **İşleme (CPU):** İndirilen içeriği `ProcessPoolExecutor` ile paralel işle (örn. hash hesapla, boyut çıkar).
+5. **İlerleme:** Kaç iş bitti / toplam kaç — basit bir metin çubuğuyla göster.
+6. **Toparlama:** Sonuçları topla, hataları ayrı raporla.
+
+## 🧩 Parçalar
+- **`indir(kaynak)`** → tek bir kaynağı indirir, ham baytları döndürür (I/O-bound).
+- **`isle(veri)`** → indirilen baytları işler, örn. SHA-256 hash + boyut döndürür (CPU-bound).
+- **`ilerleme_cubugu(biten, toplam)`** → metin tabanlı ilerleme göstergesi (saf Python, her yerde çalışır).
+- **Akış:** thread havuzu indirir → `as_completed` → process havuzu işler → sonuç + ilerleme.
+
+## 💻 Kod
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek ağ indirme + thread/process tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python indirici.py` ile dene. Bağımlılık gerekmez (stdlib `urllib`, `hashlib`); `ProcessPoolExecutor` için kodu `if __name__ == "__main__":` içinde tut.
+</Callout>
+
+```python
+import hashlib
+import urllib.request
+from concurrent.futures import (
+    ThreadPoolExecutor, ProcessPoolExecutor, as_completed,
+)
+
+# --- I/O-bound: indirme (thread'e uygun) ---
+def indir(url):
+    with urllib.request.urlopen(url, timeout=10) as cevap:
+        return url, cevap.read()           # (kaynak, ham baytlar)
+
+# --- CPU-bound: işleme (process'e uygun) ---
+def isle(veri):
+    url, baytlar = veri
+    ozet = hashlib.sha256(baytlar).hexdigest()   # saf hesap
+    return {"url": url, "boyut": len(baytlar), "sha256": ozet[:12]}
+
+# --- İlerleme göstergesi (saf Python) ---
+def ilerleme_cubugu(biten, toplam, genislik=20):
+    oran = biten / toplam if toplam else 1
+    dolu = int(oran * genislik)
+    return "[" + "#" * dolu + "-" * (genislik - dolu) + f"] {biten}/{toplam}"
+
+def calistir(urller):
+    sonuclar, hatalar = [], []
+    toplam = len(urller)
+    inen = []
+
+    # 1) Paralel indir (I/O) — ilk biteni hemen al
+    with ThreadPoolExecutor(max_workers=8) as t_havuz:
+        future_url = {t_havuz.submit(indir, u): u for u in urller}
+        for i, fut in enumerate(as_completed(future_url), start=1):
+            url = future_url[fut]
+            try:
+                inen.append(fut.result())
+            except Exception as e:
+                hatalar.append((url, str(e)))
+            print(ilerleme_cubugu(i, toplam) + "  (indirme)")
+
+    # 2) Paralel işle (CPU)
+    with ProcessPoolExecutor(max_workers=4) as p_havuz:
+        for i, fut in enumerate(
+            as_completed([p_havuz.submit(isle, v) for v in inen]), start=1
+        ):
+            try:
+                sonuclar.append(fut.result())
+            except Exception as e:
+                hatalar.append(("isleme", str(e)))
+            print(ilerleme_cubugu(i, len(inen)) + "  (isleme)")
+
+    return sonuclar, hatalar
+
+if __name__ == "__main__":
+    urller = [
+        "https://example.com",
+        "https://example.org",
+        "https://example.net",
+    ]
+    sonuclar, hatalar = calistir(urller)
+    for s in sonuclar:
+        print(s)
+    if hatalar:
+        print("HATALAR:", hatalar)
+```
+
+Aşağıdaki PyCell, projenin **ilerleme çubuğu** parçasını (saf Python) gerçekten çalıştırır:
+
+<PyCell code={`# Projenin saf-Python parçası: metin tabanlı ilerleme çubuğu.
+def ilerleme_cubugu(biten, toplam, genislik=20):
+    oran = biten / toplam if toplam else 1
+    dolu = int(oran * genislik)
+    return "[" + "#" * dolu + "-" * (genislik - dolu) + f"] {biten}/{toplam}"
+
+toplam = 5
+for biten in range(0, toplam + 1):
+    print(ilerleme_cubugu(biten, toplam))
+print()
+print("Gerçek projede her iş bitince (as_completed) bu çubuğu güncellersin.")`} />
+
+## 🔬 Adım adım
+1. **İndirme havuzu** `ThreadPoolExecutor(max_workers=8)` → ağ beklemeleri üst üste biner, 8 indirme aynı anda akar.
+2. Her indirmeyi `submit` ile gönderir, `future_url` sözlüğünde URL'ye eşlersin (hangi Future hangi URL'ye ait).
+3. `as_completed` → bir indirme **biter bitmez** sonucunu alırsın; yavaş URL'yi beklemeden ilerlersin. Hata olan URL'yi `hatalar`'a yazıp devam edersin.
+4. **İşleme havuzu** `ProcessPoolExecutor(max_workers=4)` → indirilen baytların hash'i CPU-bound olduğu için süreçlerle gerçek paralellik kazanırsın.
+5. **İlerleme çubuğu** her iş bittikçe `biten/toplam` oranını gösterir; kullanıcı işin nerede olduğunu görür.
+6. `if __name__ == "__main__":` → `ProcessPoolExecutor` süreçleri dosyayı import edeceği için zorunludur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **İndirme için process kullanmak:** İndirme I/O-bound'dur; süreç açmak boşa maliyettir. İndirmede **thread**, işlemede **process** kullan.
+- **`as_completed` yerine sıralı `result()`:** İlk işin bitmesini beklersen yavaş URL tüm akışı tıkar. İlk biteni işlemek için `as_completed` şart.
+- **Hataları yutmak:** Bir indirme/işleme çökünce tüm program durmasın; her `result()`'ı try/except ile sar, hatayı ayrı raporla.
+- **`__main__` korumasını unutmak:** `ProcessPoolExecutor` kullanan dosyada bu koruma yoksa sonsuz süreç üretir.
+- **Çok büyük `max_workers`:** Yüzlerce thread/process açmak sistemi boğar. I/O'da onlarca thread, CPU'da `os.cpu_count()` kadar process mantıklıdır.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] İndirme `ThreadPoolExecutor` ile (I/O-bound), işleme `ProcessPoolExecutor` ile (CPU-bound) yapılıyor mu?
+- [ ] `as_completed` ile ilk biten iş hemen işleniyor mu?
+- [ ] Her `Future` girdisine (URL) eşlendi mi?
+- [ ] Hatalar try/except ile yakalanıp ayrı raporlanıyor mu?
+- [ ] İlerleme çubuğu `biten/toplam` doğru gösteriyor mu?
+- [ ] `ProcessPoolExecutor` kodu `if __name__ == "__main__":` içinde mi?
+
+## 📝 Özet
+- Proje, paralelliğin iki yüzünü birleştirir: **indirme = I/O → `ThreadPoolExecutor`**, **işleme = CPU → `ProcessPoolExecutor`**.
+- **`as_completed`** köprüsü, indirilen veriyi biter bitmez işlemeye verir; yavaş işi beklemezsin.
+- Her `Future` girdisine eşlenir, hatalar ayrı toplanır, **ilerleme çubuğu** kullanıcıya durum gösterir.
+- `ProcessPoolExecutor` için **`__main__` koruması** ve doğru `max_workers` seçimi production'da kritiktir.

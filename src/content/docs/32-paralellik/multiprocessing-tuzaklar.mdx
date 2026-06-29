@@ -1,0 +1,130 @@
+---
+title: multiprocessing Tuzakları - spawn, pickle ve __main__
+description: "spawn/fork/forkserver başlatma yöntemleri, pickle sınırları, __main__ koruması ve fork ile BLAS deadlock tuzağı"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`multiprocessing`'in sessizce hata yapmaya en açık yanlarını öğreneceksin: süreç **başlatma yöntemleri** (`spawn`/`fork`/`forkserver`), bir işçiye gönderilecek verinin **pickle'lanabilir** olması zorunluluğu, `if __name__ == "__main__":` korumasının *neden* hayati olduğu ve `fork` ile NumPy/BLAS karışınca oluşan **sessiz deadlock**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yeni işçiyi nasıl hazırlarsın?** İki yol var. **fork** = mevcut işçinin *anlık fotokopisini* çekersin; her şeyi (hafızası, yarım işleri) hazır gelir ama yarım kalmış işler bazen bozuk kopyalanır. **spawn** = sıfırdan yeni bir işçi yetiştirirsin; temizdir ama ona her şeyi (fonksiyonları, veriyi) **paket halinde yollaman** gerekir. İşte o paket "pickle"dır. Paketlenemeyen şeyi (örneğin bir lambda) yeni işçiye gönderemezsin.
+</Callout>
+
+## 📖 Kavram
+Yeni süreç oluşturmanın üç yöntemi vardır:
+
+- **`fork`** → Linux varsayılanı. Ana süreci kopyalar; hızlıdır ama **thread + kilit tutan kütüphaneler** (NumPy'nin BLAS'ı gibi) yarım durumda kopyalanınca **deadlock** olabilir.
+- **`spawn`** → Windows ve macOS (Python 3.8+) varsayılanı. Sıfırdan temiz yorumlayıcı başlatır; bu yüzden **her şey pickle ile gönderilir** ve dosya yeniden **import edilir** → bu da `__main__` korumasını zorunlu kılar.
+- **`forkserver`** → Önce temiz bir "sunucu" süreç kurar, yeni işçileri ondan fork eder. `fork`'un hızını `spawn`'ın güvenliğiyle dengeler.
+
+**pickle**, bir Python nesnesini bayt dizisine çeviren standart serileştirmedir. `spawn`/`forkserver`'da işçiye giden fonksiyon ve veri **pickle'lanabilmeli**. Pickle'lanamayanlar: `lambda`, iç içe (yerel) fonksiyonlar, açık dosya/soket nesneleri, bazı kapanışlar (closure).
+
+<Callout type="uyari">
+**`__main__` koruması neden şart?** `spawn`'da her yeni süreç senin dosyanı baştan **import eder**. Eğer süreç başlatan kod modülün en üst seviyesindeyse, her yeni süreç yine süreç başlatır → **sonsuz süreç patlaması**. `if __name__ == "__main__":` bloğu bunu durdurur: o blok yalnızca asıl çalıştırılan dosyada işler, import edilince atlanır.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek süreç oluşturan bu kodlar tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. Başlatma yöntemini **dosya başında bir kez** ayarla.
+</Callout>
+
+Başlatma yöntemini seçmek ve güvenli iskelet:
+
+```python
+import multiprocessing as mp
+
+def kare(x):                      # modül seviyesinde -> pickle'lanabilir
+    return x * x
+
+if __name__ == "__main__":
+    mp.set_start_method("spawn")  # platformdan bağımsız, güvenli
+    with mp.Pool(4) as havuz:
+        print(havuz.map(kare, [1, 2, 3, 4]))
+```
+
+Pickle tuzağı — bu **çalışmaz**, çünkü `lambda` ve yerel fonksiyon gönderilemez:
+
+```python
+if __name__ == "__main__":
+    with mp.Pool(4) as havuz:
+        # HATA: lambda pickle'lanamaz -> PicklingError
+        havuz.map(lambda x: x * x, [1, 2, 3])
+
+        def ic_fonksiyon(x):       # yerel (iç) fonksiyon da pickle'lanamaz
+            return x * x
+        havuz.map(ic_fonksiyon, [1, 2, 3])   # yine HATA
+```
+
+`fork` + NumPy/BLAS tuzağı (Linux'ta sessiz deadlock):
+
+```python
+# fork, BLAS gibi iç thread'li kütüphaneleri kilit tutarken kopyalayabilir.
+# Sonuç: alt süreç bazen sessizce DONAR (hata bile vermez).
+# Çözüm: thread tutan ağır kütüphanelerle 'spawn' veya 'forkserver' kullan.
+mp.set_start_method("spawn")   # fork yerine
+```
+
+Aşağıdaki PyCell, `pickle`'ın neyi paketleyip neyi paketleyemediğini **gerçekten çalışarak** gösterir:
+
+<PyCell code={`import pickle
+
+def kare(x):              # modül seviyesinde tanımlı -> pickle'lanabilir
+    return x * x
+
+lamb = lambda x: x * x    # lambda -> pickle'lanabilir DEĞİL
+
+def kontrol(ad, nesne):
+    try:
+        pickle.dumps(nesne)
+        print(f"  {ad:8} -> pickle'lanabilir: EVET")
+    except Exception as e:
+        print(f"  {ad:8} -> pickle'lanabilir: HAYIR ({type(e).__name__})")
+
+print("Bir işçiye (spawn) gönderilebilir mi?")
+kontrol("kare", kare)        # EVET
+kontrol("lambda", lamb)      # HAYIR
+kontrol("sayi", 42)          # EVET (basit veri)
+kontrol("liste", [1, 2, 3])  # EVET
+print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
+
+## 🔬 Adım adım
+1. `mp.set_start_method("spawn")` → süreçleri temiz başlatır; davranış Windows/macOS/Linux'ta **aynı** olur (taşınabilirlik).
+2. `spawn` dosyayı import ettiği için, süreç başlatan kod **mutlaka** `if __name__ == "__main__":` içinde olmalı; yoksa sonsuz süreç üretir.
+3. İşçiye giden fonksiyon **modül seviyesinde** tanımlı olmalı. `lambda`/iç fonksiyon pickle'lanamaz → `partial` veya normal `def` kullan.
+4. Büyük veriyi argüman olarak yollamak demek, onu **pickle'layıp her sürece kopyalamak** demektir; maliyetlidir (bir sonraki ders: `shared_memory`).
+5. NumPy/SciPy gibi iç thread'li kütüphanelerle çalışıyorsan Linux'ta `fork` yerine `spawn`/`forkserver` seç → sessiz BLAS deadlock'undan kurtul.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **`__main__` korumasını unutmak:** `spawn`'da kodun en üst seviyede süreç başlatması **sonsuz süreç patlamasına** yol açar. Süreç başlatan her şeyi `if __name__ == "__main__":` içine al.
+- **`lambda`/yerel fonksiyon göndermek:** `Pool.map(lambda ...)` `PicklingError` verir. Hedef fonksiyonu modül seviyesinde `def` ile yaz.
+- **Platform farkını yok saymak:** Linux'ta `fork` ile çalışan kod, macOS/Windows'ta `spawn` yüzünden "neden pickle hatası?" diye patlar. Baştan `spawn` seçersen sürpriz yaşamazsın.
+- **`fork` + thread'li kütüphane:** NumPy/BLAS, TensorFlow, requests havuzları... `fork` ile sessizce donabilir. Ağır kütüphanelerde `spawn`/`forkserver` kullan.
+- **Açık dosya/bağlantı nesnesi göndermek:** Dosya tanıtıcıları, soketler, DB bağlantıları pickle'lanamaz. İşçinin içinde **yeniden aç**, dışarıdan gönderme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/multiprocessing-tuzaklar/ex1"
+  prompt="Bir işçiye gönderilecek nesneleri pickle ile test et. 'adaylar' sözlüğündeki her değer için pickle.dumps dene; başarılıysa True, hata verirse False yaz. Sonucu 'gonderilebilir' sözlüğüne (aynı anahtarlarla) koy. Not: lambda pickle'lanamaz."
+  starterCode={`import pickle\ndef kare(x):\n    return x * x\nadaylar = {"sayi": 5, "liste": [1, 2], "lambda": lambda x: x, "fonksiyon": kare}\n# Her degeri pickle.dumps ile dene; sonucu 'gonderilebilir' sozlugune yaz\ngonderilebilir = {}\n`}
+  tests={`assert gonderilebilir == {"sayi": True, "liste": True, "lambda": False, "fonksiyon": True}`}
+  hintOnFail={`for ad, deger in adaylar.items():\n    try:\n        pickle.dumps(deger)\n        gonderilebilir[ad] = True\n    except Exception:\n        gonderilebilir[ad] = False`}
+  solution={`import pickle\ndef kare(x):\n    return x * x\nadaylar = {"sayi": 5, "liste": [1, 2], "lambda": lambda x: x, "fonksiyon": kare}\ngonderilebilir = {}\nfor ad, deger in adaylar.items():\n    try:\n        pickle.dumps(deger)\n        gonderilebilir[ad] = True\n    except Exception:\n        gonderilebilir[ad] = False`}
+/>
+
+## 📝 Özet
+- Üç başlatma yöntemi: **`fork`** (hızlı, Linux, ama thread'li kütüphanelerle riskli), **`spawn`** (temiz, taşınabilir, pickle + import gerektirir), **`forkserver`** (ikisinin dengesi).
+- `spawn` dosyayı yeniden import ettiği için süreç başlatan kod **`if __name__ == "__main__":` içinde olmalı**; yoksa sonsuz süreç patlaması olur.
+- İşçiye giden fonksiyon ve veri **pickle'lanabilmeli**: `lambda`, yerel fonksiyon, açık dosya/soket gönderilemez → modül seviyesinde `def` kullan.
+- NumPy/BLAS gibi iç thread'li kütüphanelerle Linux'ta `fork` **sessiz deadlock** yapabilir; çözüm `spawn`/`forkserver`.

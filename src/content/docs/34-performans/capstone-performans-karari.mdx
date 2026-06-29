@@ -1,0 +1,200 @@
+---
+title: "Capstone: Performans Kararı"
+description: "Darboğazı sınıfla (CPU/IO/bellek/network), doğru eşzamanlılık/hızlandırma aracını seç ve ölç-doğrula"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu capstone projesi tüm performans ve eşzamanlılık fazını **tek karar çerçevesinde** sentezler: bir darboğazı **sınıfla** (CPU mı, IO mu, bellek mi, network mü?), bu sınıfa göre **doğru aracı seç** (vektörizasyon, threading, multiprocessing, asyncio, caching, streaming), ve seçimi **ölç-doğrula döngüsüyle** kanıtla. Senior'ın gerçek işi kod yazmak değil; **doğru aracı seçmektir**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Doktorun teşhisi.** İyi doktor her hastaya aynı ilacı vermez. Önce **teşhis** koyar: ateş mi, kırık mı, enfeksiyon mu? Çünkü kırığa antibiyotik, enfeksiyona alçı işe yaramaz. Yanlış teşhis = yanlış tedavi = boşa emek, hatta zarar.
+
+Performansta da öyle: önce darboğazın **türünü** teşhis et. CPU-bound işe `asyncio` koymak (yanlış ilaç) hiçbir şey hızlandırmaz; IO-bound işe `multiprocessing` koymak gereksiz pahalıdır. Doğru teşhis → doğru araç → gerçek kazanç.
+</Callout>
+
+## 📋 Plan
+Capstone üç fazlıdır:
+1. **Teşhis:** Darboğazı dört sınıftan birine koy — CPU, IO, bellek, network.
+2. **Reçete:** Sınıfa göre doğru aracı seç (karar tablosu).
+3. **Doğrulama:** Seçimi ölç; gerçekten hızlandı mı / kaynak düştü mü kanıtla.
+
+### Darboğaz türleri ve reçeteleri
+
+| Tür | Belirti | Doğru araç |
+|---|---|---|
+| **CPU-bound** | İşlemci %100, hesap ağır (döngü, matris) | Vektörizasyon → numba/Cython → `multiprocessing` / free-threading |
+| **IO-bound** | CPU boş, disk/ağ bekleniyor | `asyncio` (çok bağlantı) veya `threading` (az sayıda) |
+| **Bellek-bound** | RAM doluyor, OOM/swap | Generator + chunk'lama, `np.memmap`, `__slots__` |
+| **Network-bound** | Uzak servis yanıtı bekleniyor | `asyncio` + bağlantı havuzu, caching, batch istek |
+
+**Altın kural:** CPU-bound işte `asyncio`/`threading` (GIL'li Python'da) hızlandırmaz — eşzamanlılık bekleme süresini örtüştürmek içindir, hesap süresini değil. CPU-bound paralellik için `multiprocessing` (ayrı süreçler) ya da free-threading gerekir.
+
+## 🧩 Parçalar
+
+### Faz 1 — Teşhis: CPU mu, IO mu?
+Eşzamanlılık aracı seçmeden önce işin türünü bilmelisin. CPU-bound iş hesapla zaman geçirir; IO-bound iş **bekleyerek** geçirir. `time.perf_counter` (duvar saati: gerçek geçen süre) ve `time.process_time` (CPU süresi) farkı teşhisi söyler.
+
+<PyCell code={`import time
+
+def cpu_bound():
+    toplam = 0
+    for i in range(3000000):     # saf hesap: CPU mesgul
+        toplam += i * i
+    return toplam
+
+def io_bound_simulasyon():
+    time.sleep(0.3)              # bekleme: CPU bos (ag/disk beklemesi gibi)
+    return "yanit"
+
+for ad, fn in [("CPU-bound", cpu_bound), ("IO-bound", io_bound_simulasyon)]:
+    duvar0 = time.perf_counter()
+    islemci0 = time.process_time()
+    fn()
+    duvar = time.perf_counter() - duvar0
+    islemci = time.process_time() - islemci0
+    oran = islemci / duvar if duvar else 0
+    tur = "CPU-bound (islemci ~ duvar)" if oran > 0.5 else "IO-bound (islemci << duvar)"
+    print(f"{ad:18} duvar={duvar:.3f}s islemci={islemci:.3f}s oran={oran:.2f} -> {tur}")`} />
+
+Teşhis kuralı: **CPU süresi ≈ duvar süresi** ise CPU-bound (işlemci hep çalıştı). **CPU süresi ≪ duvar süresi** ise IO-bound (zamanın çoğu beklemekle geçti, işlemci boştaydı). Araç seçimi buradan başlar.
+
+### Faz 2 — Reçete A: CPU-bound → vektörizasyon
+CPU-bound bir işe önce **vektörizasyon** dene (en ucuz kazanç). Threading değil — GIL'li Python'da CPU işini hızlandırmaz.
+
+<PyCell packages={['numpy']} code={`import numpy as np, timeit
+
+N = 1000000
+liste = list(range(N))
+dizi = np.arange(N)
+
+def cpu_dongu():
+    return [x * x + 2 * x for x in liste]      # CPU-bound saf Python
+
+def cpu_vektor():
+    return dizi * dizi + 2 * dizi              # ayni is, vektorel
+
+t1 = timeit.timeit(cpu_dongu, number=10)
+t2 = timeit.timeit(cpu_vektor, number=10)
+print("CPU-bound dongu :", round(t1, 4), "s")
+print("Vektorize       :", round(t2, 4), "s")
+print("Dogru arac (vektor) yaklasik", round(t1 / t2, 1), "kat hizli")`} />
+
+### Faz 2 — Reçete B: IO-bound → eşzamanlılık (kavramsal)
+IO-bound işte kazanç **beklemeyi örtüştürmek**ten gelir; tarayıcıda gerçek paralel çalışmaz, fikri gör.
+
+```python
+# Pro Mod: yerelde calistir (uv run python)
+# IO-bound: 10 URL'yi SIRAYLA cekmek 10 x bekleme; ESZAMANLI cekmek ~1 x bekleme
+import asyncio, time
+
+async def istek(no):
+    await asyncio.sleep(0.3)        # ag beklemesi simulasyonu (CPU bos)
+    return f"yanit-{no}"
+
+async def ana():
+    # Hepsi AYNI ANDA bekler, toplam ~0.3s (10 x 0.3 = 3s degil)
+    sonuclar = await asyncio.gather(*[istek(i) for i in range(10)])
+    return sonuclar
+
+t0 = time.perf_counter()
+sonuclar = asyncio.run(ana())
+print(len(sonuclar), "yanit,", round(time.perf_counter() - t0, 2), "s")
+# Sirayla olsa ~3s; asyncio ile ~0.3s. CPU-bound olsaydi asyncio HIC hizlandirmazdi.
+```
+
+### Faz 2 — Reçete C: bellek-bound → streaming
+RAM doluyorsa araç hız değil, **bellek azaltma**: generator + chunk'lama.
+
+<PyCell code={`import tracemalloc
+
+N = 1000000
+
+def eager_topla():                  # bellek-bound risk: hepsi listede
+    return sum([i * i for i in range(N)])
+
+def lazy_topla():                   # generator: sabit bellek
+    return sum(i * i for i in range(N))
+
+for ad, fn in [("Eager (liste)", eager_topla), ("Lazy (generator)", lazy_topla)]:
+    tracemalloc.start()
+    fn()
+    tepe = tracemalloc.get_traced_memory()[1] / 1024
+    tracemalloc.stop()
+    print(f"{ad:18} tepe bellek ~{tepe:.0f} KB")`} />
+
+### Faz 3 — Doğrulama döngüsü
+Hangi reçeteyi seçersen seç, son adım hep aynı: **sonuç doğru mu + kaynak gerçekten düştü mü?**
+
+<PyCell packages={['numpy']} code={`import numpy as np, timeit
+
+N = 500000
+liste = list(range(N))
+dizi = np.arange(N)
+
+def yavas():
+    return [x * x + 2 * x for x in liste]
+
+def hizli():
+    return dizi * dizi + 2 * dizi
+
+# 1) Sonuc dogrulugu
+ayni = np.array_equal(np.array(yavas()), hizli())
+# 2) Hiz kazanci
+t1 = timeit.timeit(yavas, number=10)
+t2 = timeit.timeit(hizli, number=10)
+
+print("Sonuc ayni mi      :", ayni)
+print("Kazanc             :", round(t1 / t2, 1), "kat")
+karar = "KABUL" if (ayni and t2 < t1) else "RET (sonuc bozuldu ya da hizlanmadi)"
+print("Optimizasyon karari:", karar)`} />
+
+<Callout type="ipucu">
+**Karar çerçevesini ezberle:** (1) Profille → darboğazı bul. (2) Sınıfla → CPU / IO / bellek / network. (3) Reçete uygula → vektörizasyon / asyncio / multiprocessing / streaming / caching. (4) Doğrula → sonuç aynı + kaynak düştü mü? (5) Olmadıysa geri al, başka reçete dene. Bu döngü her performans probleminde aynıdır.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Profille:** `cProfile`/`py-spy` ile gerçek darboğazı bul.
+2. **Sınıfla:** `perf_counter` vs `process_time` ile CPU mu IO mu; `tracemalloc` ile bellek mi.
+3. **Reçete seç:** Tablodan türe uygun aracı al — yanlış araç (CPU'ya asyncio) işe yaramaz.
+4. **En ucuzdan başla:** Önce algoritma/vektörizasyon; sonra eşzamanlılık; en son native.
+5. **Doğrula:** Sonuç aynı mı (`allclose`/`array_equal`) ve kaynak gerçekten düştü mü?
+6. **İterasyon:** Kazanç yoksa geri al, teşhisi gözden geçir, başka reçete dene.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CPU-bound işe `asyncio`/`threading` koymak.** GIL'li Python'da bu hiçbir şey hızlandırmaz — eşzamanlılık *beklemeyi* örtüştürür, *hesabı* değil. CPU-bound için vektörizasyon, `multiprocessing` veya free-threading gerekir. Yanlış teşhisin en pahalı sonucu.
+</Callout>
+
+<Callout type="uyari">
+**Teşhissiz araç seçmek.** "Multiprocessing havalı" diye her yere koymak: süreç başlatma maliyeti, veri kopyalama (pickle) yükü küçük işte kazançtan büyük olur. Önce sınıfla, sonra seç — araç problemi takip eder, moda değil.
+</Callout>
+
+<Callout type="uyari">
+**Doğrulamayı unutmak.** En hızlı kod, yanlış sonuç veriyorsa değersizdir. Her reçeteden sonra çıktıyı referansla karşılaştır ve kaynağın (zaman/bellek) gerçekten düştüğünü ölç. Kanıtsız "hızlandı" iddiası yoktur.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Darboğaz profille bulundu (tahmin değil).
+- [ ] Tür sınıflandı: CPU / IO / bellek / network.
+- [ ] Türüne uygun reçete seçildi (karar tablosu).
+- [ ] En ucuz çözümden başlandı (algoritma/vektör → eşzamanlılık → native).
+- [ ] Sonuç referansla **aynı** doğrulandı.
+- [ ] Kaynak kazancı (zaman/bellek) ölçüldü; olmadıysa geri alındı.
+
+## 📝 Özet
+- Senior'ın işi doğru **aracı seçmek**: önce darboğazı **sınıfla** (CPU / IO / bellek / network).
+- **CPU-bound** → vektörizasyon → numba/Cython → multiprocessing/free-threading.
+- **IO/network-bound** → `asyncio`/`threading` + caching; eşzamanlılık *beklemeyi* örtüştürür.
+- **Bellek-bound** → generator + chunk'lama, `np.memmap`, `__slots__`.
+- **Yanlış araç işe yaramaz:** CPU-bound işe `asyncio` koymak GIL'li Python'da hiç hızlandırmaz.
+- Karar çerçevesi: **profille → sınıfla → reçete → doğrula → iterasyon.** Her zaman ölç-doğrula ile kapat.

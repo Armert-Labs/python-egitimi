@@ -1,0 +1,128 @@
+---
+title: Süreçler Arası İletişim ve shared_memory
+description: "Queue/Pipe ile mesajlaşma, Value/Array, shared_memory ile sıfır-kopya paylaşım ve pickle/IPC maliyeti"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ayrı süreçlerin (process) **kendi belleği** olduğunu, bu yüzden veri paylaşmanın bedava olmadığını anlayacaksın. Süreçler arası iletişimin (IPC = Inter-Process Communication) yollarını öğreneceksin: **`Queue`/`Pipe`** ile mesaj (pickle kopyası), **`Value`/`Array`** ile küçük ortak değerler ve büyük NumPy dizileri için **kopyasız** paylaşım sağlayan **`shared_memory`**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Posta ile paket vs. ortak depo rafı:** İki süreç farklı şehirlerdeki iki ofis gibidir; ortak hafızaları yoktur. Veri göndermenin iki yolu var. **Queue/Pipe** = veriyi *kutuya koyup posta ile yollarsın* (kopyalanır, paketlenir = pickle). Büyük veri için bu pahalıdır. **shared_memory** = ikisinin de erişebildiği *ortak bir depo rafıdır*; veriyi oraya koyarsın, ikisi de aynı rafa bakar, **hiç kopya yok**. Büyük NumPy dizilerinde tek mantıklı yol budur.
+</Callout>
+
+## 📖 Kavram
+Her sürecin kendi belleği vardır; birindeki global değişkeni değiştirmek diğerini **etkilemez**. Veri taşımak için:
+
+- **`Queue`** → thread'lerdeki gibi ama süreçler arası. Konan her nesne **pickle'lanıp kopyalanır**, diğer süreçte geri açılır. Üretici-tüketici için pratik.
+- **`Pipe`** → iki süreç arası iki uçlu kanal. `Queue`'dan daha düşük seviyeli, iki taraf arası hızlı mesajlaşma.
+- **`Value` / `Array`** → tek bir sayı veya sabit boyutlu dizi için **ortak bellek**. Küçük, basit paylaşılan durum (sayaç gibi) için; erişimi `get_lock()` ile kilitle.
+- **`shared_memory`** (Python 3.8+) → ham bir bellek bloğunu birden çok süreç **aynı anda, kopyasız** görür. NumPy dizisini bu bloğun üstüne oturtursan (`np.ndarray(..., buffer=shm.buf)`) dev diziler **kopyalanmadan** paylaşılır.
+
+<Callout type="uyari">
+**Asıl maliyet kopyalamadır.** `Queue`/`Pipe`/argüman ile gönderilen her şey **pickle → kopya → unpickle** döngüsünden geçer. 100 MB'lık bir diziyi 4 işçiye argümanla yollarsan ~400 MB kopyalama olur; bu, hesabın kendisinden uzun sürebilir ve `multiprocessing`'den **hiç hızlanma görmemenin** bir numaralı nedenidir.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek süreç ve `shared_memory` tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. Tüm süreç başlatan kodu `if __name__ == "__main__":` içinde tut.
+</Callout>
+
+`Queue` ile mesajlaşma (pickle kopyası):
+
+```python
+import multiprocessing as mp
+
+def isci(kuyruk, sayi):
+    kuyruk.put(sayi * sayi)        # sonuç pickle'lanıp ana sürece kopyalanır
+
+if __name__ == "__main__":
+    kuyruk = mp.Queue()
+    p = mp.Process(target=isci, args=(kuyruk, 7))
+    p.start()
+    print(kuyruk.get())            # 49
+    p.join()
+```
+
+`shared_memory` ile **kopyasız** NumPy paylaşımı:
+
+```python
+import numpy as np
+from multiprocessing import shared_memory
+
+dizi = np.arange(1_000_000, dtype=np.float64)   # ~8 MB
+
+# Ortak bellek bloğu oluştur ve veriyi içine yerleştir
+shm = shared_memory.SharedMemory(create=True, size=dizi.nbytes)
+ortak = np.ndarray(dizi.shape, dtype=dizi.dtype, buffer=shm.buf)
+ortak[:] = dizi[:]                 # tek seferlik dolum
+
+# İşçi sürece sadece ADI ve şekli gönderilir (8 MB değil, birkaç bayt!)
+print("Paylasilan blok adi:", shm.name)
+
+# İş bitince MUTLAKA temizle:
+shm.close()
+shm.unlink()                       # bloğu sistemden sil
+```
+
+Aşağıdaki PyCell, kopyalama maliyetini **gerçek sayılarla** gösterir:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+import pickle
+
+dizi = np.arange(1_000_000, dtype=np.float64)   # ~8 MB'lık dizi
+
+# Queue/Pipe/argüman ile gönderince pickle kopyası oluşur:
+kopya = pickle.dumps(dizi)
+
+print(f"Dizinin belleği : {dizi.nbytes/1e6:.1f} MB")
+print(f"Pickle boyutu   : {len(kopya)/1e6:.1f} MB")
+print()
+isci_sayisi = 4
+print(f"{isci_sayisi} işçiye argümanla yollarsan kopyalanan toplam:")
+print(f"  ~{isci_sayisi * dizi.nbytes / 1e6:.0f} MB  (her işçiye bir kopya)")
+print()
+print("shared_memory ile: 0 kopya. İşçiye sadece blok ADI gider (birkaç bayt).")
+print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybolur.")`} />
+
+## 🔬 Adım adım
+1. Süreçler belleği paylaşmaz; veri taşımak için açık bir kanal gerekir (`Queue`, `Pipe`, `Value/Array` veya `shared_memory`).
+2. `Queue.put(x)` → `x` pickle'lanır, baytlar diğer sürece geçer, orada unpickle olur. Küçük/orta veri için pratik, büyük veri için pahalı.
+3. `shared_memory.SharedMemory(create=True, size=...)` → işletim sisteminden ham bir blok ister. Birden çok süreç bu bloğu **aynı anda** görebilir.
+4. `np.ndarray(shape, dtype, buffer=shm.buf)` → bu ham bloğu bir NumPy dizisi gibi *kullanır*; veri kopyalanmaz, sadece **aynı belleğe bakılır**.
+5. İşçi sürece dizinin **kendisini değil**, bloğun **adını** (`shm.name`) gönderirsin; işçi adı kullanıp aynı bloğa bağlanır.
+6. Bitince `shm.close()` (bu süreçteki erişimi kapat) ve oluşturan süreçte bir kez `shm.unlink()` (bloğu sistemden sil). Unutursan **bellek sızar**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Büyük diziyi argümanla yollamak:** `Pool.map(fn, [dev_dizi, ...])` her elemanı her işçiye pickle'layıp kopyalar; hesaptan uzun sürer. Büyük veride `shared_memory` kullan.
+- **`shm.unlink()` etmemek:** Ortak bellek bloğunu silmezsen süreç bitse bile blok sistemde kalır → bellek sızıntısı. Bir kez `unlink` et.
+- **Aynı bloğa kilitsiz yazmak:** Birden çok süreç ortak belleğe aynı anda yazarsa veri bozulur. Yazma varsa `Lock`/`Value.get_lock()` ile koru; mümkünse her işçi **ayrı dilime** yazsın.
+- **`Value/Array`'i kilitsiz artırmak:** `Value`'daki sayaç da `+= 1` ile bozulur (thread'lerdeki gibi). `with val.get_lock():` kullan.
+- **Süreç bittikten sonra bloğa erişmek:** `close`/`unlink` sonrası diziye dokunmak çöker. Yaşam döngüsünü dikkatli yönet.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/process-iletisim-shared-memory/ex1"
+  prompt="Kopyalama maliyetini hesapla. Her dizi 'eleman_sayisi' kadar float64 (8 bayt) içerir. 'diziler' listesindeki her dizi 'isci' kadar işçiye argümanla gönderilecek. Toplam kopyalanan bayt sayısını hesapla ve 'toplam_bayt' değişkenine yaz."
+  starterCode={`diziler = [1000, 5000, 2000]   # her birinin eleman sayisi\nisci = 4\nbayt_per_eleman = 8            # float64\n# Toplam kopyalanan bayt = tum elemanlar * 8 * isci\ntoplam_bayt = 0\n`}
+  tests={`assert toplam_bayt == (1000 + 5000 + 2000) * 8 * 4`}
+  hintOnFail={`toplam_bayt = sum(diziler) * bayt_per_eleman * isci`}
+  solution={`diziler = [1000, 5000, 2000]\nisci = 4\nbayt_per_eleman = 8\ntoplam_bayt = sum(diziler) * bayt_per_eleman * isci`}
+/>
+
+## 📝 Özet
+- Her sürecin **kendi belleği** vardır; veri paylaşmak açık bir kanal gerektirir.
+- **`Queue`/`Pipe`** mesaj taşır ama her nesneyi **pickle ile kopyalar**; küçük/orta veride pratik, büyük veride pahalı.
+- **`Value`/`Array`** küçük ortak durum içindir (kilitle); **`shared_memory`** büyük NumPy dizilerini **sıfır kopya** paylaşır.
+- Asıl maliyet **kopyalamadır**: büyük diziyi argümanla yollarsan `multiprocessing`'den hiç hızlanma göremezsin → `shared_memory`'ye geç ve bloğu sonunda **`unlink`** etmeyi unutma.

@@ -1,0 +1,128 @@
+---
+title: Deadlock Önleme - Kilitlenmeyen Çoklu Kilit
+description: "Deadlock nasıl oluşur, dört koşulu, kilit sıralaması, timeout ve tek-kilit stratejileriyle önleme"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Birden fazla kilit kullanan kodun **kilitlenip donmasının** (deadlock) en yaygın nedenini anlayacaksın: iki thread'in kilitleri **ters sırada** almaya çalışması. Bunu önleyen pratik stratejileri öğreneceksin: **kilit sıralaması**, **timeout** ile alma ve mümkünse **tek kilit**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Dar koridorda karşılıklı iki kişi:** İki kişi dar bir koridorda karşılaşır. Ali, "sen geri çekil" der ve bekler. Veli de "hayır sen çekil" der ve bekler. İkisi de diğerinin hareket etmesini beklediği için **ikisi de sonsuza dek durur.** Deadlock budur: her thread, diğerinin elindeki kilidi bekler; kimse bırakmaz, program donar.
+</Callout>
+
+## 📖 Kavram
+**Deadlock** (ölümcül kilitlenme), iki ya da daha çok thread'in birbirinin tuttuğu kilidi beklerken sonsuza dek takılı kalmasıdır. Klasik senaryo:
+
+- Thread-1: önce `A` kilidini aldı, şimdi `B`'yi istiyor.
+- Thread-2: önce `B` kilidini aldı, şimdi `A`'yı istiyor.
+- İkisi de diğerinin bırakmasını bekler → **donma**.
+
+Deadlock dört koşul aynı anda sağlanınca oluşur (Coffman koşulları): **karşılıklı dışlama** (kilit tek kişilik), **tut-ve-bekle** (eldeki kilidi bırakmadan yenisini bekle), **önalmama** (kilidi zorla alamazsın), **döngüsel bekleme** (A → B → A halkası). Bu halkayı kırarsak deadlock olmaz.
+
+En pratik kırma yöntemi **döngüsel beklemeyi yok etmek**: tüm thread'ler kilitleri **her zaman aynı sırada** alırsa halka kapanmaz.
+
+<Callout type="ipucu">
+**Tek cümlelik kural:** Birden çok kilidi *her zaman aynı, sabit sırayla* al (örneğin kimliğe göre küçükten büyüğe). Herkes aynı sırayı izlerse döngüsel bekleme imkânsızdır → deadlock olmaz.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek thread'li bu kodlar tarayıcıda paralel çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. İlk örneği çalıştırırsan program **donar** (deadlock); Ctrl+C ile durdurman gerekir.
+</Callout>
+
+Deadlock üreten kod (kilitleri ters sırada alıyor):
+
+```python
+import threading
+
+kilit_a = threading.Lock()
+kilit_b = threading.Lock()
+
+def thread1():
+    with kilit_a:
+        with kilit_b:        # önce A, sonra B
+            print("thread1 calisti")
+
+def thread2():
+    with kilit_b:
+        with kilit_a:        # önce B, sonra A  <-- TERS! Deadlock riski
+            print("thread2 calisti")
+```
+
+Düzeltme — herkes aynı sırada alsın (önce A, sonra B):
+
+```python
+def thread2_duzgun():
+    with kilit_a:            # ikisi de aynı sırada: A -> B
+        with kilit_b:
+            print("thread2 guvenli")
+```
+
+Alternatif — `timeout` ile al, alamazsan geri çekil:
+
+```python
+# acquire(timeout=...) belirli süre dener; alamazsa False döner.
+if kilit_b.acquire(timeout=1.0):
+    try:
+        ...                  # iş
+    finally:
+        kilit_b.release()
+else:
+    print("Kilit alinamadi, geri cekiliyorum (deadlock yerine)")
+```
+
+Aşağıdaki PyCell, "her zaman aynı sırada al" kuralının neden işe yaradığını **gerçekten çalışarak** gösterir:
+
+<PyCell code={`# Deadlock'u önlemenin altın kuralı: kilitleri HER ZAMAN aynı sırada al.
+# Hesaplar arası transferde, hesap kimliklerini SIRALA, öyle kilitle.
+
+def kilit_sirasi(hesap_a, hesap_b):
+    # Hangi yönde çağrılırsa çağrılsın, sıra aynı olsun:
+    return tuple(sorted([hesap_a, hesap_b]))
+
+# İki thread ters yönde transfer yapsa bile alacakları kilit sırası AYNI:
+print("7'den 3'e transfer ->", kilit_sirasi(7, 3))   # (3, 7)
+print("3'ten 7'ye transfer ->", kilit_sirasi(3, 7))   # (3, 7)
+print("İkisi de (3, 7) sırasıyla kilitler -> halka kapanmaz -> deadlock yok")`} />
+
+## 🔬 Adım adım
+1. Deadlock'un kalbi **döngüsel beklemedir**: T1, B'yi bekler (A'yı tutarken); T2, A'yı bekler (B'yi tutarken). Halka kapanır.
+2. **Kilit sıralaması:** Tüm thread'lere "önce kimliği küçük olanı kilitle" dersek, ikisi de aynı kilidi ilk ister. Biri alır, diğeri bekler ama **ikinci kilidi kimse ters yönden tutmaz** → halka kurulamaz.
+3. PyCell'deki `sorted(...)` tam bunu yapar: çağrı yönü ne olursa olsun kilit sırasını **sabitler**.
+4. **Timeout:** `acquire(timeout=1.0)` ile kilidi sonsuza dek beklemezsin; alamazsan `False` döner, geri çekilip tekrar denersin. Bu, deadlock'u **kırar** (ama açlığa/livelock'a dikkat).
+5. **En basit çözüm:** Mümkünse **tek bir kilit** kullan. İki kilit yoksa, ters sıra da yoktur, deadlock da.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Kilitleri her yerde farklı sırada almak:** En sık deadlock nedeni budur. Projede **tek bir kilit sıralama kuralı** belirle ve her yerde uygula.
+- **İç içe kilitlerin farkında olmamak:** Bir fonksiyon kilit tutarken, çağırdığı başka fonksiyon da kilit alıyorsa gizli iç içe kilit oluşur. Çağrı zincirini izle.
+- **`timeout`'suz sonsuz bekleme:** Kritik yollarda `acquire(timeout=...)` kullanmak donmayı erken yakalamanı sağlar; en azından log'a "kilit alınamadı" düşer.
+- **Çok fazla kilit kullanmak:** Her kilit yeni bir deadlock fırsatıdır. Önce "bu gerçekten ayrı kilit olmalı mı, tek kilit yeter mi?" diye sor.
+- **`with` yerine elle `acquire/release`:** Hata olunca `release` atlanır, kilit ebediyen kapalı kalır. `with` veya `try/finally` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/deadlock-onleme/ex1"
+  prompt="Kilit sıralaması kuralını uygula. 'transferler' listesinde (kaynak, hedef) çiftleri var. Her çift için kilitlerin alınacağı sırayı küçükten büyüğe sıralı bir demet (tuple) olarak hesapla ve 'sirali' listesine koy."
+  starterCode={`transferler = [(7, 3), (1, 9), (5, 2)]\n# Her cift icin sorted -> tuple, 'sirali' listesine ekle\nsirali = []\n`}
+  tests={`assert sirali == [(3, 7), (1, 9), (2, 5)]`}
+  hintOnFail={`sirali = [tuple(sorted(cift)) for cift in transferler]`}
+  solution={`transferler = [(7, 3), (1, 9), (5, 2)]\nsirali = [tuple(sorted(cift)) for cift in transferler]`}
+/>
+
+## 📝 Özet
+- **Deadlock**, thread'lerin birbirinin kilidini sonsuza dek beklemesidir; klasik nedeni kilitleri **ters sırada** almaktır.
+- Dört koşuldan (karşılıklı dışlama, tut-ve-bekle, önalmama, **döngüsel bekleme**) birini kırmak yeter. En pratik olanı döngüsel beklemeyi yok etmektir.
+- **Altın kural:** Birden çok kilidi her zaman **aynı, sabit sırada** al (örn. kimliğe göre `sorted`). Herkes aynı sırayı izlerse halka kapanmaz.
+- **Timeout** ile alma donmayı erken yakalar; en sağlamı ise gerekmedikçe **tek kilit** kullanmaktır.

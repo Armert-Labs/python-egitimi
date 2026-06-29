@@ -1,0 +1,167 @@
+---
+title: "create_task: Gerçek Eşzamanlılık"
+description: "create_task ile gerçek eşzamanlılık, Coroutine vs Task vs Future ayrımı ve bloklayan kodu run_in_executor ile thread'e taşıma"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste async'in **en çok karıştırılan** noktasını çözeceğiz: bir coroutine'i sadece `await` etmek onu **arka planda** çalıştırmaz; sıra sıra çalıştırır. Gerçek eşzamanlılık için **`asyncio.create_task`** gerekir. Yolda üç kardeşi ayıracağız: **Coroutine** (eş-yordam), **Task** (görev) ve **Future** (gelecek-sonuç). Son olarak bloklayan (engelleyici) kodu **`run_in_executor`** ile thread'e taşımayı göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfak ve tarif:** Bir **coroutine** elindeki **yemek tarifidir** - kâğıdın üstünde durur, kendi kendine pişmez. `tarif()` yazmak sadece tarifi eline almaktır.
+
+`await tarif()` demek: "tarifi şimdi ben yapacağım ve **bitene kadar başında bekleyeceğim**". Bir sonraki tarife ancak bu bitince geçersin → **sıra sıra**.
+
+`asyncio.create_task(tarif())` demek: "bu tarifi **mutfağa ver, pişmeye başlasın**". Sen hemen ikinci tarifi de mutfağa verirsin. İkisi **aynı anda** ocakta pişer. İşte **Task** budur: ocağa konmuş, çalışmaya başlamış bir coroutine. **Future** ise üstüne sonucun yazılacağı **sipariş fişidir**.
+</Callout>
+
+## 📖 Kavram
+Üç kardeşi ayıralım:
+
+| Kavram | Nedir | Çalışıyor mu? |
+|---|---|---|
+| **Coroutine** | `async def f()` çağrısının ürettiği nesne | Hayır - sadece "tarif" |
+| **Task** | `create_task(coro)` ile event loop'a verilmiş coroutine | Evet - arka planda koşar |
+| **Future** | Gelecekte dolacak sonuç kabı (düşük seviye) | Bir değeri "bekler" |
+
+**`Task`, `Future`'ın bir alt sınıfıdır.** Günlük hayatta sen `Task` kullanırsın; `Future`'ı çoğunlukla kütüphaneler üretir.
+
+**Sıra sıra çalışma tuzağı.** İki coroutine'i peş peşe `await` edersen ikincisi birincinin bitmesini bekler:
+
+```python
+await indir("A")   # bitsin
+await indir("B")   # sonra başlasın  -> SIRALI, süreler toplanır
+```
+
+`create_task` ile ikisini **önce başlatıp** sonra beklersen eşzamanlı olur:
+
+```python
+gorev_a = asyncio.create_task(indir("A"))   # hemen başladı
+gorev_b = asyncio.create_task(indir("B"))   # bu da başladı
+sonuc_a = await gorev_a                      # ikisi zaten paralel bekliyordu
+sonuc_b = await gorev_b
+```
+
+<Callout type="ipucu">
+**`gather` ile ilişki.** `asyncio.gather(...)` aslında sana coroutine'leri verince onları senin yerine `Task`'e çevirip aynı anda başlatır. `create_task` ise **tek tek, elle** kontrol istediğinde (görevi saklamak, ayrı ayrı iptal etmek, ilerlemesini izlemek) kullanılır.
+</Callout>
+
+## 📖 Bloklayan kodu thread'e taşımak
+Async dünyada **tek bir engelleyici satır** tüm event loop'u kilitler. Eski/senkron bir kütüphane (örn. ağır bir `requests.get`, bir resim işleme, `time.sleep`) çağırman gerekiyorsa onu **thread havuzuna** gönder:
+
+```python
+import asyncio
+
+def agir_is(n):                 # senkron, bloklayan fonksiyon
+    toplam = 0
+    for i in range(n):
+        toplam += i * i
+    return toplam
+
+async def main():
+    # 3.9+ kisa yol: asyncio.to_thread
+    sonuc = await asyncio.to_thread(agir_is, 10_000_000)
+    print(sonuc)
+
+    # klasik yol: loop.run_in_executor(None, fn, arg)
+    loop = asyncio.get_running_loop()
+    sonuc2 = await loop.run_in_executor(None, agir_is, 5_000_000)
+    print(sonuc2)
+```
+
+`run_in_executor` bloklayan işi ayrı bir **thread**'de çalıştırır; event loop bu sırada başka coroutine'lere bakmaya devam eder. `None` ilk argümanı "varsayılan thread havuzunu kullan" demektir.
+
+## 📄 Örnek (statik - Pro Mod'da çalıştır)
+
+Aynı işi iki kez yapar: önce yalnız `await` (sıralı), sonra `create_task` (eşzamanlı). **Tarayıcıda çalışmaz**, yerelde dene:
+
+```python
+import asyncio
+import time
+
+async def indir(ad, saniye):
+    print(f"{ad} basladi")
+    await asyncio.sleep(saniye)
+    print(f"{ad} bitti")
+    return ad.lower()
+
+async def sirali():
+    t = time.perf_counter()
+    await indir("A", 1)
+    await indir("B", 1)
+    print("Sirali:", round(time.perf_counter() - t, 1), "sn")   # ~2.0
+
+async def eszamanli():
+    t = time.perf_counter()
+    a = asyncio.create_task(indir("A", 1))
+    b = asyncio.create_task(indir("B", 1))
+    await a
+    await b
+    print("Eszamanli:", round(time.perf_counter() - t, 1), "sn")  # ~1.0
+
+async def main():
+    await sirali()
+    await eszamanli()
+
+asyncio.run(main())
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu sayfadaki Pyodide motoru kendi event loop'unu çalıştırdığı için `asyncio.run(...)` hata verir. Dosyayı `gorev.py` olarak kaydet ve çalıştır:
+
+```
+uv run python gorev.py
+```
+
+Sıralı ~2 sn, eşzamanlı ~1 sn çıktığını kendi gözünle göreceksin.
+</Callout>
+
+## 🔬 Adım Adım
+1. `indir("A", 1)` → bir **coroutine nesnesi** üretilir, henüz çalışmaz.
+2. **Sıralı:** `await indir("A", 1)` A bitene kadar bekler; ancak sonra B başlar → süreler toplanır (~2 sn).
+3. **Eşzamanlı:** `create_task(indir("A", 1))` → A **hemen** event loop'a görev olarak girer ve çalışmaya başlar.
+4. İkinci `create_task` ile B de başlar; ikisi **aynı anda** `sleep(1)` ile bekler.
+5. `await a` ve `await b` → görevler zaten paralel koştuğu için toplam süre ~1 sn olur.
+6. Bloklayan bir iş varsa `await asyncio.to_thread(fn, ...)` ile thread'e ver; event loop kilitlenmez.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her şeyi `await` edip eşzamanlı sandığını sanmak.** `await indir("A")` sonra `await indir("B")` yazarsan bu **sıralı**dır - hiçbir hız kazancı yoktur. Eşzamanlılık için ya `create_task` ile **önce başlat sonra bekle**, ya da `asyncio.gather(...)` kullan.
+</Callout>
+
+<Callout type="uyari">
+**`create_task`'in dönüşünü saklamamak.** `asyncio.create_task(...)` sonucunu bir değişkende tutmazsan, görevi çöp toplayıcı ortada toplayabilir ve "Task was destroyed but it is pending!" uyarısı alırsın. Görevi **bir değişkene** ata (ya da bir kümede/sette tut) ve sonunda `await` et.
+</Callout>
+
+<Callout type="uyari">
+**Bloklayan kodu doğrudan async içine koymak.** `async def` içinde senkron `time.sleep(5)`, ağır CPU döngüsü ya da senkron `requests.get(...)` çağırırsan **tüm event loop donar**. Çözüm: `await asyncio.sleep(...)`, async kütüphane, veya `await asyncio.to_thread(blok_fn, ...)`.
+</Callout>
+
+## ✏️ Alıştırma
+
+Sıralı (`await await`) ile eşzamanlı (`create_task`) arasındaki süre farkını sade Python ile modelleyelim. Sıralı toplam süre = sürelerin **toplamı**; eşzamanlı toplam süre = sürelerin **en büyüğü** (en uzun iş kadar). Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/task-create-vs-await/ex1"
+  prompt="Bir is listesinin toplam suresini hesaplayan 'toplam_sure' fonksiyonunu yaz. mod 'sirali' ise surelerin toplamini don; mod 'eszamanli' ise surelerin en buyugunu don. Liste bossa 0 don."
+  starterCode={`def toplam_sure(sureler, mod):\n    # 'sirali' -> toplam, 'eszamanli' -> en buyuk, bos -> 0\n    pass`}
+  tests={`assert toplam_sure([1, 1, 1], "sirali") == 3\nassert toplam_sure([1, 2, 3], "eszamanli") == 3\nassert toplam_sure([], "sirali") == 0\nassert toplam_sure([5], "eszamanli") == 5`}
+  hintOnFail={`if not sureler: return 0 ; sonra mod 'sirali' ise return sum(sureler), degilse return max(sureler).`}
+  solution={`def toplam_sure(sureler, mod):\n    if not sureler:\n        return 0\n    if mod == "sirali":\n        return sum(sureler)\n    return max(sureler)`}
+/>
+
+## 📝 Özet
+- **Coroutine** = tarif (çalışmaz), **Task** = ocağa konmuş coroutine (çalışır), **Future** = sonuç kabı; `Task`, `Future`'ın alt sınıfıdır.
+- Sadece `await foo()` sonra `await bar()` yazmak **sıralı**dır; süreler toplanır.
+- **`asyncio.create_task(coro)`** coroutine'i hemen başlatır; "önce başlat, sonra `await` et" ile gerçek eşzamanlılık olur.
+- `gather` bunu senin yerine yapar; `create_task` tek tek elle kontrol (saklama, iptal, izleme) için.
+- Bloklayan kodu **`asyncio.to_thread(fn, ...)`** / `run_in_executor` ile thread'e taşı; yoksa event loop kilitlenir.

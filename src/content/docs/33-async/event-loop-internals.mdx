@@ -1,0 +1,115 @@
+---
+title: "Event Loop İç İşleyişi"
+description: "Event loop'un içi: hazır kuyruğu (ready queue), I/O selector, suspend/resume ve uvloop ile hız"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste event loop'un (olay döngüsü) **kapağını açacağız**. Şimdiye kadar "kimin sırası geldiğine karar veren yönetici" dedik; şimdi o yöneticinin içinde ne döndüğünü göreceğiz: **hazır kuyruğu** (ready queue), **I/O selector** (G/Ç seçici), **suspend/resume** (durdur/devam et) ve performans için **uvloop**. Bu mekaniği bilmeden zor async bug'larını (takılma, kaybolan iptal) teşhis edemezsin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek memurlu çağrı merkezi:** Bir tek memur düşün (tek thread). Önünde bir **sıra** var: işlemi hemen yapılacak müşteriler (**hazır kuyruğu**).
+
+Memur sıradaki müşteriyi alır, işine başlar. Müşteri "bir telefon görüşmesi bitince devam edebilirim" derse (`await`), memur onu **beklemeye** koyar ve **santrale** (I/O selector) "şu hat dolunca bana haber ver" der. Sonra **hemen** sıradaki bir sonraki müşteriye geçer - boş durmaz.
+
+Santral, beklenen hat dolduğunda memura seslenir; o müşteri **tekrar sıraya** alınır ve memur kaldığı yerden devam eder (**resume**). Memur tek kişi olmasına rağmen kimse "hat dolsun" diye boşa beklemediği için merkez çok hızlı akar.
+</Callout>
+
+## 📖 Kavram
+Event loop özünde bir **`while` döngüsüdür**. Her turda şunları yapar:
+
+1. **Hazır kuyruğundan** (ready queue) bir sonraki çalışacak parçayı (callback/coroutine adımı) alır.
+2. Onu çalıştırır; coroutine bir `await` noktasına gelince **suspend** olur (durur) ve kontrolü loop'a geri verir.
+3. Eğer coroutine bir **I/O** bekliyorsa (soket, dosya, zamanlayıcı), loop onu **selector**'a kaydeder ve hazır kuyruğundan çıkarır.
+4. Selector (işletim sistemi seviyesinde `epoll`/`kqueue`/`select`) hangi soketlerin hazır olduğunu **tek seferde** dinler.
+5. Bir I/O hazır olunca ilgili coroutine **tekrar hazır kuyruğuna** girer ve sırası gelince **resume** edilir (kaldığı yerden devam).
+
+Kritik sonuçlar:
+
+- **`await` noktası = teslim noktası.** Sıra değişimi ve iptal (cancellation) **yalnızca** bir `await`'te olur. Kodun arasında hiç `await` yoksa loop araya giremez.
+- **Tek bloklayan satır her şeyi durdurur.** `await` olmadan dönen uzun bir CPU döngüsü, loop'un kuyruğa dönmesini engeller; tüm diğer görevler donar.
+- **`asyncio.sleep(0)`** özel bir numaradır: hiç beklemeden loop'a "kontrolü bir an bırak" der; uzun bir döngüde araya koyarsan diğer görevler nefes alır.
+
+```python
+# Event loop'un fikrini gosteren (gercek olmayan) sahte iskelet:
+hazir_kuyrugu = [...]          # calismaya hazir gorevler
+while hazir_kuyrugu:
+    gorev = hazir_kuyrugu.pop(0)        # 1) siradakini al
+    durum = gorev.bir_adim_calistir()   # 2) await'e kadar calistir
+    if durum == "io_bekliyor":
+        selector.kaydet(gorev)          # 3) santrale ver, kuyruktan cik
+    elif durum == "devam":
+        hazir_kuyrugu.append(gorev)     # tekrar sona ekle
+# selector hazir olanlari tekrar hazir_kuyrugu'na ekler
+```
+
+## 📖 uvloop ile hız
+**uvloop**, CPython'un standart event loop'unun **yerine geçen** (drop-in) bir uygulamadır; Node.js'in de kullandığı **libuv** üstüne kuruludur. Aynı `asyncio` API'siyle çalışır ama **2-4 kat** daha hızlı olabilir.
+
+```python
+import asyncio
+import uvloop
+
+async def main():
+    await asyncio.sleep(1)
+    print("uvloop ile calisti")
+
+# Python 3.11+ icin onerilen yol:
+uvloop.run(main())
+
+# veya politika olarak kur:
+# asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+# asyncio.run(main())
+```
+
+<Callout type="ipucu">
+**Ne zaman uvloop?** Çok sayıda eşzamanlı ağ bağlantısı işleyen sunucularda (web API, proxy) belirgin kazanç verir. uvloop **yalnızca Unix/Linux/macOS** üzerinde çalışır - Windows'ta desteklenmez. Kodunu hiç değiştirmen gerekmez; sadece başlatma satırını değiştirirsin.
+</Callout>
+
+## 🔬 Adım Adım
+Tek bir tur izleyelim: iki görev var, ikisi de `await asyncio.sleep(1)` yapıyor.
+
+1. Loop, hazır kuyruğundan **Görev A**'yı alır; A `await sleep(1)`'e gelir, **suspend** olur.
+2. Loop A'yı bir **zamanlayıcıya** (selector'ın zaman tarafı) "1 sn sonra hazır et" diye kaydeder, kuyruktan çıkarır.
+3. Loop hemen **Görev B**'yi alır; B de `await sleep(1)`'e gelir, suspend olur, o da zamanlayıcıya girer.
+4. Hazır kuyruğu boştur; loop selector'a "en yakın olay ne zaman?" diye sorar ve ~1 sn **uyur** (CPU'yu boşa yakmaz).
+5. ~1 sn sonra zamanlayıcı **ikisini birden** hazır kuyruğuna geri koyar.
+6. Loop A'yı **resume** eder (sleep'ten sonrası çalışır), sonra B'yi resume eder. İkisi de aynı anda bittiği için toplam ~1 sn.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`await`'siz uzun CPU döngüsü = donmuş uygulama.** Bir coroutine içinde milyonlarca adımlık saf hesap dönerse, `await` noktası olmadığı için loop **hiçbir** başka göreve geçemez; sunucun cevap vermez sanırsın. Çözüm: ağır hesabı `asyncio.to_thread`/`run_in_executor` ile thread'e taşı, ya da uzun döngüye `await asyncio.sleep(0)` serpiştir.
+</Callout>
+
+<Callout type="uyari">
+**Kaybolan iptal (cancellation).** İptal sinyali (`CancelledError`) sadece bir **`await` noktasında** teslim edilir. Eğer coroutine uzun süre hiç `await` etmiyorsa, `task.cancel()` çağrılsa bile iş hemen durmaz - bir sonraki teslim noktasına kadar koşmaya devam eder. "Neden iptal etmeme rağmen durmadı?" bug'ının kökü budur.
+</Callout>
+
+## ✏️ Alıştırma
+
+Event loop'un kalbi **hazır kuyruğunu** seçmektir: bekleyen değil, **çalışmaya hazır** görevleri sırayla işler. Bunu sade Python ile modelleyelim. Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/event-loop-internals/ex1"
+  prompt="Bir event loop'un hazir kuyrugunu kuran 'hazir_kuyrugu' fonksiyonunu yaz. Girdi: (ad, durum) ciftlerinden olusan bir liste. Sadece durumu 'hazir' olan gorevlerin adlarini, verilen sirayi koruyarak bir liste olarak don."
+  starterCode={`def hazir_kuyrugu(gorevler):\n    # durumu 'hazir' olanlarin adlarini sirayla don\n    pass`}
+  tests={`assert hazir_kuyrugu([("A", "hazir"), ("B", "bekliyor"), ("C", "hazir")]) == ["A", "C"]\nassert hazir_kuyrugu([("X", "bekliyor")]) == []\nassert hazir_kuyrugu([]) == []`}
+  hintOnFail={`Liste kavrama (comprehension) kullan: return [ad for ad, durum in gorevler if durum == "hazir"]`}
+  solution={`def hazir_kuyrugu(gorevler):\n    return [ad for ad, durum in gorevler if durum == "hazir"]`}
+/>
+
+## 📝 Özet
+- Event loop bir **`while` döngüsüdür**: hazır kuyruğundan görev alır, çalıştırır, `await`'te durdurur (suspend), I/O bitince devam ettirir (resume).
+- **`await` noktası** sıra değişiminin ve iptalin **tek** teslim yeridir; arada `await` yoksa loop araya giremez.
+- **I/O selector** (`epoll`/`kqueue`) tüm soketleri tek seferde dinler; loop boşa beklemez, en yakın olaya kadar uyur.
+- **Tek bloklayan satır** veya `await`'siz uzun döngü tüm uygulamayı dondurur; ağır işi thread'e taşı ya da `await asyncio.sleep(0)` serpiştir.
+- **uvloop** aynı API ile 2-4x hız verir (Unix-only); başlatmayı değiştirmek yeter.

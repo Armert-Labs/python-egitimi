@@ -1,0 +1,135 @@
+---
+title: "Mini Proje: Async Veri Hattı"
+description: "Async producer-consumer veri hattı: asyncio.Queue + backpressure + async generator streaming + graceful cancellation"
+sidebar:
+  order: 3.95
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bir **producer-consumer** (üretici-tüketici) **veri hattı** kuracağız: bir taraf veri **üretir**, diğer taraf **işler**, aralarında bir **kuyruk** vardır. Birleştireceğimiz parçalar: **`asyncio.Queue`** (görev kuyruğu), **backpressure** (kuyruk dolunca üreticiyi yavaşlatma), **async generator** (veriyi parça parça akıtma) ve **graceful cancellation** (programı kaynak sızdırmadan düzgün durdurma).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran mutfağı:** Garson (**üretici**) siparişleri bir **rayına** (kuyruk) asar; aşçılar (**tüketiciler**) raydan sırayla alıp pişirir. Ray **dolduğunda** garson yeni sipariş asamaz, biraz bekler - bu **backpressure**'dır; mutfak boğulmaz, kâğıtlar yere saçılmaz. Kapanış saatinde şef "servis bitti" işaretini raya koyar (**sentinel**); aşçılar son siparişleri bitirip **temizce** çıkar - hiçbir tencere ocakta unutulmaz (**graceful cancellation**).
+</Callout>
+
+## 📋 Plan
+Hattı 4 parçaya bölüyoruz:
+
+1. **Kuyruk:** `asyncio.Queue(maxsize=N)` - dolunca üretici otomatik bekler (backpressure).
+2. **Üretici:** veriyi (async generator'dan) çekip kuyruğa koyar.
+3. **Tüketiciler:** kuyruktan alıp işler; birden çok tüketici aynı kuyruğu paylaşır.
+4. **Düzgün kapanış:** üretim bitince tüketicilere "bitti" sinyali; `queue.join()` ve görev iptaliyle temiz çıkış.
+
+## 🧩 Parçalar
+
+**Parça 1: Async generator ile veri kaynağı (streaming).**
+
+```python
+import asyncio
+
+async def veri_kaynagi(adet):
+    for i in range(adet):
+        await asyncio.sleep(0.01)     # ag/disk'ten geliyormus gibi
+        yield {"id": i, "deger": i * i}
+```
+
+**Parça 2: Üretici - kuyruğa koy (backpressure burada doğal).**
+
+```python
+async def uretici(kuyruk, adet):
+    async for parca in veri_kaynagi(adet):
+        await kuyruk.put(parca)       # kuyruk doluysa BURADA bekler (backpressure)
+    print("uretici bitti")
+```
+
+**Parça 3: Tüketici - kuyruktan al ve işle.**
+
+```python
+async def tuketici(ad, kuyruk, sonuclar):
+    while True:
+        parca = await kuyruk.get()
+        try:
+            sonuclar.append(parca["deger"])     # gercek is burada
+            await asyncio.sleep(0.02)
+        finally:
+            kuyruk.task_done()                  # join() icin SART
+```
+
+**Parça 4: Hepsini bağla + graceful cancellation.**
+
+```python
+async def calistir():
+    kuyruk = asyncio.Queue(maxsize=10)          # backpressure siniri
+    sonuclar = []
+
+    tuketiciler = [
+        asyncio.create_task(tuketici(f"t{i}", kuyruk, sonuclar))
+        for i in range(3)
+    ]
+
+    await uretici(kuyruk, adet=50)              # tum veriyi kuyruga akit
+    await kuyruk.join()                         # TUM isler bitene kadar bekle
+
+    for t in tuketiciler:                       # tuketiciler sonsuz dongude -> iptal et
+        t.cancel()
+    await asyncio.gather(*tuketiciler, return_exceptions=True)   # iptali bekle
+
+    print("toplam islenen:", len(sonuclar))
+
+if __name__ == "__main__":
+    asyncio.run(calistir())
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu proje tarayıcıda çalışmaz (Pyodide zaten bir event loop çalıştırdığı için `asyncio.run` hata verir). Kendi bilgisayarında:
+
+```
+uv run python hat.py
+```
+
+`maxsize`'ı 1 ve 100 yapıp davranışı gözle: küçük kuyrukta üretici sık bekler (sıkı backpressure), büyük kuyrukta bellek kullanımı artar.
+</Callout>
+
+## 🔬 Adım Adım
+1. **Kuyruğu kur:** `asyncio.Queue(maxsize=10)` - sınır, backpressure'ı sağlar.
+2. **Tüketicileri başlat:** birkaç `create_task(tuketici(...))`; hepsi aynı kuyruğu paylaşır.
+3. **Üret:** `uretici` async generator'dan parça çekip `await kuyruk.put(...)` yapar; kuyruk doluysa bekler.
+4. **Tüket:** her tüketici `await kuyruk.get()` ile alır, işler, **`task_done()`** çağırır.
+5. **Bitmesini bekle:** `await kuyruk.join()` tüm `put`'ların `task_done` ile eşlenmesini bekler.
+6. **Düzgün kapat:** tüketicileri `cancel()` et, `gather(..., return_exceptions=True)` ile iptali bekle - sızıntı yok.
+
+## ✅ Kontrol Listesi
+- [ ] Kuyruk `maxsize` ile sınırlı; **backpressure** çalışıyor.
+- [ ] Üretici veriyi **async generator**'dan parça parça çekiyor (hepsini belleğe almıyor).
+- [ ] Her tüketici `get()` sonrası `finally` içinde **`task_done()`** çağırıyor.
+- [ ] `await kuyruk.join()` ile tüm işlerin bitişini bekliyorum.
+- [ ] Tüketicileri sonunda **`cancel()`** edip `gather(..., return_exceptions=True)` ile bekliyorum.
+- [ ] `maxsize=1` ve `maxsize=100` davranışını gözledim.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`task_done()`'u unutmak.** Her `kuyruk.get()` için bir `kuyruk.task_done()` çağırmazsan, `kuyruk.join()` **sonsuza kadar bekler** (sayaç hiç sıfırlanmaz) ve program asılı kalır. `task_done`'u `finally` içine koy ki hata olsa bile çağrılsın.
+</Callout>
+
+<Callout type="uyari">
+**Tüketicileri iptal etmeyi unutmak.** `while True` döngüsündeki tüketiciler iş bitse de durmaz. `join()` sonrası onları `cancel()` etmezsen program kapanmaz (asılı görevler) ya da "Task was pending" uyarısı alırsın. İptal et ve `gather` ile bekleyerek **graceful** kapan.
+</Callout>
+
+<Callout type="uyari">
+**`maxsize`'sız kuyruk = backpressure yok.** `asyncio.Queue()` (sınırsız) kullanırsan üretici tüketiciden çok hızlıysa kuyruk büyür de büyür → **bellek patlar**. Üretici/tüketici hız farkı olan her hatta `maxsize` ver.
+</Callout>
+
+## 📝 Özet
+- Async veri hattı = **`asyncio.Queue`** + üretici + birden çok tüketici; iş yükü kuyrukla dengelenir.
+- **`maxsize`** backpressure sağlar: kuyruk dolunca üretici `put`'ta bekler, bellek patlamaz.
+- Veriyi **async generator** ile parça parça akıt; hepsini belleğe alma.
+- Her `get()` için **`task_done()`** çağır (yoksa `join()` asılır); `finally` içine koy.
+- **Graceful cancellation:** `join()` sonrası tüketicileri `cancel()` et, `gather(..., return_exceptions=True)` ile bekle - sızıntısız kapanış.

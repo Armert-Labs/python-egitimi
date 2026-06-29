@@ -1,0 +1,162 @@
+---
+title: "Mini Proje: Paralel Görüntü İşleme"
+description: "Çoklu süreçle toplu görüntü işleme; shared_memory, pickle maliyeti ve chunk'lama kararları"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yüzlerce görüntüyü **`multiprocessing`** ile paralel işleyen gerçek bir CPU-bound projeyi baştan sona kuracaksın. Bu projede üç senior kararını birlikte vereceksin: büyük dizileri **kopyalamadan** paylaşmak için **`shared_memory`**, **pickle/IPC maliyetini** azaltmak ve işleri **chunk'lara** (parçalara) bölerek ek yükü düşürmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Fabrika montaj bandı:** Tek işçi 1000 fotoğrafı tek tek işlerse akşamı bulur. Bunun yerine 4 işçi (çekirdek) açarsın; her biri **bir yığın** fotoğraf alır (chunk) ve kendi tezgâhında işler. Ama dikkat: her fotoğrafı işçiye *posta ile yollarsan* (pickle kopyası) zaman kaybedersin. Akıllı fabrika, fotoğrafları **ortak bir rafa** (shared_memory) koyar; işçiler aynı rafa bakar, kopya yok.
+</Callout>
+
+## 🗺️ Plan
+1. **Girdi:** Çok sayıda görüntü (her biri bir NumPy dizisi: yükseklik × genişlik × 3 kanal).
+2. **İşlem:** Her görüntüye CPU-bound bir filtre uygula (örn. gri tonlama, parlaklık).
+3. **Dağıtım kararı:** Görüntüleri tek tek mi yoksa **chunk** halinde mi göndereceğine karar ver.
+4. **Bellek kararı:** Büyük diziler için **`shared_memory`** ile kopyasız paylaşım kur.
+5. **Paralel çalıştır:** `multiprocessing.Pool` ile çekirdeklere dağıt.
+6. **Topla:** Sonuçları birleştir, süreyi ölç.
+
+## 🧩 Parçalar
+- **`gri_yap(img)`** → tek görüntüyü gri tonlamaya çeviren CPU-bound filtre (saf NumPy).
+- **`chunk_bol(liste, n)`** → görüntü listesini `n` çekirdeğe uygun parçalara böler (pickle çağrısı sayısını azaltır).
+- **shared_memory kurulumu** → büyük diziyi ortak belleğe koyup işçilere sadece **adını** gönderme.
+- **`Pool.map`** → parçaları çekirdeklere dağıtma.
+
+## 💻 Kod
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek süreç + `shared_memory` tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python resim_isle.py` ile dene; kurulum `uv add numpy`. Tüm süreç başlatan kodu `if __name__ == "__main__":` içinde tut.
+</Callout>
+
+```python
+import time
+import numpy as np
+import multiprocessing as mp
+from multiprocessing import shared_memory
+
+# --- CPU-bound filtre: gri tonlama ---
+def gri_yap(img):
+    agirlik = np.array([0.299, 0.587, 0.114])
+    return (img @ agirlik).astype(np.uint8)
+
+# --- Bir chunk (görüntü yığını) işle ---
+def chunk_isle(chunk):
+    return [gri_yap(img) for img in chunk]   # tek seferde çok görüntü -> az pickle
+
+# --- Listeyi n parçaya böl ---
+def chunk_bol(liste, n):
+    boyut = max(1, len(liste) // n)
+    return [liste[i:i + boyut] for i in range(0, len(liste), boyut)]
+
+def calistir(goruntuler, isci=4):
+    parcalar = chunk_bol(goruntuler, isci)   # her işçiye bir yığın
+    bas = time.time()
+    with mp.Pool(processes=isci) as havuz:
+        gri_parcalar = havuz.map(chunk_isle, parcalar)
+    # parçaları düzleştir
+    sonuc = [g for parca in gri_parcalar for g in parca]
+    print(f"{len(goruntuler)} goruntu islendi: {time.time() - bas:.2f} sn")
+    return sonuc
+
+# --- Çok büyük tek dizi için shared_memory (kopyasız) ---
+def shared_memory_ornegi(buyuk_dizi):
+    shm = shared_memory.SharedMemory(create=True, size=buyuk_dizi.nbytes)
+    ortak = np.ndarray(buyuk_dizi.shape, dtype=buyuk_dizi.dtype, buffer=shm.buf)
+    ortak[:] = buyuk_dizi[:]
+    # İşçilere shm.name + shape + dtype gönderilir (dizinin kendisi DEĞİL)
+    print("Ortak blok adi:", shm.name)
+    shm.close()
+    shm.unlink()              # iş bitince MUTLAKA temizle
+
+if __name__ == "__main__":
+    rng = np.random.default_rng(0)
+    goruntuler = [
+        rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+        for _ in range(200)
+    ]
+    gri_sonuc = calistir(goruntuler, isci=4)
+    print("Ilk goruntu sekli:", gri_sonuc[0].shape)
+```
+
+Aşağıdaki PyCell, projenin **çekirdek filtresini** (gri tonlama, saf NumPy) gerçekten çalıştırır:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Tek bir "görüntü"yü temsil eden sahte RGB dizi: yükseklik x genişlik x 3 kanal
+rng = np.random.default_rng(0)
+resim = rng.integers(0, 256, size=(4, 4, 3), dtype=np.uint8)
+
+# Gri tonlama: her pikseli kanalların ağırlıklı ortalaması yap (CPU-bound iş)
+def gri_yap(img):
+    agirlik = np.array([0.299, 0.587, 0.114])
+    return (img @ agirlik).astype(np.uint8)
+
+gri = gri_yap(resim)
+print("Girdi şekli :", resim.shape, "(3 kanal: R, G, B)")
+print("Çıktı şekli :", gri.shape, "(tek kanal: gri)")
+print()
+print("Gri değerler:")
+print(gri)
+print()
+print("Gerçek projede 200+ görüntü için bu işlem multiprocessing ile")
+print("çekirdeklere dağıtılır; her işçi bir CHUNK (yığın) işler.")`} />
+
+Chunk'lama mantığını da gerçekten çalıştıralım:
+
+<PyCell code={`# 200 görüntüyü 4 işçiye bölmek: tek tek göndermek yerine YIĞIN gönder.
+def chunk_bol(liste, n):
+    boyut = max(1, len(liste) // n)
+    return [liste[i:i + boyut] for i in range(0, len(liste), boyut)]
+
+goruntuler = list(range(200))     # 200 görüntüyü temsilen 200 sayı
+parcalar = chunk_bol(goruntuler, 4)
+
+print("Toplam görüntü:", len(goruntuler))
+print("Parça sayısı  :", len(parcalar))
+print("Her parçanın boyutu:", [len(p) for p in parcalar])
+print()
+print("Tek tek gönderseydik: 200 pickle çağrısı.")
+print("Chunk ile: sadece", len(parcalar), "pickle çağrısı -> çok daha az ek yük.")`} />
+
+## 🔬 Adım adım
+1. **CPU-bound iş seçimi:** Gri tonlama saf hesap (`@` matris çarpımı) olduğu için `threading` GIL'e takılır; doğru araç `multiprocessing`.
+2. **Chunk'lama:** 200 görüntüyü 200 ayrı iş olarak göndermek = 200 pickle/IPC çağrısı. `chunk_bol` ile 4 yığına bölersen yalnızca 4 çağrı olur → ek yük düşer.
+3. **`Pool.map(chunk_isle, parcalar)`** → her çekirdek bir yığını alır, içindeki tüm görüntüleri işler. Sonuçları sonra düzleştirirsin.
+4. **shared_memory kararı:** Görüntüler çok büyükse, argümanla göndermek her birini kopyalar. `shared_memory`'ye koyup işçiye sadece **adını** gönderirsin → kopyasız.
+5. **Temizlik:** `shm.close()` + `shm.unlink()` ile ortak belleği serbest bırak; yoksa bellek sızar.
+6. **`__main__` koruması:** Süreçler dosyayı import edeceği için zorunlu.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Görüntüleri tek tek göndermek:** Her görüntü ayrı pickle/IPC çağrısıdır; binlerce küçük iş ek yükle boğulur. **Chunk'la** gönder.
+- **Büyük diziyi argümanla yollamak:** `Pool.map(fn, [dev_dizi, ...])` her diziyi her işçiye kopyalar; hesaptan uzun sürer. Büyük veride **`shared_memory`** kullan.
+- **`shm.unlink()` unutmak:** Ortak bellek bloğu sistemde kalır → sızıntı. İşi bitiren süreçte bir kez `unlink` et.
+- **Threading ile denemek:** Görüntü işleme CPU-bound'dur; thread GIL yüzünden hızlanmaz. `multiprocessing` kullan.
+- **Çekirdekten çok process açmak:** `os.cpu_count()`'tan fazla işçi hız getirmez, bağlam değişimiyle yavaşlatır.
+- **`__main__` korumasını unutmak:** Sonsuz süreç üretimine yol açar.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Filtre CPU-bound ve `multiprocessing` ile mi paralelleştiriliyor (thread değil)?
+- [ ] Görüntüler tek tek değil **chunk** halinde mi gönderiliyor?
+- [ ] Büyük diziler için `shared_memory` (kopyasız) düşünüldü mü?
+- [ ] `shared_memory` kullanıldıysa `close` + `unlink` yapıldı mı?
+- [ ] İşçi sayısı `os.cpu_count()` ile uyumlu mu?
+- [ ] Tüm süreç başlatan kod `if __name__ == "__main__":` içinde mi?
+- [ ] Süre ölçülüp gerçekten hızlandığı doğrulandı mı?
+
+## 📝 Özet
+- Görüntü işleme **CPU-bound**'dur → `multiprocessing` ile çekirdeklere dağıtılır (thread fayda etmez).
+- **Chunk'lama**, görüntüleri yığın halinde göndererek pickle/IPC çağrı sayısını ve ek yükü düşürür.
+- Büyük diziler argümanla gönderilince **kopyalanır**; **`shared_memory`** ile kopyasız paylaşılır ve sonunda **`unlink`** edilir.
+- Doğru karar üçlüsü — **işin türü (CPU)**, **chunk boyutu** ve **bellek paylaşımı** — bu projenin gerçekten hızlanmasını sağlayan senior kararlarıdır.

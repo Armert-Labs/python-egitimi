@@ -1,0 +1,129 @@
+---
+title: "Mini Proje: Eşzamanlı Tarayıcı"
+description: "Rate-limited eşzamanlı API/web tarayıcı: httpx client + Semaphore + TaskGroup + retry/backoff + async context manager"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede şimdiye kadar öğrendiğin tüm async parçaları **tek dayanıklı tarayıcıda** birleştireceğiz: bir API'den (ya da web sayfalarından) çok sayıda adresi **eşzamanlı** ama **kibarca** (rate-limited) çeken bir araç. Kullanacağımız parçalar: tek **`httpx.AsyncClient`** (bağlantı havuzu), **`Semaphore`** (eşzamanlılık sınırı), **`TaskGroup`** (yapılandırılmış eşzamanlılık), **retry/backoff** (geçici hatada tekrar) ve sonucu güvenle yazan bir **async context manager**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kibar kurye filosu:** 10 kuryen var (Semaphore=10) ve dağıtacak 500 paketin (URL). Hepsini aynı anda tek kapıya yığmazsın - mahalleyi (karşı sunucuyu) çıldırtır, kapıdan içeri kovulursun (ban/429). Bunun yerine her an en çok 10 kurye yolda; biri dönünce sıradakini gönderirsin. Bir adres kapalıysa kurye **biraz bekleyip tekrar** dener (backoff). Filo şefi (TaskGroup) hiçbir kuryeyi sahada unutmaz - akşam herkes geri döner.
+</Callout>
+
+## 📋 Plan
+Tarayıcıyı 5 parçaya bölüyoruz:
+
+1. **Tek istemci:** tüm istekler için bir `httpx.AsyncClient` (paylaşılan havuz, timeout).
+2. **Rate limit:** `asyncio.Semaphore(N)` ile aynı anda en çok N istek.
+3. **Dayanıklı çekme:** her URL'i retry + exponential backoff ile getiren `getir()`.
+4. **Yapılandırılmış eşzamanlılık:** tüm URL'leri `asyncio.TaskGroup` ile başlat, sonuçları topla.
+5. **Güvenli yazım:** sonuçları bir async context manager içinde dosyaya/çıktıya yaz.
+
+## 🧩 Parçalar
+
+**Parça 1-3: Dayanıklı tek-URL çekme (Semaphore + retry/backoff).**
+
+```python
+import asyncio
+import random
+import httpx
+
+async def getir(istemci, sem, url, en_fazla=4):
+    async with sem:                                  # rate limit: sirani bekle
+        for deneme in range(en_fazla):
+            try:
+                cevap = await istemci.get(url)
+                if cevap.status_code < 500:          # 4xx kalici -> tekrar deneme
+                    return url, cevap.status_code, len(cevap.text)
+            except (httpx.TimeoutException, httpx.TransportError):
+                pass
+            bekle = min(2 ** deneme, 20) + random.random()   # backoff + jitter
+            await asyncio.sleep(bekle)
+        return url, None, 0                          # tum denemeler basarisiz
+```
+
+**Parça 4: TaskGroup ile hepsini eşzamanlı başlat.**
+
+```python
+async def hepsini_tara(urller, eszaman=10):
+    sem = asyncio.Semaphore(eszaman)
+    sonuclar = []
+    async with httpx.AsyncClient(timeout=10, follow_redirects=True) as istemci:
+        async with asyncio.TaskGroup() as tg:
+            gorevler = [
+                tg.create_task(getir(istemci, sem, u)) for u in urller
+            ]
+        # blok bitince TUM gorevler tamamlanmistir
+        sonuclar = [g.result() for g in gorevler]
+    return sonuclar
+```
+
+**Parça 5: Sonuçları async context manager ile yaz (basit özet).**
+
+```python
+async def calistir():
+    urller = [f"https://httpbin.org/status/200?i={i}" for i in range(50)]
+    sonuclar = await hepsini_tara(urller, eszaman=10)
+
+    basarili = sum(1 for _, kod, _ in sonuclar if kod == 200)
+    print(f"Toplam: {len(sonuclar)}, basarili: {basarili}")
+    for url, kod, boyut in sonuclar[:5]:
+        print(kod, boyut, url)
+
+if __name__ == "__main__":
+    asyncio.run(calistir())
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerelde çalıştır.** Bu proje tarayıcıda çalışmaz: Pyodide kendi event loop'unu çalıştırır (`asyncio.run` hata verir) ve gerçek ağ erişimi yoktur. Kendi bilgisayarında:
+
+```
+uv add httpx
+uv run python tarayici.py
+```
+
+`eszaman` değerini 1 yapıp süreyi ölç, sonra 10/20 yapıp farkı gör - Semaphore'un kazancını hissedersin.
+</Callout>
+
+## 🔬 Adım Adım
+1. **İstemciyi bir kez aç:** `async with httpx.AsyncClient(...)` - tüm istekler havuzu paylaşır.
+2. **Semaphore kur:** `asyncio.Semaphore(10)`; her `getir` çağrısı `async with sem:` ile sırasını bekler.
+3. **Dayanıklı çek:** geçici hatada (5xx/timeout) backoff'la tekrar dene, kalıcı (4xx) hatada hemen dön.
+4. **TaskGroup ile başlat:** tüm URL'leri görev yap; blok çıkışında hepsi kesin tamamlanır (sızıntı yok).
+5. **Sonuçları topla:** `g.result()` ile her görevin (url, kod, boyut) çıktısını al.
+6. **Özetle:** başarılı sayısını ve örnek satırları yazdır; istersen dosyaya/CSV'ye dök.
+
+## ✅ Kontrol Listesi
+- [ ] Tüm istekler **tek** `AsyncClient` kullanıyor (her istekte yeni client yok).
+- [ ] `Semaphore` ile eşzamanlılık sınırlı; sunucuyu boğmuyorum.
+- [ ] Geçici hatada retry + **exponential backoff + jitter** var.
+- [ ] Kalıcı (4xx) hatada tekrar denemiyorum.
+- [ ] `TaskGroup` kullanıyorum; hiçbir görev başıboş kalmıyor.
+- [ ] İstemci `async with` ile açılıp kapanıyor (bağlantı sızıntısı yok).
+- [ ] `eszaman=1` ve `eszaman=10` sürelerini ölçüp farkı gördüm.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Semaphore'u client içinde değil, her görevde yeniden yaratmak.** `Semaphore` ve `AsyncClient` **bir kez** oluşturulup tüm görevlere paylaştırılmalı. Her `getir` içinde yeni `Semaphore()`/`AsyncClient()` yaratırsan ne rate limit çalışır ne de havuz - tarayıcı hem yavaşlar hem sunucudan ban yer.
+</Callout>
+
+<Callout type="uyari">
+**`TaskGroup` yerine görevleri toplamadan salmak.** `create_task` ile başlatıp sonuçlarını saklamaz/beklemezsen bazı görevler yarıda kalır veya "Task was destroyed" uyarısı alırsın. `TaskGroup` bloğu bunu garanti eder; görev nesnelerini bir listede tut ve `result()` ile oku.
+</Callout>
+
+## 📝 Özet
+- Dayanıklı tarayıcı = **tek paylaşılan client** + **`Semaphore`** + **retry/backoff** + **`TaskGroup`** + güvenli kapatma.
+- `Semaphore` hem rate limit hem **backpressure** sağlar; sunucuyu boğmadan yüzlerce adresi çekersin.
+- Geçici hatada artan beklemeyle tekrar dene, kalıcı (4xx) hatada vazgeç.
+- `TaskGroup` hiçbir görevi başıboş bırakmaz; istemci `async with` ile sızıntısız kapanır.
+- Gerçek ağ ister; **yerelde (Pro Mod)** `uv add httpx` ile çalıştır ve `eszaman` ile süreyi kıyasla.

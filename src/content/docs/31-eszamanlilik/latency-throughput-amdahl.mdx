@@ -1,0 +1,127 @@
+---
+title: "Latency, Throughput ve Amdahl Yasası"
+description: "Neyi optimize ediyorum — gecikme mi iş hacmi mi? Ve paralelliğin teorik tavanı: Amdahl yasası"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki temel performans sorusunu ayırmayı öğreneceksin: **latency** (gecikme — bir iş ne kadar sürede biter) ve **throughput** (iş hacmi — birim zamanda kaç iş biter). Sonra paralelliğin sihir olmadığını, bir **teorik tavanı** olduğunu **Amdahl yasası** ile göreceksin. Bu, "16 çekirdeğim var ama kodum 16 kat hızlanmadı, neden?" sorusunun cevabıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otoyol:** Bir arabanın A'dan B'ye gitmesi 30 dakika sürüyor — bu **latency** (tek bir işin süresi). Otoyola ikinci, üçüncü şerit eklersen bir arabanın yolculuğu yine **30 dakika**; latency değişmez. Ama artık saatte çok daha fazla araba geçebilir — bu **throughput** (birim zamanda iş).
+
+Eşzamanlılık genellikle **şerit ekler**: aynı anda daha çok iş akar (throughput artar), ama tek bir işin süresi (latency) çoğu zaman aynı kalır. "Hızlandırdım" derken hangisini kastettiğini bilmen şart.
+
+Bir de şu var: yolculuğun bir kısmı **tek şeritli köprüden** geçiyorsa (paralelleştirilemeyen seri kısım), ne kadar şerit eklersen ekle o köprü darboğaz kalır. İşte **Amdahl yasası** bu köprünün matematiğidir.
+</Callout>
+
+## 📖 Kavram
+
+**Latency** (gecikme): *Tek bir* işin başından sonuna kadar geçen süre. Birimi saniye/milisaniye. "Bu istek 200 ms'de cevap döndü" bir latency ifadesidir. Kullanıcı deneyiminde çoğu zaman asıl hissedilen budur.
+
+**Throughput** (iş hacmi / verim): *Birim zamanda* biten iş sayısı. Birimi "istek/saniye", "kayıt/dakika" gibi. "Sunucu saniyede 5.000 istek işliyor" bir throughput ifadesidir.
+
+İkisi farklı şeylerdir ve **bağımsız** iyileşebilir/kötüleşebilir. Eşzamanlılık genelde throughput'u artırır (beklemeleri örtüştürerek), ama tek bir işin latency'sini düşürmez. Hatta kuyrukta bekleme yüzünden latency'yi *artırabilir*.
+
+**Amdahl yasası:** Bir işin sadece bir kısmı paralelleştirilebilir. Paralelleştirilebilen oran `p`, çekirdek sayısı `N` ise, hızlanma:
+
+`hizlanma = 1 / ( (1 - p) + p / N )`
+
+Buradaki kilit nokta **seri kısım** `(1 - p)`: paralelleştiremediğin bölüm. `N` sonsuza gitse bile hızlanma `1 / (1 - p)` ile **sınırlıdır**. Yani işin %10'u seri ise (`p = 0.9`), sonsuz çekirdekle bile en fazla **10 kat** hızlanırsın — daha fazlası imkânsız.
+
+| Seri kısım | `p` (paralel oran) | Tavan (`N→∞`) |
+|---|---|---|
+| %50 | 0.50 | 2x |
+| %10 | 0.90 | 10x |
+| %5 | 0.95 | 20x |
+| %1 | 0.99 | 100x |
+
+<Callout type="ipucu">
+Senior refleksi: paralellik eklemeden önce **seri kısmı küçült.** Tavanı belirleyen odur. %10'luk seri bir kısmı %1'e indirmek (algoritma/I-O iyileştirmesi), 8 çekirdekten 64 çekirdeğe çıkmaktan çoğu zaman daha çok kazandırır.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+Önce latency ile throughput'un farkını sayılarla görelim. Eşzamanlılığın throughput'u artırırken latency'yi nasıl *değiştirmediğini* fark et — bu kod tarayıcıda çalışır:
+
+<PyCell code={`# Bir istek 200 ms suruyor (latency). Bu, isin DOGASI; degismiyor.
+istek_suresi = 0.200   # saniye
+
+print("Latency (tek istek):", istek_suresi * 1000, "ms")
+print()
+
+# Seri: istekleri tek tek yaparsak
+seri_throughput = 1 / istek_suresi
+print("Seri throughput      :", seri_throughput, "istek/sn")
+
+# Es zamanli: 50 istek I/O-bound, beklemeler ortusur (50 kat throughput)
+es_zaman = 50
+print("Es zamanli throughput:", es_zaman / istek_suresi, "istek/sn")
+print()
+print("DIKKAT: tek istegin latency'si HALA 200 ms — degismedi.")
+print("Es zamanlilik THROUGHPUT'u artirdi, LATENCY'yi degil.")`} />
+
+Şimdi Amdahl yasasını bir tabloya dökelim. Aynı `p` için çekirdek artarken hızlanmanın nasıl **doyuma** ulaştığını gör:
+
+<PyCell code={`def amdahl(p, N):
+    # p: paralellestirilebilir oran (0..1), N: cekirdek sayisi
+    return 1 / ((1 - p) + p / N)
+
+basliklar = ["p (paralel)", "N=2", "N=4", "N=8", "N=16", "tavan(N=inf)"]
+print("{:>12} {:>6} {:>6} {:>6} {:>6} {:>14}".format(*basliklar))
+
+for p in (0.50, 0.90, 0.95, 0.99):
+    tavan = 1 / (1 - p)            # N sonsuz limiti
+    print("{:>12.2f} {:>6.2f} {:>6.2f} {:>6.2f} {:>6.2f} {:>14.1f}".format(
+        p, amdahl(p, 2), amdahl(p, 4), amdahl(p, 8), amdahl(p, 16), tavan))
+
+print()
+print("Gozlem: p=0.90 satirinda N'i kac katlarsan katla 10x'i gecemiyorsun.")`} />
+
+Çıktıda en çarpıcı satır `p = 0.90`: 16 çekirdek bile ~6.4x verir, sonsuz çekirdek ancak 10x. Seri kısım (%10) tavanı çiviler.
+
+## 🔬 Adım adım
+1. **Hedefini söyle:** "Neyi iyileştiriyorum — tek işin süresini (latency) mi, birim zamandaki iş sayısını (throughput) mu?" İkisi farklı stratejiler ister.
+2. **Latency için:** Algoritmayı hızlandır, gereksiz beklemeyi kaldır, önbellek (cache) kullan. Tek işi kısalt.
+3. **Throughput için:** Eşzamanlılık/paralellik ekle (thread/async/process), beklemeleri örtüştür, daha çok "şerit" aç.
+4. **Paralellik düşünüyorsan Amdahl'ı uygula:** İşin yüzde kaçı gerçekten paralelleşebiliyor (`p`)? Seri kısım tavanı belirler.
+5. **Önce seri kısmı küçült:** `(1 - p)`'yi düşürmek, çekirdek eklemekten çoğu zaman daha kârlı. Tavanı yükseltir.
+6. **Ölç, sonra karar ver:** `p`'yi tahminle değil, profil çıkararak (cProfile) bul. Yanlış `p` ile yanlış yere yatırım yaparsın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Latency ile throughput'u karıştırmak.** "Sistemi hızlandırdım" demek yetmez. Eşzamanlılık genelde throughput'u artırır ama tek isteğin latency'sini düşürmez — hatta kuyruk beklemesiyle artırabilir. Hangisini iyileştirdiğini net söyle.
+</Callout>
+
+<Callout type="uyari">
+**"Çekirdek ekledim, lineer hızlanırım" sanmak.** Amdahl yasası buna izin vermez. Seri kısım varsa hızlanma doyuma ulaşır. 64 çekirdek, %5 seri bir işte 20x'i geçemez; 16 çekirdekten sonrası neredeyse boşa para.
+</Callout>
+
+<Callout type="uyari">
+**Seri darboğazı görmezden gelmek.** Asıl kazanç çoğu zaman paralelliği artırmakta değil, **seri kısmı küçültmekte**dir (daha iyi algoritma, daha az I/O, daha az kilit). Önce tavanı yükselt, sonra çekirdek ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/latency-throughput-amdahl/ex1"
+  prompt="Amdahl yasasını uygulayan amdahl(p, N) fonksiyonunu yaz: p paralelleştirilebilir oran (0..1), N çekirdek sayısı. Formül: 1 / ((1 - p) + p / N) değerini döndür."
+  starterCode={`def amdahl(p, N):\n    # 1 / ((1 - p) + p / N) dondur\n    ...`}
+  tests={`assert round(amdahl(0.5, 2), 2) == 1.33\nassert round(amdahl(0.9, 4), 2) == 3.08\nassert round(amdahl(0.9, 1000000), 1) == 10.0`}
+  hintOnFail={`def amdahl(p, N):\n    return 1 / ((1 - p) + p / N)`}
+  solution={`def amdahl(p, N):\n    return 1 / ((1 - p) + p / N)`}
+/>
+
+## 📝 Özet
+- **Latency** = tek bir işin süresi. **Throughput** = birim zamanda biten iş sayısı. Farklı şeyler, ayrı ayrı optimize edilir.
+- **Eşzamanlılık** genelde throughput'u artırır; tek işin latency'sini çoğu zaman **değiştirmez**.
+- **Amdahl yasası:** `hizlanma = 1 / ((1 - p) + p / N)`. Seri kısım `(1 - p)` tavanı belirler; `N→∞`'da tavan `1 / (1 - p)`.
+- %10 seri kısım → en fazla 10x; çekirdek eklemek bir noktadan sonra boşa gider.
+- Senior refleksi: çekirdek eklemeden önce **seri kısmı küçült** ve `p`'yi tahminle değil **ölçerek** bul.

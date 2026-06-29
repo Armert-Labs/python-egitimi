@@ -1,0 +1,159 @@
+---
+title: "GIL Mekaniği: Ne Zaman Bırakılır?"
+description: "GIL ne zaman serbest kalır — switch interval, I/O, C-extension'lar (NumPy) ve subinterpreter'lar (PEP 734) ile etrafından dolaşma"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir önceki derste "GIL yüzünden thread'ler CPU-bound işte paralelleşmez" dedik. Bu derste işin **mekaniğini** öğreneceksin: GIL tam olarak *ne zaman* bırakılır, hangi durumlarda etrafından dolaşılır (I/O, NumPy gibi C kütüphaneleri, subinterpreter'lar). Bu, "GIL = mutlak duvar" yanılgısını kıran, mülakatlarda ayırıcı olan bilgidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek mikrofon, ama nezaket kuralı:** Önceki derste GIL'i "tek konuşma çubuğu" saymıştık. Şimdi kuralı inceleyelim: çubuğu tutan kişi, **belli aralıklarla** (ör. her birkaç saniyede) çubuğu *kendiliğinden* bırakıp sıradakine verir → buna **switch interval** denir.
+
+Ayrıca konuşmacı **"şimdi su içeceğim/birini bekleyeceğim"** dediği an (yani işi durup *beklemeye* geçince — I/O) çubuğu hemen bırakır; beklerken çubuğu tutmanın anlamı yok. Bir de "uzun bir hesabı dışarıdaki bir uzmana (C kütüphanesi) havale ettiğinde" çubuğu masaya bırakır; uzman kendi köşesinde çalışırken çubuk boşta kalır, başkası konuşabilir.
+
+Yani GIL "asla bırakılmaz" değil; **düzenli aralıkla, beklemede ve C'ye havale edince** serbest kalır.
+</Callout>
+
+## 📖 Kavram
+
+GIL'in bırakıldığı (serbest kaldığı) başlıca **üç durum** vardır:
+
+**1) Switch interval (zaman dilimi):** CPython, GIL'i tutan thread'i sonsuza kadar bırakmaz. Varsayılan olarak yaklaşık her **5 ms**'de bir, "GIL'i bırak, başka thread isterse alsın" der. Bu süreyi `sys.getswitchinterval()` ile görür, `sys.setswitchinterval()` ile değiştirebilirsin. Bu sayede thread'ler *eşzamanlı* ilerler (ama CPU-bound'da yine *paralel değil*).
+
+**2) I/O ve bekleme:** Bir thread internet/disk beklerken, `time.sleep` ile uyurken ya da bir kilitte beklerken **GIL'i bırakır**. Beklerken çubuğu tutmanın anlamı yoktur; o sürede başka thread Python kodu çalıştırır. I/O-bound işte thread'lerin işe yaramasının sebebi tam olarak budur.
+
+**3) C-extension (C kütüphaneleri):** NumPy, Pandas, `hashlib`, sıkıştırma gibi kütüphaneler ağır işi C katmanında yapar. İyi yazılmış bir C fonksiyonu, uzun hesabına başlamadan önce **GIL'i bırakır**, işi bitince geri alır. Bu yüzden büyük bir `numpy` matris çarpımı çalışırken **başka bir thread** Python kodu (hatta başka bir NumPy çağrısı) yürütebilir → NumPy ağırlıklı CPU işi thread'lerle bile paralelleşebilir.
+
+Bir de GIL'i **tamamen aşmanın** yolları:
+
+| Yol | Fikir | Sürüm |
+|---|---|---|
+| `multiprocessing` | Her süreç kendi yorumlayıcısı + kendi GIL'i | Her zaman var |
+| **Subinterpreter** (PEP 734) | Tek süreç içinde, her biri **kendi GIL'ine** sahip yorumlayıcılar | Py 3.12+ (C), `concurrent.interpreters` Py 3.14 |
+| **Free-threading** | GIL'siz derleme (`--disable-gil`) | Py 3.13+ deneysel |
+
+<Callout type="ipucu">
+Sezgisel kural: **"Python bytecode'u mu çalıştırıyorum, yoksa bekliyor/havale mi ediyorum?"** Saf Python döngüsü → GIL tutulur, paralellik yok. Beklemek (I/O) veya C'ye havale (NumPy) → GIL boşta, başka thread çalışabilir.
+</Callout>
+
+## ▶️ Canlı Örnek
+
+GIL'in "ne sıklıkla el değiştirebileceğini" belirleyen switch interval'i tarayıcıda okuyabiliriz:
+
+<PyCell code={`import sys
+
+# GIL en fazla ne kadar bir thread'de kalir, sonra birakir?
+print("Varsayilan switch interval:", sys.getswitchinterval(), "sn")
+# Yani CPython yaklasik her 5 ms'de bir GIL'i baska thread'e devredebilir.
+
+# Degistirmek mumkun (genelde DOKUNMA):
+sys.setswitchinterval(0.005)
+print("Ayarlandi          :", sys.getswitchinterval(), "sn")
+print()
+print("Kucuk deger -> daha sik gecis (daha cok ek yuk)")
+print("Buyuk deger -> bir thread GIL'i daha uzun tutar")`} />
+
+Şimdi C-extension'ın gücünü görelim. NumPy hesabı C katmanında yapar ve o sırada **GIL'i bırakır** — yani başka bir thread bu hesap sürerken Python çalıştırabilir. Tarayıcıda gerçek thread yok ama C katmanının hızını ölçebiliriz (paralellik potansiyelinin kanıtı):
+
+<PyCell code={`import numpy as np
+import timeit
+
+def saf_python():
+    return sum(i * i for i in range(300_000))
+
+def c_katmani():
+    a = np.arange(300_000)
+    return int((a * a).sum())   # agir is C'de; bu sirada GIL bosta
+
+t1 = timeit.timeit(saf_python, number=10) / 10
+t2 = timeit.timeit(c_katmani, number=10) / 10
+print(f"Saf Python: {t1*1000:.1f} ms  (GIL tutulur, paralellesemez)")
+print(f"NumPy (C) : {t2*1000:.1f} ms  (C'de GIL birakilir)")
+print(f"~{t1/t2:.0f}x hizli — ve C calisirken baska thread is yapabilir.")`} packages={['numpy']} />
+
+Bunu **gerçek thread'lerle** kanıtlamak için yerel makine gerekir. Aşağıdaki kod, saf Python'un aksine, NumPy'ın thread'lerle *gerçekten* hızlandığını gösterir (çünkü C'de GIL bırakılır):
+
+```python
+import threading, time
+import numpy as np
+
+def agir():
+    a = np.random.rand(4_000_000)
+    for _ in range(20):
+        a = np.sqrt(a) + 1.0      # C katmani: GIL serbest birakilir
+
+# Sirali
+t0 = time.perf_counter()
+agir(); agir()
+print("Sirali  :", round(time.perf_counter() - t0, 2), "sn")
+
+# 2 thread
+t0 = time.perf_counter()
+t1 = threading.Thread(target=agir)
+t2 = threading.Thread(target=agir)
+t1.start(); t2.start(); t1.join(); t2.join()
+print("2 thread:", round(time.perf_counter() - t0, 2), "sn")
+# Saf Python olsaydi 2 thread hizlanmazdi; NumPy GIL'i biraktigindan HIZLANIR.
+```
+
+GIL'i tamamen aşan **subinterpreter** (PEP 734) ise Python 3.14 ile standart kütüphaneye gelir. Her alt-yorumlayıcı kendi GIL'ine sahiptir:
+
+```python
+# PEP 734 — Python 3.14, deneysel
+from concurrent import interpreters
+
+interp = interpreters.create()      # kendi GIL'i olan ayri yorumlayici
+interp.exec("toplam = sum(i*i for i in range(10_000_000)); print('bitti', toplam)")
+# Ayri OS thread'lerinde calistirilan alt-yorumlayicilar, KENDI GIL'leri
+# sayesinde saf Python hesabini bile GERCEKTEN paralel yurutebilir.
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Yukarıdaki üç kavramı `uv run python` ile dene. `sys.setswitchinterval` ile oynayıp çıktının sırasındaki değişimi gözle; thread'li NumPy benchmark'ında çekirdek sayına yakın hızlanmayı ölç; Python 3.14 kuruluysa subinterpreter ile saf Python'u paralelleştir.
+</Callout>
+
+## 🔬 Adım adım
+1. **GIL kuralı:** Bir anda tek thread Python bytecode'u çalıştırır. Ama bu thread GIL'i üç durumda **bırakır**.
+2. **Switch interval:** ~5 ms'de bir GIL gönüllü bırakılır → eşzamanlılık. CPU-bound'da hız *kazandırmaz*, sadece adil sıra sağlar.
+3. **I/O / bekleme:** `sleep`, ağ, disk, kilit beklerken GIL bırakılır → I/O-bound thread'ler örtüşür ve hızlanır.
+4. **C-extension:** NumPy/Pandas/hashlib gibi kütüphaneler ağır işi C'de yaparken GIL'i bırakır → bu işler thread'lerle paralelleşebilir.
+5. **Tam aşma:** Saf Python CPU-bound paralellik için `multiprocessing`, ya da yeni **subinterpreter** (PEP 734) / **free-threading** derlemesi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"GIL asla bırakılmaz, thread tamamen işe yaramaz" sanmak.** Yanlış. GIL I/O'da ve C-extension'larda bırakılır; bu yüzden ağ işleri ve NumPy ağırlıklı hesaplar thread'lerle gayet hızlanır. GIL sadece **saf Python CPU-bound** işte paralelliği öldürür.
+</Callout>
+
+<Callout type="uyari">
+**`sys.setswitchinterval` ile performans "ayarlamaya" çalışmak.** Bu değeri küçültmek genelde sadece geçiş ek yükünü artırır, paralellik getirmez. Gerçek CPU-bound paralellik için switch interval değil, `multiprocessing` ya da C/NumPy gerekir.
+</Callout>
+
+<Callout type="ipucu">
+**Her C kütüphanesi GIL'i bırakmaz.** Sadece "ben uzun süre Python'a dokunmayacağım" diyebilen, dikkatle yazılmış C fonksiyonları bırakır (NumPy'ın çoğu işlemi gibi). Saf Python yazan veya sürekli Python nesnelerine dokunan kod, C'ye sarılı olsa bile GIL'i bırakamayabilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/gil-mekanik/ex1"
+  prompt="islemler listesinde her işin (ad, kategori) çifti var. Kategori 'io' (bekleme) ya da 'c_ext' (C kütüphanesi) ise GIL serbest bırakılır; 'saf_python' ise bırakılmaz. GIL'i serbest bırakan işlerin adlarını 'serbest' listesine ata."
+  starterCode={`islemler = [\n    ("dosya_oku", "io"),\n    ("numpy_carp", "c_ext"),\n    ("python_dongu", "saf_python"),\n    ("ag_istegi", "io"),\n    ("liste_sirala", "saf_python"),\n]\n# serbest = ...`}
+  tests={`assert sorted(serbest) == ["ag_istegi", "dosya_oku", "numpy_carp"]`}
+  hintOnFail={`serbest = [ad for ad, kategori in islemler if kategori in ("io", "c_ext")]`}
+  solution={`islemler = [\n    ("dosya_oku", "io"),\n    ("numpy_carp", "c_ext"),\n    ("python_dongu", "saf_python"),\n    ("ag_istegi", "io"),\n    ("liste_sirala", "saf_python"),\n]\nserbest = [ad for ad, kategori in islemler if kategori in ("io", "c_ext")]`}
+/>
+
+## 📝 Özet
+- GIL üç durumda **bırakılır:** (1) switch interval ile ~5 ms'de bir, (2) I/O / bekleme sırasında, (3) C-extension ağır iş yaparken.
+- **Switch interval** (`sys.get/setswitchinterval`) sadece adil sıra sağlar; CPU-bound paralellik getirmez.
+- **NumPy/Pandas gibi C kütüphaneleri** ağır işte GIL'i bırakır → bu işler thread'lerle bile paralelleşebilir.
+- GIL'i **tamamen aşmak:** `multiprocessing`, subinterpreter (PEP 734, `concurrent.interpreters`) veya free-threading derlemesi (Py 3.13+).
+- "GIL = mutlak duvar" yanlış; duvar yalnızca **saf Python CPU-bound** iştedir.

@@ -1,0 +1,139 @@
+---
+title: "Race Condition, Deadlock ve Arkadaşları"
+description: "Paylaşılan durumun bozulması: race condition, deadlock, livelock ve starvation kavramları"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eşzamanlı kodun en sinsi dört hatasını tanıyacaksın: **race condition** (yarış durumu), **deadlock** (kilitlenme), **livelock** (canlı kilitlenme) ve **starvation** (açlık). Bunlar "kod doğru görünüyor ama bazen yanlış sonuç veriyor / donuyor" tipi bug'ların kaynağıdır. Önce sezgisini, sonra nasıl önlendiğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak hesap defteri:** Sen ve kardeşin aynı kumbaranın defterini tutuyorsunuz. Kural: "deftere bak, bakiyeyi oku, üstüne ekle, geri yaz."
+
+İkiniz de aynı anda harekete geçerseniz şöyle olabilir: ikiniz de defterde **100 TL** okur. Sen 10 ekleyip **110** yazarsın. Kardeşin de kendi okuduğu **100**'ün üstüne 20 ekleyip **120** yazar. Sonuç defterde **120**. Oysa doğrusu 100 + 10 + 20 = **130** olmalıydı! Senin eklediğin 10 TL **kayboldu**.
+
+Kimse hata yapmadı; sadece ikiniz "oku–değiştir–yaz" işini *iç içe* yaptınız. İşte **race condition** budur: sonuç, kimin önce davrandığına (yarışa) bağlı kalır ve sessizce bozulur.
+</Callout>
+
+## 📖 Kavram
+
+**Race condition** (yarış durumu): İki veya daha çok iş (thread/process), **paylaşılan bir veriyi** aynı anda okuyup değiştirdiğinde, sonucun çalışma sırasına (zamanlamaya) bağlı hale gelmesi. Çoğu zaman çalışır, bazen bozulur — bu yüzden yakalaması zordur.
+
+**Kritik bölge** (critical section): Paylaşılan veriye dokunan, "bölünmeden bitmesi gereken" kod parçası. Defterdeki "oku–ekle–yaz" üçlüsü gibi.
+
+**Kilit** (lock / mutex): Kritik bölgeyi bir anda tek işin çalıştırmasını sağlayan "anahtar". Kim kilidi tutuyorsa o girer, diğerleri kapıda bekler. Race condition'ın klasik çözümü budur.
+
+Kilit kullanınca da yeni tehlikeler doğar:
+
+| Sorun | Ne olur? | Benzetme |
+|---|---|---|
+| **Deadlock** (kilitlenme) | Herkes birbirinin tuttuğu kilidi bekler, kimse ilerleyemez, program **donar** | İki kişi tek kapıdan geçmek için "önce sen" deyip ikisi de duvara yapışmış |
+| **Livelock** (canlı kilitlenme) | İşler donmaz ama sürekli birbirine yol vermekten **iş bitmez** | Koridorda karşılaşan ikilinin ikisi de aynı yöne adım atıp tekrar tekrar çarpışması |
+| **Starvation** (açlık) | Bir iş kaynağı hep başkalarına kaptırır, **sırası asla gelmez** | Hep öncelikli müşteriler geldiğinden sıradaki normal müşteriye hiç gelmemesi |
+
+<Callout type="ipucu">
+Klasik deadlock reçetesi: **iki kilit, ters sıra.** İşçi-1 önce A'yı sonra B'yi alır; İşçi-2 önce B'yi sonra A'yı alır. İkisi ilk kilidini kaptıysa, ikinci kilit için sonsuza dek beklerler. Kaçınma yolu: **tüm işçiler kilitleri hep aynı sırada alsın** (ör. alfabetik).
+</Callout>
+
+## ▶️ Canlı Örnek
+
+Önce race condition'ı **gerçek thread olmadan**, iki işçinin adımlarını elle iç içe geçirerek görelim. Bu tam olarak "ortak hesap defteri" senaryosudur — tarayıcıda çalışır:
+
+<PyCell code={`# Paylasilan sayac. Iki isci de "oku, +1, yaz" yapmak istiyor.
+# KOTU sira (ic ice): ikisi de ESKI degeri okur -> bir artis kaybolur.
+sayac = 0
+
+w1_okudu = sayac          # 1) Isci-1 okur  -> 0
+w2_okudu = sayac          # 2) Isci-2 okur  -> 0  (Isci-1 daha yazmadi!)
+sayac = w1_okudu + 1      # 3) Isci-1 yazar -> 1
+sayac = w2_okudu + 1      # 4) Isci-2 yazar -> 1  (eski 0 uzerine!)
+
+print("Beklenen sonuc :", 2)
+print("Gerceklesen    :", sayac, "-> bir artis kayboldu (race condition)")`} />
+
+Şimdi düzeltelim: kritik bölgeyi **bölünmez** (atomic) yaparsak, yani biri "oku–ekle–yaz"ı tamamen bitirmeden diğeri başlamazsa, kayıp olmaz:
+
+<PyCell code={`# DUZELTME: kritik bolge bir kilitle korunur -> bolunmeden biter.
+# Burada kilidi, islemi tek parca cagiran bir fonksiyonla taklit ediyoruz.
+sayac = 0
+
+def kritik_bolge_artir(deger):
+    # kilit al -> oku, +1, yaz -> kilit birak  (hepsi tek parca)
+    return deger + 1
+
+sayac = kritik_bolge_artir(sayac)   # Isci-1 isini TAMAMEN bitirir
+sayac = kritik_bolge_artir(sayac)   # sonra Isci-2 baslar
+print("Gerceklesen:", sayac, "-> kilit ile dogru sonuc")`} />
+
+Deadlock'u gerçek thread'lerle görmek için ise tarayıcı yetmez (Pyodide'de gerçek thread yok). Aşağıdaki **iki kilit, ters sıra** örneği klasik kilitlenmedir; yerel makinende çalıştırırsan program asılıp kalır:
+
+```python
+import threading
+
+kilit_A = threading.Lock()
+kilit_B = threading.Lock()
+
+def isci_1():
+    with kilit_A:                 # önce A
+        with kilit_B:             # sonra B
+            print("isci_1 calisti")
+
+def isci_2():
+    with kilit_B:                 # önce B  <-- TERS SIRA
+        with kilit_A:             # sonra A
+            print("isci_2 calisti")
+
+t1 = threading.Thread(target=isci_1)
+t2 = threading.Thread(target=isci_2)
+t1.start(); t2.start()            # ikisi ilk kilidini kaparsa -> DEADLOCK
+t1.join();  t2.join()
+```
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Yukarıdaki kodu `uv run python dosya.py` ile dene; bazen donar (deadlock). Düzeltmek için `isci_2`'de de kilitleri **A önce, B sonra** sırasıyla al — yani her iki işçi de aynı sırayı kullansın. Donma kaybolur. Kural: *birden çok kilidi her zaman aynı global sırada al.*
+</Callout>
+
+## 🔬 Adım adım
+1. **Paylaşılan veriyi bul.** Birden çok işin aynı anda *yazdığı* her değişken aday suçludur (sayaç, liste, sözlük, dosya, bakiye).
+2. **Kritik bölgeyi belirle.** "Oku–değiştir–yaz" gibi bölünmeden bitmesi gereken kısım neresi?
+3. **Kilitle.** Kritik bölgeyi bir kilitle (`threading.Lock`) sar; bir anda tek iş girsin → race condition biter.
+4. **Kilit sırasına dikkat et.** Birden çok kilit varsa hepsini **aynı sırada** al → deadlock'tan kaçınırsın.
+5. **Adalet düşün.** Bir iş kaynağı hep kaptırıyorsa (starvation), sıra/öncelik mekanizması ekle (örn. kuyruk).
+6. **Mümkünse paylaşma.** En sağlam çözüm kilit değil, *paylaşılan değişebilir durumu hiç kullanmamak*: her işe kendi kopyasını ver, sonuçları en sonda birleştir (kuyruk / mesajlaşma).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Kodum genelde doğru çalışıyor, sorun yok" demek.** Race condition *bazen* bozar. 1000 çalıştırmadan 999'u doğru çıkabilir. "Çalışıyor gibi" görünmesi güvenli olduğu anlamına gelmez; paylaşılan yazılan veri varsa kritik bölgeyi kilitle.
+</Callout>
+
+<Callout type="uyari">
+**Her şeye tek dev kilit koymak.** Tüm kodu tek kilide sokarsan race condition biter ama eşzamanlılık da biter (her şey sıraya girer, performans çöker). Kilidi **sadece kritik bölge** kadar dar tut.
+</Callout>
+
+<Callout type="uyari">
+**Kilitleri farklı sıralarda almak.** Bir yerde A→B, başka yerde B→A kilit alırsan deadlock'a davetiye çıkarırsın. Tüm kod tabanında tek bir kilit sırası belirle ve ona sadık kal.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="31-eszamanlilik/race-condition-deadlock/ex1"
+  prompt="Deadlock'tan kaçınmanın yolu: tüm işçiler kilit çiftini AYNI sırada (alfabetik) alsın. siralari listesinde her işçinin almak istediği kilit çifti var. Her çifti alfabetik sıraya dizip 'guvenli' listesine ata."
+  starterCode={`siralari = [("B", "A"), ("A", "B"), ("B", "A")]\n# guvenli = ...`}
+  tests={`assert guvenli == [("A", "B"), ("A", "B"), ("A", "B")]`}
+  hintOnFail={`guvenli = [tuple(sorted(cift)) for cift in siralari]`}
+  solution={`siralari = [("B", "A"), ("A", "B"), ("B", "A")]\nguvenli = [tuple(sorted(cift)) for cift in siralari]`}
+/>
+
+## 📝 Özet
+- **Race condition:** Paylaşılan veriye iç içe "oku–değiştir–yaz" yapınca sonucun zamanlamaya bağlı sessizce bozulması. Çözüm: kritik bölgeyi **kilitle**.
+- **Deadlock:** Herkes birbirinin kilidini bekleyince programın donması. Çözüm: kilitleri **hep aynı sırada al**.
+- **Livelock:** İşler donmaz ama sürekli yol vermekten iş ilerlemez. **Starvation:** Bir işin sırası hiç gelmez (adalet sorunu).
+- En sağlam yol: paylaşılan değişebilir durumu **mümkünse hiç kullanma** (kopyala / kuyrukla / mesajlaş).

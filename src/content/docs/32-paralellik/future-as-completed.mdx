@@ -1,0 +1,129 @@
+---
+title: Future ve as_completed - İlk Biteni İşle
+description: "Future API (result/exception/cancel), as_completed ile ilk-biteni-işle, wait ve executor'da hata yayılımı"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`concurrent.futures`'ın kalbi olan **`Future`** nesnesini derinlemesine öğreneceksin: `result()`, `exception()`, `cancel()`, `done()`. Sonra paralel işlerde **ilk biteni hemen işlemeyi** sağlayan `as_completed`'ı ve birden çok işi toplu bekleten `wait`'i göreceksin. En önemlisi: bir işçide oluşan **hatanın ana koda nasıl taşındığını** anlayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Lokantadaki sipariş fişi:** `executor.submit(...)` dediğinde garson sana hemen bir **fiş** (Future) verir; yemek henüz hazır değildir, ama "birazdan gelecek" sözüdür. `result()` = "yemeğimi getir" (hazır değilse beklersin). `as_completed` = "hangi masanın yemeği önce hazırsa onu *önce* servis et" — sipariş sırasına göre değil, **bitiş sırasına** göre. Mutfakta bir yemek yanarsa (hata), o fişi `result()` ile istediğinde garson sana hatayı bildirir.
+</Callout>
+
+## 📖 Kavram
+**`Future`**, "gelecekte hazır olacak bir sonucun şu anki temsilcisi"dir. `submit` her çağrıda bir `Future` döndürür. Üstündeki yöntemler:
+
+- **`result(timeout=None)`** → sonucu döndürür; iş bitmemişse **bekler**. İş hata atmışsa, o hatayı **burada yeniden fırlatır**.
+- **`exception()`** → iş hata attıysa istisna **nesnesini** döndürür (fırlatmaz); atmamışsa `None`.
+- **`done()`** → iş bitti mi (başarı/hata/iptal fark etmez) → `True`/`False`.
+- **`cancel()`** → henüz başlamamış işi iptal eder; başladıysa iptal edemez, `False` döner.
+
+Toplu yönetim iki araçla yapılır:
+
+- **`as_completed(futures)`** → verdiğin Future'ları **bittikçe** teker teker verir. Gönderim sırası değil, **bitiş sırası** önemlidir → ilk biteni hemen işlersin.
+- **`wait(futures, return_when=...)`** → hepsini (veya ilk bitenini) bekler; `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED` seçenekleriyle.
+
+<Callout type="uyari">
+**Hata sessizce kaybolmaz ama gizlenebilir.** İşçide oluşan istisna, sen o işin `result()`'ını çağırana kadar **bekler**. `result()` çağırmazsan (ya da `as_completed`'da işlemezsen) hatayı hiç görmeyebilirsin. `executor.map` kullanıyorsan, hata sonuçları gezerken çıkar.
+</Callout>
+
+## 📄 Örnek
+
+<Callout type="ipucu">
+**Pro Mod / yerel çalıştır:** Gerçek thread/process'li bu kodlar tarayıcıda paralel çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. `ProcessPoolExecutor` kullanıyorsan kodu `if __name__ == "__main__":` içine al.
+</Callout>
+
+`submit` + `as_completed` ile ilk biteni işle ve hatayı yakala:
+
+```python
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+
+def isle(ad, saniye):
+    time.sleep(saniye)
+    if ad == "C":
+        raise ValueError("C bozuk!")     # bir iş hata atsın
+    return f"{ad} -> tamam ({saniye}s)"
+
+isler = {"A": 3, "B": 1, "C": 2}
+
+with ThreadPoolExecutor(max_workers=3) as ex:
+    # Her işi gönder; Future -> hangi işe ait olduğunu sözlükte tut
+    future_to_ad = {ex.submit(isle, ad, s): ad for ad, s in isler.items()}
+
+    for future in as_completed(future_to_ad):     # BİTEN SIRASIYLA gelir: B, C, A
+        ad = future_to_ad[future]
+        try:
+            print("sonuc:", future.result())      # hata buradan fırlar
+        except Exception as e:
+            print(f"{ad} HATA verdi: {e}")         # tek işin hatası diğerlerini durdurmaz
+```
+
+`wait` ile "ilk biten yeter" deseni:
+
+```python
+from concurrent.futures import wait, FIRST_COMPLETED
+
+with ThreadPoolExecutor() as ex:
+    futures = [ex.submit(isle, ad, s) for ad, s in isler.items()]
+    biten, bekleyen = wait(futures, return_when=FIRST_COMPLETED)
+    print(f"{len(biten)} is bitti, {len(bekleyen)} hala calisiyor")
+```
+
+Aşağıdaki PyCell, `as_completed`'ın **bitiş sırasına** göre işlediğini (gönderim sırasına değil) **gerçekten çalışarak** gösterir:
+
+<PyCell code={`# as_completed mantığı: işler GÖNDERİLDİĞİ sırayla değil, BİTTİĞİ sırayla gelir.
+# Her işin "süresi" farklı; en önce biten en önce işlenir.
+isler = {"A": 3.0, "B": 0.5, "C": 1.5, "D": 1.0}   # ad -> süre (sn)
+
+gonderim_sirasi = list(isler.keys())
+
+# Gerçek as_completed'da işler süresine göre biter; bunu sıralayarak taklit edelim:
+biten_sira = [ad for ad, _ in sorted(isler.items(), key=lambda kv: kv[1])]
+
+print("Gönderim sırası   :", gonderim_sirasi)   # A, B, C, D
+print("as_completed sırası:", biten_sira)        # B, D, C, A (süreye göre)
+print()
+print("Avantaj: en hızlı biten işi BEKLEMEDEN işlersin;")
+print("yavaş iş (A) bitene kadar boş oturmazsın.")`} />
+
+## 🔬 Adım adım
+1. `ex.submit(fn, *args)` → işi havuza gönderir, hemen bir `Future` döner. İş arka planda çalışmaya başlar.
+2. Future'ları bir sözlükte işe eşlersin (`future_to_ad`), çünkü `as_completed` sana Future'ı verir; hangi işe ait olduğunu bu sözlükten bulursun.
+3. `as_completed(...)` → bir iş **biter bitmez** onu döndürür. Böylece yavaş işi beklemeden hızlı bitenleri işlersin.
+4. `future.result()` → sonucu verir; o iş hata atmışsa **hatayı burada yeniden fırlatır**. `try/except` ile sararsan tek işin hatası diğerlerini durdurmaz.
+5. `wait(..., return_when=FIRST_COMPLETED)` → "ilk biten yeter" senaryolarında (örn. birden çok kaynaktan ilk cevabı al) kullanılır; `(biten, bekleyen)` ikilisi döner.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+- **Hatayı hiç görmemek:** Future'ın `result()`'ını çağırmazsan, işçideki istisna sessizce orada bekler. Her işi mutlaka `result()` ile (try/except içinde) işle.
+- **Sonuçları `submit` sırasına göre beklemek:** `[f.result() for f in futures]` yazarsan ilk işin bitmesini beklersin; yavaşsa boşa oturursun. İlk biteni işlemek için `as_completed` kullan.
+- **Future'ı işe eşlememek:** `as_completed` sana çıplak Future verir. Hangi girdiye ait olduğunu bilmek için önceden bir sözlükte sakla.
+- **`cancel()`'ın her zaman çalıştığını sanmak:** Zaten başlamış işi iptal edemezsin; `cancel()` `False` döner. İptal yalnızca henüz başlamamış işlerde işe yarar.
+- **`map` ile hata yönetimi:** `executor.map` hatayı sonuçları gezerken fırlatır ve ilk hatada durur. İşleri ayrı ayrı yönetmek istiyorsan `submit` + `as_completed` tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="32-paralellik/future-as-completed/ex1"
+  prompt="as_completed bitiş sırasına göre işler. 'sureler' sözlüğünde iş adı -> süre (sn) var. İşlerin bitiş sırasını (süresi en küçükten en büyüğe) iş adlarından oluşan 'bitis_sirasi' listesine yaz."
+  starterCode={`sureler = {"A": 3.0, "B": 0.5, "C": 1.5, "D": 1.0}\n# Sureye gore artan sirada is adlarini 'bitis_sirasi' listesine koy\nbitis_sirasi = []\n`}
+  tests={`assert bitis_sirasi == ['B', 'D', 'C', 'A']`}
+  hintOnFail={`bitis_sirasi = [ad for ad, _ in sorted(sureler.items(), key=lambda kv: kv[1])]`}
+  solution={`sureler = {"A": 3.0, "B": 0.5, "C": 1.5, "D": 1.0}\nbitis_sirasi = [ad for ad, _ in sorted(sureler.items(), key=lambda kv: kv[1])]`}
+/>
+
+## 📝 Özet
+- **`Future`** geleceğe dair bir sözdür: `result()` (sonuç/bekle, hata varsa fırlatır), `exception()` (hatayı döndür, fırlatma), `done()`, `cancel()`.
+- **`as_completed(futures)`** işleri **bitiş sırasına** göre verir → en hızlı bitenleri beklemeden işlersin; Future'ı önceden bir sözlükle işine eşle.
+- **`wait(..., return_when=...)`** "ilk biten" veya "hepsi bitsin" senaryoları içindir.
+- İşçideki hata, `result()` çağrılana kadar bekler; her işi **try/except** içinde işlersen tek hata diğerlerini durdurmaz.

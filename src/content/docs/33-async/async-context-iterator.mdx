@@ -1,0 +1,119 @@
+---
+title: "async with, async for ve Async Generator"
+description: "Async kaynak yönetimi: async with (__aenter__), async for (__anext__), async generator, backpressure ve aclose"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste async dünyanın **kaynak yönetimi** ve **akış (streaming)** araçlarını öğreneceğiz: **`async with`** (asenkron bağlam yöneticisi - bağlantıyı güvenle aç/kapat), **`async for`** (asenkron döngü - veriyi parça parça al), **async generator** (parça parça üreten coroutine), **backpressure** (sırt basıncı - yavaş tüketiciyi koruma) ve **`aclose`** (akışı düzgün kapatma). Bunları bilmeden senior bir geliştirici bile bağlantı sızdırır ve belleği patlatır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane ve bant taşıyıcı:**
+
+**`async with`** bir kütüphaneye giriştir: kapıda **kart alırsın** (`__aenter__`), çıkarken kartı **otomatik teslim edersin** (`__aexit__`) - içeride kitap düşse, alarm çalsa, ne olursa olsun çıkışta kart geri verilir. Yani bağlantın asla açık unutulmaz.
+
+**`async for`** bir **bant taşıyıcıdır**: ürünler sana **teker teker** gelir. Sen bir ürünü alıp işleyene kadar bant bir sonrakini **hazırlamaz** (**backpressure**). Böylece elin dolup taşmaz; bütün depo aynı anda üstüne yıkılmaz. Tüketici yavaşsa üretici nazikçe bekler.
+</Callout>
+
+## 📖 async with - Asenkron bağlam yöneticisi
+Düz `with` senkron `__enter__`/`__exit__` kullanır. Async sürümü **`__aenter__`** ve **`__aexit__`** coroutine'lerini kullanır ve `async with` ile çağrılır. Bu, DB/HTTP **oturumlarını** (session) güvenle açıp kapatmanın yoludur:
+
+```python
+class Baglanti:
+    async def __aenter__(self):
+        print("baglanti acildi")
+        return self
+    async def __aexit__(self, tip, deger, iz):
+        print("baglanti kapatildi")   # hata olsa bile calisir
+        return False                  # hatayi yutma
+
+async def main():
+    async with Baglanti() as b:
+        await b_ile_is(b)
+    # blok bitince baglanti KESINLIKLE kapanir
+```
+
+`__aexit__` blok normal bitse de, **içeride hata fırlasa da** çağrılır. Bağlantı sızıntısının ilacı budur.
+
+## 📖 async for ve async generator
+**Async generator**, içinde `await` edebilen ve `yield` ile **parça parça** değer üreten bir coroutine'dir. Tüm veriyi belleğe almadan, ağdan/diskten geldikçe akıtmak için idealdir:
+
+```python
+async def satirlari_oku(istemci, url):
+    async with istemci.stream("GET", url) as cevap:
+        async for satir in cevap.aiter_lines():   # parca parca
+            yield satir.strip()                    # her satiri akit
+
+async def main():
+    async for satir in satirlari_oku(istemci, "https://ornek/buyuk.txt"):
+        isle(satir)        # biri bitmeden sonraki gelmez (backpressure)
+```
+
+- **`async for`**, arka planda **`__aiter__`**/**`__anext__`** çağırır; her adımda `await` edebilir (ağdan sıradaki parçayı bekleyebilir). Akış bitince **`StopAsyncIteration`** ile durur.
+- **Backpressure:** `isle(satir)` yavaşsa, generator bir sonraki `yield`'e geçmez; üretim, tüketim hızına ayak uydurur. Bu, **belleği patlatmadan** dev veri akıtmanı sağlar.
+
+## 📖 aclose ile düzgün kapatma
+Bir async generator'ı **yarıda bırakırsan** (örn. `break` ile), içindeki `finally`/temizlik kodunun çalışması için onu **kapatman** gerekir:
+
+```python
+from contextlib import aclosing
+
+async def main():
+    async with aclosing(satirlari_oku(istemci, url)) as akis:
+        async for satir in akis:
+            if dur_kosulu(satir):
+                break          # erken cik
+    # aclosing, gen.aclose()'u cagirir -> icteki temizlik kesinlikle calisir
+```
+
+`aclosing(...)` (Python 3.10+), generator erken bırakılsa bile `aclose()`'u garanti eder; böylece açık bağlantı/dosya kapanır.
+
+## 🔬 Adım Adım
+1. `async with Baglanti() as b:` → `__aenter__` çalışır, bağlantı açılır, `b` elde edilir.
+2. Blok içinde `b` ile iş yapılır; arada hata çıksa bile...
+3. ...blok çıkışında `__aexit__` çağrılır → bağlantı **kesinlikle** kapanır.
+4. Streaming için `async for satir in satirlari_oku(...)` → her tur `__anext__` ile bir sonraki parça `await` edilerek gelir.
+5. Tüketici (`isle`) yavaşsa generator bekler (**backpressure**); bellek dolup taşmaz.
+6. Erken çıkışta `aclosing` → `aclose()` ile generator'ın temizliği çalışır, kaynak sızmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`async with` yerine düz `with` kullanmak.** Bir async bağlam yöneticisini (`__aenter__` tanımlı) düz `with` ile açarsan `TypeError: ... not support the context manager protocol` alırsın ya da bağlantı hiç açılıp kapanmaz. Async kaynaklarda **her zaman `async with`** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Tüm akışı `list()`'e toplamak.** `[satir async for satir in akis]` ya da hepsini bir listede biriktirmek, streaming'in tüm amacını öldürür - dev veriyi belleğe alıp **belleği patlatırsın**. Parçaları geldikçe işle; sadece gerekeni biriktir.
+</Callout>
+
+<Callout type="uyari">
+**Async generator'ı `aclose` etmeden yarıda bırakmak.** `break` ile çıkıp generator'ı kapatmazsan, içindeki `finally` (bağlantı kapatma, dosya kapama) **çalışmayabilir** → kaynak sızar. `async with aclosing(gen) as akis:` ile sar, ya da işin bitince `await gen.aclose()` çağır.
+</Callout>
+
+## ✏️ Alıştırma
+
+`async with`'in özü "**çıkışta kaynağı her zaman kapat**"tır. Bunu senkron `with` ve bir sınıfla modelleyelim (aynı protokolün `await`'siz hali). Tarayıcıda çalışır.
+
+<Exercise
+  id="33-async/async-context-iterator/ex1"
+  prompt="Bir baglanti kaynagini modelleyen 'Kaynak' sinifini tamamla. __enter__ kaynagi acmali (self.acik = True yap, self don). __exit__ kaynagi kapatmali (self.acik = False yap). Boylece 'with' blogu bitince kaynak kapanir."
+  starterCode={`class Kaynak:\n    def __init__(self):\n        self.acik = False\n\n    def __enter__(self):\n        self.acik = True\n        return self\n\n    def __exit__(self, tip, deger, iz):\n        # kaynagi kapat: self.acik degerini False yap\n        pass`}
+  tests={`k = Kaynak()\nassert k.acik == False\nwith k as kaynak:\n    assert kaynak.acik == True\nassert k.acik == False`}
+  hintOnFail={`__exit__ icinde tek satir yeter: self.acik = False`}
+  solution={`class Kaynak:\n    def __init__(self):\n        self.acik = False\n\n    def __enter__(self):\n        self.acik = True\n        return self\n\n    def __exit__(self, tip, deger, iz):\n        self.acik = False`}
+/>
+
+## 📝 Özet
+- **`async with`** (`__aenter__`/`__aexit__`) async kaynakları (DB/HTTP session) güvenle açıp kapatır; hata olsa bile çıkışta kapanır → **bağlantı sızıntısı yok**.
+- **`async for`** (`__aiter__`/`__anext__`) veriyi **parça parça** alır; her adımda `await` edebilir, `StopAsyncIteration` ile biter.
+- **Async generator** (`async def` + `yield`) belleği patlatmadan **streaming** sağlar.
+- **Backpressure:** tüketici yavaşsa üretici bekler; üretim, tüketim hızına ayak uydurur.
+- Generator'ı yarıda bırakırsan **`aclose`** / `aclosing` ile kapat ki temizlik kodu çalışsın.

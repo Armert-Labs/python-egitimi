@@ -1,0 +1,246 @@
+---
+title: "Mini Proje: Darboğaz Avı"
+description: "Yavaş kodu profille-ölç-optimize et döngüsü: hotspot bul, Big-O düzelt, vektörize et, doğrula"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir **performans mühendisliği döngüsü** uygulayacaksın: yavaş bir kodu **profille → hotspot bul → Big-O düzelt → vektörize et → doğrula → tekrar ölç**. Önceki derslerin hepsini (cProfile, doğru veri yapısı, vektörizasyon) tek bir iş akışında birleştireceğiz. Sonuç: aynı doğru çıktıyı veren, ama kat kat hızlı bir program.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tıkanan lavaboyu açmak.** Su yavaş akıyor diye tüm tesisatı sökmezsin. Önce **nerede tıkalı** olduğunu bulursun (profiling): süzgeç mi, sifon mu, ana boru mu? Tıkanıklığı bulunca **sadece orayı** açarsın. Açtıktan sonra suyu açıp **gerçekten hızlandı mı** diye bakarsın (doğrulama).
+
+Darboğaz avı tam böyle: rastgele kod "iyileştirmek" tüm tesisatı sökmektir. Önce profiler ile tıkanıklığı bul, sadece onu düzelt, sonra ölçerek kazancı kanıtla. Tahmin değil, yöntem.
+</Callout>
+
+## 📋 Plan
+Senaryo: Bir e-ticaret günlüğünden **sipariş analizi** yapan yavaş bir fonksiyonumuz var. İki iş yapıyor:
+1. VIP müşteri listesinde olan siparişleri işaretlemek (üyelik kontrolü).
+2. Her siparişe vergi + indirim uygulayıp toplam tutarı hesaplamak.
+
+Avın adımları:
+- **Adım 1:** Yavaş sürümü çalıştır, doğru sonucu not et (referans).
+- **Adım 2:** `cProfile` ile profille, hotspot'u bul.
+- **Adım 3:** Big-O düzelt (`list` → `set` üyelik kontrolü).
+- **Adım 4:** Vektörize et (Python döngüsü → NumPy).
+- **Adım 5:** Sonuç **aynı mı** doğrula, sonra hızı tekrar ölç.
+
+## 🧩 Parçalar
+
+### Adım 1 — Yavaş başlangıç (referans çıktı)
+Önce çalışan ama yavaş sürüm. İki gizli sorun var: VIP kontrolü `list` içinde (`O(n)` arama → toplam `O(n²)`) ve tutar hesabı saf Python döngüsü (vektörize değil).
+
+<PyCell code={`import random
+random.seed(42)
+
+N = 30000
+siparisler = [{"id": i, "musteri": random.randint(1, 5000), "tutar": random.randint(10, 1000)}
+              for i in range(N)]
+vip_liste = list(range(0, 5000, 2))     # VIP musteri id'leri (bir LISTE - tuzak burada)
+
+def analiz_yavas(siparisler, vip_liste):
+    sonuc = []
+    for s in siparisler:
+        vip_mi = s["musteri"] in vip_liste          # O(n): liste icinde arama
+        tutar = s["tutar"]
+        vergili = tutar * 1.20                        # vergi
+        if vip_mi:
+            vergili = vergili * 0.90                  # VIP indirimi
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+referans = analiz_yavas(siparisler, vip_liste)
+print("Ornek ilk 5 sonuc:", referans[:5])
+print("Toplam ciro:", round(sum(referans), 2))`} />
+
+### Adım 2 — Profille, hotspot'u bul
+`cProfile` ile suçluyu görelim. Beklentimiz: zamanın çoğu VIP üyelik kontrolünde (`in vip_liste`).
+
+<PyCell code={`import cProfile, pstats, io
+import random
+random.seed(42)
+
+N = 30000
+siparisler = [{"id": i, "musteri": random.randint(1, 5000), "tutar": random.randint(10, 1000)}
+              for i in range(N)]
+vip_liste = list(range(0, 5000, 2))
+
+def analiz_yavas(siparisler, vip_liste):
+    sonuc = []
+    for s in siparisler:
+        vip_mi = s["musteri"] in vip_liste
+        vergili = s["tutar"] * 1.20
+        if vip_mi:
+            vergili = vergili * 0.90
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+pr = cProfile.Profile()
+pr.enable()
+analiz_yavas(siparisler, vip_liste)
+pr.disable()
+buf = io.StringIO()
+pstats.Stats(pr, stream=buf).sort_stats('tottime').print_stats(5)
+print(buf.getvalue())`} />
+
+Profil çıktısı `analiz_yavas`'ın `tottime`'ının büyük olduğunu gösterir; içindeki en pahalı iş satır satır bakınca `in vip_liste` araması. İlk düzeltme nettir: VIP listesini `set` yap.
+
+### Adım 3 — Big-O düzelt (list → set)
+Tek satır değişiklik: `set(vip_liste)`. Üyelik `O(n)`'den `O(1)`'e iner, toplam `O(n²)` → `O(n)`.
+
+<PyCell code={`import timeit, random
+random.seed(42)
+
+N = 30000
+siparisler = [{"id": i, "musteri": random.randint(1, 5000), "tutar": random.randint(10, 1000)}
+              for i in range(N)]
+vip_liste = list(range(0, 5000, 2))
+
+def analiz_yavas(siparisler, vip_liste):
+    sonuc = []
+    for s in siparisler:
+        vip_mi = s["musteri"] in vip_liste            # O(n)
+        vergili = s["tutar"] * 1.20
+        if vip_mi:
+            vergili = vergili * 0.90
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+def analiz_set(siparisler, vip_liste):
+    vip = set(vip_liste)                              # bir kez O(n), sonra her arama O(1)
+    sonuc = []
+    for s in siparisler:
+        vip_mi = s["musteri"] in vip
+        vergili = s["tutar"] * 1.20
+        if vip_mi:
+            vergili = vergili * 0.90
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+t1 = timeit.timeit(lambda: analiz_yavas(siparisler, vip_liste), number=3)
+t2 = timeit.timeit(lambda: analiz_set(siparisler, vip_liste), number=3)
+print("Yavas (list):", round(t1, 4), "s")
+print("Set ile     :", round(t2, 4), "s")
+print("Yaklasik", round(t1 / t2, 1), "kat hizli")
+print("Sonuc ayni mi:", analiz_yavas(siparisler, vip_liste) == analiz_set(siparisler, vip_liste))`} />
+
+### Adım 4 — Vektörize et (NumPy)
+Big-O düzeldi; şimdi tutar hesabını döngüden çıkarıp NumPy ile **tüm diziye** uygulayalım. VIP kontrolünü de vektörel maskeyle yapacağız.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+import timeit, random
+random.seed(42)
+
+N = 30000
+siparisler = [{"id": i, "musteri": random.randint(1, 5000), "tutar": random.randint(10, 1000)}
+              for i in range(N)]
+vip_liste = list(range(0, 5000, 2))
+
+def analiz_set(siparisler, vip_liste):
+    vip = set(vip_liste)
+    sonuc = []
+    for s in siparisler:
+        vergili = s["tutar"] * 1.20
+        if s["musteri"] in vip:
+            vergili = vergili * 0.90
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+def analiz_vektor(siparisler, vip_liste):
+    vip = set(vip_liste)
+    tutarlar  = np.array([s["tutar"] for s in siparisler], dtype=float)
+    vip_maske = np.array([s["musteri"] in vip for s in siparisler])   # bool dizi
+    vergili = tutarlar * 1.20
+    vergili[vip_maske] *= 0.90                                        # sadece VIP'lere indirim
+    return np.round(vergili, 2)
+
+t2 = timeit.timeit(lambda: analiz_set(siparisler, vip_liste), number=3)
+t3 = timeit.timeit(lambda: analiz_vektor(siparisler, vip_liste), number=3)
+print("Set + dongu :", round(t2, 4), "s")
+print("Vektor      :", round(t3, 4), "s")
+print("Vektor yaklasik", round(t2 / t3, 1), "kat hizli")`} />
+
+### Adım 5 — Doğrula (en kritik adım)
+Hız bir işe yaramaz, eğer sonuç **değiştiyse**. İki sürümün aynı sayıları verdiğini kanıtla.
+
+<PyCell packages={['numpy']} code={`import numpy as np, random
+random.seed(42)
+
+N = 30000
+siparisler = [{"id": i, "musteri": random.randint(1, 5000), "tutar": random.randint(10, 1000)}
+              for i in range(N)]
+vip_liste = list(range(0, 5000, 2))
+
+def analiz_yavas(siparisler, vip_liste):
+    sonuc = []
+    for s in siparisler:
+        vergili = s["tutar"] * 1.20
+        if s["musteri"] in vip_liste:
+            vergili = vergili * 0.90
+        sonuc.append(round(vergili, 2))
+    return sonuc
+
+def analiz_vektor(siparisler, vip_liste):
+    vip = set(vip_liste)
+    tutarlar  = np.array([s["tutar"] for s in siparisler], dtype=float)
+    vip_maske = np.array([s["musteri"] in vip for s in siparisler])
+    vergili = tutarlar * 1.20
+    vergili[vip_maske] *= 0.90
+    return np.round(vergili, 2)
+
+yavas = analiz_yavas(siparisler, vip_liste)
+hizli = analiz_vektor(siparisler, vip_liste)
+
+ayni = np.allclose(np.array(yavas), hizli)        # kuçuk yuvarlama farklarina tolerans
+print("Iki surum ayni sonucu veriyor mu:", ayni)
+print("Yavas ciro:", round(sum(yavas), 2), "| Hizli ciro:", round(float(hizli.sum()), 2))`} />
+
+<Callout type="ipucu">
+**Neden `np.allclose`, `==` değil?** Ondalıklı (float) hesaplarda sıralama ve yuvarlama minik farklar üretebilir. `np.allclose` "yeterince yakın mı" diye bakar; tam eşitlik (`==`) float'ta bazen yanlış negatif verir. Doğrulamada doğru aracı seç.
+</Callout>
+
+## 🔬 Adım Adım (özet akış)
+1. **Çalışan referans:** Önce doğru sonucu üreten yavaş sürümü çalıştır, çıktıyı sakla.
+2. **Profille:** `cProfile` + `tottime` ile hotspot'u bul — tahmin etme.
+3. **Big-O önce:** En büyük kazanç algoritmik; `list` üyelik → `set`.
+4. **Sonra vektörize:** Kalan sayısal döngüleri NumPy'a taşı.
+5. **Doğrula:** `np.allclose` ile sonuç aynı mı? Aynı değilse optimizasyon **geçersiz**.
+6. **Tekrar ölç:** Toplam kazancı `timeit` ile kanıtla; kazanç yoksa geri al.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Doğrulamayı atlamak.** En tehlikeli hata: hızlandırdın ama sonuç değişti. Hızlı ama yanlış kod, yavaş ama doğru koddan beterdir. Her optimizasyondan sonra referans çıktıyla karşılaştır.
+</Callout>
+
+<Callout type="uyari">
+**Profillemeden vektörize etmeye atlamak.** Belki darboğaz tutar hesabında değil, üyelik kontrolündeydi (bu projede öyleydi). Önce profille; yanlış yeri optimize etmek emek israfıdır.
+</Callout>
+
+<Callout type="uyari">
+**Birden çok değişikliği aynı anda yapmak.** `set` + vektörizasyonu tek seferde yapıp ölçersen hangisi ne kadar kazandırdı bilemezsin. Tek tek uygula, her adımda ölç — böylece gerçek katkıyı görürsün.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Yavaş sürüm çalışıyor ve referans çıktı kaydedildi.
+- [ ] `cProfile` ile hotspot bulundu (`tottime`).
+- [ ] Big-O düzeltildi (`list` → `set`), `O(n²)` → `O(n)`.
+- [ ] Kalan sayısal döngü NumPy ile vektörize edildi.
+- [ ] `np.allclose` ile sonuç referansla **aynı** doğrulandı.
+- [ ] Her adımda `timeit` ile kazanç ölçüldü ve kaydedildi.
+
+## 📝 Özet
+- Performans mühendisliği bir **döngüdür**: profille → hotspot bul → Big-O düzelt → vektörize → doğrula → tekrar ölç.
+- **Önce profille:** Suçluyu ölç, tahmin etme; bu projede darboğaz `list` içi üyelik aramasıydı.
+- **Big-O önce gelir:** `list` → `set` tek satırla `O(n²)`'yi `O(n)`'e indirdi — en büyük kazanç.
+- **Sonra vektörize:** NumPy ile kalan döngüyü diziye taşıdın.
+- **Doğrula** (`np.allclose`): Hız ancak sonuç **aynıysa** geçerlidir.
+- Tek seferde tek değişiklik yap, her adımda ölç — gerçek katkıyı gör.

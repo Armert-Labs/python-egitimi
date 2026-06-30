@@ -42,8 +42,10 @@ function pwaIntegration() {
           globDirectory: distDir,
           // Çekirdek precache (HTML/CSS/JS + Pyodide çekirdeği). Ağır wheel'ler ve
           // JupyterLite precache DIŞINDA — ilk yükü hafif tutmak için runtime-cache'lenir.
+          // HTML sayfalar precache DIŞINDA (682 sayfa ~100MB) — navigasyonla runtime-cache'lenir.
+          // Çekirdek (JS/CSS/wasm/whl + Pyodide) precache'te → her cache'lenmiş sayfada hücreler offline koşar.
           globPatterns: [
-            '**/*.{js,css,html,svg,png,ico,woff2,wasm,whl,json,mjs,webmanifest}',
+            '**/*.{js,css,svg,png,ico,woff2,wasm,whl,json,mjs,webmanifest}',
             'assets/pyodide/python_stdlib.zip',
           ],
           // numpy+matplotlib+küçük deps precache'te (worker init'te yüklenir → offline temel garantisi);
@@ -52,12 +54,19 @@ function pwaIntegration() {
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           swDest: path.join(distDir, 'sw.js'),
           sourcemap: false,
-          navigateFallback: '/',
+          // navigateFallback YOK: HTML precache dışında olduğu için navigasyonlar aşağıdaki
+          // StaleWhileRevalidate 'pages' kuralıyla yönetilir (ziyaret edilen sayfa offline açılır).
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           // Ağır/seyrek varlıklar ilk kullanımda (yerelden) cache'lenir → offline korunur.
           runtimeCaching: [
+            {
+              // HTML sayfalar: ilk ziyarette cache'lenir, sonra offline açılır (taze tutmak için SWR).
+              urlPattern: ({ request }) => request.mode === 'navigate' || request.destination === 'document',
+              handler: 'StaleWhileRevalidate',
+              options: { cacheName: 'pages', expiration: { maxEntries: 1000, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } },
+            },
             {
               urlPattern: ({ url }) => url.pathname.startsWith('/assets/pyodide/') && url.pathname.endsWith('.whl'),
               handler: 'CacheFirst',

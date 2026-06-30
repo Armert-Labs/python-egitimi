@@ -1,0 +1,153 @@
+---
+title: "curve_fit ile Model Uydurma ve fsolve ile Denklem Kökü"
+description: "Sensör kalibrasyonu için curve_fit, nonlineer denklem çözmek için root/fsolve — veriden model parametresi çıkarmanın günlük araçları"
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki günlük mühendislik işini öğreneceksin: (1) `scipy.optimize.curve_fit` ile sensör verisinden **model parametresi çıkarmak** (kalibrasyon), (2) `scipy.optimize.fsolve`/`root` ile **nonlineer denklem kökü** bulmak. Bir önceki derste minimize'ı elle yazdığımız parametre kestirimini, `curve_fit` tek satıra indirger ve üstüne **belirsizlik** verir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir yayın sertliğini, üstüne ağırlık koyarak ölçmek.** Yaya farklı ağırlıklar asıp uzamayı ölçersin. Noktalar tam bir doğru üstünde değil — ölçüm gürültülü. Ama sen "bu noktalara **en iyi oturan** doğrunun eğimi yayın sabitidir" dersin. `curve_fit` tam olarak bunu yapar: bir model şeklini (doğru, üstel, sigmoid...) verirsin, o da o şekli noktalara en iyi oturtan **parametreleri** çıkarır. **fsolve** ise farklı bir soru: "Bu eğri sıfırı tam olarak nerede kesiyor?" — denklemin kökü.
+</Callout>
+
+## 📖 Kavram
+**curve_fit:** Bir model fonksiyonu `f(x, p1, p2, ...)` ve ölçüm `(x, y)` verirsin; SciPy, `f`'i veriye en iyi oturtan parametreleri **en küçük kareler** ile bulur. minimize'dan farkı: model fonksiyonunu doğrudan yazarsın, maliyeti SciPy kurar, üstüne **kovaryans matrisi** (belirsizlik) döndürür.
+
+```
+popt, pcov = curve_fit(model, x_olcum, y_olcum, p0=baslangic)
+```
+- `popt` → en iyi parametreler (optimal parameters).
+- `pcov` → kovaryans matrisi; köşegeninin karekökü her parametrenin **standart hatasıdır**.
+- `p0` → başlangıç tahmini (nonlineer modellerde önemli).
+
+**root / fsolve:** `g(x) = 0` denkleminin kökünü (köklerini) bulur. `fsolve` tek/çok değişkenli nonlineer denklem için klasik araçtır; `root` daha genel arayüzdür. Mekatronikte ters kinematik, denge noktası, karakteristik denklem çözmede kullanılır.
+
+| Görev | Fonksiyon |
+|---|---|
+| Veriye model uydur (kalibrasyon) | `curve_fit(model, x, y, p0)` |
+| Tek nonlineer denklem kökü | `fsolve(g, x0)` |
+| Denklem sistemi kökü / genel | `root(G, x0, method=...)` |
+
+## ▶️ Canlı Örnek — Termistör Kalibrasyonu (Üstel Model)
+Bir sıcaklık sensörünün direnci sıcaklıkla üstel düşer: `R = R0 · exp(-k·T)`. Ölçümlerden `R0` ve `k`'yı çıkaralım.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.optimize import curve_fit
+
+rng = np.random.default_rng(2)
+T = np.linspace(0, 50, 40)                 # sicaklik (C)
+# Gercek: R0=1000, k=0.03
+R_olcum = 1000 * np.exp(-0.03 * T) + rng.normal(0, 8, T.size)
+
+def model(T, R0, k):
+    return R0 * np.exp(-k * T)
+
+popt, pcov = curve_fit(model, T, R_olcum, p0=[800, 0.01])
+R0_hat, k_hat = popt
+hata = np.sqrt(np.diag(pcov))              # parametre standart hatalari
+print("R0 =", round(R0_hat, 1), "+/-", round(hata[0], 1))
+print("k  =", round(k_hat, 4), "+/-", round(hata[1], 4))`} />
+
+### Kalibrasyon Eğrisini Görselleştir
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.optimize import curve_fit
+
+rng = np.random.default_rng(2)
+T = np.linspace(0, 50, 40)
+R = 1000 * np.exp(-0.03 * T) + rng.normal(0, 8, T.size)
+model = lambda T, R0, k: R0 * np.exp(-k * T)
+popt, _ = curve_fit(model, T, R, p0=[800, 0.01])
+
+T_ince = np.linspace(0, 50, 200)
+plt.scatter(T, R, s=18, alpha=0.6, label="olcum")
+plt.plot(T_ince, model(T_ince, *popt), "r-", lw=2, label="uydurulan model")
+plt.xlabel("Sicaklik (C)")
+plt.ylabel("Direnc (ohm)")
+plt.title("Termistor Kalibrasyon Egrisi")
+plt.legend()`} />
+
+### fsolve: Nonlineer Denklem Kökü
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.optimize import fsolve
+
+# cos(x) = x denkleminin koku  ->  g(x) = cos(x) - x = 0
+g = lambda x: np.cos(x) - x
+kok = fsolve(g, x0=0.5)
+print("cos(x) = x koku:", round(kok[0], 5))
+
+# Denklem sistemi: x^2 + y^2 = 25 , y = x + 1
+def G(p):
+    x, y = p
+    return [x**2 + y**2 - 25, y - (x + 1)]
+
+cozum = fsolve(G, x0=[3.0, 4.0])
+print("Sistem cozumu (x, y):", np.round(cozum, 4))`} />
+
+## 🔬 Adım adım
+1. Model fonksiyonunu yaz: ilk argüman `x`, sonrakiler **parametreler** (`def model(x, a, b): ...`).
+2. `curve_fit(model, x, y, p0=...)` çağır; nonlineer modelde `p0` başlangıcı şart.
+3. `popt` parametreleri kullan; `pcov`'un köşegen karekökü ile **belirsizliği** raporla.
+4. Kök bulmak için denklemi `g(x) = 0` biçimine getir, `fsolve(g, x0)` çağır.
+5. `fsolve` kökü **yakındaki** `x0`'a göre bulur; farklı kök istiyorsan farklı başlangıç ver.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kötü `p0` ile nonlineer uydurmanın patlaması.** Üstel/sigmoid gibi modellerde başlangıç tahmini kötüyse `curve_fit` yakınsamaz veya saçma parametre döndürür ("Optimal parameters not found"). Fiziksel sezginden gelen kaba bir `p0` ver — örneğin üstel modelde `R0`'ı ilk ölçüme yakın seç.
+</Callout>
+
+<Callout type="uyari">
+**fsolve'un tek kök döndürmesini "tek kök var" sanmak.** `fsolve` sana yalnızca `x0`'a en yakın **bir** kökü verir. `x^2 = 4`'ün iki kökü vardır (`±2`); hangisini bulacağı başlangıca bağlıdır. Tüm kökleri istiyorsan farklı `x0`'larla tara ya da problemi analiz et.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — gerçek sensörden okuma.** Kalibrasyonu gerçek donanımda yaparken veri seri porttan gelir; bu tarayıcıda çalışmaz. Yerelde:
+
+```bash
+uv pip install pyserial
+uv run python -c "import serial; print(serial.__version__)"
+```
+
+```python
+import serial, numpy as np
+from scipy.optimize import curve_fit
+
+port = serial.Serial("/dev/ttyUSB0", 115200, timeout=1)
+T, R = [], []
+for _ in range(40):
+    satir = port.readline().decode().strip()   # "25.3,742"
+    t, r = map(float, satir.split(","))
+    T.append(t); R.append(r)
+popt, _ = curve_fit(lambda T, R0, k: R0*np.exp(-k*T), np.array(T), np.array(R), p0=[800, 0.01])
+```
+
+Veri toplama donanıma özgü; ama `curve_fit` mantığı birebir aynı kalır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/curve-fit-kok/ex1"
+  prompt="x ve y verildi (gerçek model y = a*x + b). curve_fit ile a ve b'yi bul; eğimi 'a_hat' değişkenine ata. (Beklenen: a≈2)"
+  starterCode={`import numpy as np\nfrom scipy.optimize import curve_fit\nrng = np.random.default_rng(0)\nx = np.linspace(0, 10, 30)\ny = 2.0 * x + 1.0 + rng.normal(0, 0.5, x.size)\ndef model(x, a, b):\n    return a * x + b\n# popt, _ = ...\n# a_hat = ...`}
+  tests={`assert abs(a_hat - 2.0) < 0.2`}
+  hintOnFail={`popt, _ = curve_fit(model, x, y); a_hat = popt[0]`}
+  solution={`import numpy as np\nfrom scipy.optimize import curve_fit\nrng = np.random.default_rng(0)\nx = np.linspace(0, 10, 30)\ny = 2.0 * x + 1.0 + rng.normal(0, 0.5, x.size)\ndef model(x, a, b):\n    return a * x + b\npopt, _ = curve_fit(model, x, y)\na_hat = popt[0]`}
+/>
+
+## 📝 Özet
+- `curve_fit(model, x, y, p0)` bir model şeklini ölçüme oturtup **parametreleri** verir — sensör kalibrasyonunun ana aracı.
+- `popt` parametreler, `pcov`'un köşegen karekökü her parametrenin **standart hatasıdır** (belirsizlik).
+- Nonlineer modellerde **iyi `p0`** olmadan uydurma patlar; fiziksel sezgiden başlangıç ver.
+- `fsolve(g, x0)` / `root` nonlineer denklem (sistemi) **kökünü** bulur; `g(x)=0` biçimine getir.
+- `fsolve` yalnızca `x0`'a yakın **bir** kökü döndürür; tüm kökler için farklı başlangıçlarla tara.

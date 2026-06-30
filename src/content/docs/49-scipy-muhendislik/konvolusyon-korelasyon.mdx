@@ -1,0 +1,128 @@
+---
+title: "Konvolüsyon ve Korelasyon: Sinyal Eşleştirme ve Darbe Yanıtı"
+description: "convolve, correlate, matched filter ile desen arama ve sistemin darbe yanıtı — sinyal ve görüntü işlemenin ortak dili"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki temel işlemi öğreneceksin: **konvolüsyon** (convolve) ile bir sistemin sinyale etkisini ve **korelasyon** (correlate) ile bir desenin sinyal içinde nerede olduğunu bulmayı. Eşleştirilmiş filtre (matched filter) ile gürültü içindeki bilinen darbeyi yakalayacak, sistemin **darbe yanıtını** (impulse response) kavrayacaksın. Konvolüsyon hem sinyal hem görüntü işlemenin ortak dilidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Konvolüsyon = bir damga gezdirmek.** Elinde bir mürekkep damgası (çekirdek/kernel) var. Onu sinyalin üstünde soldan sağa kaydırıp her noktada "altına denk gelenle çarpıp topla" dersin. Damga bir "ortalama alıcı" ise sinyali yumuşatırsın; "fark alıcı" ise kenarları vurgularsın. **Korelasyon** ise aynı kaydırma ama amaç farklı: "Aradığım desen, sinyalin neresine en çok benziyor?" — en yüksek örtüşme noktası, desenin bulunduğu yerdir.
+</Callout>
+
+## 📖 Kavram
+**Konvolüsyon (`np.convolve`, `scipy.signal.convolve`):** Bir sinyali bir **çekirdek** (kernel) ile birleştirir. Çekirdeği sinyal üstünde kaydırır, her konumda çarpıp toplar. Bir doğrusal sistemin çıkışı, girişin sistemin **darbe yanıtı** ile konvolüsyonudur — bu, tüm doğrusal sistem teorisinin temelidir.
+
+**Korelasyon (`scipy.signal.correlate`):** Konvolüsyona çok benzer ama çekirdek **ters çevrilmez**. İki sinyalin ne kadar **benzediğini**, kaydırma miktarına göre ölçer. En yüksek değer verdiği gecikme (lag), iki sinyalin en iyi hizalandığı noktadır.
+
+| Kavram | Soru | Fonksiyon |
+|---|---|---|
+| Konvolüsyon | "Sistem sinyale ne yapar?" | `np.convolve`, `signal.convolve` |
+| Korelasyon | "Bu desen nerede / ne kadar benziyor?" | `signal.correlate` |
+| Matched filter | "Gürültüde bilinen darbe nerede?" | desenle `correlate` |
+| Darbe yanıtı | "Sisteme tek vuruşta ne olur?" | sistemin `h` çekirdeği |
+
+**`mode` parametresi:** `"full"` (tam, en uzun), `"same"` (girişle aynı boy), `"valid"` (sadece tam örtüşen kısım). Sinyal boyunu korumak için genelde `"same"`.
+
+## ▶️ Canlı Örnek — Hareketli Ortalama (Konvolüsyonla Yumuşatma)
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import convolve
+
+rng = np.random.default_rng(0)
+t = np.linspace(0, 1, 200)
+x = np.sin(2*np.pi*3*t) + rng.normal(0, 0.3, t.size)
+
+# 9 noktali hareketli ortalama cekirdegi (normalize)
+cekirdek = np.ones(9) / 9
+yumusak = convolve(x, cekirdek, mode="same")
+
+print("Ham std    :", round(np.std(x), 3))
+print("Yumusak std:", round(np.std(yumusak), 3), "(gurultu azaldi)")
+print("Cekirdek toplami:", cekirdek.sum(), "(1 olmali -> kazanc korunur)")`} />
+
+### Matched Filter — Gürültüde Darbeyi Bulmak
+Bilinen bir darbe (örneğin bir radar/ultrasonik geri dönüş) gürültüye gömülü. Korelasyonun tepe yaptığı yer, darbenin konumudur.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import correlate
+
+rng = np.random.default_rng(1)
+N = 400
+sinyal = rng.normal(0, 1.0, N)            # arka plan gurultu
+
+# Bilinen darbe sablonu (template)
+sablon = np.hanning(30)                   # tek tumsek darbe
+konum_gercek = 250
+sinyal[konum_gercek:konum_gercek+30] += 4.0 * sablon   # darbeyi gom
+
+# Eslestirilmis filtre: sinyali sablonla korele et
+kor = correlate(sinyal, sablon, mode="same")
+konum_tahmin = np.argmax(kor)
+print("Gercek konum  :", konum_gercek + 15)   # sablon merkezi
+print("Tahmin konum  :", konum_tahmin)
+print("Fark (ornek)  :", abs(konum_tahmin - (konum_gercek + 15)))`} />
+
+### Darbe Yanıtı: Sisteme Tek Vuruş
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import convolve
+
+# Basit bir alcak-geciren sistemin darbe yaniti h (ustel sonum)
+n = np.arange(40)
+h = 0.85**n
+h = h / h.sum()                            # normalize
+
+# Giris: bir kare darbe
+giris = np.zeros(80)
+giris[20:40] = 1.0
+
+cikis = convolve(giris, h, mode="same")    # sistem cikisi = giris * h
+print("Giris kenari keskin, cikis kenari yumusak (sistem yavasligi)")
+print("Cikis tepe degeri:", round(cikis.max(), 3))`} />
+
+## 🔬 Adım adım
+1. Yumuşatma için **normalize çekirdek** (`np.ones(k)/k`) ile `convolve(x, cekirdek, mode="same")`.
+2. Çekirdeğin toplamı 1 ise sinyalin kazancı (ortalama seviye) korunur.
+3. Desen aramak için `correlate(sinyal, sablon, mode="same")`; `np.argmax` tepe konumunu verir.
+4. Tepe konumu, deseni en iyi hizalayan kaymadır — gürültü içinde bile öne çıkar.
+5. Bir sistemin çıkışını öngörmek için girişi sistemin **darbe yanıtı** `h` ile konvolve et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`mode` seçimini boyut hatasıyla karıştırmak.** `"full"` giriş+çekirdek-1 uzunluğunda döner, `"same"` giriş boyunu korur, `"valid"` daha kısa döner. Sinyal boyunu beklerken `"full"` kullanırsan diziler uyuşmaz ve grafik/işlem kayar. Sinyal boyu korunsun istiyorsan **`"same"`** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Konvolüsyon ile korelasyonu eşit sanmak.** Konvolüsyon çekirdeği **ters çevirir**, korelasyon çevirmez. Simetrik bir çekirdekte (örn. Gauss) ikisi aynı sonucu verir; ama asimetrik desende sonuç farklıdır. Desen arama (matched filter) için **`correlate`** kullan — `convolve` değil.
+</Callout>
+
+<Callout type="ipucu">
+**2B konvolüsyon = görüntü işleme.** Aynı kaydır-çarp-topla mantığı 2 boyutta görüntüye uygulanır: `scipy.signal.convolve2d` ile bulanıklaştırma, `scipy.ndimage` ile Sobel kenar bulma. Tek boyutta öğrendiğin konvolüsyon, görüntü işlemenin (sonraki track'lerde) doğrudan temelidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/konvolusyon-korelasyon/ex1"
+  prompt="x sinyaline 5 noktalı normalize hareketli ortalama (np.ones(5)/5) çekirdeğiyle convolve uygula (mode='same'); sonucu 'yumusak' değişkenine ata."
+  starterCode={`import numpy as np\nfrom scipy.signal import convolve\nrng = np.random.default_rng(0)\nx = np.sin(np.linspace(0, 6, 100)) + rng.normal(0, 0.4, 100)\n# cekirdek = ...\n# yumusak = ...`}
+  tests={`import numpy as np\nassert yumusak.shape == x.shape\nassert np.std(yumusak) < np.std(x)`}
+  hintOnFail={`cekirdek = np.ones(5)/5; yumusak = convolve(x, cekirdek, mode="same")`}
+  solution={`import numpy as np\nfrom scipy.signal import convolve\nrng = np.random.default_rng(0)\nx = np.sin(np.linspace(0, 6, 100)) + rng.normal(0, 0.4, 100)\ncekirdek = np.ones(5)/5\nyumusak = convolve(x, cekirdek, mode="same")`}
+/>
+
+## 📝 Özet
+- **Konvolüsyon** çekirdeği sinyal üstünde kaydırıp çarpıp toplar; sistemin çıkışı = giriş ∗ darbe yanıtı.
+- Normalize çekirdek (`np.ones(k)/k`) ile yumuşatma; toplam 1 ise seviye korunur.
+- **Korelasyon** desen benzerliğini ölçer; `argmax` desenin konumunu verir (matched filter).
+- Konvolüsyon çekirdeği **ters çevirir**, korelasyon **çevirmez** — desen arama için `correlate`.
+- `mode="same"` sinyal boyunu korur; aynı mantık 2B'de görüntü işlemenin temelidir.

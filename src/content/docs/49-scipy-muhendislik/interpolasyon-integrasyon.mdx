@@ -1,0 +1,141 @@
+---
+title: "İnterpolasyon ve Sayısal İntegral/Türev"
+description: "interp1d/spline ile ara-değerleme, quad ile sayısal integral, np.gradient ile sayısal türev — yol-hız-ivme ve seyrek ölçüm işleme"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki sık mühendislik işini öğreneceksin: (1) **interpolasyon** ile seyrek ölçümü sürekli bir eğriye çevirmek (`interp1d`, spline), (2) **sayısal integral** (`quad`, `trapezoid`) ve **sayısal türev** (`np.gradient`) ile yol-hız-ivme arasında geçiş yapmak. Sensör verisi her zaman seyrektir ve gürültülüdür; bu araçlar onu kullanılabilir hale getirir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şehir tabelaları arasını doldurmak.** Bir yolda her 10 km'de bir mesafe tabelası var (ölçüm noktaların). 37. km'de tam nerede olduğunu bilmek istiyorsun — tabela yok. İki komşu tabelayı düz bir çizgiyle birleştirip aradaki değeri okursun: **doğrusal interpolasyon**. Daha pürüzsüz bir tahmin istersen, tabelaları yumuşak bir eğriyle (spline) birleştirirsin. **İntegral** ise yolun toplam uzunluğunu (hız eğrisinin altındaki alan), **türev** ise anlık eğimi (hızın değişimi = ivme) verir.
+</Callout>
+
+## 📖 Kavram
+**İnterpolasyon:** Bilinen `(x, y)` noktaları arasındaki değerleri tahmin etmek.
+- `scipy.interpolate.interp1d(x, y, kind=...)` → `"linear"` (doğrusal), `"cubic"` (kübik spline) seçenekli interpolatör fonksiyonu döndürür.
+- `CubicSpline(x, y)` → pürüzsüz, türevi sürekli kübik spline; ayrıca türev/integral de verir.
+
+**Sayısal integral (eğri altındaki alan):**
+- `scipy.integrate.quad(f, a, b)` → bir **fonksiyonu** `a`–`b` arası entegre eder (yüksek hassasiyet); `(değer, hata)` döndürür.
+- `scipy.integrate.trapezoid(y, x)` → **örneklenmiş veriyi** yamuk kuralıyla entegre eder (ölçüm dizisi için).
+
+**Sayısal türev (eğim):**
+- `np.gradient(y, x)` → örneklenmiş veriden noktasal türev (merkezi fark). Konum→hız, hız→ivme için kullanılır.
+
+| İhtiyaç | Araç |
+|---|---|
+| Aradaki değeri tahmin et | `interp1d`, `CubicSpline` |
+| Fonksiyonun integrali | `quad` |
+| Ölçüm dizisinin integrali | `trapezoid` |
+| Ölçüm dizisinin türevi | `np.gradient` |
+
+## ▶️ Canlı Örnek — Seyrek Ölçümü İnterpole Et
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.interpolate import interp1d, CubicSpline
+
+# Seyrek olcum noktalari (her 1 birimde)
+x = np.arange(0, 11)
+y = np.sin(x)
+
+f_lin = interp1d(x, y, kind="linear")
+f_cub = CubicSpline(x, y)
+
+# Aradaki ince noktalarda degerlendir
+x_ince = np.linspace(0, 10, 100)
+sorgu = 3.5
+print("x=3.5 gercek sin   :", round(np.sin(3.5), 4))
+print("x=3.5 dogrusal     :", round(float(f_lin(sorgu)), 4))
+print("x=3.5 kubik spline :", round(float(f_cub(sorgu)), 4), "(daha yakin)")`} />
+
+### Görsel: Doğrusal vs Spline
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.interpolate import interp1d, CubicSpline
+
+x = np.arange(0, 11)
+y = np.sin(x)
+x_ince = np.linspace(0, 10, 200)
+
+plt.plot(x_ince, interp1d(x, y, "linear")(x_ince), label="dogrusal")
+plt.plot(x_ince, CubicSpline(x, y)(x_ince), label="kubik spline")
+plt.plot(x, y, "ko", label="olcum")
+plt.xlabel("x"); plt.ylabel("y")
+plt.title("Interpolasyon: dogrusal vs spline")
+plt.legend()`} />
+
+### Sayısal İntegral: Hızdan Yola
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import quad, trapezoid
+
+# 1) Fonksiyon integrali: 0-pi arasinda sin(x) dx = 2
+deger, hata = quad(np.sin, 0, np.pi)
+print("quad sin 0..pi :", round(deger, 6), "(beklenen 2)")
+
+# 2) Olculen hizdan kat edilen yol (trapezoid)
+t = np.linspace(0, 10, 200)
+hiz = 3.0 + 2.0*np.sin(0.5*t)            # m/s
+yol = trapezoid(hiz, t)                    # m
+print("Kat edilen yol :", round(yol, 2), "m")`} />
+
+### Sayısal Türev: Konumdan Hıza ve İvmeye
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+
+t = np.linspace(0, 10, 500)
+konum = np.sin(t)                          # m
+
+hiz = np.gradient(konum, t)                # m/s  (turev)
+ivme = np.gradient(hiz, t)                 # m/s^2 (ikinci turev)
+
+# sin'in turevi cos, ikinci turevi -sin
+print("t=0 hiz  ~ cos(0)=1 :", round(hiz[0], 3))
+print("Orta nokta ivme ~ -sin:", round(ivme[250], 3), "vs", round(-konum[250], 3))`} />
+
+## 🔬 Adım adım
+1. Seyrek ölçümü sürekli hale getirmek için `interp1d(x, y, kind="cubic")` veya `CubicSpline(x, y)`.
+2. İnterpolatörü yeni noktalarda fonksiyon gibi çağır: `f(yeni_x)`.
+3. Bir **fonksiyonun** integrali için `quad(f, a, b)`; sonucun ikinci elemanı **hata tahminidir**.
+4. **Örneklenmiş veriden** integral için `trapezoid(y, x)` (hız→yol, ivme→hız).
+5. Türev için `np.gradient(y, x)`; konum→hız→ivme zincirini iki kez uygulayarak çıkar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ölçüm aralığı dışında ekstrapolasyon.** `interp1d` varsayılan olarak veri aralığı **dışında** sorulursa hata verir. Aralık dışını tahmin etmek (ekstrapolasyon) fizik açısından da tehlikelidir — spline aniden patlayabilir. Gerçekten gerekiyorsa `fill_value="extrapolate"` ver ama sonuca **güvenme**; interpolasyon içeride güvenli, dışarıda risklidir.
+</Callout>
+
+<Callout type="uyari">
+**Gürültülü sinyalin türevini körlemesine almak.** `np.gradient`, türev alırken gürültüyü **şiddetle büyütür** — küçük gürültü, ivmede dev sıçramalara döner. Türev almadan önce sinyali **filtrele** (önceki ders: `filtfilt`) ya da pürüzsüz bir spline'a uydur. Ham, gürültülü veriden doğrudan ivme çıkarmak neredeyse her zaman çöp üretir.
+</Callout>
+
+<Callout type="ipucu">
+**`quad` fonksiyon ister, `trapezoid` dizi.** `quad`'a bir Python fonksiyonu (`np.sin` gibi) verirsin, o noktaları kendisi seçer. `trapezoid`'a ise zaten ölçtüğün `y` dizisini ve `x` eksenini verirsin. Sensör verin (dizi) varsa `trapezoid`/`simpson`, analitik fonksiyonun varsa `quad` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/interpolasyon-integrasyon/ex1"
+  prompt="Ölçülen hız dizisinden (hiz, t) kat edilen toplam yolu scipy.integrate.trapezoid ile hesapla; sonucu 'yol' değişkenine ata."
+  starterCode={`import numpy as np\nfrom scipy.integrate import trapezoid\nt = np.linspace(0, 8, 160)\nhiz = 5.0 + 0.0*t        # sabit 5 m/s\n# yol = ...`}
+  tests={`assert abs(yol - 40.0) < 0.5`}
+  hintOnFail={`yol = trapezoid(hiz, t). Sabit 5 m/s, 8 s -> 40 m.`}
+  solution={`import numpy as np\nfrom scipy.integrate import trapezoid\nt = np.linspace(0, 8, 160)\nhiz = 5.0 + 0.0*t\nyol = trapezoid(hiz, t)`}
+/>
+
+## 📝 Özet
+- **İnterpolasyon** seyrek ölçümü sürekli eğriye çevirir: `interp1d` (linear/cubic), `CubicSpline` (pürüzsüz).
+- **Sayısal integral:** fonksiyon için `quad(f, a, b)`, ölçüm dizisi için `trapezoid(y, x)`.
+- **Sayısal türev:** `np.gradient(y, x)` ile konum→hız→ivme zinciri.
+- Veri aralığı **dışında** ekstrapolasyon risklidir; içeride kal.
+- Türev almadan önce gürültüyü **filtrele** — `np.gradient` gürültüyü büyütür.

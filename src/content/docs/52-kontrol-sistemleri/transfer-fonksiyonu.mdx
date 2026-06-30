@@ -1,0 +1,139 @@
+---
+title: "Transfer Fonksiyonu, Kutup ve Sıfır"
+description: "Sistemi girdi-çıktı oranı olarak modelleme, Laplace'in sezgisi, kutup/sıfır ve scipy.signal.TransferFunction"
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sistemi **transfer fonksiyonu** (transfer function — "girdiyi çıktıya çeviren oran") olarak nasıl yazacağını, **Laplace dönüşümünün** neden işimizi kolaylaştırdığını ve bir sistemin kişiliğini ele veren **kutup** (pole) ile **sıfır** (zero) kavramlarını öğreneceksin. Bu, kontrol mühendislerinin ortak dilidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sistem bir kara kutu, transfer fonksiyonu onun "çarpanı":** Bir hoparlöre düşünür gibi düşün. İçine bir sinyal sokarsın, dışına başka bir sinyal çıkar. Eğer "her giren frekans, çıkışta kaç katına çıkıyor ve ne kadar gecikiyor?" sorusunu tek bir kesirli ifadeyle yazabilirsen, o kutunun bütün davranışını avucuna almış olursun. İşte transfer fonksiyonu, sistemin bu "çarpan tarifesidir": `Çıktı(s) = G(s) · Girdi(s)`. Zaman alanındaki çetrefilli türev denklemlerini, çarpma-bölme yapılabilen cebire çevirir.
+</Callout>
+
+## 📖 Kavram
+
+Fiziksel sistemler **diferansiyel denklemlerle** tanımlanır. Örneğin birinci dereceden bir sistem:
+
+```
+tau * dy/dt + y = K * u
+```
+
+Burada `u` giriş, `y` çıkış. Türev içeren bu denklemi çözmek zahmetlidir. **Laplace dönüşümü** (Laplace transform), zaman değişkeni `t`'yi karmaşık frekans değişkeni `s` ile değiştiren bir matematiksel mercektir. Sihirli kuralı: **türev almak, `s` ile çarpmaya dönüşür** (`dy/dt → s·Y`). Böylece türevli denklem, sıradan bir cebir denklemine iner:
+
+```
+tau * s * Y + Y = K * U   →   Y * (tau*s + 1) = K * U
+```
+
+Çıktının girdiye oranını yazarsak **transfer fonksiyonu** çıkar:
+
+```
+G(s) = Y(s) / U(s) = K / (tau*s + 1)
+```
+
+Genel olarak transfer fonksiyonu iki polinomun oranıdır:
+
+```
+G(s) = pay(s) / payda(s) = b(s) / a(s)
+```
+
+- **Sıfırlar** (zeros): payı sıfır yapan `s` değerleri. Sistemin belirli girişleri "yutarak" çıkışını sıfırladığı noktalar.
+- **Kutuplar** (poles): paydayı sıfır yapan `s` değerleri. Sistemin **doğal davranışını** belirleyen en önemli sayılardır. Kutbun yeri sistemin hızlı mı yavaş mı, salınımlı mı, kararlı mı kararsız mı olduğunu söyler.
+
+<Callout type="ipucu">
+Kutbu, salıncağın "doğal frekansı" gibi düşün: ittirmeyi bırakınca kendi kendine nasıl davrandığını anlatır. Birinci derece sistemde kutup `s = -1/tau` noktasındadır — `tau` büyükse kutup orijine yakın, sistem yavaştır.
+</Callout>
+
+## ▶️ Canlı Örnek — scipy ile transfer fonksiyonu kurmak
+
+`scipy.signal` bu cebiri tarayıcıda canlı yapar. Bir transfer fonksiyonunu `[pay katsayilari], [payda katsayilari]` ile veririz. `G(s) = 2 / (3s + 1)` için pay `[2]`, payda `[3, 1]`'dir (yüksek dereceden düşüğe).
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy import signal
+
+# G(s) = 2 / (3s + 1)  ->  pay=[2], payda=[3,1]
+G = signal.TransferFunction([2], [3, 1])
+print("Pay  katsayilari:", G.num)
+print("Payda katsayilari:", G.den)
+
+# Kutuplar ve sifirlar
+print("Kutuplar (poles):", G.poles)
+print("Sifirlar (zeros):", G.zeros)
+
+# Ikinci derece bir ornek: G(s) = 1 / (s^2 + 0.4s + 1)
+G2 = signal.TransferFunction([1], [1, 0.4, 1])
+print("\\nIkinci derece kutuplar:", G2.poles)
+print("Karmasik kutup -> salinim beklenir")`} />
+
+Birinci derece sistemde tek bir reel kutup `s = -1/3 ≈ -0.333` çıkar. İkinci derecede ise kutuplar **karmaşık eşlenik** (gerçek + sanal kısım) çıkar; sanal kısmın varlığı sistemin **salınacağını** önceden haber verir.
+
+### Kutup-sıfır haritasını çiz
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+sistemler = {
+    "Yavas (kutup -0.33)": signal.TransferFunction([1], [3, 1]),
+    "Hizli (kutup -2.0)":  signal.TransferFunction([1], [0.5, 1]),
+    "Salinimli (karmasik)": signal.TransferFunction([1], [1, 0.4, 1]),
+}
+
+plt.figure(figsize=(6, 5))
+for ad, sys in sistemler.items():
+    p = sys.poles
+    plt.scatter(p.real, p.imag, s=90, marker="x", label=ad)
+
+plt.axvline(0, color="k", lw=1)
+plt.axhline(0, color="k", lw=0.5)
+plt.axvspan(-5, 0, color="green", alpha=0.06)  # sol yari duzlem = kararli bolge
+plt.xlabel("Gercek kisim Re(s)")
+plt.ylabel("Sanal kisim Im(s)")
+plt.title("Kutup haritasi (x = kutup)")
+plt.legend(fontsize=8)
+plt.grid(alpha=0.3)`} />
+
+Yeşil bölge **sol yarı düzlemdir** (`Re(s) < 0`). Kutuplar bu bölgedeyse sistem kararlıdır — bu fikri 7. derste derinleştireceğiz. Kutbun orijine uzaklığı hızı, sanal eksene yatıklığı salınımı belirler.
+
+## 🔬 Adım adım
+1. **Zaman → s alanı:** Laplace, `dy/dt`'yi `s·Y`'ye çevirir; türevli denklem cebire iner.
+2. **Oranı yaz:** `G(s) = Y(s)/U(s)` çıktının girdiye bölümü; iki polinomun oranıdır.
+3. **Katsayı listesi:** `signal.TransferFunction(pay, payda)` — katsayılar `s`'nin yüksek derecesinden düşüğüne sıralanır. `s^2 + 0.4s + 1` → `[1, 0.4, 1]`.
+4. **Kutup = paydanın kökü:** `G.poles`, paydayı sıfır yapan `s` değerleridir; sistemin karakterini taşır.
+5. **Karmaşık kutup = salınım:** Kutbun sanal kısmı varsa sistem oturmadan önce salınır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Katsayı sırasını ters yazmak:** `scipy` polinom katsayılarını **yüksek dereceden düşüğe** ister. `s^2 + 0.4s + 1` için `[1, 0.4, 1]` doğru; `[1, 0.4, 1]`'i `[1, 1, 0.4]` yazarsan bambaşka (ve çoğu zaman kararsız) bir sistem kurarsın. Eksik terimi `0` ile doldurmayı unutma: `s^2 + 1` → `[1, 0, 1]`.
+</Callout>
+
+<Callout type="uyari">
+**Kutup ile sıfırı karıştırmak:** Kutup paydanın kökü (sistemin doğal davranışı), sıfır payın köküdür (girişin nasıl filtrelendiği). Kararlılığı **sadece kutuplar** belirler; sıfırlar cevabın şeklini etkiler ama sistemi tek başına kararsız yapmaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/transfer-fonksiyonu/ex1"
+  prompt="G(s) = 5 / (2s + 4) transfer fonksiyonunu scipy.signal.TransferFunction ile kur (sys degiskeni), kutbunu kutup degiskenine al (gercek kismini float olarak). Kutup -2.0 olmali."
+  packages={['numpy', 'scipy']}
+  starterCode={`from scipy import signal\n# sys = signal.TransferFunction(...)\n# kutup = float(sys.poles[0].real)\nprint(kutup)`}
+  tests={`import numpy as np\nassert abs(kutup - (-2.0)) < 1e-6, "Kutup s=-2 olmali (2s+4=0 -> s=-2)"`}
+  hintOnFail={`Pay [5], payda [2,4]. Payda 2s+4=0 -> s=-2. sys.poles[0].real degerini float() ile al.`}
+  solution={`from scipy import signal\nsys = signal.TransferFunction([5], [2, 4])\nkutup = float(sys.poles[0].real)\nprint(kutup)`}
+/>
+
+## 📝 Özet
+- **Transfer fonksiyonu** `G(s) = Çıktı(s)/Girdi(s)`: sistemi tek bir kesirli ifadeyle modelleyen ortak dil.
+- **Laplace dönüşümü** türevli denklemi cebire çevirir (`dy/dt → s·Y`).
+- **Kutuplar** = paydanın kökleri; sistemin hızını, salınımını, kararlılığını belirler.
+- **Sıfırlar** = payın kökleri; cevabın şeklini etkiler.
+- `scipy.signal.TransferFunction(pay, payda)` ile kurulur; katsayılar yüksek dereceden düşüğe.
+- Kutuplar **sol yarı düzlemdeyse** (`Re(s) < 0`) sistem kararlı; karmaşık kutup salınım habercisidir.

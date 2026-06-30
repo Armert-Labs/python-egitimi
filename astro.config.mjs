@@ -146,6 +146,12 @@ export default defineConfig({
         { label: 'Güvenlik & Gözlem', items: [{ autogenerate: { directory: '46-guvenlik' } }] },
         { label: 'Sistem Tasarımı', items: [{ autogenerate: { directory: '47-system-design' } }] },
         { label: 'Capstone Projeler', items: [{ autogenerate: { directory: '48-capstone' } }] },
+        // Faz 3 — Mekatronik & Robotik
+        { label: 'SciPy: Mühendislik Hesabı', items: [{ autogenerate: { directory: '49-scipy-muhendislik' } }] },
+        { label: 'Görüntü İşleme (OpenCV)', items: [{ autogenerate: { directory: '50-goruntu-isleme' } }] },
+        { label: 'Seri Haberleşme (pyserial)', items: [{ autogenerate: { directory: '51-seri-haberlesme' } }] },
+        { label: 'Kontrol Sistemleri', items: [{ autogenerate: { directory: '52-kontrol-sistemleri' } }] },
+        { label: 'Robotik (ROS 2 / rclpy)', items: [{ autogenerate: { directory: '53-robotik-ros2' } }] },
       ],
       head: [
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },

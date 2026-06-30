@@ -1,0 +1,177 @@
+---
+title: "Kamera Boru Hattı: VideoCapture, FPS ve Gecikme"
+description: "VideoCapture ile canlı kamera, kare kare işleme döngüsü, FPS ve gecikme bütçesi; kare bütçesi matematiğini numpy ile canlı"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek robot görüsü tek bir fotoğrafta değil, **canlı bir kamera akışında** çalışır. OpenCV'nin `VideoCapture` nesnesiyle kameradan kare kare okumayı, her kareyi işleyip karar üretmeyi ve döngüyü kontrollü kapatmayı öğreneceksin. En kritik mühendislik kavramı: **kare bütçesi** (frame budget). Hedef FPS'i (saniyedeki kare) tutturmak için her kareye düşen süreyi aşmamalısın. FPS, gecikme (latency) ve "kare düşürme" (frame drop) matematiğini saf numpy ile canlı hesaplayacaksın. (Gerçek kamera/cv2 tarayıcıda çalışmaz → Pro Mod.)
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bant üretim hattı:** Bir fabrika bandı sabit hızla akar; her istasyonun, parça önünden geçerken işini **bitirmesi** gerekir. İstasyon yavaş kalırsa parça işlenmeden geçer (kayıp) ya da bant durur (gecikme birikir). Kamera akışı da böyle bir banttır: 30 FPS'de her kare bandda yalnızca **33 milisaniye** durur. Tüm işlemen (oku → işle → karar) bu bütçeye sığmazsa ya kare düşürürsün (band hızını yakalamak için) ya da gecikme birikip robot "geçmişe" tepki verir. İyi bir görü mühendisi, her istasyonun süresini bu bütçeye göre tasarlar.
+</Callout>
+
+## 📖 Kavram
+
+### VideoCapture döngüsü
+`cv2.VideoCapture(0)` ile varsayılan kameraya (0 = ilk USB/dahili kamera) ya da bir video dosyasına/RTSP akışına bağlanırsın. Tipik döngü:
+1. `ret, frame = cap.read()` → bir kare oku. `ret` False ise akış bitti/koptu.
+2. Kareyi işle (gri, eşik, kontur, tespit...).
+3. Karar üret / göster / kaydet.
+4. Döngüyü tekrar et; çıkış tuşuna basılınca `cap.release()`.
+
+### FPS ve kare bütçesi
+- **FPS (frames per second):** saniyede işlenen kare sayısı. 30 FPS → kare bütçesi `1000/30 ≈ 33.3 ms`.
+- **İşlem süresi:** her karenin oku+işle süresinin toplamı. Bu, bütçeyi aşarsa gerçek FPS düşer: `gerçek_FPS ≈ 1000 / kare_süresi_ms`.
+- **Darboğaz (bottleneck):** boru hattındaki en yavaş adım toplam hızı belirler. Optimizasyonu en yavaş adıma odakla (ör. büyük çözünürlükte Canny).
+
+### Gecikme (latency) vs FPS
+Bunlar **farklı** şeylerdir. FPS = ne sıklıkta kare üretiyorsun; **gecikme** = bir olayın gerçekleşmesiyle robotun ona tepki vermesi arasındaki süre. Tampon (buffer) dolu bir kamera 30 FPS verebilir ama her kare 150 ms gecikmeli olabilir — robot "geçmişe" tepki verir. Gerçek zamanlı kontrolde gecikme çoğu zaman FPS'ten daha kritiktir. Tamponu küçük tutmak (`CAP_PROP_BUFFERSIZE=1`) ve en güncel kareyi almak gecikmeyi azaltır.
+
+### Kare düşürme (frame dropping)
+İşlem bütçeyi aşıyorsa iki seçenek: (a) her kareyi işle ama yavaşla (gecikme birikir), (b) bazı kareleri **atla** (FPS'i koru, anlık güncel kal). Gerçek zamanlı görüde genelde (b) tercih edilir: en güncel kareyle çalışmak, eski kareleri işlemekten iyidir.
+
+## ▶️ Canlı Örnek (kare bütçesi matematiği — numpy)
+
+Gerçek kamera olmadan, kare sürelerini **üretilmiş veriyle** modelleyip FPS, gecikme ve kare düşürmeyi hesaplayalım.
+
+### Hedef FPS'i tutturabiliyor musun?
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+hedef_fps = 30
+bütçe_ms = 1000.0 / hedef_fps
+print("Hedef FPS:", hedef_fps, "-> kare butcesi:", round(bütçe_ms, 1), "ms")
+
+# Boru hattindaki adimlarin sureleri (ms)
+adimlar = {"oku": 4.0, "gri": 2.0, "blur": 5.0, "canny": 12.0, "kontur": 6.0, "karar": 1.0}
+toplam = sum(adimlar.values())
+print("Adim sureleri toplami:", toplam, "ms")
+
+gercek_fps = 1000.0 / toplam
+print("Ulasilan gercek FPS:", round(gercek_fps, 1))
+if toplam <= bütçe_ms:
+    print("DURUM: butceye siginiyor, hedef FPS tutuyor.")
+else:
+    print("DURUM: butce asildi! Gercek FPS hedefin altinda.")
+    # En yavas adim = darbogaz
+    darbogaz = max(adimlar, key=adimlar.get)
+    print("Darbogaz adim:", darbogaz, "(", adimlar[darbogaz], "ms ) -> once burayi hizlandir")`} />
+
+### Gerçek kamerada FPS dağılımı (jitter)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+# 300 karelik islem sureleri: ortalama 28 ms ama ara sira sicrama (jitter)
+sureler = rng.normal(28, 4, 300)
+sureler[rng.random(300) > 0.95] += 40   # ara sira agir kare (GC, disk vs.)
+sureler = np.clip(sureler, 5, None)
+
+print("Ortalama kare suresi:", round(sureler.mean(), 1), "ms")
+print("Ortalama FPS:", round(1000/sureler.mean(), 1))
+print("En kotu kare:", round(sureler.max(), 1), "ms -> anlik FPS:", round(1000/sureler.max(), 1))
+# 33ms butceyi asan kare orani
+asan = (sureler > 33.3).mean()
+print("33ms butceyi asan kare orani:", round(float(asan), 3), "-> bunlar kare dusurur")`} />
+
+### Gecikme: tampon dolu kamera "geçmişe" tepki verir
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+fps = 30
+kare_ms = 1000.0 / fps
+# Tampon (buffer) N kare biriktirirse, en eski kare N*kare_ms gecikmeli gelir
+for N in [1, 3, 5]:
+    gecikme = N * kare_ms
+    print("Tampon", N, "kare -> gecikme ~", round(gecikme, 1), "ms")
+print()
+print("30 FPS'de bile 5 karelik tampon ~167 ms gecikme demek:")
+print("Robot, 167 ms once olan bir olaya simdi tepki verir.")
+print("Cozum: CAP_PROP_BUFFERSIZE=1 + en guncel kareyi al.")`} />
+
+## 🔬 Adım adım
+1. **Aç:** `cap = cv2.VideoCapture(0)`; `cap.isOpened()` ile bağlantıyı doğrula.
+2. **Ayarla:** çözünürlük (`CAP_PROP_FRAME_WIDTH/HEIGHT`) ve tampon (`CAP_PROP_BUFFERSIZE=1`) — küçük tampon = düşük gecikme.
+3. **Döngü:** `ret, frame = cap.read()`; `ret` False ise çık. Kareyi işle, kararı üret.
+4. **Ölç:** her karenin süresini ölç (`time.perf_counter`), gerçek FPS'i hesapla, bütçeyle karşılaştır.
+5. **Optimize et:** bütçe aşılıyorsa darboğaz adımı hızlandır (çözünürlüğü düşür, ROI ile sadece ilgili bölgeyi işle, daha ucuz algoritma).
+6. **Kapat:** `cap.release()` ve `cv2.destroyAllWindows()` — kaynak sızıntısını önle.
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+import time
+
+cap = cv2.VideoCapture(0)
+if not cap.isOpened():
+    raise RuntimeError("Kamera acilamadi")
+
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)        # dusuk gecikme
+
+try:
+    while True:
+        t0 = time.perf_counter()
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        # --- isleme (kare butcesine sigmali) ---
+        gri = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        kenar = cv2.Canny(gri, 80, 160)
+        # ... tespit / karar ...
+
+        # FPS olc ve ekrana yaz
+        dt = time.perf_counter() - t0
+        fps = 1.0 / dt if dt > 0 else 0.0
+        cv2.putText(frame, f"FPS: {fps:.1f}", (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+        cv2.imshow("kamera", frame)
+
+        if cv2.waitKey(1) & 0xFF == ord("q"):   # 'q' ile cik
+            break
+finally:
+    cap.release()
+    cv2.destroyAllWindows()
+```
+
+<Callout type="ipucu">
+**`waitKey(1)` döngüde şart.** GUI olaylarını işlemek ve tuş okumak için her turda `cv2.waitKey(1)` çağır (1 ms bekle). `& 0xFF == ord("q")` ile 'q' tuşunda çık. Headless (display'siz) robotta `imshow`/`waitKey` yerine kareyi dosyaya/akışa yaz. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**FPS yüksek ama robot geç tepki veriyor.** Bu, gecikme (latency) sorunudur, FPS değil. Kamera tamponu dolu olduğu için her kare birkaç kare gecikmeli gelir. `CAP_PROP_BUFFERSIZE=1` ayarla ve döngüde her zaman **en güncel** kareyle çalış; gerekirse birikmiş kareleri boşalt (grab/retrieve).
+</Callout>
+
+<Callout type="uyari">
+**Ağır işlemi her kareye koymak.** Tüm boru hattı kare bütçesine sığmıyorsa FPS çöker. Çözümler: çözünürlüğü düşür, sadece **ROI**'yi (ilgi bölgesi) işle, pahalı adımı her N karede bir çalıştır, ya da daha ucuz algoritma seç. Önce **ölç**, sonra darboğazı optimize et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/kamera-pipeline/ex1"
+  prompt="Bir karenin toplam işlem süresi 'sure_ms' (numpy dizisi, her eleman bir karenin ms süresi). Ortalama FPS'i hesaplayıp 'ortalama_fps' değişkenine (float) ata. Formül: 1000 / ortalama_kare_süresi."
+  starterCode={`import numpy as np\nsure_ms = np.array([20.0, 25.0, 30.0, 25.0])\n# ortalama_fps = ...`}
+  tests={`import numpy as np\nbek = 1000.0 / sure_ms.mean()\nassert abs(ortalama_fps - bek) < 1e-6\nassert abs(ortalama_fps - 40.0) < 1e-6, "ortalama 25ms -> 40 FPS"`}
+  hintOnFail={`ortalama_fps = 1000.0 / sure_ms.mean(). Ortalama kare suresi 25ms -> 1000/25 = 40 FPS.`}
+  solution={`import numpy as np\nsure_ms = np.array([20.0, 25.0, 30.0, 25.0])\nortalama_fps = 1000.0 / sure_ms.mean()`}
+/>
+
+## 📝 Özet
+- Gerçek görü **canlı akışta** çalışır: `VideoCapture` → `cap.read()` döngüsü → işle → karar → `release`.
+- **Kare bütçesi** = `1000/FPS` ms; tüm boru hattı bu süreye sığmalı. Aşılırsa gerçek FPS düşer.
+- **FPS ≠ gecikme:** tampon dolu kamera yüksek FPS'te bile gecikmeli olabilir; `BUFFERSIZE=1` ile düşür.
+- **Darboğaz** en yavaş adımdır; önce **ölç**, sonra onu optimize et (çözünürlük, ROI, algoritma).
+- Gerçek kamera/cv2 tarayıcıda çalışmaz → **Pro Mod** (`uv run python kamera.py`); bütçe matematiği ise numpy ile canlı.

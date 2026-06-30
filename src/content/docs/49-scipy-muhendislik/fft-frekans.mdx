@@ -1,0 +1,127 @@
+---
+title: "scipy.fft: Zaman'dan Frekansa, Nyquist ve Aliasing"
+description: "FFT ile spektrum çıkarma, örnekleme teoremi (Nyquist), gerçek sinyalde baskın frekans bulma ve aliasing tuzağı"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`scipy.fft` ile bir zaman sinyalini **frekans bileşenlerine** ayırmayı (FFT = Hızlı Fourier Dönüşümü) öğreneceksin. Spektrumu doğru ölçeklemeyi, gerçek bir titreşim/ses sinyalindeki **baskın frekansı** bulmayı, örnekleme teoremini (Nyquist) ve mekatronikte sessiz hatalara yol açan **aliasing** tuzağını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir akortçunun kulağı.** Bir piyano akoru çaldığında kulağın karmaşık bir dalga duyar — ama akortçu o sesin içindeki tek tek **notaları** (frekansları) ayırt edebilir. FFT senin dijital akortçundur: karmaşık bir sinyali alır, "içinde 50 Hz var, 120 Hz var, şu kadar şiddetle" diye bileşenlerine ayırır. Bir motorun titreşimini "duyup" hangi frekansın baskın olduğunu söylemek, arıza teşhisinin temelidir.
+</Callout>
+
+## 📖 Kavram
+Her periyodik sinyal, farklı frekanslardaki sinüslerin **toplamı** olarak yazılabilir (Fourier fikri). **FFT** bu ayrıştırmayı çok hızlı yapan algoritmadır.
+
+Gerçek (real) sinyaller için `rfft` kullanılır — sadece pozitif frekansları döndürür, yarı yer kaplar:
+- `scipy.fft.rfft(x)` → karmaşık spektrum (genlik + faz).
+- `scipy.fft.rfftfreq(N, d=1/fs)` → her spektrum kutucuğunun karşılık geldiği **frekans** (Hz). `fs` örnekleme frekansı, `N` örnek sayısı.
+- Genlik için `np.abs(rfft)`; gerçek fiziksel genlik için `2/N` ile ölçekle.
+
+**Örnekleme teoremi (Nyquist):** Bir sinyali doğru yakalamak için, örnekleme frekansı `fs`, sinyaldeki en yüksek frekansın **en az iki katı** olmalıdır. Yakalanabilen en yüksek frekans `fs/2`'ye **Nyquist frekansı** denir.
+
+**Aliasing (örtüşme):** `fs/2`'den yüksek bir frekans örneklenirse, spektrumda **yanlış (düşük) bir frekans** gibi görünür. 60 Hz titreşimi 100 Hz ile örneklersen (Nyquist = 50 Hz), o 60 Hz sana 40 Hz gibi görünür — gerçekte olmayan bir frekans! Bu, mekatronikte yanlış teşhisin sinsi kaynağıdır.
+
+## ▶️ Canlı Örnek — İki Frekanslı Sinyalin Spektrumu
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.fft import rfft, rfftfreq
+
+fs = 500                      # ornekleme frekansi (Hz)
+T = 2.0                       # sure (s)
+t = np.arange(0, T, 1/fs)
+
+# 50 Hz (genlik 1.0) + 120 Hz (genlik 0.5)
+x = 1.0*np.sin(2*np.pi*50*t) + 0.5*np.sin(2*np.pi*120*t)
+
+X = rfft(x)
+f = rfftfreq(len(t), 1/fs)
+genlik = 2/len(t) * np.abs(X)         # fiziksel genlige olcekle
+
+# En yuksek iki tepe
+tepe_idx = np.argsort(genlik)[-2:]
+for i in sorted(tepe_idx):
+    print(f"Frekans {f[i]:6.1f} Hz  ->  genlik {genlik[i]:.2f}")`} />
+
+### Spektrumu Görselleştir
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.fft import rfft, rfftfreq
+
+fs = 500
+t = np.arange(0, 2.0, 1/fs)
+x = 1.0*np.sin(2*np.pi*50*t) + 0.5*np.sin(2*np.pi*120*t)
+
+f = rfftfreq(len(t), 1/fs)
+genlik = 2/len(t) * np.abs(rfft(x))
+
+plt.plot(f, genlik)
+plt.xlim(0, 200)
+plt.xlabel("Frekans (Hz)")
+plt.ylabel("Genlik")
+plt.title("Spektrum: 50 Hz ve 120 Hz tepeleri")
+plt.grid(True, alpha=0.3)`} />
+
+### Aliasing'i Canlı Görmek
+60 Hz sinyali yetersiz `fs=100` Hz (Nyquist=50) ile örnekleyince spektrumda 40 Hz gibi görünür — gerçekte olmayan bir frekans.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.fft import rfft, rfftfreq
+
+f_gercek = 60.0               # gercek sinyal 60 Hz
+
+for fs in (500, 100):         # 500 Hz dogru, 100 Hz yetersiz
+    t = np.arange(0, 1.0, 1/fs)
+    x = np.sin(2*np.pi*f_gercek*t)
+    f = rfftfreq(len(t), 1/fs)
+    baskin = f[np.argmax(np.abs(rfft(x)))]
+    print(f"fs={fs:4d} Hz (Nyquist {fs/2:.0f}) -> gorunen frekans {baskin:.1f} Hz")`} />
+
+`fs=100` çıktısı 40 Hz — gerçek 60 Hz, Nyquist'in (50 Hz) üstünde olduğu için **alias** oldu.
+
+## 🔬 Adım adım
+1. Örnekleme frekansı `fs` ve süreyi belirle; `t = np.arange(0, T, 1/fs)`.
+2. `rfft(x)` ile karmaşık spektrumu al; `rfftfreq(N, 1/fs)` ile frekans eksenini kur.
+3. Genlik için `np.abs(...)`; fiziksel ölçek için `2/N` ile çarp.
+4. `np.argmax(genlik)` baskın frekansın kutucuğunu, `f[argmax]` onun Hz değerini verir.
+5. **Nyquist kontrolü:** Beklediğin en yüksek frekansın en az 2 katı `fs` seç; aksi halde aliasing kaçınılmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Spektral sızıntı (leakage).** Sinyalde tam sayıda periyot yoksa, tek bir frekans bile spektrumda komşu kutucuklara "yayılır" ve tepe bulanıklaşır. Çözüm: ölçümden önce bir **pencere** (window) uygula — bir sonraki derste (`scipy.signal.windows`) göreceğiz. Çıplak FFT keskin tepe garantilemez.
+</Callout>
+
+<Callout type="uyari">
+**Aliasing'i yazılımda düzeltmeye çalışmak.** Bir kez yetersiz örneklediysen, alias olmuş frekansı sonradan geri getiremezsin — bilgi kaybolmuştur. Aliasing **donanımda**, örneklemeden önce konan **anti-aliasing alçak-geçiren filtre** ile önlenir. Yazılım sadece doğru `fs` seçimiyle yardımcı olur; sonradan "temizleme" mümkün değildir.
+</Callout>
+
+<Callout type="ipucu">
+**Frekans çözünürlüğü = `fs/N`.** Spektrumda iki yakın frekansı ayırabilmek için daha uzun ölçüm (büyük `N`) gerekir. 1 saniyelik kayıt 1 Hz çözünürlük verir; 0.1 Hz ayırmak istiyorsan en az 10 saniye ölçmelisin. Süre ile çözünürlük doğrudan ilişkilidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/fft-frekans/ex1"
+  prompt="fs=400 Hz ile örneklenmiş sinyalin baskın frekansını rfft + rfftfreq ile bul; sonucu 'baskin_hz' değişkenine ata. (Sinyalde 75 Hz baskındır.)"
+  starterCode={`import numpy as np\nfrom scipy.fft import rfft, rfftfreq\nfs = 400\nt = np.arange(0, 1.0, 1/fs)\nx = np.sin(2*np.pi*75*t) + 0.3*np.sin(2*np.pi*30*t)\n# f = ...\n# baskin_hz = ...`}
+  tests={`assert abs(baskin_hz - 75.0) < 1.0`}
+  hintOnFail={`f = rfftfreq(len(t), 1/fs); baskin_hz = f[np.argmax(np.abs(rfft(x)))]`}
+  solution={`import numpy as np\nfrom scipy.fft import rfft, rfftfreq\nfs = 400\nt = np.arange(0, 1.0, 1/fs)\nx = np.sin(2*np.pi*75*t) + 0.3*np.sin(2*np.pi*30*t)\nf = rfftfreq(len(t), 1/fs)\nbaskin_hz = f[np.argmax(np.abs(rfft(x)))]`}
+/>
+
+## 📝 Özet
+- **FFT** zaman sinyalini frekans bileşenlerine ayırır; gerçek sinyaller için `rfft` + `rfftfreq` kullan.
+- Genliği `2/N` ile ölçekle; baskın frekans `f[np.argmax(np.abs(rfft(x)))]`.
+- **Nyquist:** `fs`, sinyaldeki en yüksek frekansın **en az 2 katı** olmalı; yakalanabilen tavan `fs/2`.
+- **Aliasing:** Nyquist üstü frekans yanlış (düşük) frekans gibi görünür; donanım anti-alias filtresiyle önlenir, sonradan düzeltilemez.
+- Frekans çözünürlüğü `fs/N`; daha ince ayrım için **daha uzun** ölçüm gerekir.

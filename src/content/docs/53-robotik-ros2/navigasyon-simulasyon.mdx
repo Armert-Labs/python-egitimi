@@ -1,0 +1,147 @@
+---
+title: Navigasyon ve Simülasyon
+description: "Navigasyon (Nav2 kavramsal), Gazebo/RViz simülasyon, harita + lokalizasyon + yol planlama döngüsü — Pro Mod"
+sidebar:
+  order: 10
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir robotun "A noktasından B'ye kendi başına gitmesini" sağlayan katmanı öğreneceksin: **navigasyon**. ROS 2'nin standart yığını **Nav2**'yi (Navigation 2) kavramsal olarak, **Gazebo** (fizik simülatörü) ve **RViz** (görselleştirme aracı) ile gerçek robottan önce nasıl test edildiğini, ve **harita → lokalizasyon → yol planlama → kontrol** döngüsünü kavrayacaksın. Bir doluluk haritası (occupancy grid) üzerinde **yol planlamayı** `numpy` ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefon navigasyonu:** Robotun otonom gezinmesi, telefonundaki harita uygulamasının yaptığının aynısıdır. Önce bir **harita** lazım (yollar, binalar — robotta: duvarlar, engeller). Sonra **"ben neredeyim?"** sorusu: GPS senin noktanı bulur (robotta: lokalizasyon, sensörlerle haritada konum). Sonra **rota çizilir** (yol planlama: en kısa/güvenli yol). Sürerken **anlık engeller** çıkar — yola düşen bir araba, kapanan bir şerit (robotta: aniden beliren insan); navigasyon rotayı **canlı yeniden hesaplar**. Gazebo ise bütün bunları gerçek araç çıkmadan önce denediğin bir **sürüş simülatörüdür**: kaza yaparsan kimse incinmez, sadece "yeniden başlat" dersin.
+</Callout>
+
+## 📖 Kavram
+**Navigasyon döngüsü** dört parçadan oluşur, sürekli tekrarlanır:
+
+1. **Harita (map):** Ortamın modeli; genelde **doluluk haritası** (occupancy grid): her hücre boş (0), dolu/engel (1) veya bilinmiyor. SLAM ile oluşturulur.
+2. **Lokalizasyon (localization):** "Haritada neredeyim?" Sensörleri (LiDAR) haritayla eşleştirip pozu bulur. ROS 2'de **AMCL** (parçacık filtresi) tipiktir.
+3. **Yol planlama (path planning):** Mevcut konumdan hedefe **global planlayıcı** rota çizer (A\*, Dijkstra); **yerel planlayıcı** anlık engellerden kaçar (DWB).
+4. **Kontrol:** Plan, `Twist` hız komutlarına çevrilip `/cmd_vel`'e yazılır → motorlar.
+
+**Nav2** bu dört parçayı hazır, üretim kalitesinde sunar: planlayıcılar, controller, **costmap** (maliyet haritası — engellere yakınlığı "pahalı" yapar), davranış ağaçları (behavior tree) ile kurtarma davranışları. Sıfırdan yazmazsın; yapılandırırsın.
+
+**Simülasyon — neden önce simülasyonda?**
+
+- **Gazebo / Ignition:** Fizik motorlu 3B simülatör; robotun gövdesini, sensörlerini, ortamı modeller. Gerçek robot bozulmadan, gece-gündüz, yüzlerce senaryoyu test edersin.
+- **RViz2:** Simülasyon değil, **görselleştirme**; sensör verisini, tf ağacını, planlanan yolu, costmap'i gözünle görürsün. Hata ayıklamanın kalbidir.
+
+**Costmap ve planlama:** Global planlayıcı, doluluk haritasını bir **graf** gibi görür: her boş hücre bir düğüm, komşu hücreler arası kenar. Başlangıçtan hedefe en kısa yolu **arama algoritmasıyla** (BFS/Dijkstra/A\*) bulur. İşte navigasyonun matematiksel çekirdeği budur.
+
+## ⌨️ Komutlar (Pro Mod)
+ROS 2 + Nav2 + Gazebo tarayıcıda çalışmaz. Kendi ortamında dene:
+
+```bash
+# Nav2 ve simulasyon paketlerini kur (Humble)
+sudo apt install -y ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-turtlebot3*
+
+# Ornek robotu Gazebo'da baslat (TurtleBot3 dunyasi)
+export TURTLEBOT3_MODEL=burger
+ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py
+
+# Ayri terminalde Nav2'yi haritayla baslat
+ros2 launch turtlebot3_navigation2 navigation2.launch.py use_sim_time:=True map:=harita.yaml
+
+# RViz2'de "2D Goal Pose" ile hedef ver -> robot kendi yolunu planlar ve gider
+```
+
+<Callout type="ipucu">
+`use_sim_time:=True` simülasyonda **kritiktir**: tüm düğümler Gazebo'nun yayınladığı **simülasyon saatini** (`/clock`) kullanır, gerçek duvar saatini değil. Unutursan tf ve senkronizasyon bozulur ("extrapolation" hataları). Gerçek robotta bu `False`'tur.
+</Callout>
+
+## ▶️ Canlı Örnek
+Navigasyonun çekirdeği **yol planlamadır**: doluluk haritasında başlangıçtan hedefe engellerden kaçan bir yol bulmak. Bunu `numpy` doluluk haritası üzerinde **BFS** (genişlik öncelikli arama, ızgarada en kısa yolu verir) ile canlı çözelim.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+from collections import deque
+
+# Doluluk haritasi: 0=bos, 1=engel  (Nav2'deki occupancy grid'in basiti)
+harita = np.array([
+    [0, 0, 0, 0, 0, 0],
+    [0, 1, 1, 1, 0, 0],
+    [0, 0, 0, 1, 0, 0],
+    [1, 1, 0, 1, 0, 1],
+    [0, 0, 0, 0, 0, 0],
+])
+H, W = harita.shape
+basla = (0, 0)
+hedef = (4, 5)
+
+def planla(harita, basla, hedef):
+    """BFS: izgarada engellerden kacarak en kisa yolu bul."""
+    kuyruk = deque([basla])
+    nereden = {basla: None}
+    while kuyruk:
+        h = kuyruk.popleft()
+        if h == hedef:
+            break
+        r, c = h
+        for dr, dc in [(-1,0),(1,0),(0,-1),(0,1)]:   # 4 komsu
+            nr, nc = r+dr, c+dc
+            komsu = (nr, nc)
+            if 0 <= nr < harita.shape[0] and 0 <= nc < harita.shape[1] \\
+               and harita[nr, nc] == 0 and komsu not in nereden:
+                nereden[komsu] = h
+                kuyruk.append(komsu)
+    # Yolu geri sar
+    if hedef not in nereden:
+        return None
+    yol, dugum = [], hedef
+    while dugum is not None:
+        yol.append(dugum)
+        dugum = nereden[dugum]
+    return yol[::-1]
+
+yol = planla(harita, basla, hedef)
+print("Bulunan yol uzunlugu:", len(yol), "hucre")
+print("Yol:", yol)
+
+# Yolu harita uzerinde gorsellestir (. bos, # engel, * yol)
+gosterim = [["#" if harita[r,c] else "." for c in range(W)] for r in range(H)]
+for (r, c) in yol:
+    gosterim[r][c] = "*"
+print("\\nHarita (.bos  #engel  *yol):")
+for satir in gosterim:
+    print(" ".join(satir))`} />
+
+## 🔬 Adım adım
+1. `harita` → Nav2'deki **doluluk haritasının** (occupancy grid) basit hâli: 0 boş, 1 engel.
+2. `planla` → **global planlayıcının** çekirdeği: BFS, başlangıçtan dalga gibi yayılarak hedefe en kısa hücre yolunu bulur.
+3. `nereden` sözlüğü → her hücreye "hangi komşudan geldik"i tutar; hedefe varınca bunu **geri sararak** yolu çıkarırız.
+4. Engel hücreleri (`harita[nr,nc]==0` kontrolü) atlanır → yol duvarlardan geçmez; tıpkı costmap'in engelleri "geçilemez" işaretlemesi gibi.
+5. Görselleştirme RViz'in yaptığının metin hâli: planlanan yolu (`*`) harita üzerinde görürsün. Gerçek Nav2 buna ek olarak **maliyet** (engele yakınlık), **robot boyutu** (inflation) ve **yerel kaçınmayı** katar — ama "ızgarada hedefe yol ara" çekirdeği birebir budur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Simülasyonda `use_sim_time` ayarını atlamak.** Gazebo kendi saatini `/clock`'tan yayınlar. Düğümlerin `use_sim_time:=True` değilse, biri simülasyon saatini biri gerçek saati kullanır → tf "extrapolation into the future/past" hataları, senkronizasyon çöker, robot hareket etmez. Simülasyonda **tüm** düğümlerde `True`, gerçek robotta `False` olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Robotu nokta sanmak (inflation'ı unutmak).** Planlanan yol matematiksel olarak engelin "yanından" geçebilir ama gerçek robotun bir **gövdesi** vardır — engele teğet geçen yol robotu çarptırır. Nav2 bunu **inflation layer** ile çözer: engellerin etrafına robotun yarıçapı kadar "tampon" ekler. Kendi planlayıcını yazarken robot boyutunu hesaba katmazsan, simülasyonda güzel görünen yol gerçekte duvara sürter.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/navigasyon-simulasyon/ex1"
+  prompt="2x3'luk bir doluluk haritasinda BFS ile (0,0)'dan (1,2)'ye giden en kisa yolun HUCRE sayisini hesapla. harita=[[0,0,0],[0,1,0]] (ortada bir engel var). Sonucu 'yol_uzunlugu' degiskenine ata."
+  starterCode={`from collections import deque\n\nharita = [[0,0,0],[0,1,0]]\nbasla = (0,0)\nhedef = (1,2)\n# BFS ile en kisa yolu bul, hucre sayisini yol_uzunlugu'na ata.`}
+  tests={`assert yol_uzunlugu == 4`}
+  hintOnFail={`Yol: (0,0)->(0,1)->(0,2)->(1,2) = 4 hucre. BFS ile nereden sozlugu tut, hedefe varinca geri sar ve uzunlugunu al.`}
+  solution={`from collections import deque\n\nharita = [[0,0,0],[0,1,0]]\nR, C = 2, 3\nbasla = (0,0)\nhedef = (1,2)\nkuyruk = deque([basla])\nnereden = {basla: None}\nwhile kuyruk:\n    h = kuyruk.popleft()\n    if h == hedef:\n        break\n    r, c = h\n    for dr, dc in [(-1,0),(1,0),(0,-1),(0,1)]:\n        nr, nc = r+dr, c+dc\n        k = (nr, nc)\n        if 0 <= nr < R and 0 <= nc < C and harita[nr][nc] == 0 and k not in nereden:\n            nereden[k] = h\n            kuyruk.append(k)\nyol = []\nd = hedef\nwhile d is not None:\n    yol.append(d)\n    d = nereden[d]\nyol_uzunlugu = len(yol)`}
+/>
+
+## 📝 Özet
+- **Navigasyon** = robotun A'dan B'ye otonom gitmesi; döngü: **harita → lokalizasyon → yol planlama → kontrol**.
+- **Nav2** bu yığını hazır verir: global/yerel planlayıcı, costmap, AMCL lokalizasyon, davranış ağaçları.
+- **Gazebo** fizik simülatörü (gerçek robottan önce güvenli test), **RViz2** görselleştirme (hata ayıklama).
+- Çekirdek matematik: doluluk haritasını **graf** görüp engelden kaçan en kısa yolu **arama** (BFS/Dijkstra/A\*) ile bulmak.
+- Canlı örnekte `numpy` doluluk haritasında BFS ile yol planladık ve görselleştirdik.
+- Tuzaklar: simülasyonda **`use_sim_time`** atlamak ve robotu **noktasal** sanıp inflation'ı unutmak.

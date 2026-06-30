@@ -1,0 +1,146 @@
+---
+title: "Durum-Uzayı Modeli (A, B, C, D)"
+description: "Durum-uzayı gösterimi, neden çok-girişli/çıkışlı sistemler için gerekli ve scipy.signal.StateSpace ile canlı"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Transfer fonksiyonu tek giriş-tek çıkış için harikadır ama bir robot kolunun altı eklemini, bir dronun üç eksenini aynı anda kontrol etmek gerekince yetersiz kalır. **Durum-uzayı** (state-space) gösterimi — `A, B, C, D` matrisleri — modern kontrolün (gözlemci, LQR, Kalman) dilidir. Bu derste neyi, neden böyle yazdığımızı ve `scipy.signal.StateSpace` ile nasıl simüle ettiğimizi öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sistemin "anlık fotoğrafı" = durum.** Bir arabanın o anki durumunu tam tarif etmek için konumu *ve* hızı yeterlidir; bunları bilirsen, gaza ne kadar bastığını da bilince bir sonraki anı hesaplayabilirsin. İşte **durum**, "geleceği hesaplamak için bilmem gereken en küçük bilgi paketi"dir. Transfer fonksiyonu sistemin sadece giriş-çıkış kapısına bakar; durum-uzayı ise sistemin **içine** girip bütün iç değişkenleri (konum, hız, akım...) aynı anda takip eder. Çok sayıda iç değişkeni ve çok sayıda giriş-çıkışı olan sistemler için tek pratik dil budur.
+</Callout>
+
+## 📖 Kavram
+
+Durum-uzayı bir sistemi iki vektör-matris denklemiyle yazar:
+
+```
+x' = A·x + B·u      (durum denklemi:  durum nasil degisiyor)
+y  = C·x + D·u      (cikis denklemi:  neyi olcuyoruz)
+```
+
+- **`x`** — **durum vektörü**: sistemin iç değişkenleri (örn. `[konum, hız]`).
+- **`u`** — **giriş vektörü**: aktüatör komutları (birden fazla olabilir).
+- **`y`** — **çıkış vektörü**: ölçtüklerimiz (birden fazla olabilir).
+- **`A`** — **sistem matrisi**: durumun kendi kendine nasıl evrildiği (dinamik). Kararlılık `A`'nın **özdeğerlerinde** saklıdır — bunlar transfer fonksiyonundaki kutuplarla aynıdır.
+- **`B`** — **giriş matrisi**: girişin duruma etkisi.
+- **`C`** — **çıkış matrisi**: durumdan çıkışın nasıl okunduğu.
+- **`D`** — **ileri besleme matrisi**: girişin doğrudan çıkışa etkisi (çoğu fiziksel sistemde `0`).
+
+**Neden çok-girişli/çıkışlı (MIMO) için gerekli?** Transfer fonksiyonu tek bir `u → y` oranıdır. İki girişi iki çıkışa bağlamak için 4 ayrı transfer fonksiyonu gerekir ve aralarındaki **çapraz etkileşimleri** (bir motorun diğerini sallaması) takip etmek kâbusa döner. Durum-uzayında bunların hepsi tek bir matris denkleminde, temiz ve ölçeklenebilir biçimde durur.
+
+**Örnek — kütle-yay-sönüm sistemi:** `m·x'' + c·x' + k·x = F`. Durumu `[konum, hız]` seçersek:
+
+```
+x1 = konum,  x2 = hiz
+x1' = x2
+x2' = (-k/m)·x1 + (-c/m)·x2 + (1/m)·F
+```
+
+Matris biçiminde:
+
+```
+A = [[0, 1], [-k/m, -c/m]]   B = [[0], [1/m]]
+C = [[1, 0]]  (konumu olcuyoruz)   D = [[0]]
+```
+
+<Callout type="ipucu">
+Aynı fiziksel sistem hem transfer fonksiyonu hem durum-uzayı ile yazılabilir; ikisi denktir. `A`'nın özdeğerleri = transfer fonksiyonunun kutupları. Durum-uzayının üstünlüğü, **iç durumları görmesi** (gözlemci tasarlayabilmen) ve **MIMO'yu doğal taşımasıdır**. Modern kontrol (LQR, Kalman filtresi) tamamen bu gösterim üzerine kuruludur.
+</Callout>
+
+## ▶️ Canlı Örnek — Kütle-yay-sönüm durum-uzayında
+
+`scipy.signal.StateSpace` ile sistemi kurup basamak cevabını ve **iki durumu da** (konum ve hız) aynı anda izleyelim.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+m, c, k = 1.0, 0.4, 4.0   # kutle, sonum, yay sabiti
+A = np.array([[0, 1], [-k/m, -c/m]])
+B = np.array([[0], [1/m]])
+C = np.array([[1, 0]])     # konumu olcuyoruz
+D = np.array([[0]])
+
+sys = signal.StateSpace(A, B, C, D)
+print("A ozdegerleri (= kutuplar):", np.linalg.eigvals(A))
+
+t = np.linspace(0, 10, 2000)
+u = np.ones_like(t)                       # birim basamak girisi
+t, y, x = signal.lsim(sys, U=u, T=t)      # lsim durumlari (x) da dondurur
+
+fig, ax = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
+ax[0].plot(t, x[:, 0], label="konum (x1)")
+ax[0].plot(t, x[:, 1], label="hiz (x2)", ls="--")
+ax[0].set_title("Durumlar zaman icinde")
+ax[0].legend(); ax[0].grid(alpha=0.3)
+ax[1].plot(x[:, 0], x[:, 1], color="tab:purple")
+ax[1].set_xlabel("konum"); ax[1].set_ylabel("hiz")
+ax[1].set_title("Faz duzlemi (konum-hiz spirali)")
+ax[1].grid(alpha=0.3)`} />
+
+Üstte konum ve hız zamanla salınıp yatışıyor; altta **faz düzlemi** içe doğru bir spiral çiziyor — bu, sönümlü sistemin denge noktasına oturmasının görsel imzasıdır.
+
+### Durum-uzayı ↔ transfer fonksiyonu denkliği
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy import signal
+
+m, c, k = 1.0, 0.4, 4.0
+A = np.array([[0, 1], [-k/m, -c/m]])
+B = np.array([[0], [1/m]])
+C = np.array([[1, 0]]); D = np.array([[0]])
+
+sys = signal.StateSpace(A, B, C, D)
+tf = sys.to_tf()   # ayni sistemin transfer fonksiyonu
+print("Transfer fn pay :", tf.num)
+print("Transfer fn payda:", tf.den)
+print("TF kutuplari     :", tf.poles)
+print("A ozdegerleri    :", np.linalg.eigvals(A))
+print("--> Ikisi AYNI: durum-uzayi ve TF denk gosterimlerdir")`} />
+
+`to_tf()` aynı sistemi transfer fonksiyonuna çevirir; `A`'nın özdeğerleri ile transfer fonksiyonunun kutupları **birebir aynıdır**.
+
+## 🔬 Adım adım
+1. **Durumu seç:** Geleceği hesaplamak için gereken en küçük değişken kümesi (örn. `[konum, hız]`).
+2. **`A`'yı kur:** Her durumun türevini diğer durumlar cinsinden yaz; katsayılar `A`'ya girer.
+3. **`B`'yi kur:** Girişin hangi durumu nasıl ittiğini yaz (kuvvet hıza etki eder: `1/m`).
+4. **`C`, `D`:** Neyi ölçtüğünü `C` ile seç; giriş çıkışa doğrudan etkimiyorsa `D = 0`.
+5. **Simüle et:** `signal.StateSpace(A,B,C,D)` + `signal.step(sys)` → çıkışın *yanında* tüm durumların geçmişini de `x` olarak alırsın.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Durum sayısını yanlış seçmek:** Sistemin derecesi kaçsa o kadar durum gerekir. İkinci dereceden bir sistemi tek durumla yazmaya çalışırsan dinamiği kaybedersin; gereğinden fazla durum koyarsan model gözlemlenemez/kontrol edilemez parçalar taşır. Durum sayısı = en yüksek türev mertebesi (kütle-yay için `x''` → 2 durum).
+</Callout>
+
+<Callout type="uyari">
+**Matris şekillerini karıştırmak:** `A` kare (`n×n`), `B` (`n×giriş`), `C` (`çıkış×n`), `D` (`çıkış×giriş`) olmalı. Tek giriş-çıkışta bile `C = [[1, 0]]` gibi 2 boyutlu yazmak gerekir; `[1, 0]` (1B) çoğu zaman şekil hatası verir. NumPy'da `.shape`'leri kontrol et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/durum-uzayi/ex1"
+  prompt="Kutle-yay-sonum (m=2, c=1, k=8) icin A matrisini [[0,1],[-k/m,-c/m]] olarak kur ve ozdegerlerini np.linalg.eigvals ile ozdeg degiskenine al. Tum ozdegerlerin gercek kismi negatif olmali (kararli)."
+  packages={['numpy']}
+  starterCode={`import numpy as np\nm, c, k = 2.0, 1.0, 8.0\n# A = np.array(...)\n# ozdeg = np.linalg.eigvals(A)\nprint(ozdeg)`}
+  tests={`import numpy as np\nassert A.shape == (2, 2)\nassert abs(A[1,0] - (-4.0)) < 1e-9, "A[1,0] = -k/m = -4"\nassert abs(A[1,1] - (-0.5)) < 1e-9, "A[1,1] = -c/m = -0.5"\nassert np.all(ozdeg.real < 0), "Sistem kararli: ozdegerler solda"`}
+  hintOnFail={`A = np.array([[0,1],[-k/m,-c/m]]) = [[0,1],[-4,-0.5]]. ozdeg = np.linalg.eigvals(A).`}
+  solution={`import numpy as np\nm, c, k = 2.0, 1.0, 8.0\nA = np.array([[0, 1], [-k/m, -c/m]])\nozdeg = np.linalg.eigvals(A)\nprint(ozdeg)`}
+/>
+
+## 📝 Özet
+- **Durum-uzayı**: `x' = A·x + B·u`, `y = C·x + D·u` — sistemin içini takip eden modern kontrol dili.
+- **Durum** = geleceği hesaplamak için gereken en küçük bilgi (örn. konum + hız).
+- `A` dinamiği (kararlılık = `A`'nın özdeğerleri = kutuplar), `B` girişi, `C` ölçümü, `D` doğrudan geçişi taşır.
+- **MIMO** (çok giriş-çıkış) sistemler için tek pratik gösterim; çapraz etkileşimleri tek matriste tutar.
+- `scipy.signal.StateSpace` + `step` ile çıkışın yanında **tüm durumların** geçmişini alırsın.
+- Durum-uzayı ve transfer fonksiyonu **denktir** (`to_tf()`); LQR, gözlemci, Kalman bunun üstüne kurulur.

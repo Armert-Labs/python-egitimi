@@ -1,0 +1,125 @@
+---
+title: "scipy.linalg: Denklem, Özdeğer, SVD, En Küçük Kareler"
+description: "solve ile denklem sistemi, eig ile özdeğer/özvektör, LU/QR/SVD ayrışımları ve lstsq ile en küçük kareler — mühendislik hesabının çekirdeği"
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`scipy.linalg` ile mühendislik matematiğinin çekirdeğini öğreneceksin: denklem sistemi çözen `solve`, titreşim modlarını veren özdeğer/özvektör `eig`, matrisi parçalayan `lu`/`qr`/`svd` ayrışımları ve fazla veriden model çıkaran en küçük kareler `lstsq`. Kinematik, statik ve veri uydurmanın hepsi bu fonksiyonlara dayanır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bilinmeyenleri bir terazi sistemiyle bulmak.** Bir robot kolunun her ekleminde bilinmeyen kuvvet/açı var. Her fiziksel kısıt (statik denge, geometri) bir denklem yazar. Yeterince denklem birikince, bilinmeyenler tek bir noktada kesişir — terazi dengeye gelir. `linalg.solve` bu kesişimi tek hamlede bulur. **Özdeğer** ise farklı bir soru sorar: "Bu sistemi hangi yönde itersem, sadece ölçeklenip yön değiştirmeden geri gelir?" — yapının doğal titreşim modları işte budur.
+</Callout>
+
+## 📖 Kavram
+Bir lineer denklem sistemi `A x = b` biçiminde yazılır: `A` katsayı matrisi, `b` sağ taraf, `x` bilinmeyen vektör. Mekatronikte `A` çoğu zaman bir **geometri/fizik** matrisidir (Jacobian, sertlik matrisi, dönüşüm), `b` ise ölçülen/istenen değerdir.
+
+| Fonksiyon | Ne yapar | Tipik kullanım |
+|---|---|---|
+| `linalg.solve(A, b)` | `A x = b`'yi çözer (kare A) | Statik denge, ters kinematik adımı |
+| `linalg.eig(A)` | özdeğer + özvektör | Titreşim modu, kararlılık analizi |
+| `linalg.lu(A)` | LU ayrışımı (alt × üst üçgen) | Aynı A ile çok kez çözüm |
+| `linalg.qr(A)` | QR ayrışımı (dik × üst üçgen) | Kararlı en küçük kareler |
+| `linalg.svd(A)` | tekil değer ayrışımı | Koşul sayısı, boyut indirgeme, sözde-ters |
+| `linalg.lstsq(A, b)` | en küçük kareler çözümü | Fazla ölçümden doğru/düzlem uydurma |
+
+**`solve` vs `lstsq`:** Denklem sayısı bilinmeyen sayısına **eşitse** (kare sistem) `solve`. Denklem **daha fazlaysa** (örneğin 100 ölçümden 2 parametre) tam çözüm yoktur; `lstsq` hatayı en küçük yapan en iyi yaklaşımı verir. Sensör verisine doğru/eğri uydurmak hep `lstsq` işidir.
+
+**Özdeğer (eigenvalue):** `A v = λ v` denklemini sağlayan özel `v` vektörleri (özvektör) ve `λ` skalerleri (özdeğer). Bir yapının kütle ve sertlik matrislerinden özdeğerler **doğal frekansları**, özvektörler ise **mod şekillerini** verir.
+
+## ▶️ Canlı Örnek — Statik Denge: İki Yaylı Sistem
+İki kütle, üç yay. Statik dengede her kütle için kuvvet denklemi yazılır → `K x = F`. `solve` ile yer değiştirmeleri buluruz.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy import linalg
+
+# Sertlik matrisi K (N/m), kuvvet vektoru F (N)
+k1, k2, k3 = 100.0, 200.0, 100.0
+K = np.array([[k1 + k2, -k2],
+              [-k2, k2 + k3]])
+F = np.array([10.0, 5.0])
+
+x = linalg.solve(K, F)          # yer degistirmeler (m)
+print("Yer degistirme x1, x2 (m):", np.round(x, 5))
+
+# Dogrulama: K @ x gercekten F'i veriyor mu?
+print("K @ x =", np.round(K @ x, 5), " (F ile ayni olmali)")`} />
+
+### Özdeğer: Doğal Titreşim Modları
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy import linalg
+
+m = 1.0
+k = 100.0
+M = np.array([[m, 0.0], [0.0, m]])        # kutle matrisi
+K = np.array([[2*k, -k], [-k, 2*k]])      # sertlik matrisi
+
+# Genellestirilmis ozdeger: K v = w^2 M v  -> w^2 ozdeger
+ozdeger, ozvektor = linalg.eig(K, M)
+omega = np.sqrt(np.real(ozdeger))         # dogal acisal frekanslar (rad/s)
+omega = np.sort(omega)
+print("Dogal frekanslar (rad/s):", np.round(omega, 3))
+print("Hz cinsinden:", np.round(omega / (2*np.pi), 3))`} />
+
+### En Küçük Kareler: Gürültülü Veriye Doğru Uydurma
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy import linalg
+
+rng = np.random.default_rng(0)
+x = np.linspace(0, 10, 50)
+# Gercek model: y = 2.5 x + 1.0  + gurultu
+y = 2.5 * x + 1.0 + rng.normal(0, 1.5, size=x.size)
+
+# A @ [egim, kesim] = y   ->  A'nin sutunlari: [x, 1]
+A = np.column_stack([x, np.ones_like(x)])
+sonuc, kalinti, rank, sv = linalg.lstsq(A, y)
+egim, kesim = sonuc
+print("Tahmini egim :", round(egim, 3), "(gercek 2.5)")
+print("Tahmini kesim:", round(kesim, 3), "(gercek 1.0)")`} />
+
+## 🔬 Adım adım
+1. Fiziksel sistemi `A x = b` (ya da `K x = F`) biçimine yaz: her kısıt bir satır.
+2. Kare ve denklem=bilinmeyen ise `linalg.solve(A, b)` ile **tam** çöz.
+3. Çözümü **her zaman doğrula**: `A @ x` gerçekten `b`'yi veriyor mu?
+4. Titreşim/kararlılık için `linalg.eig(K, M)` → özdeğerler doğal frekansların karesini, özvektörler mod şekillerini verir.
+5. Ölçüm denklem sayısı bilinmeyenden fazlaysa `linalg.lstsq(A, b)` ile **en iyi yaklaşımı** bul; `A`'nın sütunları modelin terimleridir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`inv(A) @ b` ile çözmek.** Ters matris almak hem yavaştır hem de matris kötü koşulluysa (neredeyse tekil) sayısal hatayı büyütür. Doğrusu `linalg.solve(A, b)`. Ters matrisin **kendisine** gerçekten ihtiyacın yoksa `inv`'den uzak dur. (Koşul sayısı ve kötü-koşulluluğu 10. derste derinleştireceğiz.)
+</Callout>
+
+<Callout type="uyari">
+**Fazla-belirtilmiş sistemde `solve` kullanmak.** 100 ölçüm, 2 parametre varsa sistem kare değildir; `solve` hata verir ya da anlamsız sonuç döner. Bu durumda `lstsq` kullan — o, tam çözüm olmadığını bilir ve **hata karelerini** en küçük yapan yaklaşımı verir.
+</Callout>
+
+<Callout type="ipucu">
+**`scipy.linalg` vs `numpy.linalg`?** İkisi benzer fonksiyonlar sunar; ancak `scipy.linalg` her zaman optimize edilmiş LAPACK'a dayanır, `lu`, `qr`, `svd` gibi ayrışımlarda daha zengindir ve `solve` için `assume_a='sym'` (simetrik), `'pos'` (pozitif tanımlı) gibi ipuçlarıyla hızlanır. Mühendislik işinde `scipy.linalg`'ı tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/linalg-cozumler/ex1"
+  prompt="A = [[4,3],[6,3]] ve b = [10,12] sistemini scipy.linalg.solve ile çöz; sonucu 'x' değişkenine ata. (Beklenen: x1=1, y=2)"
+  starterCode={`import numpy as np\nfrom scipy import linalg\nA = np.array([[4.0, 3.0], [6.0, 3.0]])\nb = np.array([10.0, 12.0])\n# x = ...`}
+  tests={`import numpy as np\nassert np.allclose(x, [1.0, 2.0])`}
+  hintOnFail={`x = linalg.solve(A, b). Kare sistem olduğu için solve doğrudan çalışır.`}
+  solution={`import numpy as np\nfrom scipy import linalg\nA = np.array([[4.0, 3.0], [6.0, 3.0]])\nb = np.array([10.0, 12.0])\nx = linalg.solve(A, b)`}
+/>
+
+## 📝 Özet
+- `linalg.solve(A, b)` kare denklem sistemini (`A x = b`) tek hamlede çözer; çözümü `A @ x` ile doğrula.
+- `linalg.eig(K, M)` genelleştirilmiş özdeğer problemi ile **doğal frekans** ve **mod şekli** verir.
+- `lu`/`qr`/`svd` matrisi parçalar; aynı `A` ile çok çözümde veya kararlılık analizinde işe yarar.
+- `linalg.lstsq(A, b)` fazla ölçümden **en küçük kareler** ile en iyi modeli çıkarır — sensör verisine doğru/düzlem uydurmanın temelidir.
+- `inv` yerine `solve`, kare olmayan sistemde `solve` yerine `lstsq` kullan.

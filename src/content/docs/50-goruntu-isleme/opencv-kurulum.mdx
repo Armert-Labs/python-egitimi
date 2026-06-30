@@ -1,0 +1,154 @@
+---
+title: "OpenCV (cv2): Kurulum ve BGR Tuzağı"
+description: "OpenCV nedir, uv ile kurulum, imread/imshow/imwrite ve en sık başlangıç hatası olan BGR sıralaması; tarayıcıda neden çalışmaz"
+sidebar:
+  order: 2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Endüstri standardı görü kütüphanesi **OpenCV**'yi (Python'da `cv2` modülü) tanıyacak, yerel bilgisayarında nasıl kuracağını öğrenecek ve görüntü okuma/gösterme/yazma temel fonksiyonlarını (`imread`, `imshow`, `imwrite`) göreceksin. En önemlisi: OpenCV'nin renkleri **BGR** sırasıyla okuduğu o sinsi tuzağı, sebebini ve çözümünü kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yabancı ülkede trafik:** Çoğu ülke sağdan, bazıları soldan gider. İkisi de "araba sürmek"tir ama yön çevrilince ilk başta kaza yaparsın. OpenCV de renkleri herkesin RGB dediği yerde **BGR** (Mavi-Yeşil-Kırmızı) sırasıyla okur. Aynı üç sayı, ters sıra. Bunu bilmeden başka bir kütüphaneye (matplotlib gibi) görüntüyü verirsen, kırmızı nesnen mavi görünür — "kaza" budur. Çözüm: sınır geçişinde yönü çevirmek, yani kanalları ters çevirmek.
+</Callout>
+
+## 📖 Kavram
+
+### OpenCV nedir?
+**OpenCV** (Open Source Computer Vision Library), 1999'dan beri geliştirilen, C++ çekirdekli, Python'a `cv2` modülüyle bağlanan açık kaynaklı görü kütüphanesidir. Endüstride fiili standarttır: kamera okuma, filtreleme, kenar/kontur bulma, kalibrasyon, nesne tespiti, video işleme — hepsi tek pakette ve **gerçek zamanlı** çalışacak kadar hızlıdır (C++ altyapısı sayesinde).
+
+### Neden tarayıcıda çalışmaz? (Pro Mod gerekir)
+Bu sitedeki canlı kod hücreleri tarayıcıda **Pyodide** ile çalışır; saf-Python ve numpy/scipy gibi paketler döner. Ama `cv2`, derlenmiş C++/native kod içerir ve donanıma (kamera, pencere yöneticisi) erişir. Bunlar tarayıcı kumbarasında **çalışmaz**. Bu yüzden bu dersteki `cv2` örnekleri **statik kod bloğu** olarak verilir; gerçek robotta/PC'de denemek için **Pro Mod**'a (yerel `uv` ortamı) geçmen gerekir. Buna karşılık, cv2 fonksiyonlarının **altındaki matematik** (eşikleme, konvolüsyon, Sobel, morfoloji, koordinat dönüşümü) saf numpy ile tarayıcıda **canlı** koşar — ilerleyen derslerde bunu bolca yapacağız.
+
+### Kurulum (Pro Mod)
+
+<Callout type="ipucu">
+**Pro Mod kurulumu — yerel terminalde:**
+
+```bash
+# Proje klasorunde sanal ortam + OpenCV
+uv venv
+uv pip install opencv-python numpy
+
+# Calistirma
+uv run python goru.py
+```
+Sadece görüntü işleme (GUI/pencere yok) yeterliyse `opencv-python-headless` daha hafiftir. Robot/sunucu (display'siz) ortamlarda headless tercih edilir.
+</Callout>
+
+### Temel fonksiyonlar
+- `cv2.imread(yol)` → dosyadan görüntü okur, numpy array döndürür. **Renk sırası BGR!** Dosya yoksa hata fırlatmaz, `None` döndürür (sessiz tuzak).
+- `cv2.imshow(pencere_adi, img)` → bir pencerede gösterir. Tek başına işe yaramaz; ardından `cv2.waitKey(0)` (tuş bekle) gerekir.
+- `cv2.imwrite(yol, img)` → diske yazar. Uzantıdan formatı anlar (`.png`, `.jpg`).
+- `cv2.cvtColor(img, cv2.COLOR_BGR2RGB)` → renk uzayı dönüşümü (BGR'yi RGB'ye çevirir).
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+Aşağıdaki kod **tarayıcıda çalışmaz**; yerel `uv` ortamında çalıştır.
+
+```python
+import cv2
+
+# 1) Oku (DIKKAT: BGR sirasiyla gelir)
+img = cv2.imread("nesne.jpg")
+if img is None:
+    raise FileNotFoundError("Dosya yok veya okunamadi (imread None dondu)")
+
+print("Sekil (H, W, C):", img.shape)
+print("dtype:", img.dtype)            # uint8
+
+# 2) BGR -> RGB cevir (matplotlib/PIL'e vermek icin sart)
+rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+# 3) Griye cevir (kenar/sekil islemleri icin)
+gri = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+print("Gri sekil:", gri.shape)         # (H, W) - kanal yok
+
+# 4) Diske yaz
+cv2.imwrite("gri_cikti.png", gri)
+
+# 5) Pencerede goster (display olan PC'de)
+cv2.imshow("Goruntu", img)
+cv2.waitKey(0)        # bir tusa basana kadar bekle
+cv2.destroyAllWindows()
+```
+
+## ▶️ Canlı Örnek (BGR tuzağının matematiği — numpy)
+
+cv2'yi kuramasak da, "BGR ↔ RGB" çevirmenin aslında bir **kanal ters çevirme** olduğunu numpy ile canlı görebiliriz. Aynı işi `cv2.cvtColor(..., COLOR_BGR2RGB)` yapar.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# OpenCV'den gelmis gibi BGR siralamali bir piksel dusunelim:
+# Saf KIRMIZI bir nesne, BGR'de [0, 0, 255] olarak saklanir
+bgr = np.array([
+    [[0, 0, 255], [255, 0, 0]],   # kirmizi, mavi (BGR)
+    [[0, 255, 0], [0, 0, 0]],     # yesil, siyah (BGR)
+], dtype=np.uint8)
+
+print("BGR ilk piksel:", bgr[0, 0], "(B=0, G=0, R=255 -> aslinda KIRMIZI)")
+
+# BGR -> RGB: son ekseni ters cevir (cv2.cvtColor BGR2RGB ile ayni sonuc)
+rgb = bgr[:, :, ::-1]
+print("RGB ilk piksel:", rgb[0, 0], "(R=255, G=0, B=0 -> dogru: KIRMIZI)")
+
+print()
+print("Eger ceviriyi UNUTURSAN: matplotlib bunu B=255 sanip MAVI cizer.")
+print("Iste BGR tuzagi: ayni sayilar, yanlis yorum.")`} />
+
+### Dönüşümün tersinin de tersi kendisidir
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+rgb = np.array([[[255, 128, 0]]], dtype=np.uint8)   # turuncu (RGB)
+bgr = rgb[:, :, ::-1]            # RGB -> BGR
+geri = bgr[:, :, ::-1]          # BGR -> RGB (iki kez ters = orijinal)
+
+print("RGB :", rgb[0,0])
+print("BGR :", bgr[0,0], "(kanallar ters)")
+print("Geri:", geri[0,0])
+print("Orijinale esit mi?", np.array_equal(rgb, geri))`} />
+
+## 🔬 Adım adım
+1. **Kur:** `uv venv` → `uv pip install opencv-python numpy`. Display yoksa `opencv-python-headless`.
+2. **Oku ve kontrol et:** `img = cv2.imread(yol)`; hemen `if img is None:` ile dosya var mı diye bak (imread sessizce `None` döner).
+3. **Renk sırasını hatırla:** imread sonucu **BGR**'dir. Başka kütüphaneye (matplotlib, PIL, scikit-image) vermeden önce `cv2.cvtColor(img, cv2.COLOR_BGR2RGB)`.
+4. **Gerekirse griye çevir:** Kenar/kontur işlemleri için `cv2.COLOR_BGR2GRAY` → tek kanal, daha hızlı.
+5. **Göster/yaz:** `imshow` + `waitKey(0)` ikilisi birlikte; kaydetmek için `imwrite`.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**BGR'yi RGB sanmak.** En sık başlangıç hatası: `cv2.imread` ile okuyup `plt.imshow` ile çizince renkler ters görünür (kırmızı↔mavi). Sebep: cv2 BGR, matplotlib RGB bekler. Çözüm: çizimden önce `cv2.cvtColor(img, cv2.COLOR_BGR2RGB)` ya da `img[:, :, ::-1]`.
+</Callout>
+
+<Callout type="uyari">
+**`imread` `None` döndürür, hata fırlatmaz.** Yanlış yol veya bozuk dosyada exception almazsın; sessizce `None` döner ve bir sonraki satırda anlamsız bir hata (`NoneType has no attribute shape`) patlar. Her `imread`'den sonra `if img is None:` kontrolü koy.
+</Callout>
+
+<Callout type="uyari">
+**`imshow` tek başına bir şey göstermez.** `cv2.imshow` çağrısının hemen ardından `cv2.waitKey(0)` gelmezse pencere açılıp anında kapanır. Ayrıca display'siz (headless) sunucu/robot ortamında `imshow` çalışmaz — orada görüntüyü `imwrite` ile dosyaya yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/opencv-kurulum/ex1"
+  prompt="OpenCV'den gelmiş BGR sıralı bir görüntü 'bgr' verili (H,W,3) uint8. Bunu doğru RGB sırasına çevirip 'rgb' değişkenine ata. cv2 kullanma — saf numpy ile (son ekseni ters çevir)."
+  starterCode={`import numpy as np\nbgr = np.array([[[0,0,255],[255,0,0]],[[0,255,0],[10,20,30]]], dtype='uint8')\n# rgb = ...`}
+  tests={`import numpy as np\nassert rgb.shape == bgr.shape\nassert np.array_equal(rgb[0,0], [255,0,0]), "BGR[0,0,255] -> RGB[255,0,0] olmali"\nassert np.array_equal(rgb[1,1], [30,20,10])`}
+  hintOnFail={`Son ekseni ters cevir: bgr[:, :, ::-1]. Bu B,G,R sirasini R,G,B yapar.`}
+  solution={`import numpy as np\nbgr = np.array([[[0,0,255],[255,0,0]],[[0,255,0],[10,20,30]]], dtype='uint8')\nrgb = bgr[:, :, ::-1]`}
+/>
+
+## 📝 Özet
+- **OpenCV (`cv2`)** endüstri standardı, C++ çekirdekli görü kütüphanesidir; gerçek zamanlı çalışır.
+- Tarayıcıda (Pyodide) **çalışmaz** → **Pro Mod**: `uv pip install opencv-python`, `uv run python ...`. Altındaki matematik ise numpy ile canlı.
+- `imread` (oku, **BGR!**), `imshow`+`waitKey` (göster), `imwrite` (yaz), `cvtColor` (renk dönüşümü).
+- **BGR tuzağı:** imread BGR döner; başka kütüphaneye vermeden `BGR2RGB` veya `img[:, :, ::-1]` ile çevir.
+- `imread` hata fırlatmaz, `None` döner → her okumadan sonra `if img is None:` kontrolü.

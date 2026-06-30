@@ -1,0 +1,156 @@
+---
+title: "scipy.integrate.solve_ivp: Diferansiyel Denklem ve Dinamik Simülasyon"
+description: "solve_ivp ile ODE çözme, durum-uzayı gösterimi ve kütle-yay-sönüm sisteminin simülasyonu — kontrol tasarımının ön koşulu"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`scipy.integrate.solve_ivp` ile bir **diferansiyel denklemi** (türev içeren denklem) sayısal olarak çözmeyi öğreneceksin. Fiziksel bir sistemi (robot kolu, araç süspansiyonu, devre) **durum-uzayı** (state-space) biçiminde yazıp simüle edeceksin. Klasik **kütle-yay-sönüm** sistemini çözecek, sönüm oranının davranışı nasıl değiştirdiğini göreceksin. Bu, kontrol tasarımının ön koşuludur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Adım adım yokuş inmek.** Bir diferansiyel denklem sana "şu anki konumda eğim ne" der — ama "bir dakika sonra neredeyim" demez. solve_ivp, eğimi okuyup minik bir adım atar, yeni konumda eğimi tekrar okur, tekrar adım atar... Tıpkı sisli bir yokuşta her adımda ayağının altına bakarak inmek gibi. Yeterince küçük adımlarla, sistemin zamanla nasıl evrildiğini (yayın salınımı, aracın yalpalaması) baştan sona çizebilirsin.
+</Callout>
+
+## 📖 Kavram
+Çoğu fiziksel sistem **ikinci dereceden** diferansiyel denklemle tanımlanır. Kütle-yay-sönüm:
+
+```
+m·x'' + c·x' + k·x = F(t)
+```
+`m` kütle, `c` sönüm katsayısı, `k` yay sabiti, `x` konum, `x'` hız, `x''` ivme.
+
+`solve_ivp` yalnızca **birinci dereceden** sistem çözer. Bu yüzden ikinci dereceyi **durum-uzayına** indirgeriz: durum vektörü `[konum, hız]` seçilir.
+
+Durum `y = [x, v]`, türev:
+```
+x' = v
+v' = (F - c·v - k·x) / m
+```
+
+`solve_ivp(fun, t_span, y0, t_eval=...)`:
+- `fun(t, y)` → durum türevini `[x', v']` döndüren fonksiyon.
+- `t_span` → `(t_baslangic, t_bitis)`.
+- `y0` → başlangıç durumu `[x0, v0]`.
+- `t_eval` → çözümün kaydedileceği zaman noktaları.
+
+**Sönüm oranı (damping ratio) `ζ`:** `ζ = c / (2·√(k·m))`. `ζ<1` az sönümlü (salınımlı), `ζ=1` kritik sönüm (en hızlı salınımsız), `ζ>1` aşırı sönümlü (yavaş). Bu kavram tüm kontrol tasarımının kalbidir.
+
+## ▶️ Canlı Örnek — Kütle-Yay-Sönüm Serbest Salınımı
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import solve_ivp
+
+m, c, k = 1.0, 0.5, 20.0          # kutle, sonum, yay
+
+def sistem(t, y):
+    x, v = y
+    dxdt = v
+    dvdt = (-c*v - k*x) / m       # serbest (F=0)
+    return [dxdt, dvdt]
+
+y0 = [1.0, 0.0]                   # 1 m cekip birak (hiz 0)
+t_eval = np.linspace(0, 5, 500)
+sol = solve_ivp(sistem, (0, 5), y0, t_eval=t_eval)
+
+zeta = c / (2*np.sqrt(k*m))
+print("Sonum orani zeta:", round(zeta, 3), "(<1 -> salinimli)")
+print("Baslangic konum :", sol.y[0][0])
+print("5 s sonra konum :", round(sol.y[0][-1], 4), "(sonumlenmis)")`} />
+
+### Görsel: Üç Farklı Sönüm Rejimi
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import solve_ivp
+
+m, k = 1.0, 20.0
+t_eval = np.linspace(0, 4, 600)
+
+for c, etiket in [(0.5, "az sonumlu (zeta<1)"),
+                  (2*np.sqrt(k*m), "kritik (zeta=1)"),
+                  (20.0, "asiri sonumlu (zeta>1)")]:
+    f = lambda t, y: [y[1], (-c*y[1] - k*y[0]) / m]
+    sol = solve_ivp(f, (0, 4), [1.0, 0.0], t_eval=t_eval)
+    plt.plot(sol.t, sol.y[0], label=etiket)
+
+plt.axhline(0, color="gray", lw=0.5)
+plt.xlabel("Zaman (s)"); plt.ylabel("Konum x (m)")
+plt.title("Sonum rejimleri")
+plt.legend()`} />
+
+### Zorlanmış Sistem: Basamak Girişi (Step Response)
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import solve_ivp
+
+m, c, k = 1.0, 1.0, 25.0
+F0 = 10.0                          # sabit basamak kuvvet
+
+def sistem(t, y):
+    x, v = y
+    return [v, (F0 - c*v - k*x) / m]
+
+sol = solve_ivp(sistem, (0, 6), [0.0, 0.0], t_eval=np.linspace(0, 6, 600))
+kalici = F0 / k                    # kalici durum (steady state) = F0/k
+asim = (sol.y[0].max() - kalici) / kalici * 100
+print("Kalici durum konumu :", round(kalici, 3), "m")
+print("Tepe konum          :", round(sol.y[0].max(), 3), "m")
+print("Asim (overshoot)    :", round(asim, 1), "%")`} />
+
+## 🔬 Adım adım
+1. Fiziksel denklemi yaz: `m·x'' + c·x' + k·x = F`.
+2. Durum vektörü seç: `y = [konum, hız]`; ikinci dereceyi iki birinci dereceye böl.
+3. `fun(t, y)` fonksiyonunu yaz: `[x', v'] = [v, (F - c·v - k·x)/m]` döndür.
+4. `solve_ivp(fun, (t0, t1), y0, t_eval=...)` ile çöz; `sol.t` zaman, `sol.y[0]` konum, `sol.y[1]` hız.
+5. Sönüm oranı `ζ`'yı hesapla; davranışı (salınım/aşım/yerleşme) fiziksel beklentiyle karşılaştır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İkinci dereceyi durum-uzayına indirgememek.** `solve_ivp` yalnızca birinci dereceden sistem çözer; `x''` doğrudan veremezsin. Mutlaka `[x, v]` durumuna geç ve türev olarak `[v, ivme]` döndür. Bu indirgeme her dinamik simülasyonun ilk adımıdır — atlanırsa denklem hiç kurulamaz.
+</Callout>
+
+<Callout type="uyari">
+**Sert (stiff) sistemde varsayılan çözücüye güvenmek.** Çok farklı zaman ölçekleri içeren (örneğin hızlı elektrik + yavaş mekanik) "stiff" sistemlerde varsayılan `RK45` ya çok yavaşlar ya da patlar. Bu durumda `method="Radau"` veya `"BDF"` (implicit çözücüler) kullan. Çözüm tuhaf zıplıyorsa ilk şüphen stiff olmalı.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — transfer fonksiyonu ve Bode.** Aynı kütle-yay-sönüm sistemini frekans alanında (transfer fonksiyonu, Bode diyagramı, kararlılık marjı) analiz etmek için `python-control` kullanılır. Tarayıcıda çalışmaz; yerelde:
+
+```bash
+uv pip install control
+```
+
+```python
+import control
+sys = control.TransferFunction([1], [1, 1, 25])   # 1/(s^2 + s + 25)
+control.bode_plot(sys)                              # kazanc/faz vs frekans
+print("Kutuplar:", control.poles(sys))              # kararlilik
+```
+
+solve_ivp zaman alanını, `control` frekans alanını verir; ikisi aynı sistemin iki yüzüdür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/ode-dinamik/ex1"
+  prompt="m=1, c=0.4, k=10 kütle-yay-sönüm sistemini y0=[0.5, 0] başlangıcıyla solve_ivp ile 0-5 s arası çöz; çözüm nesnesini 'sol' değişkenine ata (t_eval=np.linspace(0,5,300))."
+  starterCode={`import numpy as np\nfrom scipy.integrate import solve_ivp\nm, c, k = 1.0, 0.4, 10.0\ndef sistem(t, y):\n    x, v = y\n    return [v, (-c*v - k*x)/m]\n# sol = ...`}
+  tests={`import numpy as np\nassert sol.y.shape[0] == 2\nassert abs(sol.y[0][0] - 0.5) < 1e-6\nassert abs(sol.y[0][-1]) < 0.5`}
+  hintOnFail={`sol = solve_ivp(sistem, (0, 5), [0.5, 0.0], t_eval=np.linspace(0, 5, 300))`}
+  solution={`import numpy as np\nfrom scipy.integrate import solve_ivp\nm, c, k = 1.0, 0.4, 10.0\ndef sistem(t, y):\n    x, v = y\n    return [v, (-c*v - k*x)/m]\nsol = solve_ivp(sistem, (0, 5), [0.5, 0.0], t_eval=np.linspace(0, 5, 300))`}
+/>
+
+## 📝 Özet
+- `solve_ivp(fun, t_span, y0, t_eval)` diferansiyel denklemi adım adım sayısal çözer.
+- İkinci dereceyi (`m·x'' + c·x' + k·x = F`) **durum-uzayına** indirge: `y=[x, v]`, türev `[v, ivme]`.
+- `sol.t` zaman, `sol.y[0]` konum, `sol.y[1]` hız; başlangıç durumu `y0` ile verilir.
+- **Sönüm oranı** `ζ = c/(2√(km))`: `<1` salınımlı, `=1` kritik, `>1` aşırı sönümlü.
+- Stiff sistemde `method="Radau"`/`"BDF"`; frekans-alan analizi için Pro Mod `python-control`.

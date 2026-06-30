@@ -1,0 +1,120 @@
+---
+title: Sensör Entegrasyonu ve Algılama
+description: "Sensör entegrasyonu: LiDAR/kamera/IMU, sensor_msgs, algılama hattı, zaman damgası/senkronizasyon ve füzyon — Pro Mod"
+sidebar:
+  order: 9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Otonom bir sistemin "gözlerini" öğreneceksin: **LiDAR** (lazerle mesafe ölçen sensör), **kamera** ve **IMU** (Inertial Measurement Unit, ivme + dönüş ölçen atalet birimi) gibi sensörlerin `sensor_msgs` ile ROS 2'ye nasıl aktığını, **algılama hattını** (perception pipeline), **zaman damgası** (timestamp) ile **senkronizasyonu** ve birden çok sensörü birleştiren **füzyonu** (fusion) kavrayacaksın. İki sensörü tek bir güvenilir tahmine birleştiren **tamamlayıcı filtreyi** (complementary filter) `numpy` ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki tanık, tek gerçek:** Bir IMU'nun iki tanığı vardır. **İvmeölçer** (accelerometer) yer çekimini görür, robotun eğimini **uzun vadede doğru** söyler ama her sarsıntıda **gürültülü** zıplar — heyecanlı ama dağınık bir tanık. **Jiroskop** (gyroscope) dönüş hızını **kısa vadede çok pürüzsüz** ölçer ama küçük hatalar **birikip kayar** (drift) — sakin ama zamanla yalan söyleyen bir tanık. Tek başına ikisi de yanıltır. **Füzyon**, iki tanığın ifadesini akıllıca harmanlamaktır: kısa vadede jiroskopa, uzun vadede ivmeölçere güven. Sonuç, ikisinden de iyi tek bir "gerçek": hem pürüzsüz hem kaymayan eğim.
+</Callout>
+
+## 📖 Kavram
+**Sensörler ve `sensor_msgs` tipleri:**
+
+- **LiDAR** → `sensor_msgs/LaserScan` (2B) veya `PointCloud2` (3B): açı-mesafe dizisi; engel/duvar algılama, haritalama.
+- **Kamera** → `sensor_msgs/Image` + `CameraInfo`: piksel matrisi; nesne tanıma, görsel odometri.
+- **IMU** → `sensor_msgs/Imu`: doğrusal ivme + açısal hız + (varsa) yönelim; eğim, hareket tahmini.
+- **Tekerlek/eklem** → `sensor_msgs/JointState`: odometri.
+
+**Algılama hattı (perception pipeline):** Ham sensör → ön işleme (filtre, gürültü temizleme) → özellik çıkarımı → dünya modeli. Her aşama bir düğüm olabilir; topic'lerle akar.
+
+**Zaman damgası ve senkronizasyon — neden kritik?** Her `sensor_msgs` bir `header.stamp` (zaman damgası) taşır. Farklı sensörler **farklı anlarda ve farklı frekanslarda** ölçer (kamera 30 Hz, LiDAR 10 Hz, IMU 200 Hz). İki sensörü birleştirirken **aynı ana ait** ölçümleri eşleştirmen gerekir — yoksa robot hareket hâlindeyken "geçmişteki kamera" ile "şimdiki LiDAR"ı çakıştırıp yanlış konum üretirsin. ROS 2'de bunu `message_filters` (özellikle `ApproximateTimeSynchronizer`) çözer.
+
+**Füzyon:** Birden çok sensörün güçlü yanlarını birleştirip zayıf yanlarını bastırmak. Basit füzyon = **tamamlayıcı filtre**; gelişmişi = **Kalman filtresi** (robot_localization paketi). Tamamlayıcı filtrenin özü tek satırdır:
+
+```
+aci = alpha * (aci + jiro * dt) + (1 - alpha) * ivme_acisi
+       \___ yuksek gecirgen ___/   \___ alcak gecirgen ___/
+       (jiro: kisa vade, puruzsuz)  (ivme: uzun vade, kaymaz)
+```
+
+Gerçek `rclpy` ile senkron iki sensör (statik):
+
+```python
+import message_filters
+from sensor_msgs.msg import Image, LaserScan
+
+kam = message_filters.Subscriber(self, Image, '/camera/image')
+lid = message_filters.Subscriber(self, LaserScan, '/scan')
+# Zaman damgalarini ~yaklasik eslestir (0.1 s tolerans):
+senk = message_filters.ApproximateTimeSynchronizer([kam, lid], queue_size=10, slop=0.1)
+senk.registerCallback(self.birlesik_callback)   # ikisi de hazir olunca calisir
+```
+
+## ▶️ Canlı Örnek
+Füzyonun özünü `numpy` ile çalıştıralım. Sallanan bir robotun gerçek eğimini iki bozuk sensörden kestirelim: **gürültülü ivmeölçer** + **kayan jiroskop**. Tamamlayıcı filtre, ikisini tek bir temiz tahmine birleştirir.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+# --- Gercek egim (bilmedigimiz, kestirecegimiz dogru sinyal) ---
+t = np.linspace(0, 6, 600)
+dt = t[1] - t[0]
+gercek_aci = 0.5 * np.sin(0.8 * t)          # radyan, yavasca salinan egim
+
+# --- Sensor 1: IVMEOLCER -> aciyi dogru ama GURULTULU verir ---
+ivme_acisi = gercek_aci + rng.normal(0, 0.25, size=t.size)
+
+# --- Sensor 2: JIROSKOP -> donus HIZINI verir; entegre edince KAYAR (drift) ---
+gercek_hiz = np.gradient(gercek_aci, dt)
+jiro = gercek_hiz + 0.15                      # sabit onyargi (bias) -> birikir
+jiro_acisi = np.cumsum(jiro) * dt             # tek basina entegrasyon: kayar
+
+# --- FUZYON: tamamlayici filtre ---
+alpha = 0.98                                  # jiroya kisa vadede cok guven
+fuzyon = np.zeros_like(t)
+for i in range(1, t.size):
+    tahmin = fuzyon[i-1] + jiro[i] * dt       # jiro ile bir adim ileri (puruzsuz)
+    fuzyon[i] = alpha * tahmin + (1 - alpha) * ivme_acisi[i]   # ivme ile duzelt
+
+# --- Hata karsilastirmasi (radyan, RMS) ---
+def rms(x): return float(np.sqrt(np.mean(x**2)))
+print("RMS hata (gercege gore):")
+print(f"  Sadece ivmeolcer : {rms(ivme_acisi - gercek_aci):.3f} rad  (gurultulu)")
+print(f"  Sadece jiroskop  : {rms(jiro_acisi - gercek_aci):.3f} rad  (kayar)")
+print(f"  FUZYON           : {rms(fuzyon - gercek_aci):.3f} rad  (en iyi)")`} />
+
+## 🔬 Adım adım
+1. `gercek_aci` → kestirmeye çalıştığımız gerçek eğim (gerçek robotta bunu **bilmeyiz**, sadece sensörleri görürüz).
+2. `ivme_acisi` → ivmeölçer: açıyı **doğru ama gürültülü** verir (anlık değeri var, ama zıplar).
+3. `jiro_acisi` → jiroskop: dönüş **hızını** verir; tek başına entegre edince küçük önyargı (bias) **birikir ve kayar**.
+4. Füzyon döngüsü → her adımda önce jiroyla pürüzsüz bir tahmin yapar, sonra `(1-alpha)` ağırlıkla ivmeölçere doğru **azar azar düzeltir**. `alpha=0.98` → kısa vade jiro, uzun vade ivmeölçer.
+5. RMS hataları gösterir ki **füzyon, tek tek her sensörden daha iyidir**: gürültüyü ivmeölçerden değil, kaymayı jiroskoptan **temizler**. Gerçek ROS 2'de bu işi `robot_localization` (Kalman) yapar, ama altındaki sezgi birebir budur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Zaman damgalarını yok sayıp ham eşleştirme yapmak.** İki sensörün son mesajını "ikisi de geldi" diye körlemesine birleştirirsen, robot hareketliyken **farklı anlara** ait ölçümleri çakıştırırsın → konum/algı hatası. Daima `header.stamp` ile eşleştir; ROS 2'de `ApproximateTimeSynchronizer` (uygun `slop` toleransıyla) kullan. "Sensörler doğru ama sonuç saçma" hatasının bir numaralı sebebi zaman uyumsuzluğudur.
+</Callout>
+
+<Callout type="uyari">
+**Tek sensöre kör güven (füzyon yokluğu).** Sadece jiroskopa güvenirsen zamanla **kayarsın**; sadece ivmeölçere güvenirsen titreşimde **zıplarsın**; sadece tek bir LiDAR'a güvenirsen cam/ayna gibi yüzeylerde **kör** kalırsın. Otonom sistemin sağlamlığı **çok-sensörlü füzyondan** gelir: her sensörün zayıf olduğu yeri bir diğeri kapatır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/sensor-algilama/ex1"
+  prompt="Tamamlayici filtrenin tek adimini uygula. onceki_aci=0.40, jiro=0.10 rad/s, dt=0.1, ivme_acisi=0.50, alpha=0.95. Yeni aciyi 'yeni_aci' degiskenine ata. Formul: alpha*(onceki + jiro*dt) + (1-alpha)*ivme_acisi."
+  starterCode={`onceki_aci = 0.40\njiro = 0.10\ndt = 0.1\nivme_acisi = 0.50\nalpha = 0.95\n# tahmin = onceki_aci + jiro*dt\n# yeni_aci = alpha*tahmin + (1-alpha)*ivme_acisi`}
+  tests={`assert abs(yeni_aci - 0.4145) < 1e-5, f"gelen {yeni_aci}"`}
+  hintOnFail={`tahmin = 0.40 + 0.10*0.1 = 0.41; yeni_aci = 0.95*0.41 + 0.05*0.50 = 0.3895 + 0.025 = 0.4145`}
+  solution={`onceki_aci = 0.40\njiro = 0.10\ndt = 0.1\nivme_acisi = 0.50\nalpha = 0.95\ntahmin = onceki_aci + jiro * dt\nyeni_aci = alpha * tahmin + (1 - alpha) * ivme_acisi`}
+/>
+
+## 📝 Özet
+- Otonom sistemin gözleri: **LiDAR** (`LaserScan`/`PointCloud2`), **kamera** (`Image`), **IMU** (`Imu`) — hepsi `sensor_msgs`.
+- **Algılama hattı**: ham sensör → ön işleme → özellik → dünya modeli; her aşama bir düğüm/topic.
+- Her mesaj **`header.stamp`** taşır; farklı frekanslı sensörleri **zaman damgasıyla** eşleştir (`ApproximateTimeSynchronizer`).
+- **Füzyon** = sensörlerin güçlü yanlarını birleştirip zayıflarını bastırmak; basit hâli **tamamlayıcı filtre**, gelişmişi **Kalman** (robot_localization).
+- Canlı örnekte gürültülü ivmeölçer + kayan jiroskobu `numpy` ile birleştirdik; füzyon **her iki sensörden de daha düşük hata** verdi.
+- Tuzaklar: zaman damgasını yok saymak ve **tek sensöre** kör güvenmek.

@@ -1,0 +1,110 @@
+---
+title: "Seri Haberleşme Nedir?"
+description: "UART/seri haberleşme temelleri: baud hızı, bit/parite/stop bitleri, TX-RX hatları ve PC ile mikrodenetleyici arasındaki köprü"
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **seri haberleşmenin** (verilerin tek bir hat üzerinden bit bit, sırayla iletilmesi) ne olduğunu, en yaygın biçimi olan **UART**'ı (Universal Asynchronous Receiver/Transmitter — evrensel asenkron alıcı/verici) ve onun temel ayarlarını (baud hızı, bit/parite/stop) öğreneceksin. Asıl önemlisi: bir bilgisayardaki Python programının, bir mikrodenetleyiciye (Arduino, STM32, ESP32 gibi gömülü çip) neden ve nasıl bu köprüyle bağlandığını kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mors alfabesiyle el feneri:** İki dağcı, gece karşılıklı tepelerde. Aralarında tek bir el feneri var. Konuşamazlar ama feneri **açıp kapatarak** mesaj yollarlar: kısa-uzun yanıp sönmeler harfleri kodlar. Ama bir şart var: ikisi de **aynı hızda** sinyal vermeli. Biri saniyede 3, öbürü saniyede 10 işaret beklerse mesaj çözülemez. İşte seri haberleşme budur — tek hat (fener = TX teli) üzerinden, **önceden anlaşılmış bir hızda** (baud), bitleri sırayla yakıp söndürmek. O "anlaşılan hız" baud hızıdır; yanlış ayarlanırsa iki taraf birbirini hiç anlamaz.
+</Callout>
+
+## 📖 Kavram
+Mekatronikte iki dünya vardır: **beyin** ve **kas**. Beyin genelde bir bilgisayardır (PC, Raspberry Pi) ve üzerinde Python koşar — karar verir, planlar, veriyi işler. Kas ise bir **mikrodenetleyicidir** (motoru sürer, sensörü okur, gerçek zamanlı tepki verir). Bu iki dünyanın konuşması gerekir. En basit, en yaygın ve en sağlam köprü: **UART seri hattı**.
+
+UART'ın temel terimleri:
+
+- **TX ve RX:** `TX` (Transmit — gönderme) hattı veriyi dışarı yollar; `RX` (Receive — alma) hattı veriyi içeri alır. Bir cihazın `TX`'i, karşı cihazın `RX`'ine bağlanır (çapraz). İki yönlü konuşma için iki tel gerekir.
+- **Baud hızı:** Saniyede gönderilen **sembol (bit) sayısı**. `9600 baud`, saniyede 9600 bit demektir. İki taraf **aynı baud'da** olmalı — yoksa çöp okunur.
+- **Bit (veri biti):** Bir karakter için kaç veri biti taşınacağı; neredeyse her zaman **8** (bir bayt).
+- **Parite biti (parity):** İsteğe bağlı bir **hata kontrol biti**. Veri bitlerindeki 1'lerin sayısını tek (`O`/odd) veya çift (`E`/even) yapacak şekilde eklenir; alıcı uymuyorsa "bozuldu" anlar. `N` (none) = parite yok.
+- **Start ve stop biti:** UART **asenkrondur** — ayrı bir saat (clock) teli yoktur. Her bayt, hattı aşağı çeken bir **start biti** (mantıksal 0) ile başlar ve bir/iki **stop biti** (mantıksal 1) ile biter. Alıcı, start bitinin düşen kenarını görünce "yeni bayt geliyor" der ve baud hızına göre ortadan örnekler.
+
+Bir UART baytının tam çerçevesi (parite yok, 1 stop) şöyledir: `[start=0][d0 d1 d2 d3 d4 d5 d6 d7][stop=1]`. Dikkat: veri bitleri **en düşük anlamlı bit (LSB) önce** gönderilir. Yani toplam **10 bit** ile 1 bayt taşınır — bu yüzden `9600 baud ≈ 960 bayt/saniye`.
+
+## 🔬 Canlı Örnek — Bir UART çerçevesini gözle gör
+Aşağıda `'A'` harfini (`0x41`) UART'ın hattı nasıl yaktığını/söndürdüğünü çiziyoruz. `numpy` ile zaman eksenini, `matplotlib` ile gerçek dalga biçimini üretiyoruz. Bu, osiloskopta göreceğin sinyalin birebir aynısıdır:
+
+<PyCell packages={['numpy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+baud = 9600                 # saniyede 9600 bit
+Tb = 1.0 / baud             # bir bitin suresi (saniye)
+veri = 0x41                 # 'A' = 0b0100_0001
+
+# UART cercevesi: [start=0] + 8 veri biti (LSB once) + [stop=1]
+bitler = [0]
+bitler += [(veri >> i) & 1 for i in range(8)]   # EN DUSUK bit once
+bitler += [1]
+
+# Hat 'idle' (bos) iken 1'dir; cerceveyi zamana yayalim
+ornek_basina = 60
+seviye = np.repeat(bitler, ornek_basina)
+t_us = np.arange(seviye.size) * (Tb / ornek_basina) * 1e6   # mikrosaniye
+
+fig, ax = plt.subplots(figsize=(10, 3))
+ax.step(t_us, seviye, where='post', linewidth=2)
+ax.set_ylim(-0.3, 1.3)
+ax.set_xlabel("zaman (mikrosaniye)")
+ax.set_ylabel("TX hat seviyesi")
+ax.set_title(f"'A' (0x41) baytinin UART cercevesi @ {baud} baud")
+etiketler = ["start"] + [f"d{j}" for j in range(8)] + ["stop"]
+for i, e in enumerate(etiketler):
+    ax.text((i + 0.5) * Tb * 1e6, 1.15, e, ha="center", fontsize=8)
+ax.grid(alpha=0.3)
+
+print(f"1 bit suresi      = {Tb*1e6:6.2f} us")
+print(f"1 bayt (10 bit)   = {10*Tb*1e6:6.1f} us")
+print(f"teorik hiz        = {baud/10:6.0f} bayt/saniye")`} />
+
+`veri = 0x41`'i `0x42` ('B') yapıp tekrar çalıştır: dalga biçiminin bitlerinin değiştiğini, ama start/stop'un sabit kaldığını gör.
+
+## 🔬 Adım adım
+1. **Hat boşta (idle):** Hiç veri yokken TX hattı mantıksal `1` (yüksek) tutulur.
+2. **Start biti:** Gönderici hattı `0`'a çeker. Alıcı bu **düşen kenarı** "bayt başlıyor" işareti sayar ve kronometresini başlatır.
+3. **Veri bitleri:** Baud hızına göre, her bit süresinin **ortasında** alıcı hattı örnekler; 8 biti LSB'den MSB'ye toplar.
+4. **(Parite biti):** Varsa, 1'lerin sayısı kontrol edilir; tutmuyorsa bayt "hatalı" işaretlenir.
+5. **Stop biti:** Hat tekrar `1`'e döner; bu, baytın bittiğini ve bir sonrakine hazır olunduğunu garantiler.
+6. **Tekrar:** Bir sonraki baytın start biti gelene kadar hat boşta (`1`) bekler.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Baud uyuşmazlığı (en klasik hata):** Bir taraf `9600`, öbürü `115200` baud ise hattaki bitler **doğru** ama örnekleme zamanları kaydığı için tamamen anlamsız (çöp) baytlar okunur. Veriler "bozuk" görünür ama sorun bozulma değil, **hız ayarıdır**. İlk kontrol edeceğin şey her iki tarafın baud'unun aynı olmasıdır.
+</Callout>
+
+<Callout type="uyari">
+**TX-TX, RX-RX bağlamak:** İki cihazın `TX`'lerini birbirine bağlamak işe yaramaz. `TX → RX` ve `RX → TX` olacak şekilde **çaprazlanır**. Ayrıca iki cihazın **GND (toprak) hattı ortak** olmalı; ortak referans yoksa sinyal seviyeleri anlamsızlaşır.
+</Callout>
+
+<Callout type="uyari">
+**Voltaj seviyesi karıştırmak:** UART "mantığı" aynıdır ama gerilim seviyeleri cihaza göre değişir: bazı kartlar `5V`, çoğu modern çip `3.3V`. `5V` bir `TX`'i doğrudan `3.3V` bir `RX`'e bağlamak karşı çipi yakabilir. Seviye dönüştürücü (level shifter) gerekebilir. Yazılım hazır olsa da donanım uyumu şarttır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="51-seri-haberlesme/seri-haberlesme-nedir/ex1"
+  prompt="bayt_per_saniye(baud) fonksiyonu yaz: UART'ta her baytın 10 bit (1 start + 8 veri + 1 stop) taşıdığını varsayarak saniyede taşınabilen bayt sayısını tam sayı olarak döndürsün."
+  starterCode={`def bayt_per_saniye(baud):\n    # 1 bayt = 10 bit\n    pass`}
+  tests={`assert bayt_per_saniye(9600) == 960\nassert bayt_per_saniye(115200) == 11520`}
+  hintOnFail={`baud degerini 10'a bol ve int() ile tam sayiya cevir: return int(baud / 10)`}
+  solution={`def bayt_per_saniye(baud):\n    return int(baud / 10)`}
+/>
+
+## 📝 Özet
+- **Seri haberleşme:** veriyi tek hat üzerinden bit bit, sırayla iletme; mekatronikte beyin (PC/Python) ile kas (mikrodenetleyici) arasındaki temel köprü
+- **UART** asenkrondur: ayrı saat teli yoktur; her bayt **start (0)** ile başlar, **stop (1)** ile biter
+- **TX → RX**, **RX → TX** çaprazlanır; **GND ortak** olmalı
+- **Baud hızı** saniyedeki bit sayısıdır; iki taraf **aynı baud'da** olmazsa çöp okunur
+- Bir bayt UART'ta **10 bit** taşır (start + 8 veri + stop); `baud/10 ≈ bayt/saniye`
+- **Parite** isteğe bağlı bir hata kontrol bitidir; veri bitleri **LSB önce** gönderilir
+- Yazılım kadar **donanım uyumu** da kritiktir: voltaj seviyesi (3.3V/5V) ve ortak toprak

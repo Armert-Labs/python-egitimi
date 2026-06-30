@@ -1,0 +1,130 @@
+---
+title: tf2 ve Koordinat Çerçeveleri
+description: "tf2: koordinat çerçeveleri (base_link, odom, map), dönüşüm ağacı ve robot pozu — numpy ile dönüşüm matrisi canlı"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Robotiğin matematiksel belkemiğini öğreneceksin: **koordinat çerçeveleri** (frames) ve aralarındaki **dönüşümler** (transforms). `base_link` (robot gövdesi), `odom` (odometri başlangıcı), `map` (dünya) çerçevelerini, bunları bağlayan **tf ağacını** (transform tree) ve ROS 2'nin **tf2** kütüphanesini kavrayacaksın. "Sensörün gördüğü nokta, dünyanın neresinde?" sorusunu `numpy` ile **dönüşüm matrisleri** kullanarak canlı çözeceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Adres tarifi zinciri:** Bir lidar "önümde 2 metrede bir engel var" der. Ama "önümde" kime göre? Lidar'a göre. Lidar robotun **neresinde** monteli? Robot dünyada **nerede** duruyor ve hangi yöne bakıyor? Bu, "odamdaki masanın sol köşesi" bilgisini "şehirdeki GPS koordinatı"na çevirmek gibidir: önce odaya göre, sonra eve göre, sonra şehre göre **zincirleme** çeviri yaparsın. tf2 tam bunu yapar: her çerçeve bir öncekine "ben sana göre şu kadar ötede ve şu kadar dönüğüm" der. Bir noktayı bir çerçeveden diğerine taşımak, bu çeviri zincirini **çarparak** birleştirmektir.
+</Callout>
+
+## 📖 Kavram
+**Koordinat çerçevesi (frame):** Kendi orijini ve eksenleri olan bir referans sistemi. Robotikte standart çerçeveler:
+
+- **`base_link`** — robotun gövdesi (genelde merkez/taban). Sensörler buna göre konumlanır.
+- **`odom`** — robotun **başlangıç noktası**; tekerlek odometrisiyle güncellenir, pürüzsüz ama zamanla **kayar** (drift).
+- **`map`** — sabit **dünya** çerçevesi; lokalizasyonla düzeltilir, kaymaz ama sıçrayabilir.
+- Tipik zincir: `map → odom → base_link → lidar`.
+
+**Dönüşüm (transform):** İki çerçeve arasındaki **konum farkı (translation) + dönüş farkı (rotation)**. tf2 bunları bir **ağaç** olarak tutar: her çerçevenin tek bir ebeveyni vardır, bir noktayı herhangi iki çerçeve arasında ağaç üzerinden **zincirleyerek** taşıyabilirsin.
+
+**Matematik — homojen dönüşüm matrisi.** 2B'de bir noktayı `(x, y)` döndürüp ötelemeyi tek bir matrisle yaparız. Dönüş açısı `θ` ve öteleme `(tx, ty)` için:
+
+```
+        [ cosθ  -sinθ   tx ]
+T  =    [ sinθ   cosθ   ty ]
+        [  0      0      1  ]
+```
+
+Bir noktayı `[x, y, 1]` (homojen koordinat) yapıp `T` ile çarparsan, **döndürülmüş + ötelenmiş** yeni konumu çıkar. Zincirleme dönüşüm = matris çarpımı: `T_map_base = T_map_odom @ T_odom_base`. İşte tüm tf2'nin altında bu lineer cebir vardır.
+
+Gerçek `rclpy` + tf2 ile dönüşüm sorgulama (statik):
+
+```python
+import rclpy
+from tf2_ros import Buffer, TransformListener
+
+class Donusum(Node):
+    def __init__(self):
+        super().__init__('tf_dinleyici')
+        self.buffer = Buffer()
+        self.listener = TransformListener(self.buffer, self)
+
+    def sorgu(self):
+        # lidar cercevesindeki noktayi map cercevesine cevir
+        t = self.buffer.lookup_transform('map', 'lidar', rclpy.time.Time())
+        # t.transform.translation / t.transform.rotation kullanilir
+```
+
+## ▶️ Canlı Örnek
+tf2 tarayıcıda yok, ama altındaki matematik saf `numpy`'dir. Bir engeli `base_link` (robot) çerçevesinden `map` (dünya) çerçevesine taşıyalım: robot dünyada `(4, 2)`'de durup 90° dönmüşken, önünde 3 m'de gördüğü engel **dünyada nerededir**?
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def T(theta, tx, ty):
+    """2B homojen donusum matrisi: once donus theta, sonra oteleme (tx,ty)."""
+    c, s = np.cos(theta), np.sin(theta)
+    return np.array([
+        [c, -s, tx],
+        [s,  c, ty],
+        [0,  0,  1],
+    ])
+
+# Robot (base_link) dunyada (map): (4, 2) konumunda, 90 derece donuk
+theta = np.radians(90)
+T_map_base = T(theta, 4.0, 2.0)
+
+# Engel, robotun KENDI cercevesinde: tam onunde 3 m (base_link'te +x ileri)
+engel_base = np.array([3.0, 0.0, 1.0])     # homojen [x, y, 1]
+
+# Donusumu uygula: base_link -> map
+engel_map = T_map_base @ engel_base
+
+print("Robot pozu (map): x=4, y=2, aci=90 derece")
+print("Engel (base_link'te):", engel_base[:2], "-> robotun 3 m onunde")
+print("Engel (map'te)      :", np.round(engel_map[:2], 2))
+print()
+print("Sezgi: robot 90 derece donuk oldugu icin 'ileri' = dunya +y yonu.")
+print("Yani 3 m ileri -> y'ye +3 eklenir: (4, 2) -> (4, 5). Dogru mu?",
+      np.allclose(engel_map[:2], [4.0, 5.0]))`} />
+
+## 🔬 Adım adım
+1. `T(theta, tx, ty)` → bir çerçeveden diğerine geçişin **homojen dönüşüm matrisi**; üst-sol 2×2 blok **dönüşü**, sağ sütun **ötelemeyi** taşır.
+2. `T_map_base` → robotun dünyadaki (map) konumu ve yönü: `(4, 2)`'de, 90° dönük.
+3. `engel_base = [3, 0, 1]` → engel **robotun kendi gözünde** 3 m ileride (`base_link`'te +x ileridir). Son `1` homojen koordinattır.
+4. `T_map_base @ engel_base` → tek matris çarpımıyla engeli **map çerçevesine** taşır. Robot 90° dönük olduğu için "ileri" dünyada **+y** yönüdür → engel `(4, 5)`'e düşer.
+5. tf2 gerçekte bunu yapar: çerçeveler arası dönüşümleri ağaçta tutar, `lookup_transform` ile istediğin iki çerçeve arasındaki bileşik matrisi (zincir çarpımı) verir. 3B'de matrisler 4×4 olur ve dönüş **quaternion** ile saklanır, ama fikir birebir aynıdır.
+
+<Callout type="ipucu">
+Zincirleme: `base_link → map` doğrudan yoksa tf2 ağaçta yol bulur ve matrisleri çarpar: `T_map_base = T_map_odom @ T_odom_base`. Bu yüzden tek bir `lookup_transform('map', 'lidar', ...)` çağrısı, arada kaç çerçeve olursa olsun doğru bileşik dönüşümü döndürür.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dönüşüm yönünü ters kurmak.** `lookup_transform(hedef, kaynak, ...)` argüman sırası kafa karıştırır: "kaynak çerçevedeki noktayı hedef çerçeveye götüren" dönüşümü verir. Yönü ters alırsan (matrisin tersi `T⁻¹` gerekirken `T` kullanırsan) nokta tam **ters yöne** gider. Şüphedeyken basit bir test noktasıyla (örn. orijin) sonucu doğrula.
+</Callout>
+
+<Callout type="uyari">
+**Eksik veya kopuk tf ağacı / zaman uyuşmazlığı.** `lookup_transform` "frame does not exist" veya "extrapolation into the future" hatası verirse: ya iki çerçeve arasında **yayınlanmış bir dönüşüm yok** (bir düğüm transform publish etmiyor), ya da istediğin **zaman damgası** tampondaki verilerle uyuşmuyor. Çözüm: ağacı `ros2 run tf2_tools view_frames` ile görselleştir, en güncel için `rclpy.time.Time()` (boş zaman = "en son mevcut") kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/tf2-koordinat/ex1"
+  prompt="Robot (map) (0,0)'da ama 90 derece donuk (theta=pi/2). Robotun 2 m onundeki (base_link'te [2,0]) noktanin map koordinatini hesapla. Sonucu numpy dizisi olarak 'p_map' (ilk iki bilesen) degiskenine ata. Ipucu: 90 derece donukken ileri = +y."
+  starterCode={`import numpy as np\n\ntheta = np.pi / 2\nc, s = np.cos(theta), np.sin(theta)\nT = np.array([[c, -s, 0.0],\n              [s,  c, 0.0],\n              [0,  0, 1.0]])\np_base = np.array([2.0, 0.0, 1.0])\n# p_homojen = T @ p_base\n# p_map = ilk iki bilesen`}
+  setup={`import numpy as np`}
+  tests={`assert np.allclose(p_map, [0.0, 2.0], atol=1e-6)`}
+  packages={['numpy']}
+  hintOnFail={`p_homojen = T @ p_base; p_map = p_homojen[:2] -> 90 derece donukken [2,0] dunyada [0,2] olur`}
+  solution={`import numpy as np\n\ntheta = np.pi / 2\nc, s = np.cos(theta), np.sin(theta)\nT = np.array([[c, -s, 0.0],\n              [s,  c, 0.0],\n              [0,  0, 1.0]])\np_base = np.array([2.0, 0.0, 1.0])\np_homojen = T @ p_base\np_map = p_homojen[:2]`}
+/>
+
+## 📝 Özet
+- **Koordinat çerçevesi** = kendi orijinli referans sistemi; standartlar `map → odom → base_link → sensör`.
+- **tf2** çerçeveler arası dönüşümleri bir **ağaçta** tutar; `lookup_transform` ile herhangi iki çerçeve arası bileşik dönüşümü verir.
+- Matematik: **homojen dönüşüm matrisi** = dönüş (cos/sin bloğu) + öteleme (sağ sütun); nokta `[x, y, 1]` ile çarpılır.
+- Zincirleme dönüşüm = **matris çarpımı**: `T_map_base = T_map_odom @ T_odom_base`.
+- Canlı örnekte bir engeli `base_link`'ten `map`'e `numpy` matris çarpımıyla taşıdık (3B'de 4×4 matris + quaternion).
+- Tuzaklar: dönüşüm **yönünü** ters kurmak ve **kopuk/zaman-uyumsuz** tf ağacı; `view_frames` ile ağacı görselleştir.

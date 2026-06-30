@@ -1,0 +1,158 @@
+---
+title: "Frekans Cevabı: Bode ve Nyquist"
+description: "Frekans cevabı, Bode diyagramı, kazanç ve faz payı, Nyquist kavramı ve scipy.signal.bode ile canlı analiz"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sistemin **kararlı olması yetmez** — ne kadar *güvenli* kararlı olduğunu da bilmek isteriz. Bu derste sistemin farklı frekanslara tepkisini ölçen **frekans cevabı**, onu okuyan **Bode diyagramı**, güvenlik ölçüleri **kazanç payı** ile **faz payı** ve **Nyquist** kriterinin sezgisini öğreneceksin. Bu, senior kontrol mühendisinin tanı aracıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Salıncağı doğru ritimde ittirmek.** Bir salıncağı, doğal salınım ritmiyle aynı tempoda ittirirsen küçük itişler bile onu giderek yükseltir (rezonans). Yanlış tempoda ittirirsen enerjin boşa gider. Her sistemin de böyle "sevdiği" ve "sevmediği" frekanslar vardır: bazı frekansları büyütür (kazanç yüksek), bazılarını yutar; bazılarında girişle çıkış arasına gecikme (faz kayması) koyar. Frekans cevabı, sisteme tek tek her frekansta sinüs verip "bunu kaç katına çıkardın, ne kadar geciktirdin?" diye sormaktır.
+</Callout>
+
+## 📖 Kavram
+
+Bir sisteme `sin(ωt)` girişi verirsen, çıkış yine aynı frekanslı bir sinüstür ama **genliği ölçeklenmiş** ve **fazı kaymış** olur. Bu iki sayı (her `ω` için kazanç ve faz), sistemin **frekans cevabıdır** ve transfer fonksiyonunda `s` yerine `jω` koyarak bulunur: `G(jω)`.
+
+**Bode diyagramı** bunu iki grafikle gösterir (yatay eksen logaritmik frekans):
+- **Kazanç (magnitude):** desibel cinsinden `20·log10|G(jω)|` — sistem o frekansı kaç katına çıkarıyor.
+- **Faz (phase):** derece cinsinden — girişle çıkış arasındaki gecikme.
+
+### Kazanç payı ve faz payı (kararlılık marjları)
+Kapalı çevrimin güvenliğini açık çevrim frekans cevabından okuruz:
+- **Faz payı** (phase margin): Kazancın `0 dB` (yani `1` kat) olduğu frekansta, fazın `-180°`'ye ne kadar kaldığı. Büyükse güvenli.
+- **Kazanç payı** (gain margin): Fazın `-180°` olduğu frekansta, kazancın `0 dB`'ye ne kadar kaldığı. Sistemi kararsız yapmadan kazancı kaç kat artırabileceğin.
+
+`-180°` faz + `1` kat kazanç, geri beslemeyi **pozitife** çevirir (salıncağı tam ters ittirmek gibi) ve sistemi kararsızlaştırır. Marjlar, bu felaket noktasına ne kadar uzak olduğunu söyler. Pratik hedef: **faz payı 30-60°**, **kazanç payı 6 dB üzeri**.
+
+**Nyquist kriteri**, `G(jω)`'yı karmaşık düzlemde çizip `-1` noktasının etrafını kaç kez sardığına bakar; kapalı çevrim kararlılığını açık çevrimden çıkaran daha genel (gecikmeli/kararsız sistemler için de geçerli) bir yöntemdir. Bode marjları, Nyquist'in `-1` noktasına uzaklığının pratik ölçüsüdür.
+
+<Callout type="ipucu">
+Faz payı ile zaman cevabı arasında pratik bir köprü vardır: faz payı yaklaşık olarak `zeta`'ya orantılıdır (kabaca `faz payı ≈ 100·zeta` derece, küçük açılar için). Yani Bode'da düşük faz payı görmek, zaman cevabında yüksek aşım demektir — iki dünya aynı şeyi söyler.
+</Callout>
+
+## ▶️ Canlı Örnek — Bode diyagramı çizmek
+
+`scipy.signal.bode` bir sistemin kazanç ve faz eğrilerini tarayıcıda hesaplar. İkinci dereceden bir sistemin rezonans tepesini görelim.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+# Az sonumlu sistem rezonans yapar: G(s) = 1/(s^2 + 0.3s + 1)
+G = signal.TransferFunction([1], [1, 0.3, 1])
+w, mag, faz = signal.bode(G, w=np.logspace(-1, 1.5, 1000))
+
+fig, ax = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
+ax[0].semilogx(w, mag, color="tab:blue")
+ax[0].axhline(0, color="gray", ls="--", lw=1)
+ax[0].set_ylabel("Kazanc (dB)")
+ax[0].set_title("Bode Diyagrami (rezonans tepesine dikkat)")
+ax[0].grid(which="both", alpha=0.3)
+
+ax[1].semilogx(w, faz, color="tab:orange")
+ax[1].axhline(-180, color="red", ls=":", lw=1, label="-180 (tehlike)")
+ax[1].set_ylabel("Faz (derece)")
+ax[1].set_xlabel("Frekans (rad/s)")
+ax[1].legend()
+ax[1].grid(which="both", alpha=0.3)`} />
+
+`ω ≈ 1` civarındaki kazanç tepesi **rezonanstır** — sistem o frekansı büyütür. Sönüm (`zeta`) ne kadar küçükse tepe o kadar sivridir.
+
+### Faz payı ve kazanç payını hesaplama
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+# Acik cevrim sistem
+L = signal.TransferFunction([10], [1, 3, 2, 0])
+w, mag, faz = signal.bode(L, w=np.logspace(-2, 2, 5000))
+
+# Faz payi: kazanc 0 dB'yi gectigi frekansta fazin -180'e uzakligi
+gecis = np.argmin(np.abs(mag))               # |mag| ~ 0 dB
+faz_payi = 180 + faz[gecis]
+# Kazanc payi: faz -180'i gectigi frekansta kazancin 0 dB'ye uzakligi
+i180 = np.argmin(np.abs(faz + 180))
+kazanc_payi = -mag[i180]
+
+print(f"Kazanc gecis frekansi : {w[gecis]:.3f} rad/s")
+print(f"Faz payi              : {faz_payi:.1f} derece")
+print(f"Kazanc payi           : {kazanc_payi:.1f} dB")
+print("Saglikli hedef: faz payi 30-60 derece, kazanc payi > 6 dB")
+
+plt.figure(figsize=(8, 3.5))
+plt.semilogx(w, mag)
+plt.axhline(0, color="gray", ls="--", lw=1)
+plt.scatter([w[gecis]], [mag[gecis]], color="red", zorder=5, label="0 dB gecisi")
+plt.xlabel("Frekans (rad/s)"); plt.ylabel("Kazanc (dB)")
+plt.title("Kazanc gecis frekansi"); plt.legend(); plt.grid(which="both", alpha=0.3)`} />
+
+## 🔬 Adım adım
+1. **`s → jω`:** Frekans cevabı `G(jω)`; her frekansta bir kazanç ve bir faz değeri.
+2. **Bode:** `signal.bode(G)` → `w, mag (dB), faz (derece)`; yatay eksen logaritmik frekans.
+3. **Rezonans:** Az sönümlü sistemde kazançta tepe; sönüm azaldıkça sivrileşir.
+4. **Faz payı:** Kazancın `0 dB`'yi geçtiği frekansta `180 + faz` — sıfıra yaklaşması tehlike.
+5. **Kazanç payı:** Fazın `-180°` olduğu frekansta `-mag` — kararsızlık öncesi kalan kazanç tamponu.
+
+## 💻 Pro Mod — python-control ile marjlar
+
+`scipy.signal.bode` eğrileri verir ama marjları elle çıkarmak gerekir. **python-control** kütüphanesi `margin()` ile bunları doğrudan döndürür. Bu kütüphane tarayıcıda çalışmaz; kendi makinende:
+
+```bash
+uv pip install control matplotlib
+```
+
+```python
+import control as ct
+
+L = ct.tf([10], [1, 3, 2, 0])          # acik cevrim
+gm, pm, wcg, wcp = ct.margin(L)         # kazanc payi, faz payi, frekanslar
+print(f"Kazanc payi: {20*__import__('numpy').log10(gm):.1f} dB")
+print(f"Faz payi   : {pm:.1f} derece")
+
+ct.bode_plot(L, dB=True, margins=True)  # marjlari grafik uzerine isaretler
+```
+
+Çalıştırma: `uv run python marj.py`
+
+<Callout type="ipucu">
+`control.margin` kazanç payını **kat** olarak (linear) döndürür; dB'ye çevirmek için `20*log10(gm)` uygula. `control` kütüphanesi `scipy.signal` üstüne kuruludur ama kontrol-odaklı API'siyle (`tf`, `feedback`, `margin`, `root_locus`) günlük işi çok kısaltır — bir sonraki ders tamamen ona ayrılmış.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kazanç payını kat ile dB karıştırmak:** `scipy` kazancı dB cinsinden verir (`20·log10`), `control.margin` ise kazanç payını **kat** olarak döndürür. `6 dB ≈ 2 kat`. Hangi birimde olduğunu kontrol etmeden "payım 2" demek, 6 dB mi yoksa 2 dB mi olduğunu belirsiz bırakır.
+</Callout>
+
+<Callout type="uyari">
+**Açık çevrim Bode'sunu kapalı çevrim sanmak:** Marjlar **açık çevrim** `L(jω) = K·G·H` üzerinden okunur ama bize **kapalı çevrim**in güvenliğini söyler. Yanlışlıkla kapalı çevrim transfer fonksiyonunun Bode'suna bakıp marj aramak anlamsız sonuç verir. Önce açık çevrimi kur, sonra marja bak.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/frekans-bode-nyquist/ex1"
+  prompt="G(s)=1/(s^2+0.3s+1) icin scipy.signal.bode ile w, mag, faz hesapla (w: logspace(-1,1.5,1000)). Maksimum kazanci (rezonans tepesi) tepe_db degiskenine yaz: mag.max(). 0'dan buyuk (rezonans var) cikmali."
+  packages={['numpy', 'scipy']}
+  starterCode={`import numpy as np\nfrom scipy import signal\nG = signal.TransferFunction([1], [1, 0.3, 1])\n# w, mag, faz = signal.bode(...)\n# tepe_db = ...\nprint(round(tepe_db, 2))`}
+  tests={`assert tepe_db > 3, "Az sonumlu sistemde rezonans tepesi 0 dB ustunde olmali"`}
+  hintOnFail={`w, mag, faz = signal.bode(G, w=np.logspace(-1, 1.5, 1000)). tepe_db = mag.max().`}
+  solution={`import numpy as np\nfrom scipy import signal\nG = signal.TransferFunction([1], [1, 0.3, 1])\nw, mag, faz = signal.bode(G, w=np.logspace(-1, 1.5, 1000))\ntepe_db = mag.max()\nprint(round(tepe_db, 2))`}
+/>
+
+## 📝 Özet
+- **Frekans cevabı** `G(jω)`: her frekansta sistemin kazancı ve faz kayması.
+- **Bode diyagramı**: kazanç (dB) ve faz (derece), logaritmik frekans ekseninde.
+- **Faz payı** (`0 dB` geçişinde `-180°`'ye uzaklık) ve **kazanç payı** (`-180°`'de `0 dB`'ye uzaklık) kararlılık güvenliğini ölçer. Hedef: faz payı 30-60°, kazanç payı > 6 dB.
+- **Nyquist**: `-1` noktasının sarılması; marjlar bu noktaya uzaklığın pratik ölçüsü.
+- `scipy.signal.bode` canlı; **python-control** `margin()` ile marjları doğrudan verir (Pro Mod).
+- Düşük faz payı = yüksek aşım — frekans ve zaman dünyaları aynı gerçeği söyler.

@@ -1,0 +1,138 @@
+---
+title: Düğüm ve rclpy
+description: "Düğüm (node) kavramı ve rclpy: rclpy.init/spin, Node sınıfı, yaşam döngüsü ve neden düğüm — düğüm mantığı canlı simülasyon"
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+ROS 2'nin yapı taşı olan **düğümü** (node, tek bir işi yapan bağımsız program) ve onu Python'da yazmanı sağlayan **`rclpy`** kütüphanesini öğreneceksin. `rclpy.init()`, `Node` sınıfı, `rclpy.spin()` ve düğümün **yaşam döngüsünü** (başlat → çalış → kapat) kavrayacaksın. Bir düğümün kalbindeki olay döngüsü (event loop) ve zamanlayıcı (timer) callback mantığını saf Python ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir çalışan ve görev tanımı:** Düğüm, fabrikadaki tek görevli bir **çalışan** gibidir. İşe başlarken kayıt olur (`rclpy.init` — fabrikaya giriş), kendine bir **isim** ve **görev tanımı** alır (`Node('motor_surucu')`), sonra mesaisi boyunca **olayları bekler**: "yeni sensör verisi geldi mi?", "zamanlayıcı çaldı mı?". Her olayda ilgili işi (callback) yapar, sonra tekrar beklemeye döner. Bu sonsuz "bekle-işle-bekle" döngüsü `spin`'dir. Mesai bitince temiz çıkış yapar (`destroy_node`, `shutdown`). Tek bir çalışan tek bir iş yapar; karmaşık fabrika, onlarca uzmanlaşmış çalışanın (düğümün) bir arada çalışmasıdır.
+</Callout>
+
+## 📖 Kavram
+**Neden düğüm?** Robot yazılımını küçük, **tek sorumluluklu** parçalara böleriz:
+
+- Her düğüm **ayrı süreç** olabilir → biri çökerse diğerleri ayakta kalır (izolasyon).
+- Düğümler **yeniden kullanılır** → aynı `lidar_surucu` farklı robotlarda çalışır.
+- Düğümler **farklı dillerde** olabilir → algı C++, planlama Python, aynı sistemde.
+- Düğümler **farklı makinelerde** koşabilir → biri robotta, biri sunucuda.
+
+**`rclpy`** = ROS Client Library for Python; ROS 2'nin C çekirdeği `rcl`'in Python sarmalayıcısı. Bir Python düğümünün iskeleti:
+
+```python
+import rclpy
+from rclpy.node import Node
+
+class MotorSurucu(Node):          # Node'dan TUREYEN sinif
+    def __init__(self):
+        super().__init__('motor_surucu')   # dugum adi
+        # zamanlayici: her 0.5 sn'de tik_at cagrilir
+        self.timer = self.create_timer(0.5, self.tik_at)
+        self.sayac = 0
+
+    def tik_at(self):             # CALLBACK (olay isleyici)
+        self.sayac += 1
+        self.get_logger().info(f'tik {self.sayac}')
+
+def main(args=None):
+    rclpy.init(args=args)         # 1) ROS'u baslat
+    dugum = MotorSurucu()         # 2) dugumu olustur
+    rclpy.spin(dugum)             # 3) olaylari isle (sonsuz dongu)
+    dugum.destroy_node()          # 4) temizle
+    rclpy.shutdown()              # 5) ROS'u kapat
+
+if __name__ == '__main__':
+    main()
+```
+
+**Yaşam döngüsü adımları:**
+
+1. **`rclpy.init()`** → ROS 2 altyapısını (context, DDS) başlatır. Düğümlerden önce **bir kez** çağrılır.
+2. **`Node('ad')`** → düğümü kaydeder; artık `create_publisher`, `create_timer`, `create_subscription` çağırabilir.
+3. **`rclpy.spin(dugum)`** → kalp burada atar. Düğümü "döndürür": olay (mesaj, timer) gelene kadar **bekler**, geldiğinde uygun **callback**'i çağırır, sonra tekrar bekler. Bloklayıcıdır; Ctrl+C'ye kadar döner.
+4. **`destroy_node()` + `shutdown()`** → kaynakları temiz bırakır.
+
+<Callout type="ipucu">
+`spin` "meşgul bekleme" (busy-wait) yapmaz; olay yokken CPU'yu **uyutur**, sadece bir iş geldiğinde uyanır. Bu yüzden boşta duran bir düğüm işlemciyi yormaz. Tek seferlik işlemek için `rclpy.spin_once(dugum)` da vardır.
+</Callout>
+
+## ▶️ Canlı Örnek
+`rclpy` tarayıcıda çalışmaz, ama `spin`'in özü basittir: bir **olay kuyruğu** + bekle-işle döngüsü. Bir zamanlayıcı callback'inin nasıl tekrar tekrar tetiklendiğini saf Python ile simüle edelim.
+
+<PyCell code={`# rclpy.spin()'in ozu: olaylari bekle, gelince callback cagir, tekrarla.
+
+class SahteDugum:
+    def __init__(self, ad):
+        self.ad = ad
+        self.timerlar = []   # (periyot, callback)
+        print(f"[init] '{ad}' dugumu olusturuldu")
+
+    def create_timer(self, periyot, callback):
+        self.timerlar.append((periyot, callback))
+
+class SahteSpin:
+    """rclpy.spin taklidi: sanal saati ilerletir, zamani gelen callback'leri cagirir."""
+    def __init__(self, dugum):
+        self.dugum = dugum
+
+    def calistir(self, sure, adim=0.1):
+        t = 0.0
+        son_tetik = {i: 0.0 for i in range(len(self.dugum.timerlar))}
+        while t < sure:
+            for i, (periyot, cb) in enumerate(self.dugum.timerlar):
+                if t - son_tetik[i] + 1e-9 >= periyot:
+                    son_tetik[i] = t
+                    cb(t)           # CALLBACK calisir
+            t += adim
+
+# --- Kullanim: bir dugum, iki zamanlayici ---
+dugum = SahteDugum("motor_surucu")
+dugum.create_timer(0.5, lambda t: print(f"  [{t:.1f}s] kontrol dongusu calisti (2 Hz)"))
+dugum.create_timer(1.0, lambda t: print(f"  [{t:.1f}s] durum raporu yayinlandi (1 Hz)"))
+
+print("--- spin basliyor (2 saniye) ---")
+SahteSpin(dugum).calistir(sure=2.0)
+print("--- spin bitti, dugum kapaniyor ---")`} />
+
+## 🔬 Adım adım
+1. `SahteDugum` → gerçek `Node`'un yerine geçer; `create_timer` ile (periyot, callback) çiftlerini saklar.
+2. `SahteSpin.calistir` → `rclpy.spin`'in yaptığını taklit eder: sanal bir saati (`t`) küçük adımlarla ilerletir.
+3. Her adımda, **periyodu dolmuş** her zamanlayıcının callback'ini çağırır — tıpkı ROS 2'nin 2 Hz ve 1 Hz timer'ları ayrı ayrı tetiklemesi gibi.
+4. `son_tetik` → her timer'ın en son ne zaman çaldığını tutar; "periyot doldu mu?" kontrolü buna bakar.
+5. Gerçek farklar: ROS 2'de saat **gerçek zamandır** (veya simülasyon saati), callback'ler ayrıca **gelen mesajlarla** da tetiklenir ve `spin` Ctrl+C'ye kadar döner. Mantık aynıdır: **bekle → tetikle → tekrarla**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`spin` çağırmayı unutmak.** Düğümü oluşturup `rclpy.spin(dugum)` yazmazsan, callback'lerin (timer, subscriber) **hiç çalışmaz** — program hemen biter. `spin` olay döngüsünü döndüren motordur; o olmadan düğüm "ölüdür". Aynı şekilde `rclpy.init()`'i atlarsan `Node()` oluşturulamaz.
+</Callout>
+
+<Callout type="uyari">
+**Callback içinde uzun/bloklayıcı iş yapmak.** Varsayılan tek-iş-parçacıklı (single-threaded) executor'da callback'ler **sırayla** çalışır. Bir callback içinde `time.sleep(5)` veya ağır bir döngü koyarsan, o süre boyunca **diğer tüm callback'ler bekler** — sensör verisi kaçar, robot tepki veremez. Uzun işler için ayrı thread, `MultiThreadedExecutor` veya action kullan (ileride göreceğiz).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/node-rclpy/ex1"
+  prompt="SahteSpin mantigini kullan: 0.25 sn periyotlu bir timer'i 1.0 saniye boyunca dondur ve kac kez tetiklendigini 'tetik_sayisi' degiskenine ata."
+  starterCode={`tetik_sayisi = 0\n\ndef callback(t):\n    global tetik_sayisi\n    tetik_sayisi += 1\n\nperiyot = 0.25\nsure = 1.0\nadim = 0.05\n# t'yi 0'dan baslat, sure'ye kadar adim adim ilerlet.\n# periyot dolunca callback(t) cagir ve son tetik zamanini guncelle.\n# tetik_sayisi'ni hesapla.`}
+  tests={`assert tetik_sayisi == 4, f"beklenen 4, gelen {tetik_sayisi}"`}
+  hintOnFail={`t=0.0; son=0.0 ile while dongusu kur; periyot dolunca callback(t) cagir ve son=t yap, sonra t+=adim. 0.25'lik periyot 1.0 sn'de 4 kez tetiklenir: t=0.0, 0.25, 0.5, 0.75.`}
+  solution={`tetik_sayisi = 0\n\ndef callback(t):\n    global tetik_sayisi\n    tetik_sayisi += 1\n\nperiyot = 0.25\nsure = 1.0\nadim = 0.05\nt = 0.0\nson = 0.0\nilk = True\nwhile t < sure:\n    if ilk or (t - son + 1e-9 >= periyot):\n        callback(t)\n        son = t\n        ilk = False\n    t += adim`}
+/>
+
+## 📝 Özet
+- **Düğüm (node)** = tek sorumlulukçu, bağımsız, yeniden kullanılabilir program; ROS 2'nin yapı taşı.
+- **`rclpy`** = ROS 2'nin Python kütüphanesi; düğümü `Node` sınıfından **türeterek** yazarsın.
+- Yaşam döngüsü: `rclpy.init()` → `Node(...)` → `rclpy.spin(dugum)` → `destroy_node()` → `rclpy.shutdown()`.
+- **`spin`** = kalp; olayları (timer, mesaj) bekler, gelince **callback**'i çağırır, tekrarlar — canlı örnekte bunu simüle ettik.
+- Callback içinde **bloklama**; aksi halde diğer callback'ler aç kalır. Düğümleri küçük ve tepkisel tut.

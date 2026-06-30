@@ -1,0 +1,223 @@
+---
+title: "Proje: Çizgi Takip Eden Robot (Görü → Kontrol)"
+description: "ROI → eşik → ağırlık merkezi → yön kararı: görüden kontrole geçen klasik line follower hattını numpy ile canlı kurma"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede görüntü işlemeyi bir **kontrol kararına** bağlayacaksın — mekatroniğin kalbi. Klasik **çizgi takip eden robot** (line follower): kamera zemindeki siyah çizgiyi görür, çizginin kareye göre nerede olduğunu hesaplar ve buna göre "sağa/sola dön" kararı verir. Boru hattı: **ROI (ilgi bölgesi) → eşik → ağırlık merkezi (centroid) → hata → yön kararı**. Görüden eyleme giden bu köprüyü saf numpy ile canlı kuracak, basit bir oransal (P) kontrolcüyle direksiyon komutu üreteceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Araba sürerken yola bakmak:** Direksiyon başında uzak ufka değil, kaputun hemen önündeki şerit çizgilerine bakarsın. Çizgi sağa kayıyorsa direksiyonu sağa, sola kayıyorsa sola çevirirsin — ne kadar kaymışsa o kadar sert. Çizgi takip robotu da aynısını yapar: kameranın **alt şeridine** (ROI) bakar, siyah çizginin **merkezinin** kare ortasından ne kadar saptığını ölçer (hata), bu hatayla orantılı bir dönüş komutu üretir. "Ne kadar sapma, o kadar düzeltme" = oransal (P) kontrol.
+</Callout>
+
+## 📖 Plan
+
+1. **ROI seç (Region of Interest):** Tüm kareyi değil, robotun **hemen önündeki** alt şeridi al. Hem hızlı hem de en güncel/yakın bilgiyi verir.
+2. **Eşikle:** Çizgi koyu, zemin açık (ya da tersi). ROI'yi griye çevirip eşikleyerek çizgiyi ikili maskeye dök.
+3. **Ağırlık merkezi:** Çizgi piksellerinin **yatay** ağırlık merkezini (centroid x) bul → çizgi şeritte nerede?
+4. **Hata + karar:** `hata = merkez_x − kare_ortası`. Hata pozitifse çizgi sağda → sağa dön; oransal kontrol ile `dönüş = Kp · hata`.
+
+<Callout type="ipucu">
+Gerçek robotta görüntü kameradan akar ve dönüş komutu motorlara/servoya gider. Tarayıcıda donanım yok; sahneyi **numpy ile üretip** kararı sayı olarak hesaplayacağız. Mantık birebir aynı — Pro Mod'da `VideoCapture` + motor sürücü (ör. seri port/GPIO) eklersin.
+</Callout>
+
+## 🧩 Parçalar ve Kod
+
+### 1) Sentetik zemin + çizgi üret
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+H, W = 80, 120
+zemin = np.full((H, W), 200, dtype=np.uint8)     # acik zemin
+# Egik bir siyah cizgi: her satirda merkez biraz saga kayiyor
+for y in range(H):
+    cx = int(40 + 0.45 * y)        # cizginin o satirdaki merkezi
+    zemin[y, max(0,cx-4):cx+4] = 20  # koyu cizgi (genislik ~8 px)
+
+plt.imshow(zemin, cmap="gray"); plt.title("Zemin + egik siyah cizgi"); plt.axis("off")
+print("Kare sekli:", zemin.shape, "| kare ortasi x =", W//2)`} />
+
+### 2) ROI seç ve eşikle
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+H, W = 80, 120
+zemin = np.full((H, W), 200, np.uint8)
+for y in range(H):
+    cx = int(40 + 0.45 * y)
+    zemin[y, max(0,cx-4):cx+4] = 20
+
+# ROI: alt %25'lik serit (robotun hemen onu)
+roi = zemin[int(H*0.75):, :]
+# Esik: koyu cizgi pikselleri (<128) -> True
+cizgi = roi < 128
+
+print("ROI sekli:", roi.shape, "| cizgi piksel sayisi:", int(cizgi.sum()))
+fig, ax = plt.subplots(1, 2, figsize=(8, 2.6))
+ax[0].imshow(roi, cmap="gray"); ax[0].set_title("ROI (alt serit)"); ax[0].axis("off")
+ax[1].imshow(cizgi, cmap="gray"); ax[1].set_title("Esiklenmis cizgi"); ax[1].axis("off")`} />
+
+### 3) Ağırlık merkezi (çizgi şeritte nerede?)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+H, W = 80, 120
+zemin = np.full((H, W), 200, np.uint8)
+for y in range(H):
+    cx = int(40 + 0.45 * y)
+    zemin[y, max(0,cx-4):cx+4] = 20
+
+roi = zemin[int(H*0.75):, :]
+cizgi = roi < 128
+
+# Cizgi piksellerinin yatay (sutun) agirlik merkezi
+ys, xs = np.where(cizgi)
+if len(xs) > 0:
+    merkez_x = xs.mean()
+else:
+    merkez_x = W / 2          # cizgi yok -> duz varsay (ya da dur)
+
+kare_ortasi = W / 2
+print("Cizgi merkez x:", round(float(merkez_x), 1))
+print("Kare ortasi   x:", kare_ortasi)
+print("Cizgi ortanin", "SAGINDA" if merkez_x > kare_ortasi else "SOLUNDA")`} />
+
+### 4) Hata → oransal (P) yön kararı
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def yon_karari(zemin, Kp=0.8):
+    H, W = zemin.shape
+    roi = zemin[int(H*0.75):, :]
+    cizgi = roi < 128
+    ys, xs = np.where(cizgi)
+    if len(xs) < 5:                  # cizgi kayboldu
+        return None, None
+    merkez_x = xs.mean()
+    hata = merkez_x - W/2            # +: cizgi sagda, -: solda
+    donus = Kp * hata               # oransal kontrol komutu
+    return hata, donus
+
+# Uc senaryo: cizgi solda / ortada / sagda
+for kayma, etiket in [(-20, "sola kacik"), (0, "ortada"), (25, "saga kacik")]:
+    H, W = 40, 120
+    z = np.full((H, W), 200, np.uint8)
+    c = W//2 + kayma
+    z[:, max(0,c-4):c+4] = 20
+    hata, donus = yon_karari(z)
+    yon = "SAGA" if donus > 1 else ("SOLA" if donus < -1 else "DUZ")
+    print(etiket, "-> hata:", round(hata,1), "| donus komutu:", round(donus,1), "->", yon)`} />
+
+### Çizgi kaybını yönet (güvenlik)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def karar(zemin, Kp=0.8, min_piksel=5):
+    H, W = zemin.shape
+    cizgi = zemin[int(H*0.75):, :] < 128
+    xs = np.where(cizgi)[1]
+    if len(xs) < min_piksel:
+        return "DUR / ARA (cizgi yok)"
+    hata = xs.mean() - W/2
+    donus = Kp * hata
+    return f"donus={donus:.1f} (hata={hata:.1f})"
+
+# Cizgili kare
+z1 = np.full((40,120),200,np.uint8); z1[:, 70:78] = 20
+# Bos kare (cizgi yok)
+z2 = np.full((40,120),200,np.uint8)
+print("Cizgi var :", karar(z1))
+print("Cizgi yok :", karar(z2))`} />
+
+## ✅ Kontrol Listesi
+- [ ] **ROI**'yi karenin **altından** (robotun önü) aldın mı? (Tüm kare değil — hız + yakınlık.)
+- [ ] Çizgiyi doğru yönde eşikledin mi? (Koyu çizgi `<` eşik; açık çizgi `>` eşik.)
+- [ ] Çizgi piksellerinin **yatay ağırlık merkezini** (centroid x) hesapladın mı?
+- [ ] Hatayı `merkez_x − kare_ortası` olarak tanımlayıp **işaretini** (sağ/sol) doğru yorumladın mı?
+- [ ] **Oransal** dönüş (`Kp·hata`) ürettin; `Kp`'yi makul mü?
+- [ ] **Çizgi kaybı** durumunu (piksel yok) güvenli bir davranışla (dur/ara) ele aldın mı?
+
+## ▶️ Statik Örnek (Pro Mod — cv2 + canlı kamera)
+
+```python
+import cv2
+import numpy as np
+
+cap = cv2.VideoCapture(0)
+Kp = 0.4
+
+while True:
+    ret, frame = cap.read()
+    if not ret:
+        break
+    H, W = frame.shape[:2]
+
+    # 1) ROI: alt serit
+    roi = frame[int(H*0.75):, :]
+    gri = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    gri = cv2.GaussianBlur(gri, (5, 5), 0)
+
+    # 2) Esik (koyu cizgi): Otsu + ters (cizgi beyaz olsun)
+    _, ikili = cv2.threshold(gri, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+    # 3) Agirlik merkezi (momentlerle)
+    M = cv2.moments(ikili)
+    if M["m00"] > 0:
+        cx = M["m10"] / M["m00"]          # cizgi merkez x
+        hata = cx - W/2
+        donus = Kp * hata                 # 4) oransal yon komutu
+        # motor_sur(taban_hiz, donus)     # <- gercek robotta motor/servo
+        cv2.circle(roi, (int(cx), roi.shape[0]//2), 6, (0,255,0), -1)
+        print(f"hata={hata:.1f} donus={donus:.1f}")
+    else:
+        # motor_dur()  # cizgi kayboldu -> guvenli davranis
+        print("cizgi yok")
+
+    cv2.imshow("line", frame)
+    if cv2.waitKey(1) & 0xFF == ord("q"):
+        break
+
+cap.release()
+cv2.destroyAllWindows()
+```
+
+<Callout type="ipucu">
+**Kp çok büyükse robot zikzak yapar (salınım), çok küçükse virajı geç alır.** Oransal kontrol tek başına yetmezse türev (D) terimi ekleyip **PD** yap: `donus = Kp·hata + Kd·(hata − önceki_hata)`. D terimi salınımı söndürür. Kontrol teorisi derslerindeki PID burada görüye bağlanır. Pro Mod: `uv pip install opencv-python numpy`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tüm kareyi işlemek (ROI yok).** Karenin tamamına bakarsan uzaktaki virajlar, gölgeler ve arka plan kararı bozar; ayrıca yavaşlar. Sadece robotun **hemen önündeki** alt şeridi (ROI) kullan — hem hızlı hem de o anki çizgi konumunu doğru verir.
+</Callout>
+
+<Callout type="uyari">
+**Çizgi kaybını ele almamak.** Çizgi kareden çıkınca ağırlık merkezi tanımsız olur (sıfıra bölme / NaN). `m00 > 0` ya da piksel sayısı eşiği kontrol etmeden komut üretirsen robot çıldırır. Çizgi yokken **güvenli davranış** (dur, son yönde yavaş ara) tanımla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/proje-cizgi-takip/ex1"
+  prompt="ROI eşiklenmiş ikili çizgi maskesi 'cizgi' (bool, shape (h,w)) verili. Çizgi piksellerinin yatay ağırlık merkezini (sütun ortalaması) bulup, kare ortasından (w/2) sapmayı 'hata' değişkenine (float) ata. Pozitif hata = çizgi sağda. İpucu: np.where ile sütun indekslerini al."
+  starterCode={`import numpy as np\ncizgi = np.zeros((4, 10), dtype=bool)\ncizgi[:, 7:9] = True   # cizgi sagda\n# hata = ...`}
+  tests={`import numpy as np\nxs = np.where(cizgi)[1]\nbek = xs.mean() - cizgi.shape[1]/2\nassert abs(hata - bek) < 1e-9\nassert hata > 0, "Cizgi sagda -> hata pozitif olmali"\nassert abs(hata - 2.5) < 1e-9, "merkez 7.5, orta 5 -> hata 2.5"`}
+  hintOnFail={`xs = np.where(cizgi)[1]; merkez = xs.mean(); hata = merkez - cizgi.shape[1]/2. Sutun indeksi [1] ile alinir.`}
+  solution={`import numpy as np\ncizgi = np.zeros((4, 10), dtype=bool)\ncizgi[:, 7:9] = True\nxs = np.where(cizgi)[1]\nhata = xs.mean() - cizgi.shape[1]/2`}
+/>
+
+## 📝 Özet
+- Çizgi takip = **görüden kontrole** köprü: **ROI → eşik → ağırlık merkezi → hata → yön kararı**.
+- **ROI** karenin altından alınır (hız + robotun hemen önündeki güncel bilgi).
+- **Hata** = `çizgi_merkez_x − kare_ortası`; işareti sağ/sol, büyüklüğü ne kadar sapıldığını verir.
+- **Oransal (P)** kontrol: `dönüş = Kp · hata`; salınım olursa **PD** ile (Kd) söndür.
+- **Çizgi kaybını** mutlaka ele al (sıfıra bölme/NaN) → güvenli davranış. cv2'de aynı hat `moments` + canlı kamera ile kurulur.

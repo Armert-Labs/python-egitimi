@@ -1,0 +1,185 @@
+---
+title: "Proje: Gürültülü Titreşim Sinyalini FFT + Filtre ile Analiz Et"
+description: "Üretilmiş gürültülü sinyali FFT ile spektrumla, filtreyle temizle ve baskın frekansı çıkar — fft + signal + konvolüsyon derslerini birleştiren sinyal analiz hattı"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek bir mekatronik senaryosunu uçtan uca kuracaksın: bir makinenin titreşim sensöründen gelmiş gibi **gürültülü bir sinyal** üret, **FFT** ile içindeki frekansları gör, **filtre** ile gürültüyü ayıkla ve makinenin **baskın titreşim frekansını** çıkar. Bu proje `fft`, `signal` ve `konvolüsyon` derslerini tek bir analiz hattında birleştirir — tıpkı bir arıza-teşhis (condition monitoring) sisteminde olduğu gibi.
+
+## 🗺️ Plan
+Projeyi beş parçaya böleceğiz:
+
+1. **Sinyal üret:** İki gerçek titreşim bileşeni (örn. 18 Hz + 47 Hz) + yüksek frekanslı gürültü + ölçüm gürültüsü.
+2. **Ham spektrum:** FFT ile sinyalin frekans içeriğini çıkar; gürültünün spektrumu nasıl kirlettiğini gör.
+3. **Filtrele:** Alçak-geçiren Butterworth + `filtfilt` ile gürültüyü temizle.
+4. **Temiz spektrum:** Filtreden sonra FFT'yi tekrar al; gerçek tepelerin netleştiğini gör.
+5. **Baskın frekansı çıkar:** Tepeleri otomatik bul (`find_peaks`) ve raporla.
+
+## 📦 Parça 1 — Titreşim Sinyalini Üret
+Gerçek bir sensör verisini taklit ediyoruz: iki mekanik bileşen, üstünde elektriksel/çevresel gürültü.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+fs = 1000                                  # ornekleme frekansi (Hz)
+T = 2.0                                     # kayit suresi (s)
+t = np.arange(0, T, 1/fs)
+rng = np.random.default_rng(42)
+
+# Gercek titresim: 18 Hz (genlik 1.0) + 47 Hz (genlik 0.5)
+gercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)
+# Yuksek frekansli mekanik gurultu (250 Hz) + beyaz olcum gurultusu
+gurultu = 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)
+sinyal = gercek + gurultu
+
+print("Ornek sayisi  :", sinyal.size)
+print("Nyquist (Hz)  :", fs/2)
+print("Sinyal RMS    :", round(np.sqrt(np.mean(sinyal**2)), 3))`} />
+
+## 📦 Parça 2 — Ham Spektrumu Çıkar (FFT)
+Filtrelemeden önce ne görüyoruz? 250 Hz gürültü ve beyaz taban, gerçek tepeleri gölgeliyor.
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.fft import rfft, rfftfreq
+
+fs = 1000
+t = np.arange(0, 2.0, 1/fs)
+rng = np.random.default_rng(42)
+gercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)
+sinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)
+
+f = rfftfreq(len(t), 1/fs)
+genlik = 2/len(t) * np.abs(rfft(sinyal))
+
+plt.plot(f, genlik)
+plt.xlim(0, 300)
+plt.xlabel("Frekans (Hz)"); plt.ylabel("Genlik")
+plt.title("Ham sinyal spektrumu (250 Hz gurultu gorunur)")
+plt.grid(True, alpha=0.3)`} />
+
+## 📦 Parça 3 — Filtrele (Butterworth + filtfilt)
+Gerçek bileşenler 50 Hz altında; 100 Hz kesimli alçak-geçiren filtre 250 Hz gürültüyü ezer. `filtfilt` ile faz kaymasız.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import butter, filtfilt
+
+fs = 1000
+t = np.arange(0, 2.0, 1/fs)
+rng = np.random.default_rng(42)
+gercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)
+sinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)
+
+# 100 Hz kesimli 4. derece alcak-geciren
+b, a = butter(4, 100/(fs/2), btype="low")
+temiz = filtfilt(b, a, sinyal)
+
+rms_once = np.sqrt(np.mean((sinyal - gercek)**2))
+rms_sonra = np.sqrt(np.mean((temiz - gercek)**2))
+print("Gercege gore RMS hata - filtreden once :", round(rms_once, 3))
+print("Gercege gore RMS hata - filtreden sonra:", round(rms_sonra, 3))
+print("Iyilesme orani:", round(rms_once/rms_sonra, 1), "kat")`} />
+
+## 📦 Parça 4 — Temiz Spektrum
+Filtreden sonra FFT'yi tekrar al: 18 Hz ve 47 Hz tepeleri net, 250 Hz yok oldu.
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.fft import rfft, rfftfreq
+from scipy.signal import butter, filtfilt
+
+fs = 1000
+t = np.arange(0, 2.0, 1/fs)
+rng = np.random.default_rng(42)
+gercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)
+sinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)
+b, a = butter(4, 100/(fs/2), btype="low")
+temiz = filtfilt(b, a, sinyal)
+
+f = rfftfreq(len(t), 1/fs)
+sp_ham = 2/len(t) * np.abs(rfft(sinyal))
+sp_temiz = 2/len(t) * np.abs(rfft(temiz))
+
+plt.plot(f, sp_ham, alpha=0.4, label="ham")
+plt.plot(f, sp_temiz, "r", lw=2, label="filtreli")
+plt.xlim(0, 300)
+plt.xlabel("Frekans (Hz)"); plt.ylabel("Genlik")
+plt.title("Filtre oncesi vs sonrasi spektrum")
+plt.legend(); plt.grid(True, alpha=0.3)`} />
+
+## 📦 Parça 5 — Baskın Frekansları Otomatik Bul
+`scipy.signal.find_peaks` ile spektrum tepelerini program otomatik bulsun ve raporlasın.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.fft import rfft, rfftfreq
+from scipy.signal import butter, filtfilt, find_peaks
+
+fs = 1000
+t = np.arange(0, 2.0, 1/fs)
+rng = np.random.default_rng(42)
+gercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)
+sinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)
+b, a = butter(4, 100/(fs/2), btype="low")
+temiz = filtfilt(b, a, sinyal)
+
+f = rfftfreq(len(t), 1/fs)
+sp = 2/len(t) * np.abs(rfft(temiz))
+
+tepe_idx, _ = find_peaks(sp, height=0.2)
+print("Bulunan baskin frekanslar:")
+for i in tepe_idx:
+    print(f"  {f[i]:6.1f} Hz  ->  genlik {sp[i]:.2f}")
+baskin = f[tepe_idx[np.argmax(sp[tepe_idx])]]
+print("En baskin frekans:", round(baskin, 1), "Hz")`} />
+
+## ✅ Kontrol Listesi
+- [ ] Sinyal Nyquist'e uygun mu örneklendi? (250 Hz gürültü için `fs=1000` yeterli)
+- [ ] Ham spektrumda gürültü tepesi (250 Hz) görüldü mü?
+- [ ] Filtre kesim frekansı gerçek bileşenlerin üstünde, gürültünün altında mı (100 Hz)?
+- [ ] `filtfilt` kullanıldı mı (faz kayması yok)?
+- [ ] Filtre sonrası RMS hata anlamlı düştü mü?
+- [ ] `find_peaks` 18 Hz ve 47 Hz'i buldu mu, 250 Hz'i elemiş mi?
+
+<Callout type="ipucu">
+**Pro Mod — gerçek titreşim sensörü.** Gerçek bir IMU/akselerometreden veri seri port (`pyserial`) ya da bir DAQ kartıyla gelir; tarayıcıda donanım yoktur. Yerelde:
+
+```bash
+uv pip install pyserial scipy
+```
+
+```python
+import serial, numpy as np
+from scipy.signal import butter, filtfilt
+from scipy.fft import rfft, rfftfreq
+
+port = serial.Serial("/dev/ttyUSB0", 115200)
+ham = np.array([float(port.readline()) for _ in range(2000)])
+b, a = butter(4, 100/(fs/2), "low")
+temiz = filtfilt(b, a, ham)
+# ... ayni FFT + find_peaks hatti
+```
+
+Veri kaynağı değişir; **analiz hattı (FFT → filtre → tepe bulma) birebir aynı kalır**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/proje-sinyal-analiz/ex1"
+  prompt="Filtreli 'temiz' sinyalin spektrumundan baskın (en yüksek genlikli) frekansı bul; sonucu 'baskin_hz' değişkenine ata. (18 Hz çıkmalı.)"
+  starterCode={`import numpy as np\nfrom scipy.fft import rfft, rfftfreq\nfrom scipy.signal import butter, filtfilt\nfs = 1000\nt = np.arange(0, 2.0, 1/fs)\nrng = np.random.default_rng(42)\ngercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)\nsinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)\nb, a = butter(4, 100/(fs/2), btype="low")\ntemiz = filtfilt(b, a, sinyal)\n# f = ...\n# baskin_hz = ...`}
+  tests={`assert abs(baskin_hz - 18.0) < 1.0`}
+  hintOnFail={`f = rfftfreq(len(t), 1/fs); sp = np.abs(rfft(temiz)); baskin_hz = f[np.argmax(sp)]`}
+  solution={`import numpy as np\nfrom scipy.fft import rfft, rfftfreq\nfrom scipy.signal import butter, filtfilt\nfs = 1000\nt = np.arange(0, 2.0, 1/fs)\nrng = np.random.default_rng(42)\ngercek = 1.0*np.sin(2*np.pi*18*t) + 0.5*np.sin(2*np.pi*47*t)\nsinyal = gercek + 0.4*np.sin(2*np.pi*250*t) + rng.normal(0, 0.3, t.size)\nb, a = butter(4, 100/(fs/2), btype="low")\ntemiz = filtfilt(b, a, sinyal)\nf = rfftfreq(len(t), 1/fs)\nsp = np.abs(rfft(temiz))\nbaskin_hz = f[np.argmax(sp)]`}
+/>
+
+## 📝 Özet
+- Gerçek bir titreşim analiz hattını uçtan uca kurduk: **üret → FFT → filtrele → FFT → tepe bul**.
+- Ham spektrumda gürültü gerçek tepeleri gölgeler; **alçak-geçiren + filtfilt** onları açığa çıkarır.
+- Kesim frekansını gerçek bileşenlerin üstünde, gürültünün altında seç (burada 100 Hz).
+- `find_peaks` ile baskın frekansları **otomatik** raporladık — arıza teşhisinin çekirdeği.
+- Veri kaynağı (üretilmiş/gerçek sensör) değişse de analiz hattı aynı kalır.

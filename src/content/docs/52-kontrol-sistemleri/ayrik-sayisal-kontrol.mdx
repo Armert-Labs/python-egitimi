@@ -1,0 +1,170 @@
+---
+title: "Ayrık Zaman ve Sayısal Kontrol"
+description: "Örnekleme periyodu, z-dönüşümü kavramı ve mikrodenetleyicide sayısal PID — canlı ayrık simülasyon"
+sidebar:
+  order: 10
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar her şeyi sürekli zamanda (`s` alanı) düşündük. Ama gerçek bir kontrolcü bir **mikrodenetleyicide** çalışır: saniyede yüzlerce kez "ölç → hesapla → uygula" yapan ayrık bir döngü. Bu derste **örnekleme periyodu**, **z-dönüşümü**nün sezgisi ve bir **sayısal PID**'i gerçekte nasıl kodlayacağını öğreneceksin. Teoriyi donanıma bağlayan derstir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Film, aslında ardı ardına fotoğraflardır.** Göz sürekli bir hareket görür ama perdede saniyede 24 kare vardır. Kare hızı yeterince yüksekse hareket akıcı görünür; düşükse (eski web kameraları gibi) takılır, hatta dönen tekerlek geri dönüyormuş gibi görünür (aliasing). Mikrodenetleyici de dünyayı sürekli değil, her `Ts` saniyede bir "fotoğraflar": ölçümü okur, komutu günceller, bir sonraki kareye kadar onu sabit tutar. Örnekleme periyodu `Ts`, işte bu kontrol filminin kare süresidir — yeterince hızlı olmazsa kontrol "takılır" ve sistem kararsızlaşır.
+</Callout>
+
+## 📖 Kavram
+
+**Örnekleme periyodu** `Ts` (saniye), iki ölçüm arası süredir; tersi **örnekleme frekansı** `fs = 1/Ts` (Hz). Mikrodenetleyici her `Ts`'de bir kez döngüyü koşar.
+
+**z-dönüşümü**, ayrık zamanın `s`-dönüşümüdür. Sürekli zamanda türev `s` ile çarpmaydı; ayrık zamanda temel işlem **bir adım gecikme**dir ve onu `z^(-1)` gösterir: `x[k-1] = z^(-1)·x[k]`. Yani `z`, "bir örnek ileri" operatörüdür. Sürekli `s` alanındaki bir tasarımı ayrık `z` alanına çevirmek için en yaygın köprü **Tustin (bilinear) dönüşümü**dür: `s ≈ (2/Ts)·(z-1)/(z+1)`.
+
+**Sürekli PID → ayrık PID.** Integral ve türevi ayrık karşılıklarıyla değiştiririz:
+- Integral → **birikimli toplam**: `integral += hata·Ts`
+- Türev → **geri fark**: `(hata − önceki_hata)/Ts`
+
+Böylece her döngüde çalışan sayısal PID:
+
+```
+hata     = referans - olcum
+integral = integral + hata*Ts
+turev    = (hata - onceki_hata)/Ts
+u        = Kp*hata + Ki*integral + Kd*turev
+onceki_hata = hata
+```
+
+**`Ts` neden kritik?** İki nedenle:
+1. **Nyquist sınırı:** İlgilendiğin en yüksek dinamiği yakalamak için `fs` en az onun 2 katı (pratikte 10-20 katı) olmalı. Yavaş örnekleme hızlı olayları kaçırır.
+2. **Gecikme = kararsızlık:** Her `Ts`, geri besleme döngüsüne yarım örnek gecikme ekler. Gecikme faz payını yer; `Ts` büyürse sürekli zamanda kararlı bir tasarım ayrık zamanda **kararsızlaşabilir**. Kural: kontrol döngüsünü sistemin zaman sabitinden çok daha hızlı koş.
+
+<Callout type="ipucu">
+Pratik seçim: kapalı çevrim band genişliğinin (yaklaşık `1/oturma_zamanı`) **10-20 katı** örnekleme frekansı seç. Motor hız döngüleri tipik 1-10 kHz, sıcaklık döngüleri 1-10 Hz ile koşar — fiziğin hızına göre `Ts` değişir.
+</Callout>
+
+## ▶️ Canlı Örnek — Örnekleme periyodu kararlılığı bozuyor
+
+Aynı sayısal PID'i farklı `Ts` ile koşalım. Hızlı örneklemede temiz, yavaş örneklemede salınımlı/kararsız olduğunu göreceğiz.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+# Plant: tau*dw/dt = -w + K*u  (surekli), ayrik adimlarla simule
+tau, K = 0.3, 1.0
+hedef = 1.0
+Kp, Ki, Kd = 6.0, 8.0, 0.4
+T_son = 3.0
+
+def ayrik_pid(Ts):
+    # plant cok ince adimla (gercek surekli), kontrol her Ts'de gunceller
+    ic_dt = 0.0005
+    n = int(T_son / ic_dt)
+    w = 0.0; integral = 0.0; onceki = hedef; u = 0.0
+    son_ornek = -1e9
+    tw, ww = [], []
+    for i in range(n):
+        t = i * ic_dt
+        if t - son_ornek >= Ts:           # kontrolcu sadece Ts'de bir koSar
+            hata = hedef - w
+            integral += hata * Ts
+            turev = (hata - onceki) / Ts
+            u = Kp*hata + Ki*integral + Kd*turev
+            onceki = hata
+            son_ornek = t
+        w += ((-w + K*u) / tau) * ic_dt   # plant surekli ilerler
+        tw.append(t); ww.append(w)
+    return np.array(tw), np.array(ww)
+
+plt.figure(figsize=(8, 5))
+for Ts in [0.005, 0.05, 0.12]:
+    t, w = ayrik_pid(Ts)
+    plt.plot(t, w, label=f"Ts = {Ts*1000:.0f} ms")
+plt.axhline(hedef, color="gray", ls="--", label="Hedef")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Cikis")
+plt.title("Ornekleme periyodu buyudukce kararlilik bozulur")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+`Ts = 5 ms` temiz oturur; `Ts = 50 ms` salınır; `Ts = 120 ms` neredeyse kararsızdır. Aynı kazançlar, sadece daha yavaş örnekleme — gecikme faz payını yiyor.
+
+### Mikrodenetleyici tarzı sayısal PID sınıfı
+
+Gerçek gömülü kodda PID'i bir sınıf/fonksiyon olarak yazarız. Bu mantık tarayıcıda da aynen koşar:
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+class SayisalPID:
+    def __init__(self, Kp, Ki, Kd, Ts, u_min=-1e9, u_max=1e9):
+        self.Kp, self.Ki, self.Kd, self.Ts = Kp, Ki, Kd, Ts
+        self.u_min, self.u_max = u_min, u_max
+        self.integral = 0.0
+        self.onceki_hata = 0.0
+    def guncelle(self, referans, olcum):
+        hata = referans - olcum
+        self.integral += hata * self.Ts
+        turev = (hata - self.onceki_hata) / self.Ts
+        u = self.Kp*hata + self.Ki*self.integral + self.Kd*turev
+        u_doymus = min(max(u, self.u_min), self.u_max)
+        if u != u_doymus:                       # anti-windup (clamping)
+            self.integral -= hata * self.Ts
+        self.onceki_hata = hata
+        return u_doymus
+
+# Plant ile kos
+tau, K, Ts = 0.3, 1.0, 0.01
+pid = SayisalPID(6.0, 8.0, 0.4, Ts, u_min=-5, u_max=5)
+w = 0.0; t = np.arange(0, 3, Ts); kayit = []
+for _ in t:
+    u = pid.guncelle(1.0, w)
+    w += ((-w + K*u) / tau) * Ts
+    kayit.append(w)
+
+plt.figure(figsize=(8, 4))
+plt.plot(t, kayit)
+plt.axhline(1.0, color="gray", ls="--")
+plt.xlabel("Zaman (s)"); plt.ylabel("Cikis")
+plt.title("SayisalPID sinifi (anti-windup'li, gomulu-tarzi)")
+plt.grid(alpha=0.3)`} />
+
+Bu `SayisalPID` sınıfı, bir Arduino/STM32 üzerinde `loop()` içinde her `Ts`'de `guncelle()` çağrılarak aynen kullanılır.
+
+## 🔬 Adım adım
+1. **Örnekle:** Kontrolcü her `Ts` saniyede bir koşar; arada komut sabit tutulur (zero-order hold).
+2. **Ayrık integral:** `integral += hata*Ts` — sürekli integralin dikdörtgen toplamı.
+3. **Ayrık türev:** `(hata − önceki_hata)/Ts` — geri fark yaklaşımı.
+4. **`Ts`'yi yeterince küçük seç:** Band genişliğinin 10-20 katı `fs`; yoksa gecikme kararlılığı bozar.
+5. **Durum sakla:** `integral` ve `onceki_hata` döngüler arası **korunmalı** — bu yüzden sınıf/global değişken kullanırız.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Döngü periyodunun değişmesi (jitter):** `Ts`'yi koda sabit yazıp gerçekte döngü bazen 5 ms bazen 9 ms koşarsa, integral ve türev yanlış ölçeklenir. Gerçek gömülü kodda `Ts`'yi ya donanım zamanlayıcısıyla **sabitle** ya da her döngüde gerçek geçen süreyi ölçüp formüllerde onu kullan. Düzensiz `Ts` sessizce performansı bozar.
+</Callout>
+
+<Callout type="uyari">
+**`integral` ve `onceki_hata`'yı her döngüde sıfırlamak:** Bunlar PID'in **hafızasıdır**; fonksiyon içinde yerel değişken yapıp her çağrıda sıfırlarsan I ve D terimleri hiç çalışmaz. Durumu sınıf alanında ya da kalıcı bir yerde tut — gömülü kodda en sık yapılan PID hatası budur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/ayrik-sayisal-kontrol/ex1"
+  prompt="Ayrik PID'in tek adimini guncelle. Ts=0.02, Kp=3, Ki=2, Kd=0.1, referans=10, olcum=6, integral=1.0, onceki_hata=5. integral += hata*Ts, turev=(hata-onceki_hata)/Ts, u=Kp*hata+Ki*integral+Kd*turev. u'yu print et."
+  starterCode={`Ts=0.02; Kp=3; Ki=2; Kd=0.1\nreferans=10; olcum=6; integral=1.0; onceki_hata=5\n# hata = ...\n# integral += ...\n# turev = ...\n# u = ...\nprint(round(u, 4))`}
+  tests={`assert abs(hata - 4) < 1e-9, "hata = 10-6 = 4"\nassert abs(integral - 1.08) < 1e-9, "integral = 1.0 + 4*0.02 = 1.08"\nassert abs(turev - (-50.0)) < 1e-9, "turev = (4-5)/0.02 = -50"\nassert abs(u - (3*4 + 2*1.08 + 0.1*(-50))) < 1e-6, "u = 12 + 2.16 - 5 = 9.16"`}
+  hintOnFail={`hata=4. integral=1.0+4*0.02=1.08. turev=(4-5)/0.02=-50. u=3*4+2*1.08+0.1*(-50)=9.16.`}
+  solution={`Ts=0.02; Kp=3; Ki=2; Kd=0.1\nreferans=10; olcum=6; integral=1.0; onceki_hata=5\nhata = referans - olcum\nintegral += hata*Ts\nturev = (hata - onceki_hata)/Ts\nu = Kp*hata + Ki*integral + Kd*turev\nprint(round(u, 4))`}
+/>
+
+## 📝 Özet
+- Gerçek kontrolcü **ayrık zamanda** çalışır: her `Ts`'de "ölç → hesapla → uygula".
+- **`Ts`** örnekleme periyodu, `fs = 1/Ts` örnekleme frekansı; film karesi gibi.
+- **z-dönüşümü**: ayrık zamanın `s`'si; `z^(-1)` bir adım gecikme. Sürekli→ayrık köprüsü Tustin.
+- **Sayısal PID**: `integral += hata*Ts`, `türev = Δhata/Ts`; durum (integral, önceki hata) döngüler arası korunur.
+- `Ts` çok büyükse gecikme faz payını yer ve **kararlı tasarım kararsızlaşır**; band genişliğinin 10-20 katı `fs` seç.
+- `SayisalPID` sınıfı gömülü `loop()` içinde aynen kullanılır; jitter ve hafıza sıfırlama en sık tuzaklardır.

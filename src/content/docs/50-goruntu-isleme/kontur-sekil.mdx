@@ -1,0 +1,203 @@
+---
+title: "Konturlar: Nesne Sayma, Konum ve Şekil"
+description: "Kontur bulma (findContours), alan/çevre/merkez ve nesne sayma; bağlı bileşen etiketleme ile saf numpy/scipy üzerinden canlı"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Temiz bir ikili maskeden "kaç nesne var, her biri **nerede** ve **ne büyüklükte**?" sorularını yanıtlayacaksın. OpenCV bunu **konturlarla** (findContours) yapar. Konturun ne olduğunu, ondan **alan/çevre/merkez** nasıl çıkarıldığını ve nesnelerin nasıl **sayılıp sınıflandığını** öğreneceksin. Bunun arkasındaki matematik — **bağlı bileşen etiketleme** (connected components), ağırlık merkezi (centroid), alan — saf numpy/scipy ile tarayıcıda canlı koşar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Adalar ve harita:** İkili maskeyi bir deniz haritası gibi düşün: nesneler (1) kara, arka plan (0) deniz. "Kaç ada var?" sorusu = birbirine bağlı kara parçalarını saymaktır. Her adaya bir numara (etiket) verirsin; sonra her adanın **alanını** (kaç piksel), **merkezini** (ağırlık merkezi) ve **kıyı uzunluğunu** (çevre) ölçersin. Kontur ise her adanın **kıyı çizgisidir** — adanın etrafını dolaşan nokta dizisi. Bir robot için bu, "şu konumda, şu büyüklükte bir nesne var" demektir; tutmaya ya da kaçınmaya bu bilgiyle karar verir.
+</Callout>
+
+## 📖 Kavram
+
+### Kontur nedir?
+**Kontur (contour):** Bir nesnenin sınırını izleyen, sıralı `(x, y)` nokta dizisidir — yani nesnenin "dış hattı". OpenCV `findContours` ile her nesnenin sınır eğrisini çıkarır. Konturdan birçok ölçü türetilir:
+- **Alan (area):** İçeride kalan piksel sayısı → nesnenin büyüklüğü.
+- **Çevre (perimeter/arc length):** Sınır boyunca toplam uzunluk.
+- **Merkez (centroid):** Ağırlık merkezi `(x̄, ȳ)` → nesnenin konumu. **Momentlerden** hesaplanır: `x̄ = M10/M00`, `ȳ = M01/M00` (M00 = alan).
+- **Sınırlayıcı kutu (bounding box):** Nesneyi saran en küçük dikdörtgen.
+
+### Bağlı bileşen etiketleme (connected components)
+"Kaç nesne var?" sorusunun temel çözümü: maskedeki **birbirine bağlı** 1 piksel gruplarını bul ve her gruba bir numara ver. İki piksel "bağlı"dır eğer komşuysalar (4-komşuluk: dik; 8-komşuluk: çapraz dahil). Bu, kontur bulmanın daha temel kuzenidir ve `scipy.ndimage.label` ile tam olarak budur.
+
+### Şekil sınıflama (basit ölçütler)
+Konturdan çıkan sayılarla nesneleri kabaca ayırabilirsin:
+- **Doluluk/yuvarlaklık (circularity):** `4π·Alan / Çevre²`. 1'e yakınsa daire, küçükse köşeli/uzun.
+- **En-boy oranı (aspect ratio):** sınırlayıcı kutu `genişlik/yükseklik`. ~1 ise kare/daire, çok farklıysa uzun nesne.
+- **Köşe sayısı:** konturu poligona sadeleştirip (Douglas-Peucker) köşe say → üçgen/dörtgen/çokgen ayrımı.
+
+### Neden mekatronikte temel?
+"Sahnede kaç parça var, hangisi nerede, hangisi yeterince büyük?" — bir besleme bandında parça sayma, bir robot kolun hedef seçmesi, bir kalite kontrolün küçük/bozuk parçayı eleme kararı... hepsi kontur/bileşen analizine dayanır. Bu, görüden **konuma ve karara** geçişin temel adımıdır.
+
+## ▶️ Canlı Örnek
+
+### Nesneleri say (bağlı bileşen etiketleme)
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import label
+
+# Uc ayri nesne iceren ikili maske
+maske = np.array([
+    [1,1,0,0,0,0,0],
+    [1,1,0,0,1,0,0],
+    [0,0,0,0,1,0,0],
+    [0,0,0,0,0,0,1],
+    [0,0,1,1,0,0,1],
+    [0,0,1,1,0,0,0],
+], dtype=int)
+
+etiketli, sayi = label(maske)    # 4-komsuluk varsayilan
+print("Bulunan nesne sayisi:", sayi)
+print("Etiketli harita (her nesne ayri numara):")
+print(etiketli)`} />
+
+### Her nesnenin alanı, merkezi ve kutusu
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import label, center_of_mass, find_objects
+
+maske = np.array([
+    [1,1,0,0,0,0,0],
+    [1,1,0,0,1,0,0],
+    [0,0,0,0,1,0,0],
+    [0,0,0,0,0,0,1],
+    [0,0,1,1,0,0,1],
+    [0,0,1,1,0,0,0],
+], dtype=int)
+
+etiketli, sayi = label(maske)
+# Alanlar: her etiketin piksel sayisi (etiket 0 = arka plan)
+alanlar = np.bincount(etiketli.ravel())[1:]
+merkezler = center_of_mass(maske, etiketli, range(1, sayi+1))
+kutular = find_objects(etiketli)
+
+for i in range(sayi):
+    y, x = merkezler[i]
+    dy = kutular[i][0]; dx = kutular[i][1]
+    print("Nesne", i+1, "| alan:", int(alanlar[i]),
+          "| merkez (y,x): (", round(y,1), ",", round(x,1), ")",
+          "| kutu:", (dy.stop-dy.start), "x", (dx.stop-dx.start))`} />
+
+### Merkezi momentlerle hesapla (centroid mantığı)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Tek bir nesne (L seklinde)
+nesne = np.array([
+    [0,0,0,0],
+    [0,1,1,0],
+    [0,1,0,0],
+    [0,1,0,0],
+], dtype=float)
+
+ys, xs = np.where(nesne > 0)         # nesne piksellerinin koordinatlari
+M00 = nesne.sum()                    # alan (moment 00)
+xbar = xs.mean()                     # = M10/M00
+ybar = ys.mean()                     # = M01/M00
+
+print("Alan (M00):", M00)
+print("Agirlik merkezi (x, y): (", round(xbar,2), ",", round(ybar,2), ")")
+print("L sekli oldugu icin merkez, dolu kola dogru kayar.")`} />
+
+### Küçük gürültü nesnelerini alanla ele
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy.ndimage import label
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(5)
+maske = np.zeros((60, 80), dtype=int)
+# 3 gercek nesne (buyuk daireler)
+for cy, cx in [(20,20),(40,55),(15,60)]:
+    y,x = np.mgrid[0:60,0:80]
+    maske[(x-cx)**2 + (y-cy)**2 < 8**2] = 1
+# bol miktarda kucuk benek gurultu
+maske[rng.random((60,80)) > 0.985] = 1
+
+etiketli, sayi = label(maske)
+alanlar = np.bincount(etiketli.ravel())
+print("Ham nesne sayisi (gurultu dahil):", sayi)
+# Alani 20'den kucuk olanlari (benek) ele
+buyuk_etiketler = np.where(alanlar[1:] >= 20)[0] + 1
+print("Alan filtresi sonrasi gercek nesne:", len(buyuk_etiketler))
+
+temiz = np.isin(etiketli, buyuk_etiketler)
+fig, ax = plt.subplots(1, 2, figsize=(8, 3))
+ax[0].imshow(maske, cmap="gray"); ax[0].set_title("Ham maske"); ax[0].axis("off")
+ax[1].imshow(temiz, cmap="gray"); ax[1].set_title("Alan filtresi (>=20 px)"); ax[1].axis("off")`} />
+
+## 🔬 Adım adım
+1. **Temiz ikili maske** ile başla (eşik + morfoloji çıktısı).
+2. **Etiketle/kontur bul:** `label` ile bileşenleri ayır (ya da cv2 `findContours`).
+3. **Alan filtrele:** çok küçük bileşenleri (gürültü) at — sağlam ve basit bir temizlik.
+4. **Ölç:** her nesne için alan (`bincount`), merkez (`center_of_mass` / momentler), kutu (`find_objects`).
+5. **Sınıfla (isteğe bağlı):** yuvarlaklık, en-boy oranı, köşe sayısı ile şekil türünü kestir.
+6. **Karara çevir:** "en büyük nesneyi seç", "şu konumdaki nesneyi hedefle" gibi robot kararı.
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+
+ikili = cv2.imread("maske.png", cv2.IMREAD_GRAYSCALE)
+
+# Konturlari bul (RETR_EXTERNAL: sadece dis konturlar)
+konturlar, _ = cv2.findContours(ikili, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+print("Nesne sayisi:", len(konturlar))
+
+for c in konturlar:
+    alan = cv2.contourArea(c)
+    if alan < 50:            # kucuk gurultuyu ele
+        continue
+    cevre = cv2.arcLength(c, True)
+    x, y, w, h = cv2.boundingRect(c)         # sinirlayici kutu
+    M = cv2.moments(c)
+    cx = M["m10"] / M["m00"]                  # merkez x
+    cy = M["m01"] / M["m00"]                  # merkez y
+    yuvarlaklik = 4 * 3.14159 * alan / (cevre * cevre + 1e-9)
+    # Sekil: kose sayisi
+    yaklasik = cv2.approxPolyDP(c, 0.04 * cevre, True)
+    kose = len(yaklasik)
+    print(f"alan={alan:.0f} merkez=({cx:.0f},{cy:.0f}) kose={kose} yuvarlak={yuvarlaklik:.2f}")
+```
+
+<Callout type="ipucu">
+**`RETR_EXTERNAL` vs `RETR_TREE`:** `EXTERNAL` sadece en dış konturları verir (iç içe nesne yoksa idealdir, sayım için en temiz). `TREE` iç içe (delik içindeki nesne) hiyerarşisini de döndürür. Sayma işinde önce `EXTERNAL` dene. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Maskeyi temizlemeden saymak.** Kirli maskede her küçük benek "ayrı nesne" olarak sayılır → 3 nesne yerine 47 çıkar. Kontur/etiketleme öncesi mutlaka morfoloji (açma/kapama) uygula ve sonrasında **alan filtresi** ile eşik altı bileşenleri at.
+</Callout>
+
+<Callout type="uyari">
+**Merkez hesabında `(x, y)` ↔ `(satır, sütun)` karışıklığı.** `cv2.moments` merkezi `(x, y)` verir; `scipy.center_of_mass` ise `(satır, sütun) = (y, x)` verir. İki dünyayı karıştırıp robota yanlış koordinat göndermek yaygın bir hatadır — hangi konvansiyonu kullandığını her zaman not et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/kontur-sekil/ex1"
+  prompt="İkili maske verili. scipy.ndimage.label ile nesneleri etiketle ve toplam nesne SAYISINI 'adet' değişkenine (int) ata. (Arka plan sayılmaz.)"
+  starterCode={`import numpy as np\nfrom scipy.ndimage import label\nmaske = np.array([[1,0,0,1],[1,0,0,0],[0,0,1,0],[0,0,1,1]], dtype=int)\n# etiketli, adet = ...`}
+  tests={`import numpy as np\nassert isinstance(adet, (int, np.integer)), "adet bir tam sayi olmali"\nassert adet == 3, "3 ayri nesne var"`}
+  hintOnFail={`label iki deger dondurur: etiketli, adet = label(maske). Ikincisi nesne sayisidir.`}
+  solution={`import numpy as np\nfrom scipy.ndimage import label\nmaske = np.array([[1,0,0,1],[1,0,0,0],[0,0,1,0],[0,0,1,1]], dtype=int)\netiketli, adet = label(maske)`}
+/>
+
+## 📝 Özet
+- **Kontur** = nesnenin sıralı sınır noktaları; ondan **alan, çevre, merkez, kutu** türetilir.
+- "Kaç nesne?" sorusunun temeli **bağlı bileşen etiketleme** (`scipy.ndimage.label`); cv2 karşılığı `findContours`.
+- **Merkez** momentlerden: `x̄ = M10/M00`, `ȳ = M01/M00` (M00 = alan).
+- **Şekil sınıflama:** yuvarlaklık `4π·A/P²`, en-boy oranı, köşe sayısı (`approxPolyDP`).
+- Saymadan önce **temizle** (morfoloji) + **alan filtresi**; `(x,y)` ile `(y,x)` konvansiyonunu karıştırma.

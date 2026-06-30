@@ -1,0 +1,140 @@
+---
+title: "Birinci ve İkinci Derece Sistemler"
+description: "Zaman sabiti, doğal frekans ve sönüm oranı — fiziksel sistemlerin temel yapı taşları, canlı karşılaştırma"
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Mühendislikte karşılaşacağın sistemlerin büyük çoğunluğu **birinci** veya **ikinci dereceden** modellerle yaklaştırılır. Birinci derecede **zaman sabiti** (`tau`), ikinci derecede **doğal frekans** (`wn`) ve **sönüm oranı** (`zeta`) kavramlarını ve bunların sistemin davranışına etkisini canlı karşılaştırmayla öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Birinci derece = sıcak çayın soğuması, ikinci derece = sarsılan amortisör.** Sıcak çay tek bir eğriyle, hiç salınmadan oda sıcaklığına yaklaşır — bu birinci derecedir, tek "yavaşlık" sayısı (`tau`) onu anlatır. Arabanın amortisörü ise tümseğe çarpınca yukarı-aşağı **salınabilir**: iyi amortisör bir-iki sallanıp durur, bozuk amortisör uzun süre zıplar, çok sert olan ise hiç salınmadan ağır ağır oturur. Bu salınma-sönme dengesini anlatan sayı **sönüm oranıdır** (`zeta`).
+</Callout>
+
+## 📖 Kavram
+
+**Birinci derece sistem:**
+
+```
+G(s) = K / (tau*s + 1)
+```
+
+- **`K`** (kazanç): girişin kaç katına oturduğu (kalıcı değer).
+- **`tau`** (zaman sabiti, saniye): sistemin hantallığı. Basamak cevabı, son değerinin **%63'üne** tam `tau` saniyede ulaşır. `tau` büyükse sistem yavaştır. Pratik kural: sistem yaklaşık `4·tau`'da oturur.
+- Tek bir reel kutbu vardır: `s = -1/tau`. Asla salınmaz.
+
+**İkinci derece sistem:**
+
+```
+G(s) = wn^2 / (s^2 + 2*zeta*wn*s + wn^2)
+```
+
+- **`wn`** (doğal frekans, rad/s): sönüm olmasaydı sistemin salınacağı hız. Büyükse her şey daha hızlı olur.
+- **`zeta`** (sönüm oranı, birimsiz): salınımın ne kadar çabuk söndüğü. Bütün kişiliği bu belirler:
+
+| `zeta` değeri | Adı | Davranış |
+|---|---|---|
+| `zeta = 0` | sönümsüz | Sonsuza dek salınır (hiç durmaz) |
+| `0 < zeta < 1` | **az sönümlü** (underdamped) | Aşımla salınıp oturur |
+| `zeta = 1` | **kritik sönümlü** (critically damped) | Aşımsız, en hızlı oturma |
+| `zeta > 1` | **aşırı sönümlü** (overdamped) | Aşımsız ama yavaş, iki reel kutup |
+
+Az sönümlü sistemde aşım yüzdesi doğrudan `zeta`'ya bağlıdır: `zeta` küçüldükçe aşım büyür. Kritik sönüm (`zeta = 1`) çoğu tasarımın altın ortasıdır: salınımsız ve hızlı.
+
+<Callout type="ipucu">
+Kutup açısından bakarsak: `zeta < 1` ise kutuplar **karmaşık eşleniktir** (salınım buradan gelir). `zeta ≥ 1` ise kutuplar **reeldir** (salınım yok). Yani "karmaşık kutup = salınım" kuralı, `zeta`'nın 1'i geçip geçmediğiyle aynı şeyi söyler.
+</Callout>
+
+## ▶️ Canlı Örnek — Sönüm oranının etkisi
+
+Aynı `wn` ile farklı `zeta` değerlerinin basamak cevaplarını üst üste çizelim. Tek bir grafikte sönümün bütün hikâyesini göreceksin.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+wn = 2.0  # dogal frekans sabit
+t = np.linspace(0, 8, 1500)
+
+plt.figure(figsize=(8, 5))
+for zeta in [0.1, 0.3, 0.7, 1.0, 2.0]:
+    # G(s) = wn^2 / (s^2 + 2*zeta*wn*s + wn^2)
+    G = signal.TransferFunction([wn**2], [1, 2*zeta*wn, wn**2])
+    _, y = signal.step(G, T=t)
+    plt.plot(t, y, label=f"zeta = {zeta}")
+
+plt.axhline(1.0, color="gray", ls="--", lw=1, label="Hedef")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Cikis y(t)")
+plt.title(f"Sonum oraninin etkisi (wn = {wn})")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+`zeta = 0.1` çılgınca salınır, `zeta = 0.7` makul bir aşımla oturur, `zeta = 1.0` aşımsız ve hızlı, `zeta = 2.0` aşımsız ama tembel. Kontrolcü tasarımı çoğu zaman "sistemi `zeta ≈ 0.7` davranışına getirmek" demektir.
+
+### Birinci derece: zaman sabitinin %63 kuralı
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+t = np.linspace(0, 25, 2000)
+plt.figure(figsize=(8, 4))
+for tau in [1, 3, 6]:
+    G = signal.TransferFunction([1], [tau, 1])
+    _, y = signal.step(G, T=t)
+    plt.plot(t, y, label=f"tau = {tau} s")
+    # tau aninda %63 cizgisi
+    plt.scatter([tau], [0.63], color="red", zorder=5)
+
+plt.axhline(0.63, color="red", ls=":", lw=1, label="%63 seviyesi")
+plt.axhline(1.0, color="gray", ls="--", lw=1)
+plt.xlabel("Zaman (s)")
+plt.ylabel("Cikis y(t)")
+plt.title("Birinci derece: cikis tau aninda %63'e ulasir")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+Her eğri, kendi `tau` değerine karşılık gelen anda tam `0.63`'ten geçer. Bu, `tau`'yu deneyden okumanın pratik yoludur: çıkışın %63'e ulaştığı süreyi ölç, zaman sabitin odur.
+
+## 🔬 Adım adım
+1. **Birinci derece** tek `tau` ile tanımlanır; `4·tau` civarında oturur, asla salınmaz.
+2. **%63 kuralı:** Basamak cevabı, `t = tau` anında son değerinin %63'üne çıkar — `tau`'yu deneyden çıkarmanın yolu.
+3. **İkinci derece** `wn` ve `zeta` ile tanımlanır: `wn` hızı ölçekler, `zeta` salınımı belirler.
+4. **`zeta < 1`** → karmaşık kutup → aşımlı salınım; **`zeta = 1`** → kritik sönüm (en hızlı aşımsız); **`zeta > 1`** → yavaş, reel kutup.
+5. Payda katsayısı `2*zeta*wn` ortadaki terimdir; `zeta`'yı değiştirince yalnızca bu terim oynar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hızlı olsun diye `wn`'i büyütüp `zeta`'yı unutmak:** `wn`'i artırırsan sistem hızlanır ama aşım `zeta`'ya bağlı kaldığı için *oran* korunur. Hız ile salınımı ayrı kontrol etmek istiyorsan ikisini birlikte düşün: hız için `wn`, aşım için `zeta`.
+</Callout>
+
+<Callout type="uyari">
+**Kritik sönümü "en iyi" sanmak:** `zeta = 1` aşımsız ve hızlıdır ama her uygulamada ideal değildir. Bazı sistemlerde küçük bir aşım (`zeta ≈ 0.7`) daha hızlı yükselme verir ve kabul edilebilir. "En iyi `zeta`" uygulamaya göre değişir; tek bir sihirli sayı yoktur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/birinci-ikinci-derece/ex1"
+  prompt="wn=3, zeta=0.5 icin ikinci derece sistemin paydasini [1, 2*zeta*wn, wn**2] olarak payda degiskenine yaz. Sonra signal.TransferFunction([wn**2], payda) ile sys kur. payda[1] degeri 3.0 olmali."
+  packages={['numpy', 'scipy']}
+  starterCode={`from scipy import signal\nwn = 3\nzeta = 0.5\n# payda = [1, ..., ...]\n# sys = signal.TransferFunction(...)\nprint(payda)`}
+  tests={`assert payda[0] == 1\nassert abs(payda[1] - 2*0.5*3) < 1e-9, "Orta terim 2*zeta*wn = 3.0 olmali"\nassert abs(payda[2] - 9) < 1e-9, "Son terim wn^2 = 9 olmali"`}
+  hintOnFail={`payda = [1, 2*zeta*wn, wn**2]. Orta terim 2*0.5*3 = 3.0, son terim 3**2 = 9.`}
+  solution={`from scipy import signal\nwn = 3\nzeta = 0.5\npayda = [1, 2*zeta*wn, wn**2]\nsys = signal.TransferFunction([wn**2], payda)\nprint(payda)`}
+/>
+
+## 📝 Özet
+- **Birinci derece** `G(s)=K/(tau·s+1)`: tek zaman sabiti `tau`, salınımsız; %63 kuralıyla `tau` ölçülür.
+- **İkinci derece** `G(s)=wn²/(s²+2·zeta·wn·s+wn²)`: `wn` hızı, `zeta` salınımı belirler.
+- `zeta < 1` az sönümlü (aşımlı), `zeta = 1` kritik sönümlü (aşımsız-hızlı), `zeta > 1` aşırı sönümlü (yavaş).
+- Aşım yüzdesi doğrudan `zeta`'ya bağlıdır; tasarım çoğu zaman `zeta ≈ 0.7` hedefler.
+- Çoğu fiziksel sistem bu iki modele indirgenir — kontrol tasarımının temel taşları.

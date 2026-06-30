@@ -1,0 +1,134 @@
+---
+title: "Sayısal Kararlılık: Koşul Sayısı ve Kötü-Koşullu Sistemler"
+description: "Condition number, kötü-koşullu matris, float birikimli hata ve ölçekleme — sessiz yanlış sonuçtan kaçınmanın senior refleksi"
+sidebar:
+  order: 10
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Sayısal hesabın **sessiz tehlikesini** kavrayacaksın: bir kod hata vermeden çalışıp **yanlış** sonuç üretebilir. **Koşul sayısı** (condition number) ile bir matrisin ne kadar "kötü-koşullu" olduğunu ölçmeyi, float (kayan nokta) birikimli hatasını fark etmeyi ve **ölçekleme** ile problemi düzeltmeyi öğreneceksin. Bunu sezmek, junior ile senior arasındaki farktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Neredeyse paralel iki cetvelle kesişim bulmak.** İki doğrunun kesiştiği noktayı arıyorsun. Doğrular dik kesişiyorsa, birini azıcık oynatsan kesişim azıcık kayar — sağlam. Ama doğrular **neredeyse paralelse**, birini saç teli kadar oynatınca kesişim metrelerce zıplar. Kötü-koşullu bir denklem sistemi tam böyledir: girdideki minik bir gürültü (ölçüm hatası, float yuvarlama) çözümü **devasa** saptırır. Koşul sayısı, bu "paralelliğin" sayısal ölçüsüdür.
+</Callout>
+
+## 📖 Kavram
+**Float (kayan nokta) hatası:** Bilgisayar ondalık sayıları sonlu bitle saklar; `0.1 + 0.2` tam `0.3` değildir. Tek işlemde önemsiz olan bu hata, milyonlarca işlemde **birikir**.
+
+**Koşul sayısı (condition number) `κ(A)`:** Bir matrisin çözümünün girdi hatasına ne kadar **duyarlı** olduğunu söyler. `np.linalg.cond(A)` ile hesaplanır.
+- `κ ≈ 1` → iyi-koşullu (well-conditioned), sağlam.
+- `κ` büyük (örn. `10^8`) → kötü-koşullu (ill-conditioned); girdideki göreli hata `κ` kat büyüyebilir.
+- Kabaca: `κ ≈ 10^p` ise çözümde yaklaşık **`p` anlamlı basamak** kaybedersin. 64-bit float ~16 basamak verir; `κ=10^10` ise elinde 6 basamak kalır.
+
+**Kötü-koşulun klasik örneği — Hilbert matrisi:** `H[i,j] = 1/(i+j+1)`. Boyut büyüdükçe koşul sayısı patlar; ders kitabı kötü-koşul örneğidir.
+
+**Ölçekleme (scaling):** Değişkenlerin birimleri çok farklıysa (biri metre, biri mikrometre), matris yapay olarak kötü-koşullu görünür. Sütun/satırları normalize etmek koşul sayısını ciddi düşürür.
+
+## ▶️ Canlı Örnek — float Birikimli Hata
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# 0.1'i 1 milyon kez topla -> tam 100000.0 olmali
+toplam = 0.0
+for _ in range(1_000_000):
+    toplam += 0.1
+print("Beklenen :", 100000.0)
+print("Gercek   :", toplam)
+print("Birikmis hata:", abs(toplam - 100000.0))
+
+# np ile dogru yol: tek seferde
+print("np.sum    :", np.full(1_000_000, 0.1).sum())`} />
+
+### Koşul Sayısı: İyi vs Kötü Matris
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.linalg import hilbert
+
+# Iyi kosullu: birim-benzeri
+A_iyi = np.array([[2.0, 0.0], [0.0, 3.0]])
+print("Iyi matris kosul sayisi :", round(np.linalg.cond(A_iyi), 2))
+
+# Kotu kosullu: Hilbert matrisleri
+for n in (4, 8, 12):
+    H = hilbert(n)
+    print(f"Hilbert {n}x{n} kosul sayisi: {np.linalg.cond(H):.2e}")`} />
+
+### Kötü-Koşulun Çözümü Nasıl Bozduğu
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.linalg import hilbert, solve
+
+n = 12
+H = hilbert(n)
+x_gercek = np.ones(n)              # gercek cozum: hepsi 1
+b = H @ x_gercek
+
+# b'ye cok kucuk gurultu ekle (olcum hatasi gibi)
+rng = np.random.default_rng(0)
+b_gurultulu = b + rng.normal(0, 1e-10, n)
+
+x1 = solve(H, b)
+x2 = solve(H, b_gurultulu)
+print("Kosul sayisi      :", f"{np.linalg.cond(H):.2e}")
+print("Temiz cozum max hata   :", f"{np.abs(x1 - x_gercek).max():.2e}")
+print("1e-10 gurultu sonrasi  :", f"{np.abs(x2 - x_gercek).max():.2e}")
+print("-> minik girdi hatasi cozumu devirdi")`} />
+
+### Ölçekleme ile Düzeltme
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Birimleri cok farkli sutunlar: biri ~1, digeri ~1e6
+A = np.array([[1.0, 1e6],
+              [2.0, 3e6]])
+print("Olceklemeden once kosul:", f"{np.linalg.cond(A):.2e}")
+
+# Her sutunu kendi normuna bol (basit olcekleme)
+olcek = np.linalg.norm(A, axis=0)
+A_olcekli = A / olcek
+print("Olceklemeden sonra kosul:", f"{np.linalg.cond(A_olcekli):.2e}")
+print("-> ayni problem, cok daha saglam")`} />
+
+## 🔬 Adım adım
+1. Bir denklem sistemi çözmeden önce `np.linalg.cond(A)`'ya bak; büyükse (örn. `>1e8`) alarma geç.
+2. `κ ≈ 10^p` ise çözümde yaklaşık `p` anlamlı basamak kaybedersin; kalan hassasiyeti hesapla.
+3. Float toplamada uzun döngü yerine `np.sum`/vektörel işlem kullan; birikimli hatayı azaltır.
+4. Değişken birimleri çok farklıysa **ölçekle** (sütun normuna böl); koşul sayısı düşer.
+5. `inv` yerine `solve`/`lstsq`, mümkünse `qr`/`svd` tabanlı kararlı yöntemleri tercih et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Float'ı `==` ile karşılaştırmak.** `0.1 + 0.2 == 0.3` `False` döner — birikimli hata yüzünden. Sayısal karşılaştırmada **asla** `==` kullanma; `np.isclose(a, b)` ya da `abs(a-b) < tol` kullan. Bu hata, "neden if bloğum hiç çalışmıyor" gizemlerinin baş sebebidir.
+</Callout>
+
+<Callout type="uyari">
+**Kötü-koşullu sistemi körlemesine çözüp sonuca güvenmek.** Kod hata vermez, bir sayı döner — ama o sayı tamamen yanlış olabilir. Koşul sayısını kontrol etmeden büyük/ham matris tersini almak, sessiz felakettir. Özellikle ters kinematikte tekil konfigürasyona (singularity) yaklaşırken Jacobian'ın koşul sayısı patlar; bunu izlemek güvenliğin parçasıdır.
+</Callout>
+
+<Callout type="ipucu">
+**Tekillik göstergesi olarak SVD.** Bir matrisin tekil değerleri (`scipy.linalg.svd`) en küçükten en büyüğe oranı koşul sayısını verir. En küçük tekil değer sıfıra yaklaşıyorsa matris tekilleşiyordur. Robotikte Jacobian'ın en küçük tekil değeri, robotun o anki **manipülabilitesinin** (hareket kabiliyeti) ölçüsüdür.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/sayisal-kararlilik/ex1"
+  prompt="6x6 Hilbert matrisinin koşul sayısını np.linalg.cond ile hesapla; sonucu 'kosul' değişkenine ata. (Çok büyük bir sayı çıkmalı.)"
+  starterCode={`import numpy as np\nfrom scipy.linalg import hilbert\nH = hilbert(6)\n# kosul = ...`}
+  tests={`assert kosul > 1e6`}
+  hintOnFail={`kosul = np.linalg.cond(H). Hilbert matrisleri kötü-koşulludur.`}
+  solution={`import numpy as np\nfrom scipy.linalg import hilbert\nH = hilbert(6)\nkosul = np.linalg.cond(H)`}
+/>
+
+## 📝 Özet
+- Sayısal kod **hata vermeden yanlış** sonuç verebilir; bunu sezmek senior refleksidir.
+- **Koşul sayısı** `np.linalg.cond(A)` çözümün girdi hatasına duyarlılığını ölçer; `κ≈10^p` → ~`p` basamak kaybı.
+- **Hilbert matrisi** klasik kötü-koşul örneği; minik girdi gürültüsü çözümü devirebilir.
+- Float'ı `==` ile karşılaştırma → `np.isclose`; uzun toplamada `np.sum`.
+- Birimleri farklı değişkenleri **ölçekle**; tekillik için SVD/en küçük tekil değeri izle.

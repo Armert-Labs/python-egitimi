@@ -1,0 +1,160 @@
+---
+title: "PID Kontrol: P, I ve D Terimleri"
+description: "Oransal, integral ve türev terimlerinin etkisi, hata→kontrol döngüsü ve ODE ile canlı PID simülasyonu"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Endüstrideki kontrolcülerin yaklaşık %90'ı **PID**'dir. Bu derste PID'in üç teriminin — **P** (oransal), **I** (integral), **D** (türev) — her birinin ne yaptığını, neden gerektiğini ve bir motoru hedef hıza getirirken nasıl iş birliği yaptığını **canlı ODE simülasyonuyla** öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Duş suyunu ayarlamak.** Su çok soğuk: musluğu **şu anki soğukluk kadar** açarsın — bu **P**'dir (anlık hataya tepki). Ama bir türlü tam ısınmıyor, hep biraz soğuk kalıyor; "dakikalardır soğuk, biraz daha açayım" dersin — bu **I**'dir (biriken geçmiş hata). Bir de su hızla ısınıyorsa "az sonra fazla sıcak olacak, şimdiden kısayım" dersin — bu **D**'dir (geleceği hatanın *eğiminden* tahmin). Üçü birlikte: nerede olduğun (P), ne kadardır orada olduğun (I) ve nereye gittiğin (D).
+</Callout>
+
+## 📖 Kavram
+
+PID kontrolcü, hatadan (`e = referans − ölçüm`) kontrol komutu `u` üretir:
+
+```
+u(t) = Kp*e(t)  +  Ki*∫e(t)dt  +  Kd*de(t)/dt
+        --P--       ----I----        ---D---
+```
+
+| Terim | Neye bakar | Ne sağlar | Yan etkisi |
+|---|---|---|---|
+| **P** — oransal | Şu anki hata | Hata büyükse büyük tepki; hızlı | Tek başına **kalıcı hata** bırakır |
+| **I** — integral | Hatanın zaman birikimi | Kalıcı hatayı **sıfırlar** | Aşım ve salınımı artırır, windup riski |
+| **D** — türev | Hatanın değişim hızı | Aşımı frenler, **sönüm** ekler | Gürültüyü yükseltir |
+
+**Neden tek başına P yetmez?** Oransal kontrolcü ancak hata varken komut üretir. Bir motoru sabit hızda tutmak için sürekli bir komut gerekiyorsa (sürtünme, yük), P'nin komut üretmesi için **kalıcı bir hata** kalması şarttır. Bu artık hataya **kalıcı durum hatası** (steady-state error) denir.
+
+**I terimi bunu nasıl çözer?** Integral, hata sıfır olana dek geçmiş hatayı **biriktirir**. Küçük bir hata bile zamanla birikip komutu büyütür; hata tam sıfırlanınca birikim sabit kalır ve gerekli komutu sağlar. Böylece kalıcı hata silinir.
+
+**D terimi ne işe yarar?** Türev, hatanın *eğimine* bakar. Hata hızla kapanıyorsa "fazla gidiyoruz, frenle" der. Bu, aşımı azaltır ve sisteme sönüm (`zeta` artışı gibi) kazandırır.
+
+<Callout type="ipucu">
+Pratik başlangıç: önce sadece **P** ile sistemi makul hıza getir, sonra kalıcı hatayı silmek için **I** ekle, en son aşımı bastırmak için biraz **D** koy. Çoğu sıcaklık/seviye döngüsü aslında sadece **PI**'dır; D gürültülü ortamlarda sık sık kapatılır.
+</Callout>
+
+## ▶️ Canlı Örnek — Ayrık PID ile motor hızı
+
+Bir DC motoru basit birinci derece model (`tau·dω/dt = -ω + K·u`) ile temsil edip üstüne **ayrık PID** koşalım. Her `dt` adımında hatayı ölçer, üç terimi toplar, komutu uygularız. P, PI ve PID'i karşılaştır.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+# Motor plant: tau*dw/dt = -w + K*u
+tau, K = 0.5, 1.0
+hedef = 100.0      # rad/s
+dt, sure = 0.005, 4.0
+n = int(sure / dt)
+t = np.linspace(0, sure, n)
+
+def pid_calistir(Kp, Ki, Kd):
+    w = 0.0
+    integral = 0.0
+    onceki_hata = hedef - w
+    kayit = []
+    for _ in range(n):
+        hata = hedef - w
+        integral += hata * dt
+        turev = (hata - onceki_hata) / dt
+        u = Kp*hata + Ki*integral + Kd*turev   # PID
+        onceki_hata = hata
+        # plant'i bir adim ilerlet (Euler)
+        dw = (-w + K*u) / tau
+        w += dw * dt
+        kayit.append(w)
+    return np.array(kayit)
+
+plt.figure(figsize=(8, 5))
+plt.plot(t, pid_calistir(2.0, 0.0,  0.0),  label="Sadece P (kalici hata var)")
+plt.plot(t, pid_calistir(2.0, 8.0,  0.0),  label="PI (hata silinir, asim var)")
+plt.plot(t, pid_calistir(2.0, 8.0,  0.05), label="PID (asim bastirilir)")
+plt.axhline(hedef, color="gray", ls="--", label="Hedef")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Motor hizi (rad/s)")
+plt.title("P vs PI vs PID")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+Üç eğriyi oku: **P** hedefin altında takılır (kalıcı hata). **PI** integral sayesinde tam hedefe oturur ama biraz aşar. **PID** türev frenlemesiyle aşımı bastırıp pürüzsüz oturur. PID'in hikâyesi tam olarak budur.
+
+### Her terimin katkısını ayrı ayrı gör
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+tau, K = 0.5, 1.0
+hedef = 100.0
+dt, sure = 0.005, 4.0
+n = int(sure / dt)
+t = np.linspace(0, sure, n)
+
+Kp, Ki, Kd = 2.0, 8.0, 0.05
+w = 0.0; integral = 0.0; onceki = hedef
+P_kayit, I_kayit, D_kayit = [], [], []
+for _ in range(n):
+    hata = hedef - w
+    integral += hata * dt
+    turev = (hata - onceki) / dt
+    P_kayit.append(Kp*hata)
+    I_kayit.append(Ki*integral)
+    D_kayit.append(Kd*turev)
+    u = Kp*hata + Ki*integral + Kd*turev
+    onceki = hata
+    w += ((-w + K*u) / tau) * dt
+
+plt.figure(figsize=(8, 4))
+plt.plot(t, P_kayit, label="P katkisi")
+plt.plot(t, I_kayit, label="I katkisi")
+plt.plot(t, D_kayit, label="D katkisi")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Komut katkisi")
+plt.title("PID terimlerinin zamanla katkisi")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+Başta **P** büyük (hata büyük), sonra azalır. **I** yavaşça birikir ve kalıcı komutu üstlenir. **D** yalnızca hata hızla değişirken (başta) kısa bir fren darbesi verir, sonra sıfıra iner.
+
+## 🔬 Adım adım
+1. **Hata:** Her adımda `hata = referans − ölçüm`.
+2. **P:** `Kp*hata` — anlık, orantılı tepki. Tek başına kalıcı hata bırakır.
+3. **I:** `integral += hata*dt`, sonra `Ki*integral` — geçmiş hatayı biriktirip kalıcı hatayı siler.
+4. **D:** `(hata − önceki_hata)/dt`, sonra `Kd*türev` — hatanın eğimini frenleyerek aşımı bastırır.
+5. **Topla ve uygula:** `u = Kp*hata + Ki*integral + Kd*türev`; bu komutu plant'e ver, bir adım ilerlet, döngüyü tekrarla.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`dt`'yi formüllerde unutmak:** Integral `hata*dt` ile birikmeli, türev `/dt` ile bölünmeli. `dt`'yi atlarsan `Ki` ve `Kd` kazançların örnekleme periyoduna gizlice bağlanır; periyodu değiştirince ayarın bozulur. `dt`'yi her zaman açıkça koy.
+</Callout>
+
+<Callout type="uyari">
+**D terimini ham ölçüme uygulamak:** Türev gürültüyü devasa büyütür — sensördeki minik titreşim, `de/dt`'de devasa sıçramalara dönüşür ve aktüatörü titretir. Gerçek sistemlerde D ya filtrelenir ya da hata yerine ölçümün türevine uygulanır (bir sonraki ders). Saf D'ye körü körüne güvenme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/pid-kontrol/ex1"
+  prompt="Bir PID adimini hesapla. hata=10, integral=4, onceki_hata=12, dt=0.1, Kp=2, Ki=1, Kd=0.5. integral'i guncelle (integral += hata*dt), turev = (hata-onceki_hata)/dt, u = Kp*hata+Ki*integral+Kd*turev. u'yu print et."
+  starterCode={`hata = 10; integral = 4; onceki_hata = 12; dt = 0.1\nKp, Ki, Kd = 2, 1, 0.5\n# integral += ...\n# turev = ...\n# u = ...\nprint(round(u, 3))`}
+  tests={`assert abs(integral - 5.0) < 1e-9, "integral = 4 + 10*0.1 = 5.0"\nassert abs(turev - (-20.0)) < 1e-9, "turev = (10-12)/0.1 = -20"\nassert abs(u - (2*10 + 1*5.0 + 0.5*(-20))) < 1e-9, "u = 20 + 5 - 10 = 15"`}
+  hintOnFail={`Sirayla: integral = 4 + 10*0.1 = 5. turev = (10-12)/0.1 = -20. u = 2*10 + 1*5 + 0.5*(-20) = 15.`}
+  solution={`hata = 10; integral = 4; onceki_hata = 12; dt = 0.1\nKp, Ki, Kd = 2, 1, 0.5\nintegral += hata*dt\nturev = (hata - onceki_hata)/dt\nu = Kp*hata + Ki*integral + Kd*turev\nprint(round(u, 3))`}
+/>
+
+## 📝 Özet
+- **PID** = `Kp·e + Ki·∫e + Kd·de/dt`; endüstrinin en yaygın kontrolcüsü.
+- **P**: anlık hata, hızlı ama kalıcı hata bırakır.
+- **I**: biriken hata, kalıcı hatayı siler ama aşım/windup getirir.
+- **D**: hatanın eğimi, aşımı frenler ama gürültüye duyarlı.
+- Tipik yol: P ile başla → I ile kalıcı hatayı sil → D ile aşımı bastır.
+- Ayrık uygulamada `integral += hata*dt` ve `türev = Δhata/dt` — `dt`'yi asla unutma.

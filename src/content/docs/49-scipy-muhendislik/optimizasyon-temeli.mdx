@@ -1,0 +1,135 @@
+---
+title: "scipy.optimize.minimize: Kısıtsız ve Kısıtlı Minimizasyon"
+description: "Amaç fonksiyonu, Nelder-Mead ve BFGS yöntemleri, kısıtlı optimizasyon — parametre kestirimi ve yörünge optimizasyonunun matematiksel temeli"
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`scipy.optimize.minimize` ile bir **amaç fonksiyonunu** (objective function = en aza indirmek istediğin büyüklük) nasıl minimize edeceğini öğreneceksin. Kısıtsız ve kısıtlı problemleri, `Nelder-Mead` (türevsiz) ve `BFGS` (gradyan tabanlı) yöntemlerini ayırt edeceksin. Parametre kestirimi, yörünge ve enerji optimizasyonunun hepsi burada başlar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sisli bir vadide en alçak noktayı bulmak.** Gözlerin bağlı, bir dağ vadisindesin ve en dipteki noktayı arıyorsun. İki strateji var: (1) Ayağınla etrafı yoklayıp en dik iniş yönünü bul ve oraya yürü — bu **gradyan** kullanan `BFGS`'tir, hızlıdır ama eğimi hissedebilmen gerekir. (2) Üç ayağını üçgen gibi koyup en yüksek köşeyi sürekli aşağı katlamak — bu türev gerektirmeyen `Nelder-Mead`'dir, yavaş ama eğim bilmeden çalışır. `minimize` her iki yürüyüşü de senin yerine yapar.
+</Callout>
+
+## 📖 Kavram
+Optimizasyon, bir **amaç fonksiyonunu** `f(x)` en küçük (veya en büyük) yapan `x`'i bulmaktır. Mekatronikte `x` genelde bir **parametre vektörüdür** (PID kazançları, model katsayıları, eklem açıları) ve `f` bir **maliyettir** (hata karesi, enerji tüketimi, geçiş süresi).
+
+`scipy.optimize.minimize(fun, x0, method=..., ...)`:
+- `fun` → minimize edilecek fonksiyon; tek argüman alır (parametre vektörü) ve **tek skaler** döndürür.
+- `x0` → başlangıç tahmini; iyi bir başlangıç yerel minimuma düşmeyi azaltır.
+- `method` → kullanılacak algoritma.
+
+| Yöntem | Türev gerekir mi | Ne zaman |
+|---|---|---|
+| `Nelder-Mead` | Hayır (simplex) | Gürültülü/türevsiz fonksiyon, az boyut |
+| `BFGS` | Evet (yaklaşık gradyan) | Pürüzsüz fonksiyon, hızlı yakınsama |
+| `L-BFGS-B` | Evet | Çok boyutlu + **kutu kısıtı** (sınır) |
+| `SLSQP` | Evet | **Eşitlik/eşitsizlik kısıtlı** problemler |
+
+**Kısıtlı optimizasyon:** Gerçek mühendislikte değişkenler serbest değildir — motor torku sınırlıdır, açılar bir aralıkta olmalıdır. `bounds` (kutu sınırı) ve `constraints` (genel kısıt) ile bu sınırları tanımlarsın.
+
+## ▶️ Canlı Örnek — Kısıtsız: Rosenbrock Vadisi
+Rosenbrock, optimizasyon yöntemlerini test eden klasik "muz vadisi" fonksiyonudur; minimumu `(1, 1)` noktasındadır.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.optimize import minimize
+
+# Rosenbrock: minimum (1, 1) noktasinda, f=0
+def f(p):
+    x, y = p
+    return (1 - x)**2 + 100 * (y - x**2)**2
+
+x0 = np.array([-1.2, 1.0])
+
+res_nm  = minimize(f, x0, method="Nelder-Mead")
+res_bfgs = minimize(f, x0, method="BFGS")
+
+print("Nelder-Mead ->", np.round(res_nm.x, 3),  "adim:", res_nm.nit)
+print("BFGS        ->", np.round(res_bfgs.x, 3), "adim:", res_bfgs.nit)
+print("Beklenen minimum: [1. 1.]")`} />
+
+### Parametre Kestirimi: Maliyet Olarak Hata Karesi
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.optimize import minimize
+
+rng = np.random.default_rng(1)
+t = np.linspace(0, 4, 60)
+# Olculen sonum: y = A * exp(-b t)  (A=3, b=0.8) + gurultu
+y_olcum = 3.0 * np.exp(-0.8 * t) + rng.normal(0, 0.05, t.size)
+
+# Amac: model ile olcum arasindaki HATA KARELERI toplamini en aza indir
+def maliyet(p):
+    A, b = p
+    tahmin = A * np.exp(-b * t)
+    return np.sum((tahmin - y_olcum)**2)
+
+res = minimize(maliyet, x0=[1.0, 1.0], method="Nelder-Mead")
+A_hat, b_hat = res.x
+print("Kestirilen A:", round(A_hat, 3), "(gercek 3.0)")
+print("Kestirilen b:", round(b_hat, 3), "(gercek 0.8)")`} />
+
+### Kısıtlı: Sınırlı Motor Torkuyla Minimum
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.optimize import minimize
+
+# f(x) = (x - 5)^2 ; minimum normalde x=5 te
+# Ama tork siniri: x en fazla 3 olabilir (bounds)
+f = lambda x: (x[0] - 5.0)**2
+
+res = minimize(f, x0=[0.0], method="L-BFGS-B", bounds=[(0.0, 3.0)])
+print("Kisitli minimum x:", round(res.x[0], 3), "(sinir 3'e dayandi)")
+print("Bu noktadaki deger:", round(res.fun, 3))`} />
+
+## 🔬 Adım adım
+1. **Amaç fonksiyonunu** tek skaler döndürecek şekilde yaz; girdi parametre vektörü, çıktı maliyet.
+2. İyi bir `x0` başlangıç tahmini seç — fiziksel bilginden gelen kaba değer idealdir.
+3. Fonksiyon pürüzsüzse `BFGS`, gürültülü/türevsizse `Nelder-Mead` seç.
+4. Değişkenlerin fiziksel sınırı varsa `bounds` ile `L-BFGS-B`, genel kısıt varsa `constraints` ile `SLSQP` kullan.
+5. `res.x` (bulunan parametre), `res.fun` (maliyet) ve `res.success` (yakınsadı mı) alanlarını **mutlaka** kontrol et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`res.success`'i kontrol etmemek.** `minimize` her zaman bir sonuç döndürür — ama yakınsamamış olabilir. `res.success` `False` ise `res.x`'e güvenme; `res.message`'ı oku. Sessizce yanlış parametre kullanmak, kestiriminin çökmesinin en sık sebebidir.
+</Callout>
+
+<Callout type="uyari">
+**Yerel minimuma takılmak.** Gradyan tabanlı yöntemler en yakın çukura iner; global minimum başka yerde olabilir. Çözüm: farklı `x0` değerleriyle birkaç kez dene, ya da `scipy.optimize.differential_evolution` gibi global bir yöntem kullan. Tek bir başlangıçla "minimum buldum" deme.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — gerçek kontrol kütüphanesi.** PID ayarı, LQR ve transfer fonksiyonu optimizasyonu için endüstride `python-control` kullanılır. Tarayıcıda çalışmaz; yerelde:
+
+```bash
+uv pip install control
+uv run python -c "import control; print(control.__version__)"
+```
+
+`minimize` ile kurduğun "maliyeti en aza indir" mantığı aynen geçerlidir; `control` sadece sistem modelini ve hazır maliyet metriklerini ekler.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/optimizasyon-temeli/ex1"
+  prompt="f(x) = (x - 4)**2 + 7 fonksiyonunu scipy.optimize.minimize ile (Nelder-Mead) minimize et; bulunan x'i 'x_min' değişkenine ata. (Beklenen: x≈4)"
+  starterCode={`import numpy as np\nfrom scipy.optimize import minimize\ndef f(p):\n    return (p[0] - 4.0)**2 + 7.0\n# res = ...\n# x_min = ...`}
+  tests={`assert abs(x_min - 4.0) < 1e-2`}
+  hintOnFail={`res = minimize(f, x0=[0.0], method="Nelder-Mead"); x_min = res.x[0]`}
+  solution={`import numpy as np\nfrom scipy.optimize import minimize\ndef f(p):\n    return (p[0] - 4.0)**2 + 7.0\nres = minimize(f, x0=[0.0], method="Nelder-Mead")\nx_min = res.x[0]`}
+/>
+
+## 📝 Özet
+- `minimize(fun, x0, method=...)` bir **amaç fonksiyonunu** en küçük yapan parametreyi bulur; `fun` tek skaler döndürmeli.
+- `Nelder-Mead` türev istemez (gürültülü/türevsiz), `BFGS` gradyanla hızlı yakınsar (pürüzsüz).
+- Sınır için `bounds` + `L-BFGS-B`, genel kısıt için `constraints` + `SLSQP`.
+- Parametre kestirimi = "model ile ölçüm arası **hata karelerini** minimize et" problemidir.
+- Her zaman `res.success` ve `res.x`'i kontrol et; yerel minimuma karşı farklı `x0`'larla dene.

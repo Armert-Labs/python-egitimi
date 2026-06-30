@@ -1,0 +1,206 @@
+---
+title: "Proje: Seri Sensör Telemetri Okuyucu"
+description: "Seri sensör telemetrisini oku, çerçeveleme + struct + checksum ile parse et, CSV'ye kaydet ve özetle — uçtan uca veri toplama (data logger)"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede uçtan uca bir **veri toplayıcı** (data logger) kuracaksın: bir sensörün seri porttan akıttığı **ikili telemetriyi** çerçeveleyerek ayıkla, `struct` ile çöz, **checksum** ile doğrula, geçerli ölçümleri **CSV'ye** kaydet ve sonunda **özet istatistik** çıkar. Track boyunca öğrendiğin framing + struct + checksum derslerini gerçek bir veri hattında birleştirir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Konserve fabrikasının kalite hattı:** Banttan üst üste konserveler (bayt akışı) geliyor. Önce her konservenin **kapağını** (START baytı) bulup birbirinden ayırırsın (framing). Sonra etiketini okur, içindekini **çözersin** (struct). Bozuk/sızdıran olanları **eler atarsın** (checksum). Sağlamları kayıt defterine yazar (CSV), gün sonunda "kaç adet, ortalama ağırlık ne" raporu çıkarırsın (özet). Veri toplayıcı tam bu kalite hattıdır: ayıkla → çöz → doğrula → kaydet → özetle.
+</Callout>
+
+## 🗺️ Plan
+Projeyi beş parçaya bölüyoruz; ilk dördü tarayıcıda canlı, sonuncusu (gerçek port) yerelde:
+
+1. **Çerçeve ayıklayıcı** — bayt akışından paketleri ayır (framing durum makinesi).
+2. **Paket çözücü** — her paketi `struct` ile sayılara çöz.
+3. **Bütünlük süzgeci** — checksum tutmayan paketleri ele.
+4. **CSV kaydedici + özet** — geçerli ölçümleri yaz, istatistik çıkar.
+5. **Gerçek port entegrasyonu** — pyserial ile canlı akışa bağla (Pro Mod).
+
+**Paket biçimi:** `[START=0x7E][LEN][id:uint8][sicaklik:int16][nem:uint16][CHECKSUM]`
+- `LEN` = gövde uzunluğu (id+sicaklik+nem = 5 bayt)
+- `CHECKSUM` = gövdenin XOR'u
+- Sayılar **big-endian** (`>`), sıcaklık 0.1°C ölçekli (signed), nem 0.01% ölçekli.
+
+## 🧩 Parça 1+2+3 — Ayıkla, çöz, doğrula (canlı)
+Aşağıdaki kod akıştan paketleri ayıklar, `struct` ile çözer ve checksum ile süzer — hepsi bir arada, tarayıcıda çalışır. Akışa bilerek **çöp** ve **bozuk** bir paket koyduk:
+
+<PyCell code={`import struct
+
+START = 0x7E
+GOVDE_BICIM = ">BhH"                 # id:uint8, sicaklik:int16, nem:uint16
+GOVDE_BOYUT = struct.calcsize(GOVDE_BICIM)   # 5 bayt
+
+def xor_cs(veri):
+    cs = 0
+    for b in veri:
+        cs ^= b
+    return cs
+
+def paketleri_ayikla(akis):
+    """Framing durum makinesi: gecerli, checksum'i tutan paketleri verir."""
+    sonuc = []
+    durum = "ARA"
+    uzunluk = 0
+    govde = bytearray()
+    for bayt in akis:
+        if durum == "ARA":
+            if bayt == START:
+                durum = "LEN"
+        elif durum == "LEN":
+            uzunluk = bayt
+            govde = bytearray()
+            durum = "VERI" if 0 < uzunluk < 64 else "ARA"   # LEN'e ust sinir
+        elif durum == "VERI":
+            govde.append(bayt)
+            if len(govde) == uzunluk:
+                durum = "CS"
+        elif durum == "CS":
+            if xor_cs(govde) == bayt:      # checksum TUTUYOR mu?
+                sonuc.append(bytes(govde))
+            durum = "ARA"                  # tutsa da tutmasa da yeni paket bekle
+    return sonuc
+
+def govde_coz(govde):
+    if len(govde) != GOVDE_BOYUT:
+        return None
+    sid, sic, nem = struct.unpack(GOVDE_BICIM, govde)
+    return {"id": sid, "sicaklik": sic / 10.0, "nem": nem / 100.0}
+
+def paket_yap(sid, sic_ham, nem_ham):
+    govde = struct.pack(GOVDE_BICIM, sid, sic_ham, nem_ham)
+    return bytes([START, len(govde)]) + govde + bytes([xor_cs(govde)])
+
+# Sahte bir akis kuralim: 2 saglam paket + bozuk checksum + arada cop
+saglam1 = paket_yap(1, 235, 4550)     # 23.5 C, 45.5 %
+saglam2 = paket_yap(1, 238, 4490)     # 23.8 C, 44.9 %
+bozuk = bytearray(paket_yap(1, 999, 5000)); bozuk[-1] ^= 0xFF   # checksum boz
+akis = bytes([0x11, 0x22]) + saglam1 + bytes([0x00]) + bozuk + saglam2
+
+ham_paketler = paketleri_ayikla(akis)
+print("checksum'i tutan paket sayisi:", len(ham_paketler))   # bozuk elendi -> 2
+for g in ham_paketler:
+    print("  ", govde_coz(g))`} />
+
+## 🧩 Parça 4 — CSV kaydet ve özetle (canlı)
+Geçerli ölçümleri CSV'ye yazıp (bellek içi `io.StringIO` ile gösteriyoruz) `numpy` ile özet istatistik çıkarıyoruz. Aynı `csv`/dosya mantığı gerçek dosyada birebir çalışır:
+
+<PyCell packages={['numpy']} code={`import csv
+import io
+import numpy as np
+
+# Parca 1-3'ten gelen, cozulmus gecerli olcumler (ornek):
+olcumler = [
+    {"id": 1, "sicaklik": 23.5, "nem": 45.5},
+    {"id": 1, "sicaklik": 23.8, "nem": 44.9},
+    {"id": 1, "sicaklik": 24.1, "nem": 44.2},
+    {"id": 1, "sicaklik": 23.9, "nem": 45.0},
+]
+
+# 1) CSV'ye yaz (gercekte: open("log.csv", "w", newline=""))
+tampon = io.StringIO()
+yazici = csv.DictWriter(tampon, fieldnames=["id", "sicaklik", "nem"])
+yazici.writeheader()
+yazici.writerows(olcumler)
+print("--- CSV icerigi ---")
+print(tampon.getvalue())
+
+# 2) Ozet istatistik
+sicakliklar = np.array([o["sicaklik"] for o in olcumler])
+nemler = np.array([o["nem"] for o in olcumler])
+print("--- Ozet ---")
+print(f"olcum sayisi : {sicakliklar.size}")
+print(f"sicaklik ort : {sicakliklar.mean():.2f} C  (min {sicakliklar.min()}, max {sicakliklar.max()})")
+print(f"sicaklik std : {sicakliklar.std():.3f} C")
+print(f"nem ort      : {nemler.mean():.2f} %")`} />
+
+## 🧩 Parça 5 — Gerçek seri porta bağla (STATİK, Pro Mod)
+Yukarıdaki tüm mantık aynen kalır; tek değişiklik, baytların artık `pyserial`'dan **akıyor** olması. Akan veri için parser durumunu **çağrılar arasında koruyan** bir sınıf kullanırız:
+
+```python
+# uv pip install pyserial numpy
+import serial
+import struct
+import csv
+
+START = 0x7E
+GOVDE_BICIM = ">BhH"
+
+class AkanParser:
+    """Parca parca gelen baytlari besle; tamamlanan gecerli paketleri ver."""
+    def __init__(self):
+        self.durum = "ARA"; self.uzunluk = 0; self.govde = bytearray()
+
+    def besle(self, yeni_baytlar):
+        cikti = []
+        for bayt in yeni_baytlar:
+            if self.durum == "ARA":
+                if bayt == START: self.durum = "LEN"
+            elif self.durum == "LEN":
+                self.uzunluk = bayt; self.govde = bytearray()
+                self.durum = "VERI" if 0 < bayt < 64 else "ARA"
+            elif self.durum == "VERI":
+                self.govde.append(bayt)
+                if len(self.govde) == self.uzunluk: self.durum = "CS"
+            elif self.durum == "CS":
+                cs = 0
+                for b in self.govde: cs ^= b
+                if cs == bayt: cikti.append(bytes(self.govde))
+                self.durum = "ARA"
+        return cikti
+
+parser = AkanParser()
+with serial.Serial("/dev/ttyUSB0", 115200, timeout=0.1) as ser, \
+     open("log.csv", "w", newline="") as f:
+    yazici = csv.DictWriter(f, fieldnames=["id", "sicaklik", "nem"])
+    yazici.writeheader()
+    try:
+        while True:
+            veri = ser.read(256)                    # eldeki baytlari al
+            for govde in parser.besle(veri):
+                sid, sic, nem = struct.unpack(GOVDE_BICIM, govde)
+                yazici.writerow({"id": sid, "sicaklik": sic/10, "nem": nem/100})
+                f.flush()                           # satiri hemen diske yaz
+    except KeyboardInterrupt:
+        print("kayit durduruldu.")
+```
+
+## ✅ Kontrol Listesi
+- [ ] Parser, akışın başındaki **çöp** baytları atlayıp ilk START'ta senkronize oluyor mu?
+- [ ] `LEN` alanına **üst sınır** konuldu mu (bozuk uzunluk parser'ı kilitlemesin)?
+- [ ] **Checksum tutmayan** paket eleniyor, asla CSV'ye yazılmıyor mu?
+- [ ] `struct` biçimi cihazla **birebir** aynı mı (endianness, signed/unsigned, ölçek)?
+- [ ] Akan veride parser **durumunu çağrılar arasında koruyor** mu (paket ikiye bölünse bile)?
+- [ ] CSV başlığı bir kez yazılıp her satır `flush` ile diske gidiyor mu (çökmede veri kaybı olmasın)?
+- [ ] Özet istatistik (ortalama/min/max/std) doğru hesaplanıyor mu?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bozuk paketi CSV'ye yazmak:** Checksum kontrolünü atlarsan ya da "yazdıktan sonra" yaparsan, bozuk ölçümler veri setini kirletir ve analizini bozar. Sıralama net olmalı: **önce doğrula, sonra kaydet**. Tutmayan paket hiç kaydedilmez.
+</Callout>
+
+<Callout type="uyari">
+**Paketin tek `read()`'te geleceğini varsaymak:** `ser.read()` paketin yarısını döndürebilir. Tek seferlik `paketleri_ayikla` yerine, gerçek akışta **durumunu koruyan** `AkanParser.besle()` kullan; yoksa sınırda bölünen paketler kaybolur.
+</Callout>
+
+<Callout type="uyari">
+**`flush` etmeden uzun süre kayıt:** Veri tamponda beklerken program/çip çökerse son ölçümler diske yazılmadan kaybolur. Kritik kayıtta her satırdan sonra `f.flush()` yap; biraz yavaşlatır ama veri güvenliğini artırır.
+</Callout>
+
+## 📝 Özet
+- Bu proje **framing + struct + checksum**'ı gerçek bir veri toplama hattında birleştirir
+- Akış: **ayıkla** (durum makinesi) → **çöz** (`struct.unpack`) → **doğrula** (checksum) → **kaydet** (CSV) → **özetle** (numpy)
+- Parser, çöp/bozuk veriye dayanıklı: START'ta senkronize olur, `LEN`'e üst sınır koyar, checksum'sız paketi eler
+- **Önce doğrula, sonra kaydet**; bozuk paket asla CSV'ye girmez
+- Gerçek akışta parser **durumunu çağrılar arasında korumalı**; paket ikiye bölünebilir
+- CSV'de `flush` ile veri kaybına karşı korun; özet istatistikle ölçümleri anlamlandır
+- Tüm çözme/doğrulama mantığı tarayıcıda canlı çalışır; yalnızca port erişimi Pro Mod: `uv pip install pyserial numpy`

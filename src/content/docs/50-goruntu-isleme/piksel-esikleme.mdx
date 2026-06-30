@@ -1,0 +1,208 @@
+---
+title: "Parlaklık, Eşikleme ve Renk Maskeleme"
+description: "Parlaklık/kontrast, eşikleme (threshold, Otsu) ve HSV ile renge göre nesne ayıklama; robot görüsünün en temel işlemi"
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir görüntüyü "anlamlandırmanın" en temel ilk adımını öğreneceksin: piksel değerlerini **eşikten** (threshold) geçirerek nesneyi arka plandan ayırmak. Parlaklık/kontrastı bir formülle ayarlayacak, otomatik eşik seçen **Otsu** yöntemini elle hesaplayacak ve en güçlüsü — bir nesneyi **rengine göre** ayıklamak için **HSV maskeleme** yapacaksın (ör. kırmızı topu sahnede bulmak). Bunların matematiğini saf numpy ile canlı göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Fotokopi makinesinin "açık/koyu" düğmesi:** Eski bir fotokopi makinesinde bir kadran vardır: belli bir koyuluğun üstündeki her şey siyah, altındaki her şey beyaz basılır. Eşikleme tam olarak budur — tek bir sınır çizersin, "bundan parlak olan nesne, olmayan arka plan" dersin. **Otsu** ise bu kadranı senin yerine ayarlayan akıllı bir motor gibidir: görüntünün histogramına bakıp en iyi ayrımı yapan sınırı kendisi bulur. **HSV maskeleme** ise siyah-beyaz yerine "şu renk tonundaki her şeyi seç" diyen renkli bir süzgeçtir.
+</Callout>
+
+## 📖 Kavram
+
+### Parlaklık ve kontrast (doğrusal dönüşüm)
+Her piksele uygulanan en basit işlem **doğrusal**dır: `cikti = a * giris + b`.
+- `b` (bias) → **parlaklık**: hepsini yukarı/aşağı kaydırır.
+- `a` (gain/kazanç) → **kontrast**: değerleri 128 etrafında açar (`a>1`) veya toplar (`a<1`).
+
+`uint8` taştığı için işlemi `float`'ta yapıp `np.clip(0, 255)` ile sınırlamak şarttır.
+
+### Eşikleme (thresholding)
+En temel ayrım: `ikili = (gri > T)`. `T`'den parlak pikseller `True` (nesne, 255), diğerleri `False` (arka plan, 0). Sonuç **ikili görüntü** (binary image): sadece 0 ve 255. Robot görüsünde "nesne neresi?" sorusunun ilk yaklaşık cevabı budur.
+
+### Otsu yöntemi: eşiği otomatik seç
+Sabit `T` ışık değişince bozulur. **Otsu** her olası eşiği dener ve **sınıflar-arası varyansı** (between-class variance) en büyük yapan `T`'yi seçer. Sezgi: iyi bir eşik, "nesne" ve "arka plan" gruplarının ortalamalarını birbirinden olabildiğince **uzak**, kendi içlerinde olabildiğince **derli toplu** yapar. Histogramı iki tepeli (bimodal) olan görüntülerde mükemmel çalışır.
+
+Matematiksel olarak, eşik `t` için:
+- `w0(t), w1(t)` → iki grubun piksel oranları (ağırlık).
+- `μ0(t), μ1(t)` → iki grubun ortalama parlaklığı.
+- Sınıflar-arası varyans: `σ²(t) = w0 · w1 · (μ0 − μ1)²`. En büyük `σ²` veren `t` = Otsu eşiği.
+
+### HSV ile renk maskeleme
+RGB'de "kırmızı" tanımlamak zordur (parlak kırmızı, koyu kırmızı, gölgedeki kırmızı çok farklı `(R,G,B)` değerleri verir). **HSV**'de renk tek eksene (**Hue**) toplanır; ışık değişimi çoğunlukla `V`'yi etkiler, `H`'yi değil. Bu yüzden "şu Hue aralığındaki ve yeterince doygun (`S`) pikselleri seç" kuralı, gerçek dünyada **çok daha sağlam** çalışır. Bu, renkli nesne takibinin (kırmızı top, sarı bant) kalbidir.
+
+## ▶️ Canlı Örnek
+
+### Parlaklık ve kontrast
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# 0..255 arasi rastgele bir gri "goruntu" (uretilmis veri)
+rng = np.random.default_rng(0)
+gri = rng.integers(40, 180, size=(4, 6)).astype(np.uint8)
+print("Orijinal ortalama:", round(float(gri.mean()), 1))
+
+def ayarla(img, a, b):
+    # float'ta yap, tasmayi kes, uint8'e don
+    out = a * img.astype(np.float32) + b
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+parlak  = ayarla(gri, 1.0, 50)    # +50 parlaklik
+kontrast = ayarla(gri, 1.8, -100) # kontrasti ac (128 etrafinda)
+
+print("Parlaklik +50  -> ort:", round(float(parlak.mean()), 1))
+print("Kontrast x1.8  -> std (yayilim):", round(float(kontrast.std()), 1),
+      "(orijinal std:", round(float(gri.std()), 1), ")")`} />
+
+### Eşikleme: nesneyi arka plandan ayır
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Ortada parlak bir "nesne", cevresi koyu arka plan
+gri = np.full((5, 7), 30, dtype=np.uint8)   # koyu arka plan
+gri[1:4, 2:5] = 200                          # parlak nesne
+
+T = 128
+ikili = (gri > T).astype(np.uint8) * 255     # True->255, False->0
+
+print("Gri goruntu:")
+print(gri)
+print("Esiklenmis (T=128):")
+print(ikili)
+print("Nesne piksel orani:", round(float((ikili > 0).mean()), 3))`} />
+
+### Otsu eşiğini elle hesapla
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Iki tepeli (bimodal) bir goruntu uretelim: koyu + parlak iki grup
+rng = np.random.default_rng(1)
+koyu   = rng.normal(60,  12, size=2000)
+parlak = rng.normal(190, 15, size=2000)
+gri = np.clip(np.concatenate([koyu, parlak]), 0, 255).astype(np.uint8)
+
+# Histogram (256 kova)
+hist = np.bincount(gri.ravel(), minlength=256).astype(np.float64)
+toplam = hist.sum()
+p = hist / toplam                      # olasilik
+yogunluk = np.arange(256)
+
+# Her esik t icin siniflar-arasi varyans: w0*w1*(mu0-mu1)^2
+w0 = np.cumsum(p)                       # <=t grubunun agirligi
+w1 = 1.0 - w0
+mu_kumul = np.cumsum(p * yogunluk)
+mu_toplam = mu_kumul[-1]
+# 0'a bolmeyi onlemek icin maske
+gecerli = (w0 > 1e-9) & (w1 > 1e-9)
+mu0 = np.divide(mu_kumul, w0, out=np.zeros_like(w0), where=gecerli)
+mu1 = np.divide(mu_toplam - mu_kumul, w1, out=np.zeros_like(w1), where=gecerli)
+sigma_b = w0 * w1 * (mu0 - mu1) ** 2
+sigma_b[~gecerli] = 0
+
+otsu_t = int(np.argmax(sigma_b))
+print("Otsu esigi (otomatik):", otsu_t)
+print("Iki grup arasinda, beklenen ~125 civari")
+ikili = (gri > otsu_t)
+print("Parlak grup orani:", round(float(ikili.mean()), 3))`} />
+
+### HSV maskeleme: kırmızı nesneyi rengine göre ayıkla
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib.colors import rgb_to_hsv
+
+# Sahne: cogu yesil/mavi arka plan, ortada kirmizi bir "top"
+H, W = 6, 8
+sahne = np.zeros((H, W, 3), dtype=np.uint8)
+sahne[:, :] = [40, 120, 60]          # yesilimsi arka plan
+sahne[2:4, 3:6] = [200, 30, 30]      # kirmizi nesne
+
+# HSV'ye gec (0..1 float ister)
+hsv = rgb_to_hsv(sahne.astype(np.float32) / 255.0)
+Hue = hsv[..., 0] * 360.0            # 0..360 derece
+Sat = hsv[..., 1]                    # 0..1
+Val = hsv[..., 2]
+
+# Kirmizi: Hue ~0 (veya ~360), yuksek doygunluk
+kirmizi_maske = ((Hue < 20) | (Hue > 340)) & (Sat > 0.4) & (Val > 0.3)
+
+print("Maske (1 = kirmizi nesne):")
+print(kirmizi_maske.astype(int))
+print("Bulunan kirmizi piksel sayisi:", int(kirmizi_maske.sum()))
+# Nesnenin merkezi (satir, sutun ortalamasi)
+ys, xs = np.where(kirmizi_maske)
+print("Nesne merkezi (y, x):", round(ys.mean(),1), round(xs.mean(),1))`} />
+
+## 🔬 Adım adım
+1. **Griye geç** (renk gerekmiyorsa): eşikleme tek kanalda yapılır.
+2. **Parlaklık/kontrast** gerekiyorsa `a*img+b` formülünü `float`'ta uygula, `clip(0,255)`, `uint8`'e dön.
+3. **Sabit eşik:** `ikili = gri > T`. İyi `T`'yi bilmiyorsan histograma bak.
+4. **Otsu:** histogramı çıkar, her `t` için `w0·w1·(μ0−μ1)²` hesapla, `argmax` ile en iyi `t`'yi seç.
+5. **Renge göre ayıklama:** RGB→HSV, sonra Hue/Sat/Val aralık kuralıyla **maske** üret.
+6. **Merkez/konum:** maskenin `True` piksellerinin ortalama `(y, x)`'i = nesnenin yaklaşık konumu.
+
+## ▶️ Statik Örnek (Pro Mod — cv2 karşılığı)
+
+Yukarıdaki matematiği OpenCV tek satırlarla yapar. **Tarayıcıda çalışmaz; Pro Mod.**
+
+```python
+import cv2
+import numpy as np
+
+img = cv2.imread("sahne.jpg")          # BGR
+gri = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+# Sabit esik
+_, ikili = cv2.threshold(gri, 128, 255, cv2.THRESH_BINARY)
+
+# Otsu (esigi otomatik secer; T=0 verilir, OTSU bayragi hesaplar)
+otsu_t, otsu = cv2.threshold(gri, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+print("Otsu esigi:", otsu_t)
+
+# HSV ile kirmizi maske (cv2'de H araligi 0..179!)
+hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+alt1, ust1 = np.array([0, 100, 80]),   np.array([10, 255, 255])
+alt2, ust2 = np.array([170, 100, 80]), np.array([179, 255, 255])
+maske = cv2.inRange(hsv, alt1, ust1) | cv2.inRange(hsv, alt2, ust2)
+cv2.imwrite("kirmizi_maske.png", maske)
+```
+
+<Callout type="ipucu">
+**cv2'de Hue 0–179'dur, 0–360 değil!** OpenCV, Hue'yu `uint8`'e sığdırmak için ikiye böler (0–179). matplotlib/diğer araçlarda 0–360. Kırmızı, Hue çemberinin **iki ucundadır** (0 ve 360/179 yakını), bu yüzden iki ayrı aralık (`inRange`) birleştirilir. Pro Mod: `uv pip install opencv-python numpy`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sabit eşik ışıkla bozulur.** Bir sahnede iyi çalışan `T=128`, bulut geçince ya da lamba değişince işe yaramaz. Sabit eşik yerine **Otsu** (otomatik) veya **adaptif eşik** (her bölgeye yerel eşik) kullan; renkli nesnede ise eşik yerine **HSV maske** daha dayanıklıdır.
+</Callout>
+
+<Callout type="uyari">
+**HSV'de Hue ölçeği kütüphaneye göre değişir.** matplotlib/scikit-image'da 0–1 ya da 0–360, OpenCV'de 0–179. Bir kütüphanede bulduğun renk aralığını diğerine **ölçekleyerek** taşı, yoksa maskebos çıkar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/piksel-esikleme/ex1"
+  prompt="gri görüntü verili (uint8). Otsu yerine basit bir kural: eşiği görüntünün ORTALAMASI yap. Ortalamadan büyük pikselleri 255, diğerlerini 0 yapan ikili (binary) görüntüyü 'ikili' değişkenine ata, dtype uint8."
+  starterCode={`import numpy as np\ngri = np.array([[10,200,30],[255,128,40],[90,140,255]], dtype='uint8')\n# T = ...\n# ikili = ...`}
+  tests={`import numpy as np\nT = gri.mean()\nbek = ((gri > T) * 255).astype('uint8')\nassert ikili.dtype == np.uint8\nassert np.array_equal(ikili, bek), "Esik = ortalama olmali"`}
+  hintOnFail={`T = gri.mean(); ikili = ((gri > T) * 255).astype('uint8'). Boolean maske True->1, *255 ile 255 yapar.`}
+  solution={`import numpy as np\ngri = np.array([[10,200,30],[255,128,40],[90,140,255]], dtype='uint8')\nT = gri.mean()\nikili = ((gri > T) * 255).astype('uint8')`}
+/>
+
+## 📝 Özet
+- **Parlaklık/kontrast** = doğrusal dönüşüm `a*img+b`; `float`'ta yap, `clip(0,255)`, `uint8`'e dön.
+- **Eşikleme:** `gri > T` → ikili görüntü; nesneyi arka plandan ayırmanın en temel yolu.
+- **Otsu:** histogramdan `w0·w1·(μ0−μ1)²`'yi en büyük yapan eşiği **otomatik** seçer; iki tepeli histogramda mükemmel.
+- **HSV maskeleme:** renk tek eksene (Hue) toplandığı için renge göre ayıklama RGB'den çok daha sağlam; kırmızı nesne Hue çemberinin iki ucundadır.
+- cv2 karşılığı: `cv2.threshold` (+`THRESH_OTSU`), `cv2.inRange` — ama cv2'de **Hue 0–179**.

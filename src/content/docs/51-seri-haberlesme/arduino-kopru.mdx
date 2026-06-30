@@ -1,0 +1,166 @@
+---
+title: "Arduino/STM32 Köprüsü"
+description: "Mikrodenetleyiciyle konuşma: komut gönder (LED/servo/motor), yanıt oku, el sıkışma (handshake) — PC ile gömülü sistem arasında gerçek köprü, Pro Mod"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar öğrendiklerini birleştirip **gerçek köprüyü** kuracaksın: Python (PC) bir mikrodenetleyiciye (Arduino/STM32) komut gönderir (LED yak, servoyu döndür, motoru sür), karşılığında **telemetri** (sensör verisi) okur. Ayrıca bağlantının başında iki tarafın anlaştığını doğrulayan **el sıkışmayı** (handshake) öğreneceksin. Bu, mekatronik bir projenin tam kalbidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telsizle çalışan ekip:** Sen (PC) merkezdesin, sahadaki teknisyen (mikrodenetleyici) telsizle bağlı. Önce "duyuyor musun? — tamam, duyuyorum" diye **el sıkışırsın** (handshake): hat çalışıyor mu, doğru kişi mi karşıda? Sonra net komutlar verirsin: "vananın açısını 90 yap". Teknisyen yapar ve **geri bildirir**: "vana 90'da, basınç 3.2 bar" (telemetri). Tek yönlü bağırmak değil; **komut → onay → durum** döngüsüdür. İyi bir köprü, karşının dinlediğinden ve anladığından emin olarak çalışır.
+</Callout>
+
+## 📖 Kavram
+Bir PC ↔ mikrodenetleyici köprüsünde üç akış vardır:
+
+1. **Komut (PC → MCU):** "LED:1", "SERVO:90" gibi. Önceki derslerdeki çerçeveleme + checksum buraya uygulanır.
+2. **Telemetri (MCU → PC):** Sensör okumaları, durum bilgisi. PC bunları parser'la çözer.
+3. **El sıkışma (handshake):** Bağlantı kurulurken iki tarafın **birbirini tanıması**. Örn PC `b"PING\n"` yollar, MCU `b"PONG\n"` döner. Yanlış cihaz/baud durumunda bu adım hemen başarısız olur ve seni yanlış porttan korur.
+
+Önemli bir gerçek: **Arduino bağlantı açılınca resetlenir** (DTR sinyali yüzünden). Açtıktan sonra **1-2 saniye bekle**; yoksa Arduino daha açılış (boot) mesajları basarken komut yollar ve kaybolur.
+
+Mikrodenetleyici tarafı C/C++ ile yazılır (Arduino `Serial.begin/println`). Python tarafı pyserial'dır. Köprünün iki ucu **aynı protokolde** anlaşmalıdır.
+
+## 📄 Statik Kod — Arduino tarafı (C++, kart üzerinde çalışır)
+```cpp
+// Arduino: satir tabanli komut al, telemetri don
+const int LED = 13;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED, OUTPUT);
+}
+
+void loop() {
+  if (Serial.available()) {
+    String komut = Serial.readStringUntil('\n');  // satir sonuna kadar oku
+    komut.trim();
+    if (komut == "PING") {
+      Serial.println("PONG");                      // el sikisma yaniti
+    } else if (komut == "LED:1") {
+      digitalWrite(LED, HIGH);
+      Serial.println("OK LED ON");
+    } else if (komut == "LED:0") {
+      digitalWrite(LED, LOW);
+      Serial.println("OK LED OFF");
+    } else {
+      Serial.println("ERR bilinmeyen komut");
+    }
+  }
+  // telemetri: her 500 ms'de bir sensor degeri yolla
+  static unsigned long son = 0;
+  if (millis() - son > 500) {
+    son = millis();
+    Serial.print("T:");
+    Serial.println(analogRead(A0));               // ornek sensor
+  }
+}
+```
+
+## 📄 Statik Kod — Python (PC) tarafı (yerelde, Pro Mod)
+```python
+# uv pip install pyserial
+import serial
+import time
+
+def baglan(port, baud=115200):
+    ser = serial.Serial(port, baud, timeout=2)
+    time.sleep(2)                      # Arduino reset sonrasi acilmasini bekle!
+    ser.reset_input_buffer()
+    return ser
+
+def komut_yolla(ser, komut):
+    ser.write((komut + "\n").encode())
+    return ser.readline().decode(errors="replace").strip()
+
+def el_sikis(ser):
+    # PING -> PONG bekle; dogru cihaz/baud mi diye dogrula
+    for _ in range(3):
+        if komut_yolla(ser, "PING") == "PONG":
+            return True
+        time.sleep(0.2)
+    return False
+
+with serial.Serial("/dev/ttyUSB0", 115200, timeout=2) as ser:
+    time.sleep(2); ser.reset_input_buffer()
+    if not el_sikis(ser):
+        raise RuntimeError("El sikisma basarisiz: yanlis port/baud veya cihaz?")
+    print("baglandi.")
+    print(komut_yolla(ser, "LED:1"))   # -> "OK LED ON"
+    print(komut_yolla(ser, "SERVO:90"))
+```
+
+## 🔬 Canlı Örnek — Komut ve telemetri çözme mantığı
+Komut üretme ve telemetri çözme **mantığı** saf Python'dur ve tarayıcıda çalışır. Burada basit, checksum'lı bir ikili komut çerçevesi kuruyoruz:
+
+<PyCell code={`START = 0xAA
+LED_AC, LED_KAPA, SERVO_ACI = 0x01, 0x02, 0x03
+
+def komut_olustur(komut, deger=0):
+    # cerceve: [START][KOMUT][DEGER][CHECKSUM = KOMUT ^ DEGER]
+    cs = komut ^ deger
+    return bytes([START, komut, deger, cs])
+
+print("LED ac   :", list(komut_olustur(LED_AC)))
+print("Servo 90 :", list(komut_olustur(SERVO_ACI, 90)))
+print("Servo 180:", list(komut_olustur(SERVO_ACI, 180)))
+
+def telemetri_coz(paket):
+    if len(paket) != 4:
+        return None
+    bas, sensor, deger, cs = paket
+    if bas != START or (sensor ^ deger) != cs:   # bas + butunluk kontrolu
+        return None
+    return {"sensor": sensor, "deger": deger}
+
+print("saglam:", telemetri_coz(bytes([0xAA, 0x10, 42, 0x10 ^ 42])))
+print("bozuk :", telemetri_coz(bytes([0xAA, 0x10, 42, 0x00])))`} />
+
+## 🔬 Adım adım
+1. **Bağlan ve bekle:** Portu aç, Arduino reset'i için **1-2 sn bekle**, giriş tamponunu temizle.
+2. **El sıkış:** `PING` yolla, `PONG` bekle. Gelmezse yanlış port/baud/cihaz — hemen dur, kullanıcıyı uyar.
+3. **Komut yolla:** Komutu (satır tabanlıysa `\n` ekleyerek, ikiliyse çerçeveleyerek) `write` et.
+4. **Yanıtı oku:** `readline()` ile onayı (`OK`/`ACK`) oku; gelmezse zaman aşımı olarak ele al.
+5. **Telemetriyi işle:** MCU'dan akan sensör satırlarını parser ile çöz; bütünlüğü kontrol et.
+6. **Hataya dayan:** Yanıt gelmezse komutu birkaç kez tekrar dene; sürekli başarısızsa bağlantıyı yeniden kur.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Arduino reset gecikmesini atlamak:** USB ile bağlanınca Arduino **resetlenir** ve birkaç yüz ms açılış yapar. Hemen komut yollarsan komut kaybolur ve "cihaz cevap vermiyor" sanırsın. Açtıktan sonra **`time.sleep(2)`** koy ve tamponu temizle.
+</Callout>
+
+<Callout type="uyari">
+**El sıkışmayı atlayıp körlemesine komut yollamak:** Yanlış porta/baud'a bağlanmış olabilirsin. Handshake (`PING`/`PONG`) olmadan, motoru başka bir cihaza yanlış komut gönderme riski var. Önce bağlantıyı **doğrula**, sonra iş yap.
+</Callout>
+
+<Callout type="uyari">
+**Onay (ACK) beklemeden komut yağdırmak:** Komutları arka arkaya, yanıt beklemeden gönderirsen MCU'nun tamponu taşabilir ve komutlar düşer. Özellikle hareket komutlarında **komut → onay → sonraki komut** ritmini koru; "ateşle ve unut" tehlikelidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="51-seri-haberlesme/arduino-kopru/ex1"
+  prompt="komut_olustur(komut, deger) yaz: [0xAA, komut, deger, komut ^ deger] baytlarından oluşan bytes döndür (START=0xAA, son bayt XOR checksum)."
+  starterCode={`def komut_olustur(komut, deger):\n    # [0xAA, komut, deger, checksum]\n    pass`}
+  tests={`assert komut_olustur(0x03, 90) == bytes([0xAA, 0x03, 90, 0x03 ^ 90])\nassert komut_olustur(0x01, 0) == bytes([0xAA, 0x01, 0, 0x01])`}
+  hintOnFail={`checksum = komut ^ deger; sonra bytes([0xAA, komut, deger, checksum]) dondur.`}
+  solution={`def komut_olustur(komut, deger):\n    cs = komut ^ deger\n    return bytes([0xAA, komut, deger, cs])`}
+/>
+
+## 📝 Özet
+- PC ↔ MCU köprüsünde üç akış: **komut** (PC→MCU), **telemetri** (MCU→PC), **el sıkışma** (handshake)
+- **El sıkışma** (`PING`/`PONG`) bağlantıyı doğrular; yanlış port/baud/cihazdan korur
+- Arduino USB'de **resetlenir** → açıştan sonra **1-2 sn bekle**, tamponu temizle
+- Komut: satır tabanlı (`\n`) veya ikili çerçeve (START + checksum); yanıt için **ACK/OK** oku
+- Hareket komutlarında **komut → onay → sonraki** ritmini koru; ACK beklemeden yağdırma
+- MCU tarafı C/C++ (`Serial.begin/println`), PC tarafı pyserial; iki uç **aynı protokolde** anlaşır
+- Yanıt gelmezse **tekrar dene**, sürekli başarısızsa bağlantıyı yeniden kur — Pro Mod: `uv pip install pyserial`

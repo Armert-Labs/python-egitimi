@@ -1,0 +1,135 @@
+---
+title: "Zaman Cevabı: Basamak, Aşım, Oturma"
+description: "Basamak ve dürtü cevabı, yükselme/oturma zamanı, aşım (overshoot) ve scipy.signal.step ile canlı analiz"
+sidebar:
+  order: 3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir sisteme ani bir komut verdiğimizde **nasıl tepki verdiğini** ölçmeyi öğreneceksin: **basamak cevabı** (step response), **yükselme zamanı**, **oturma zamanı** ve **aşım** (overshoot). Bunlar tasarım hedeflerimizin somut sayılarıdır — "ne kadar hızlı, ne kadar salınımlı?" sorusunun cevabı buradadır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Asansör çağırmak:** Düğmeye bastığın an "5. kata git" komutu bir **basamaktır** (anlık, kalıcı bir sıçrama). İyi bir asansör hızlı çıkar ama 5. katı geçip 6'ya fırlayıp geri inmez. Kötü bir asansör ya çok yavaştır (geç **yükselir**) ya da katı geçip salınır (**aşım**) ve titreyerek **oturur**. Zaman cevabı, sisteme tam da böyle ani bir komut verip "nasıl yerleşti?" diye gözlemektir.
+</Callout>
+
+## 📖 Kavram
+
+Bir sistemi test etmenin en standart yolu, girişine **basamak** (step) uygulamaktır: `t < 0` için `0`, `t ≥ 0` için sabit bir değer. Çıkışın bu komuta verdiği tepkiyi ölçen niceliklere **performans metrikleri** denir:
+
+| Metrik | İngilizce | Anlamı |
+|---|---|---|
+| **Yükselme zamanı** | rise time | Çıkışın son değerin %10'undan %90'ına çıkma süresi (hız) |
+| **Tepe zamanı** | peak time | İlk en yüksek noktaya ulaşma süresi |
+| **Aşım** | overshoot (%) | Hedefi ne kadar aştığı: `(tepe − son) / son × 100` |
+| **Oturma zamanı** | settling time | Çıkışın son değerin ±%2 bandına girip kalma süresi |
+| **Kalıcı hata** | steady-state error | Sonsuzda hedefle çıktı arasında kalan fark |
+
+Bir de **dürtü cevabı** (impulse response) vardır: çok kısa, çok keskin bir vuruş (matematikte Dirac dürtüsü). Sistemin "çanak çömleğe vurunca çıkan ses" gibi doğal davranışını ortaya çıkarır. Basamak cevabı, dürtü cevabının zaman içindeki birikimidir (integralidir).
+
+<Callout type="ipucu">
+Tasarım çoğu zaman bir **uzlaşmadır**: hızlı yükselmek istersen aşım artar; aşımı sıfırlamak istersen sistem yavaşlar. Mühendislik, bu iki uçtan hangisini ne kadar feda edeceğine karar vermektir.
+</Callout>
+
+## ▶️ Canlı Örnek — Basamak cevabı ve metrikler
+
+`scipy.signal.step` bir sistemin basamak cevabını tarayıcıda hesaplar. İkinci dereceden bir sistemin cevabını çizip aşım ve oturma zamanını otomatik ölçelim.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+# Salinimli ikinci derece sistem: G(s) = 1 / (s^2 + 0.6s + 1)
+G = signal.TransferFunction([1], [1, 0.6, 1])
+
+t = np.linspace(0, 20, 2000)
+t, y = signal.step(G, T=t)
+
+son = y[-1]                      # kalici (steady-state) deger
+tepe = y.max()                   # en yuksek nokta
+asim = (tepe - son) / son * 100  # yuzde asim
+
+# Oturma zamani: ±%2 bandina girip kaldigi an
+bant = 0.02 * son
+disarida = np.where(np.abs(y - son) > bant)[0]
+oturma = t[disarida[-1]] if len(disarida) else 0.0
+
+print(f"Kalici deger : {son:.3f}")
+print(f"Tepe deger   : {tepe:.3f}")
+print(f"Asim         : {asim:.1f} %")
+print(f"Oturma zamani: {oturma:.2f} s")
+
+plt.figure(figsize=(8, 4))
+plt.plot(t, y, label="Basamak cevabi")
+plt.axhline(son, color="gray", ls="--", label="Kalici deger")
+plt.axhline(son + bant, color="green", ls=":", lw=1)
+plt.axhline(son - bant, color="green", ls=":", lw=1, label="±%2 bandi")
+plt.axhline(tepe, color="red", ls=":", lw=1, label="Tepe")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Cikis y(t)")
+plt.title("Basamak Cevabi ve Metrikler")
+plt.legend(fontsize=8)
+plt.grid(alpha=0.3)`} />
+
+### Basamak vs dürtü cevabı
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+G = signal.TransferFunction([1], [1, 0.6, 1])
+t = np.linspace(0, 20, 2000)
+
+t1, y_step = signal.step(G, T=t)
+t2, y_imp  = signal.impulse(G, T=t)
+
+fig, ax = plt.subplots(1, 2, figsize=(10, 4))
+ax[0].plot(t1, y_step, color="tab:blue")
+ax[0].set_title("Basamak cevabi (kalici komut)")
+ax[0].set_xlabel("Zaman (s)"); ax[0].grid(alpha=0.3)
+ax[1].plot(t2, y_imp, color="tab:orange")
+ax[1].set_title("Durtu cevabi (ani vurus)")
+ax[1].set_xlabel("Zaman (s)"); ax[1].grid(alpha=0.3)`} />
+
+Dürtü cevabı sıfıra döner (vuruş geçer, sistem dinlenir); basamak cevabı kalıcı değere oturur (komut kalıcıdır). İkisinin salınım frekansı aynıdır çünkü kutuplar aynıdır.
+
+## 🔬 Adım adım
+1. **Basamağı ver:** `signal.step(G, T=t)` → sisteme `t=0`'da `1` birim kalıcı komut uygular, cevabı `y` döner.
+2. **Kalıcı değer:** `y[-1]` sonsuza yakın zamandaki oturduğu değer.
+3. **Aşım:** `(tepe − son)/son × 100` → hedefi yüzde kaç aştığı. Salınımlı sistemlerde pozitiftir.
+4. **Oturma zamanı:** Cevabın `±%2` bandının dışına son çıktığı an. `np.where(np.abs(y - son) > bant)` ile bandın dışındaki indeksleri buluruz.
+5. **Dürtü cevabı:** `signal.impulse` → anlık vuruşa tepki; sistemin doğal salınımını saf haliyle gösterir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Zaman vektörünü çok kısa tutmak:** `t`'yi oturma zamanından kısa seçersen `y[-1]` daha oturmamış bir noktadır; "kalıcı değer" yanlış çıkar, dolayısıyla aşım ve oturma hesabı da çöp olur. Önce uzun bir `t` ile çiz, sistemin yatıştığını gör, sonra metrik hesapla.
+</Callout>
+
+<Callout type="uyari">
+**Az nokta yüzünden tepeyi kaçırmak:** `np.linspace(0, 20, 50)` gibi seyrek bir `t` ile gerçek tepe iki örnek arasına düşebilir; aşımı olduğundan küçük ölçersin. Zaman cevabı için bol nokta (örn. 1000+) kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/zaman-cevabi/ex1"
+  prompt="G(s) = 1/(s^2 + 0.6s + 1) sisteminin basamak cevabini hesapla (t: 0-20, 2000 nokta). Yuzde asimi asim degiskenine yaz: (y.max() - y[-1]) / y[-1] * 100. Asim 0'dan buyuk cikmali."
+  packages={['numpy', 'scipy']}
+  starterCode={`import numpy as np\nfrom scipy import signal\nG = signal.TransferFunction([1], [1, 0.6, 1])\nt = np.linspace(0, 20, 2000)\n# t, y = signal.step(...)\n# asim = ...\nprint(round(asim, 1))`}
+  tests={`assert asim > 5, "Bu salinimli sistemde asim belirgin (>5%) olmali"\nassert asim < 40, "Asim makul bir aralikta olmali"`}
+  hintOnFail={`t, y = signal.step(G, T=t) ile cevabi al. asim = (y.max() - y[-1]) / y[-1] * 100.`}
+  solution={`import numpy as np\nfrom scipy import signal\nG = signal.TransferFunction([1], [1, 0.6, 1])\nt = np.linspace(0, 20, 2000)\nt, y = signal.step(G, T=t)\nasim = (y.max() - y[-1]) / y[-1] * 100\nprint(round(asim, 1))`}
+/>
+
+## 📝 Özet
+- **Basamak cevabı**: sisteme ani-kalıcı komut verip tepkiyi ölçmenin standart yolu.
+- **Yükselme zamanı** hızı, **aşım** ne kadar fırladığını, **oturma zamanı** ne zaman yatıştığını söyler.
+- **Dürtü cevabı**: anlık vuruşa tepki; sistemin saf doğal davranışı.
+- `scipy.signal.step` ve `scipy.signal.impulse` ile tarayıcıda canlı hesaplanır.
+- Tasarım bir uzlaşmadır: hız ↔ aşım. Metrikler bu dengeyi sayıya döker.
+- Metrik hesaplarken `t`'yi yeterince uzun ve yoğun seç, yoksa kalıcı değer ve tepe yanlış çıkar.

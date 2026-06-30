@@ -1,0 +1,122 @@
+---
+title: C++ ve Python Birlikte
+description: "ROS 2'de Python (rclpy) ve C++ (rclcpp) birlikte: ne zaman hangisi, gerçek zaman/performans sınırı ve arayüz"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Senior bir robotik kararını öğreneceksin: aynı sistemde **Python** (`rclpy`) ve **C++** (`rclcpp`) düğümlerini birlikte kullanmak. Hangi işin Python'a, hangisinin C++'a gittiğini, **gerçek zaman** (real-time) ve **performans** sınırlarının kararı nasıl belirlediğini, ikisinin ROS 2 çatısı altında nasıl sorunsuzca konuştuğunu kavrayacaksın. Python döngüsü ile vektörize/derlenmiş hesabın hız farkını canlı ölçerek "neden kritik kısım C++?" sorusunu somut göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mimar ve usta:** Python, hızlı eskiz yapan **mimardır** — fikri dakikalar içinde kâğıda döker, denemesi ucuzdur, değiştirmesi kolaydır. C++ ise binayı gerçekten ören **ustadır** — yavaş başlar ama sağlam, hızlı ve yük altında çökmeyen yapı kurar. Akıllı bir ekip ikisini birlikte kullanır: tasarımı, üst düzey kararları, "ne yapılacağını" mimar (Python) belirler; zemin titreşimine milisaniyede tepki vermesi gereken kritik taşıyıcı kolonu usta (C++) örer. ROS 2'nin güzelliği: mimar ve usta **aynı şantiyede, aynı dille** (topic/service/action) konuşur — birinin çizimini diğeri doğrudan kullanır.
+</Callout>
+
+## 📖 Kavram
+ROS 2 **dilden bağımsızdır**: düğümler topic/service/action ile konuştuğu için, bir düğümün C++ mü Python mı olduğu diğerini **ilgilendirmez**. Aynı `/scan` topic'ine C++ lidar sürücüsü yazar, Python planlayıcı dinler — sorunsuz.
+
+**Hangisi ne zaman?**
+
+| Kriter | Python (`rclpy`) | C++ (`rclcpp`) |
+|--------|------------------|----------------|
+| Geliştirme hızı | **Çok hızlı** (prototip) | Yavaş (derleme, tip) |
+| Çalışma hızı | Yavaş (yorumlanır, GIL) | **Çok hızlı** (derlenir) |
+| Gerçek zaman | Zayıf (GC, GIL gecikmesi) | **Güçlü** (deterministik) |
+| Yüksek frekans | ~Düşük/orta Hz | **kHz+** kontrol döngüleri |
+| Kullanım | Üst düzey mantık, ML, deney, araç | Kontrol, sürücü, ağır işlem, kritik yol |
+
+**Genel desen — katmanlı sorumluluk:**
+
+- **C++ düğümleri:** Donanım sürücüleri, motor kontrol döngüsü (yüksek frekans, deterministik), LiDAR/kamera ham işleme, gerçek-zaman gerektiren her şey.
+- **Python düğümleri:** Görev/davranış mantığı, durum makineleri, ML/algı çıkarımı (PyTorch), deneysel kod, izleme/araç düğümleri.
+
+**Neden Python gerçek-zamanda zayıf?** İki temel sebep:
+
+1. **GIL (Global Interpreter Lock):** CPython aynı anda tek bir thread'in Python kodu çalıştırmasına izin verir → çok çekirdekli gerçek paralellik yok.
+2. **Çöp toplama (garbage collection) + yorumlama:** Öngörülemeyen duraklamalar; 1 kHz motor döngüsünde 10 ms'lik bir GC duraklaması **felakettir**.
+
+**Arayüz — nasıl konuşurlar?** Hiçbir özel köprü gerekmez. Ortak **mesaj tipleri** üzerinden:
+
+```
+C++ dugum  (rclcpp)                Python dugum (rclpy)
+  motor_kontrolcu  --/durum-->  durum_izleyici  (Float64)
+  lidar_surucu     --/scan--->  ml_algilayici   (LaserScan)
+  ml_algilayici    --/hedef-->  yol_takipci(C++) (Point)
+```
+
+Aynı `.msg` tipini iki dil de anlar; DDS serileştirmeyi halleder. Tek dikkat: özel mesaj tipini ayrı bir **arayüz paketinde** (`ament_cmake` + `.msg`) tanımlayıp her iki dilden bağımlılık vermek.
+
+## ▶️ Canlı Örnek
+"Neden kritik kısım C++?" sorusunu somutlaştıralım. Python'da bir **saf döngü** ile aynı işi **vektörize/derlenmiş** (numpy, C ile yazılmış) yoldan yapmanın hız farkını ölçelim. Gerçek-zaman kontrol döngülerinin neden derlenmiş kod istediğini bu fark anlatır.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+import time
+
+N = 2_000_000
+
+# --- Saf Python dongusu (yorumlanir, dugum basina yavas) ---
+t0 = time.perf_counter()
+toplam = 0.0
+for i in range(N):
+    toplam += i * 0.5
+sure_py = time.perf_counter() - t0
+
+# --- Vektorize (numpy: altta C, "derlenmis" hiz gibi) ---
+t0 = time.perf_counter()
+dizi = np.arange(N, dtype=np.float64)
+toplam_np = np.sum(dizi * 0.5)
+sure_np = time.perf_counter() - t0
+
+print(f"Sonuclar esit mi? {abs(toplam - toplam_np) < 1.0}")
+print(f"Saf Python dongusu : {sure_py*1000:8.1f} ms")
+print(f"Vektorize (C/numpy): {sure_np*1000:8.1f} ms")
+print(f"Hizlanma           : ~{sure_py/sure_np:.0f}x")
+print()
+print("Ders: ayni hesap, derlenmis yolda kat kat hizli.")
+print("1 kHz (1 ms periyot) motor dongusunde saf Python yetisemez;")
+print("o kritik dongu C++ (rclcpp) ile yazilir. Ust duzey mantik Python kalir.")`} />
+
+## 🔬 Adım adım
+1. `N = 2_000_000` → bir kontrol döngüsünün saniyede yapabileceği iş miktarına benzer büyüklük.
+2. **Saf Python döngüsü** → her adım yorumlanır; `rclpy` callback'inde böyle ağır bir döngü olsaydı düğüm yavaşlardı.
+3. **Vektörize numpy** → işi altta **C ile derlenmiş** koda devreder; bu, C++ düğümünün sağladığı hız avantajının bir benzeridir.
+4. Hızlanma tipik olarak onlarca-yüzlerce kat çıkar → "neden gerçek-zaman kontrolü C++?" sorusunun deneysel cevabı.
+5. Mesaj: Python'u **atma**, doğru yere koy. Üst düzey mantık/deney Python'da kalsın; **milisaniye** gerektiren kritik döngü C++'a (veya numpy gibi vektörize/derlenmiş yola) insin. ROS 2 ikisini aynı sistemde birleştirir.
+
+<Callout type="ipucu">
+Python düğümünü hızlandırmanın yolları: ağır döngüleri **numpy ile vektörize et**, sıcak yolu **Cython/numba/C-eklenti** ile derle, veya o parçayı ayrı bir **C++ düğümüne** taşı ve topic ile bağla. Çoğu robotik projesinde "Python ile yaz, darboğazı ölç, sadece o darboğazı C++'a taşı" stratejisi en verimlisidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Gerçek-zaman kontrol döngüsünü Python'a koymak.** 500 Hz'in üzerindeki sıkı kontrol döngülerini (motor akım kontrolü, denge) `rclpy` callback'inde çalıştırmak, **GIL** ve **çöp toplama** duraklamaları yüzünden kaçırılan periyotlara (jitter) yol açar — robot titrer veya kararsızlaşır. Bu döngüler `rclcpp` (C++) ile, hatta gerçek-zaman çekirdeğiyle yazılır. Python o döngüye **hedef/ayar** gönderir, döngünün kendisini çalıştırmaz.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi tek dile zorlamak.** "Sadece Python bilirim, motor sürücüsünü de Python yazayım" (gerçek-zamanı feda eder) veya "C++ daha hızlı, görev mantığını da C++ yazayım" (haftalarca prototip kaybı) — ikisi de yanlış. ROS 2'nin tasarım amacı tam da bu seçimi **düğüm bazında** yapabilmendir: her düğüm için "hız mı, esneklik mi?" sorusunu ayrı sor, doğru dili o düğüme ver.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/cpp-python-birlikte/ex1"
+  prompt="Bir dugumun gorevini 'python' mu 'cpp' mi diye siniflandiran karar fonksiyonunu yaz. Kural: frekans 500 Hz'den buyukse VEYA gercek_zaman True ise 'cpp', degilse 'python'. Asagidaki ornek icin (frekans=1000, gercek_zaman=True) sonucu 'secim' degiskenine ata."
+  starterCode={`def dil_sec(frekans_hz, gercek_zaman):\n    # frekans > 500 veya gercek_zaman -> 'cpp', yoksa 'python'\n    pass\n\nsecim = dil_sec(1000, True)`}
+  tests={`assert dil_sec(1000, True) == 'cpp'\nassert dil_sec(10, False) == 'python'\nassert dil_sec(600, False) == 'cpp'\nassert dil_sec(50, True) == 'cpp'\nassert secim == 'cpp'`}
+  hintOnFail={`return 'cpp' if (frekans_hz > 500 or gercek_zaman) else 'python'`}
+  solution={`def dil_sec(frekans_hz, gercek_zaman):\n    if frekans_hz > 500 or gercek_zaman:\n        return 'cpp'\n    return 'python'\n\nsecim = dil_sec(1000, True)`}
+/>
+
+## 📝 Özet
+- ROS 2 **dilden bağımsızdır**: C++ (`rclcpp`) ve Python (`rclpy`) düğümler aynı topic/service/action ile **sorunsuz** konuşur.
+- **Python** = hızlı prototip, üst düzey mantık, ML/deney; **C++** = gerçek zaman, yüksek frekans, sürücü, kritik yol.
+- Python'un gerçek-zaman zayıflığı: **GIL** + **çöp toplama** kaynaklı öngörülemeyen duraklamalar.
+- Arayüz için özel bir köprü gerekmez; ortak **`.msg` tipleri** + DDS serileştirmesi yeterli (mesajları ayrı arayüz paketinde tanımla).
+- Strateji: **Python ile yaz, darboğazı ölç, sadece darboğazı C++'a taşı**; canlı örnekte saf döngü vs vektörize hız farkını ölçtük.
+- Senior kararı: dili **düğüm bazında**, "hız mı esneklik mi?" sorusuna göre seç.

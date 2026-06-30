@@ -1,0 +1,157 @@
+---
+title: "Eşzamanlı (Bloklamayan) Okuma"
+description: "Thread + kuyruk ile arayüz/kontrol döngüsü donmadan seri portu dinleme; üretici-tüketici deseni — kuyruk mantığı canlı"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Seri okuma **bloklayıcıdır**: `readline()` veri gelene kadar bekler. Bunu ana programda yaparsan arayüzün (GUI) ya da kontrol döngün **donar**. Bu derste seri portu **ayrı bir thread'de** (iş parçacığı) dinleyip gelen veriyi bir **kuyruğa** (queue) koyarak, ana programın akıcı kalmasını sağlayan **üretici-tüketici** (producer-consumer) desenini öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran mutfağı ile garson:** Garson (ana program / kontrol döngüsü) her masaya bakmalı, akıcı olmalı. Eğer her siparişi kendisi pişirmek için mutfakta **beklerse** (bloklayıcı okuma), salon kaosa döner. Bunun yerine aşçı (okuma thread'i) sürekli yemek yapar ve hazır tabakları **geçiş tezgâhına** (kuyruk) koyar. Garson ara sıra tezgâha bakar, tabak varsa alır, yoksa işine devam eder — **hiç beklemeden**. Kuyruk, "sürekli üreten" ile "kendi ritminde tüketen" arasındaki tampondur; ikisini birbirine kilitlemeden buluşturur.
+</Callout>
+
+## 📖 Kavram
+Sorun: `ser.readline()` veri yokken **bekler** (bloklar). Tek thread'li programda bu, her şeyin durması demektir — buton tıklamaları işlenmez, kontrol döngüsü gecikir.
+
+Çözüm: **üretici-tüketici** deseni.
+
+- **Üretici (producer):** Ayrı bir **thread**, tek işi seri portu dinlemek. `readline()` orada bloklasa da sorun yok; ana programı etkilemez. Okuduğu her satırı **kuyruğa** koyar (`queue.put`).
+- **Tüketici (consumer):** Ana program. Kendi ritminde kuyruğa bakar (`queue.get_nowait` / `get`), veri varsa işler, yoksa diğer işine devam eder.
+- **Kuyruk (`queue.Queue`):** İki tarafı ayıran, **thread-güvenli** (thread-safe — eşzamanlı erişimde bozulmayan) tampon. Kilitleri kendi içinde halleder; sen sadece `put`/`get` çağırırsın.
+
+Bu desen, GUI'lerde (arayüz donmasın) ve robotik kontrol döngülerinde (döngü deterministik kalsın) **zorunludur**.
+
+`threading.Thread`'i **daemon** (arka plan) yaparsan, ana program bitince thread de otomatik kapanır. Düzgün kapatma için bir **`threading.Event`** "dur" bayrağı kullanılır.
+
+## 🔬 Canlı Örnek — Üretici-tüketici kuyruk mantığı
+`queue.Queue` tarayıcıda gerçekten çalışır. Burada üreticiyi ve tüketiciyi (kavramı net görmek için) sırayla çalıştırıyoruz; kuyruğun iki tarafı nasıl ayırdığını gör:
+
+<PyCell code={`import queue
+
+q = queue.Queue()
+
+def uretici_oku(ham_satirlar):
+    # Gercekte bu, seri porttan readline() ile gelen satirlardir
+    for s in ham_satirlar:
+        q.put(s)
+        print(f"[uretici] kuyruga koydu : {s!r}")
+
+def tuketici_isle(en_fazla=100):
+    islenen = []
+    alindi = 0
+    while alindi < en_fazla:
+        try:
+            s = q.get_nowait()        # kuyruk bossa beklemeden cik
+        except queue.Empty:
+            break
+        islenen.append(s.strip())
+        print(f"[tuketici] isledi      : {s.strip()!r}")
+        q.task_done()
+        alindi += 1
+    return islenen
+
+uretici_oku(["t=21.5", "t=21.7", "t=22.0", "t=21.9"])
+print("kuyrukta bekleyen:", q.qsize())
+sonuc = tuketici_isle()
+print("toplam islenen:", sonuc)`} />
+
+Kritik nokta: tüketici `get_nowait` kullandığı için kuyruk boşken **beklemez** (`queue.Empty` yakalanır). Ana döngü hiç donmaz.
+
+## 📄 Statik Kod — Gerçek thread + kuyruk (yerelde, Pro Mod)
+```python
+# uv pip install pyserial
+import serial
+import threading
+import queue
+import time
+
+class SeriDinleyici:
+    def __init__(self, port, baud=115200):
+        self.ser = serial.Serial(port, baud, timeout=0.1)
+        self.kuyruk = queue.Queue()
+        self._dur = threading.Event()             # "dur" bayragi
+        self._th = threading.Thread(target=self._dongu, daemon=True)
+
+    def basla(self):
+        self._th.start()
+
+    def _dongu(self):                              # URETICI (ayri thread)
+        while not self._dur.is_set():
+            satir = self.ser.readline()            # burada bloklamak SORUN DEGIL
+            if satir:
+                self.kuyruk.put(satir.decode(errors="replace").strip())
+
+    def oku_hepsi(self):                           # TUKETICI (ana programdan)
+        veriler = []
+        while True:
+            try:
+                veriler.append(self.kuyruk.get_nowait())
+            except queue.Empty:
+                break
+        return veriler
+
+    def kapat(self):
+        self._dur.set()
+        self._th.join(timeout=1)
+        self.ser.close()
+
+# --- Ana kontrol dongusu (HIC DONMAZ) ---
+dinleyici = SeriDinleyici("/dev/ttyUSB0")
+dinleyici.basla()
+try:
+    while True:
+        for satir in dinleyici.oku_hepsi():        # beklemeden, varsa al
+            print("telemetri:", satir)
+        # ... burada kontrol hesabi, GUI guncelleme, komut gonderme ...
+        time.sleep(0.02)                            # 50 Hz dongu
+except KeyboardInterrupt:
+    dinleyici.kapat()
+```
+
+## 🔬 Adım adım
+1. **Kuyruk oluştur:** `queue.Queue()` — üretici ve tüketici arasındaki thread-güvenli tampon.
+2. **Üretici thread'i kur:** Tek işi `readline()` yapıp sonucu `queue.put` eden bir `threading.Thread`; `daemon=True`.
+3. **Başlat:** `thread.start()`. Artık okuma arka planda akıyor; ana program serbest.
+4. **Tüketici tarafında beklemeden al:** Ana döngüde `get_nowait()` ile kuyruktaki her şeyi çek; boşsa devam et.
+5. **Düzgün kapat:** `threading.Event` ile thread'e "dur" de, `join()` ile bitmesini bekle, portu kapat.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ana thread'de bloklayıcı okuma yapmak:** `readline()`'ı doğrudan GUI/kontrol döngüsünde çağırmak, veri gelmediğinde tüm programı dondurur — buton tıklanmaz, döngü kaçırılır. Okumayı **ayrı thread'e** taşı, ana program kuyruktan **beklemeden** alsın.
+</Callout>
+
+<Callout type="uyari">
+**Paylaşılan listeyi kilitsiz kullanmak:** İki thread aynı `list`'e aynı anda yazıp okursa veri bozulur (race condition). Kendi kilidini yazmaya çalışma; **`queue.Queue`** zaten thread-güvenlidir, `put`/`get` ile güvenle kullan.
+</Callout>
+
+<Callout type="uyari">
+**Thread'i düzgün durdurmamak:** Sonsuz `while True` thread'i kapanış sinyali olmadan asılı kalır; port kapanmaz, program temiz çıkamaz. Bir **`threading.Event`** "dur" bayrağı koy, döngüde kontrol et, çıkışta `join()` ile bekle. (Not: CPython'da GIL nedeniyle thread'ler CPU işini paralelleştirmez ama **I/O beklemesinde** mükemmeldir — seri okuma tam bir I/O işidir.)
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="51-seri-haberlesme/eszamanli-okuma/ex1"
+  prompt="kuyrugu_bosalt(q) yaz: bir queue.Queue olan q içindeki tüm öğeleri beklemeden çekip bir liste olarak (sırasıyla) döndür. Kuyruk boşsa boş liste döndür."
+  starterCode={`import queue\n\ndef kuyrugu_bosalt(q):\n    # get_nowait ile bosalana kadar cek, queue.Empty olunca dur\n    pass`}
+  tests={`import queue\nq = queue.Queue()\nfor x in [1, 2, 3]:\n    q.put(x)\nassert kuyrugu_bosalt(q) == [1, 2, 3]\nassert kuyrugu_bosalt(queue.Queue()) == []`}
+  hintOnFail={`Sonsuz dongu kur; her turda q.get_nowait() dene; queue.Empty yakalaninca break. Cektiklerini listeye ekle.`}
+  solution={`import queue\n\ndef kuyrugu_bosalt(q):\n    sonuc = []\n    while True:\n        try:\n            sonuc.append(q.get_nowait())\n        except queue.Empty:\n            break\n    return sonuc`}
+/>
+
+## 📝 Özet
+- `readline()` **bloklar**; ana döngüde yaparsan GUI/kontrol **donar**
+- Çözüm: **üretici-tüketici** — okuma **ayrı thread'de**, sonuç **kuyruğa**, ana program **beklemeden** alır
+- **`queue.Queue`** thread-güvenlidir; kendi kilidini yazma, `put`/`get(_nowait)` kullan
+- Okuma thread'ini **daemon** yap; düzgün kapatma için **`threading.Event`** "dur" bayrağı + `join()`
+- Tüketici tarafta **`get_nowait()`** ile boşken bekleme; ana döngü deterministik kalsın
+- Seri okuma bir **I/O** işidir; GIL'e rağmen thread'ler I/O beklemesinde mükemmel çalışır
+- Bu desen GUI ve gerçek zamanlı kontrol döngülerinde **zorunludur** — Pro Mod: `uv pip install pyserial`

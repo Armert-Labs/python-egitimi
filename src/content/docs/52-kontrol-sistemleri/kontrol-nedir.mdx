@@ -1,0 +1,142 @@
+---
+title: "Kontrol Nedir? Açık ve Kapalı Çevrim"
+description: "Geri besleme, plant/sistem, blok diyagram ve neden kontrol gerekir — termostat ve hız sabitleyici örnekleriyle"
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu derste **kontrol sistemleri**nin (control systems — "bir sistemi istediğimiz davranışa zorlama bilimi") ne olduğunu, **açık çevrim** ile **kapalı çevrim** arasındaki temel farkı ve mekatroniğin kalbi olan **geri besleme** (feedback) fikrini sezeceksin. Bütün PID, kararlılık ve frekans analizinin üzerine kurulduğu zemin budur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Gözü kapalı vs. gözü açık araba sürmek:** Düz bir yolda gözünü kapatıp direksiyonu sabit tutarsan (açık çevrim), küçük bir rüzgâr bile seni şeritten çıkarır — çünkü nereye gittiğini *ölçmüyorsun*. Gözünü açıp "arabam şeridin neresinde?" diye sürekli bakıp direksiyonu düzeltirsen (kapalı çevrim), rüzgâr da olsa, lastik patlasa da yolda kalırsın. Aradaki tek fark **geri besleme**: çıktıyı ölçüp girişe geri yollamak. Kontrolün bütün sihri bu cümlede saklı.
+</Callout>
+
+## 📖 Kavram
+
+Bir kontrol probleminin parçaları her zaman aynıdır:
+
+| Parça | İngilizce | Ne demek |
+|---|---|---|
+| **Sistem / Plant** | plant | Kontrol etmek istediğin fiziksel nesne (motor, fırın, robot kolu) |
+| **Referans / Hedef** | setpoint / reference | Ulaşmak istediğin değer (örn. 200°C, 60 km/sa) |
+| **Aktüatör** | actuator | Sisteme etki eden eleman (ısıtıcı, motor sürücü) |
+| **Sensör** | sensor | Çıktıyı ölçen eleman (termometre, enkoder) |
+| **Kontrolcü** | controller | Hatayı alıp aktüatöre komut üreten beyin (PID burada yaşar) |
+| **Hata** | error | `e = referans − ölçülen çıktı` |
+| **Bozucu** | disturbance | Sistemi hedeften saptıran dış etki (rüzgâr, yük, sıcaklık kaybı) |
+
+**Açık çevrim** (open loop): Kontrolcü çıktıyı *ölçmez*. "Isıtıcıyı %50 güçte aç" der ve umut eder. Bozucu gelince düzeltemez.
+
+**Kapalı çevrim** (closed loop): Sensör çıktıyı ölçer, kontrolcü `hata = referans − çıktı` hesaplar ve bu hatayı küçültecek komutu üretir. Çıktının girişe "geri beslenmesi" yüzünden bu döngüye **geri besleme döngüsü** denir.
+
+Blok diyagramı (kutu-ok şeması) ile gösterirsek:
+
+```
+ referans ──►(+)──► hata ──► [Kontrolcü] ──► [Aktüatör+Plant] ──┬──► çıktı
+              ▲ −                                                │
+              └──────────────── [Sensör] ◄─────────────────────┘
+```
+
+`(+)` toplayıcısındaki `−` işareti kalbidir: ölçülen çıktıyı referanstan *çıkarır*. Buna **negatif geri besleme** denir ve sistemi hedefe çeken kuvvet odur.
+
+Günlük örnekler:
+- **Termostat:** Oda sıcaklığını ölçer, hedefin altındaysa kombiyi açar. Klasik kapalı çevrim (üstelik aç/kapa tipi, yani en basit kontrolcü).
+- **Hız sabitleyici (cruise control):** Tekerlek hızını ölçer, hedefin altındaysa gaza basar. Yokuş (bozucu) gelince ölçtüğü için otomatik gaz verir.
+
+## ▶️ Canlı Örnek — Açık çevrim çuvallar, kapalı çevrim tutturur
+
+Aşağıda basit bir **birinci dereceden ısıl sistem** (ısıtıcı) simüle ediyoruz. Model: sıcaklığın değişim hızı `dT/dt = (-(T - T_dis) + k*u) / tau`. Ortada bir **bozucu** var: 60. saniyede pencere açılıyor, dış sıcaklık düşüyor. Açık çevrim sabit güç verir; kapalı çevrim hatayı ölçüp gücü ayarlar.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+# --- Plant parametreleri (birinci derece ısıl sistem) ---
+tau = 20.0     # zaman sabiti (s): sistem ne kadar hantal
+k   = 2.0      # ısıtıcı kazancı (derece / birim guc)
+hedef = 200.0  # ulasmak istedigimiz sicaklik
+
+dt = 0.1
+sure = 120.0
+n = int(sure / dt)
+zaman = np.linspace(0, sure, n)
+
+def dis_sicaklik(t):
+    # 60. saniyede pencere acilir: dis ortam 20 -> -10
+    return 20.0 if t < 60 else -10.0
+
+# --- ACIK CEVRIM: sabit guc, cikti olculmez ---
+T_acik = 20.0
+u_sabit = (hedef - 20.0) / k  # ilk basta hedefi tutturacak guc
+kayit_acik = []
+for i in range(n):
+    T_dis = dis_sicaklik(zaman[i])
+    dT = (-(T_acik - T_dis) + k * u_sabit) / tau
+    T_acik += dT * dt
+    kayit_acik.append(T_acik)
+
+# --- KAPALI CEVRIM: hatayi olcup gucu ayarla (oransal kontrol) ---
+T_kapali = 20.0
+Kp = 5.0
+kayit_kapali = []
+for i in range(n):
+    T_dis = dis_sicaklik(zaman[i])
+    hata = hedef - T_kapali        # geri besleme: cikti referanstan cikar
+    u = Kp * hata                  # hata buyukse cok guc, kucukse az guc
+    u = np.clip(u, 0, 100)         # isitici 0-100 arasi
+    dT = (-(T_kapali - T_dis) + k * u) / tau
+    T_kapali += dT * dt
+    kayit_kapali.append(T_kapali)
+
+plt.figure(figsize=(8, 4))
+plt.axhline(hedef, color="gray", ls="--", label="Hedef (200)")
+plt.axvline(60, color="red", ls=":", label="Pencere acildi (bozucu)")
+plt.plot(zaman, kayit_acik, label="Acik cevrim")
+plt.plot(zaman, kayit_kapali, label="Kapali cevrim (geri besleme)")
+plt.xlabel("Zaman (s)")
+plt.ylabel("Sicaklik (C)")
+plt.title("Acik vs Kapali Cevrim")
+plt.legend()
+plt.grid(alpha=0.3)`} />
+
+İki eğriyi karşılaştır: bozucu gelmeden ikisi de hedefe yaklaşır, ama pencere açılınca **açık çevrim çöker** (ölçmediği için saptığını fark etmez), **kapalı çevrim toparlar** (hata büyüyünce gücü artırır).
+
+## 🔬 Adım adım
+1. **Plant modeli:** `dT/dt = (-(T - T_dis) + k*u) / tau` — sıcaklık dış ortama doğru sızar, ısıtıcı `u` ile yukarı iter. `tau` büyükse sistem hantaldır.
+2. **Açık çevrim:** `u_sabit` baştan hesaplanır ve bir daha değişmez. Çıktıyı kimse okumaz.
+3. **Kapalı çevrim:** Her adımda `hata = hedef − T` hesaplanır; `u = Kp * hata` yani hata büyükse çok güç. Bu, en basit kontrolcü olan **oransal (P) kontrol**tür.
+4. **Bozucu:** 60. saniyede `T_dis` düşer. Açık çevrim için bu felakettir; kapalı çevrim hatayı görüp `u`'yu büyütür.
+5. `np.clip(u, 0, 100)` → gerçek aktüatör sınırlıdır; ısıtıcı %100'den fazla veremez (buna **doyum / saturation** denir, ileride önemli olacak).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Açık çevrim her zaman kötü" sanmak:** Yanlış. Çıktı çok temizse ve bozucu yoksa (örn. adım motoruyla pozisyon sayma), açık çevrim ucuz ve yeterlidir. Geri besleme bedavaya gelmez: sensör, gürültü ve kararsızlık riski getirir. Mühendislik kararı, "ölçmenin maliyeti, sapmanın maliyetinden düşük mü?" sorusudur.
+</Callout>
+
+<Callout type="uyari">
+**Pozitif geri besleme tuzağı:** Toplayıcıdaki işareti yanlış koyarsan (çıktıyı çıkarmak yerine eklersen) hata büyüdükçe komut da büyür ve sistem **patlar**. Negatif geri besleme (`referans − çıktı`) sistemi hedefe çeker; pozitifi ondan kaçırır. Sensör kablosunu ters bağlamak gerçek robotlarda bu hatayı yapar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/kontrol-nedir/ex1"
+  prompt="Oransal kontrolde her adımda hatayı hesapla. hedef=100, olcum=70 iken Kp=2 için kontrol komutunu u degiskenine yaz (u = Kp * hata). Sonucu print et."
+  starterCode={`hedef = 100\nolcum = 70\nKp = 2\n# hata = ...\n# u = ...\nprint(u)`}
+  tests={`assert hata == 30, "hata = hedef - olcum olmali"\nassert u == 60, "u = Kp * hata olmali"`}
+  hintOnFail={`Geri besleme: once hata = hedef - olcum, sonra u = Kp * hata. Cikti referanstan CIKARILIR.`}
+  solution={`hedef = 100\nolcum = 70\nKp = 2\nhata = hedef - olcum\nu = Kp * hata\nprint(u)`}
+/>
+
+## 📝 Özet
+- **Kontrol** = bir sistemi (plant) istediğimiz davranışa zorlamak; mekatroniğin beynidir.
+- **Açık çevrim:** çıktıyı ölçmez, bozucuya karşı çaresizdir; ucuz ve basittir.
+- **Kapalı çevrim:** sensörle çıktıyı ölçer, `hata = referans − çıktı` hesaplar, hatayı küçültür.
+- **Negatif geri besleme** sistemi hedefe çeker; işaret ters olursa sistem patlar.
+- Parçalar: referans, kontrolcü, aktüatör, plant, sensör, bozucu — bütün dersler boyunca bu sözlüğü kullanacağız.

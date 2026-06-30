@@ -1,0 +1,181 @@
+---
+title: "Checksum ve Bütünlük (CRC)"
+description: "Checksum ve CRC ile hata tespiti, bozuk paketi atma; gürültülü hatta bütünlük kontrolünün neden güvenlik meselesi olduğu — canlı CRC demosu"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gürültülü bir hatta veri bozulur. Bu derste **checksum** (sağlama toplamı) ve **CRC** (Cyclic Redundancy Check — döngüsel artıklık denetimi) ile bozulmayı nasıl **tespit** edip bozuk paketi nasıl attığımızı öğreneceksin. Daha önemlisi: bunun robotikte neden bir **güvenlik** meselesi olduğunu — yanlış okunan tek bir baytın motoru yanlış sürebileceğini — kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefonda kart numarası okumak:** Birine 16 haneli kart numarasını telefonda okurken, sonunda "toplamı 47 yapıyor" dersen, karşı taraf yazdıklarını toplar; 47 çıkmazsa bir hane yanlış duyulmuştur ve "tekrar et" der. İşte **checksum** budur: verinin yanına, ondan hesaplanan küçük bir "özet sayı" eklersin. Alıcı aynı hesabı yapar; tutmazsa veri yolda bozulmuştur. **CRC** ise bunun çok daha güçlü halidir — sadece toplam değil, polinom bölmesiyle hesaplanan, neredeyse tüm bozulma türlerini yakalayan bir imza.
+</Callout>
+
+## 📖 Kavram
+Hat üzerindeki gürültü (elektriksel parazit, kötü kablo, zayıf toprak) bir bitin `0`'dan `1`'e dönmesine yol açabilir. Tek bir bayt değişse bile komut anlamı tamamen değişir: `SERVO 90°` bir anda `SERVO 218°` olabilir. Bu yüzden her pakete bir **bütünlük alanı** ekleriz:
+
+- **Sum/XOR checksum:** En basit. Tüm baytları toplar (veya XOR'lar) ve sonucu pakete eklersin. Hızlı ama **zayıf**: bazı çoklu-bit hatalarını kaçırır (iki hata birbirini götürebilir).
+- **CRC:** Veriyi bir **polinom** olarak görüp sabit bir "üreteç polinomuna" böler; kalanı imza olarak ekler. Matematiksel olarak çok daha güçlüdür: belirli uzunluğa kadar **tüm** patlama (burst) hatalarını ve tüm 1-2 bit hatalarını garantili yakalar. Endüstride standarttır (Modbus, CAN, USB, Ethernet hep CRC kullanır).
+
+Alıcının işi: paketi al, **kendisi** checksum/CRC hesapla, pakettekiyle karşılaştır. Tutmuyorsa paketi **sessizce at** (ve gerekiyorsa tekrar iste). Asla bozuk paketle iş yapma.
+
+## 🔬 Canlı Örnek 1 — XOR checksum: bozulmayı yakalama
+Saf Python, tarayıcıda çalışır. Bir biti bilerek bozup checksum'ın yakaladığını gör:
+
+<PyCell code={`def xor_checksum(veri):
+    cs = 0
+    for b in veri:
+        cs ^= b              # tum baytlari XOR'la
+    return cs
+
+paket = bytes([0x10, 0x2A, 0x05, 0xFF])
+cs = xor_checksum(paket)
+print("hesaplanan checksum:", hex(cs))
+
+# Gonderilen = paket + checksum. Alicida tum baytlarin XOR'u 0 olmali:
+gonderilen = paket + bytes([cs])
+print("saglam dogrulama (0 beklenir):", xor_checksum(gonderilen))
+
+# Yolda 1 bit bozulsun:
+bozuk = bytearray(gonderilen)
+bozuk[1] ^= 0x01            # ikinci baytin en dusuk bitini ters cevir
+print("bozuk dogrulama:", xor_checksum(bozuk), "-> 0 degil = HATA yakalandi!")`} />
+
+## 🔬 Canlı Örnek 2 — CRC-8 (gerçek standart)
+CRC, polinom bölmesini bit bit yapar. Aşağıdaki `crc8`, yaygın `0x07` polinomunu kullanır; `b"123456789"` için bilinen test vektörünü (`0xF4`) üretir:
+
+<PyCell code={`def crc8(veri, poli=0x07):
+    crc = 0x00
+    for b in veri:
+        crc ^= b
+        for _ in range(8):
+            if crc & 0x80:                       # en yuksek bit 1 ise
+                crc = ((crc << 1) ^ poli) & 0xFF
+            else:
+                crc = (crc << 1) & 0xFF
+    return crc
+
+print("test vektoru '123456789' ->", hex(crc8(b"123456789")))   # 0xf4
+
+paket = bytes([0x01, 0x03, 0x00, 0x0A])
+print("paket CRC:", hex(crc8(paket)))`} />
+
+## 🔬 Canlı Örnek 3 — Neden CRC? XOR'un kaçırdığını CRC yakalar
+İşte sezgiyle matematik: aynı paketlere rastgele **2-bit** hatalar enjekte edip, XOR checksum ile CRC-8'in kaçırdığı hata oranını `numpy` ile karşılaştırıyoruz. CRC'nin neden endüstri standardı olduğunu sayılarla göreceksin:
+
+<PyCell packages={['numpy']} code={`import numpy as np
+rng = np.random.default_rng(0)
+
+def xor_cs(v):
+    c = 0
+    for b in v:
+        c ^= b
+    return c
+
+def crc8(v, poli=0x07):
+    crc = 0
+    for b in v:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ poli) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+    return crc
+
+N = 5000
+n_bayt = 8
+xor_kacti = 0
+crc_kacti = 0
+for _ in range(N):
+    paket = rng.integers(0, 256, n_bayt).tolist()
+    bozuk = paket[:]
+    # rastgele 2 ayri biti ters cevir (2-bit hata)
+    for _ in range(2):
+        idx = int(rng.integers(0, n_bayt))
+        bit = int(rng.integers(0, 8))
+        bozuk[idx] ^= (1 << bit)
+    if xor_cs(paket) == xor_cs(bozuk):
+        xor_kacti += 1          # checksum ayni kaldi -> hata KACIRILDI
+    if crc8(paket) == crc8(bozuk):
+        crc_kacti += 1
+
+print(f"XOR checksum kacirdigi 2-bit hata: {xor_kacti:5d}/{N}  = {100*xor_kacti/N:5.2f}%")
+print(f"CRC-8     kacirdigi 2-bit hata:    {crc_kacti:5d}/{N}  = {100*crc_kacti/N:5.2f}%")
+print("-> CRC, ayni hatalari cok daha guvenilir yakalar.")`} />
+
+## 📄 Statik Kod — pyserial akışına entegrasyon (yerelde)
+```python
+# Cerceve: [START][LEN][VERI...][CRC8]
+START = 0x7E
+
+def crc8(veri, poli=0x07):
+    crc = 0
+    for b in veri:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ poli) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+    return crc
+
+def paket_dogrula(govde, gelen_crc):
+    return crc8(govde) == gelen_crc
+
+# Okuma dongusunde (pyserial):
+#   govde = ser.read(uzunluk)
+#   gelen_crc = ser.read(1)[0]
+#   if not paket_dogrula(govde, gelen_crc):
+#       continue          # BOZUK -> sessizce at, isleme!
+#   komutu_uygula(govde)  # sadece SAGLAM paket islenir
+```
+
+Üretim için CRC'yi elle yazmak yerine test edilmiş bir kütüphane de kullanılır:
+```python
+# uv pip install crcmod
+import crcmod
+crc16 = crcmod.predefined.mkCrcFun("crc-16")
+print(hex(crc16(b"123456789")))
+```
+
+## 🔬 Adım adım
+1. **Alan ekle:** Pakete bir checksum/CRC alanı koy (genelde sona).
+2. **Gönderirken hesapla:** Gönderici, veriden checksum/CRC'yi hesaplar ve ekler.
+3. **Alırken yeniden hesapla:** Alıcı **veriyi** kullanarak değeri **kendisi** hesaplar.
+4. **Karşılaştır:** Hesaplanan değer pakettekiyle **eşitse** paket sağlamdır.
+5. **Tutmuyorsa at:** Bozuksa paketi **işleme** — sessizce at, logla, gerekirse tekrar iste.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bütünlük kontrolünü "lüks" sanmak — bu bir güvenlik konusudur:** Bir mobil robotta bozuk okunan tek bir hız baytı, motoru istemediğin yöne tam gazla sürebilir. Checksum/CRC olmadan bozuk komutu doğru sanırsın. Hareketli/güçlü sistemlerde bütünlük kontrolü **zorunludur**, opsiyon değil.
+</Callout>
+
+<Callout type="uyari">
+**XOR/sum checksum'a fazla güvenmek:** Basit toplam/XOR bazı çoklu-bit hatalarını **kaçırır** (iki hata birbirini götürür). Kritik hatlarda **CRC** kullan; "checksum var" demek "güvendeyim" demek değildir — yöntem de önemlidir.
+</Callout>
+
+<Callout type="uyari">
+**Checksum'ı verinin yanlış parçasından hesaplamak:** Gönderici ve alıcı **tam olarak aynı baytlar** üzerinden (örn START hariç, LEN dahil mi?) hesaplamalı. Kapsam tanımı uyuşmazsa her paket "bozuk" görünür. Protokol belgesinde checksum'ın **hangi baytları kapsadığını** netleştir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="51-seri-haberlesme/checksum-butunluk/ex1"
+  prompt="paket_saglam_mi(govde, gelen_cs) yaz: govde bayt listesinin XOR checksum'ını hesapla; gelen_cs ile eşitse True, değilse False döndür."
+  starterCode={`def paket_saglam_mi(govde, gelen_cs):\n    # govde'nin XOR'unu hesapla, gelen_cs ile karsilastir\n    pass`}
+  tests={`assert paket_saglam_mi([0x10, 0x2A, 0x05, 0xFF], 0xC0) is True\nassert paket_saglam_mi([0x10, 0x2A, 0x05, 0xFF], 0x00) is False\nassert paket_saglam_mi([], 0) is True`}
+  hintOnFail={`cs=0 ile basla, her bayti XOR'la (cs ^= b), sonunda cs == gelen_cs dondur.`}
+  solution={`def paket_saglam_mi(govde, gelen_cs):\n    cs = 0\n    for b in govde:\n        cs ^= b\n    return cs == gelen_cs`}
+/>
+
+## 📝 Özet
+- Gürültülü hatta bitler bozulur; tek bir bayt yanlış komuta dönüşebilir → **bütünlük kontrolü şart**
+- **Checksum (sum/XOR):** basit ve hızlı ama bazı çoklu-bit hatalarını **kaçırır**
+- **CRC:** polinom tabanlı, çok daha güçlü; endüstri standardı (Modbus/CAN/USB/Ethernet)
+- Alıcı değeri **kendisi yeniden hesaplar**, pakettekiyle karşılaştırır; **tutmuyorsa atar**
+- Bozuk paketle **asla iş yapma** — sessizce at, logla, gerekirse tekrar iste
+- Bu bir **güvenlik** meselesidir: hareketli sistemlerde bozuk komut tehlikelidir
+- Gönderici/alıcı checksum'ı **aynı baytlar** üzerinden hesaplamalı; üretimde `crcmod` gibi test edilmiş kütüphane kullan

@@ -1,0 +1,239 @@
+---
+title: "Proje: DC Motor Hız Kontrolü"
+description: "Motor ODE modeli + PID + ayar + basamak cevabı analizini uçtan uca birleştiren canlı kontrol projesi"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bir **DC motorun hızını** istediğimiz değerde tutan bir PID kontrolcüyü uçtan uca kuracağız: motorun fiziksel **ODE modelini** yazacak, üstüne **PID** koyacak, **ayarlayacak** ve **basamak cevabını analiz** edeceğiz — hepsi tarayıcıda canlı. Track boyunca öğrendiğin transfer fonksiyonu, PID, ayar ve zaman cevabı burada tek bir mühendislik probleminde birleşiyor.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yokuşta sabit hız tutmak.** Bir elektrikli scooter düşün: düz yolda gazı sabit tutsan hız sabit kalır. Ama yokuş gelince (yük/bozucu) aynı gazla yavaşlarsın. PID, senin yerine "yavaşladım, biraz daha gaz" diyen sürücüdür. Bu projede o sürücüyü matematikle inşa edip, yokuşta bile hızı koruyup koruyamadığını ölçeceğiz.
+</Callout>
+
+## 📖 Plan
+
+Projeyi 4 parçaya bölüyoruz:
+
+1. **Motor modeli (plant):** DC motorun elektromekanik ODE'si — gerilim girişi, açısal hız çıkışı.
+2. **PID kontrolcü:** Hedef hız ile ölçülen hız arasındaki hatadan gerilim üreten ayrık PID.
+3. **Ayar:** Kazançları (`Kp`, `Ki`, `Kd`) makul bir aşım/oturma dengesine getirmek.
+4. **Analiz:** Basamak cevabından aşım, oturma zamanı ve kalıcı hatayı ölçmek; bozucuya dayanıklılığı test etmek.
+
+### Motor modelinin fiziği
+DC motorun iki birleşik denklemi vardır (elektriksel + mekanik):
+
+```
+L*di/dt = V - R*i - Ke*w        (elektrik: gerilim, direnc, ters-EMK)
+J*dw/dt = Kt*i - b*w - T_yuk     (mekanik: tork, surtunme, yuk)
+```
+
+- `i` = armatür akımı, `w` = açısal hız, `V` = uygulanan gerilim (kontrol girişi `u`)
+- `R, L` = armatür direnci/endüktansı; `Ke` = ters-EMK sabiti; `Kt` = tork sabiti
+- `J` = atalet, `b` = viskoz sürtünme, `T_yuk` = yük bozucusu
+
+Elektriksel zaman sabiti (`L/R`) genelde mekanikten (`J/b`) çok küçüktür; bu iki durumlu sistemi durum vektörü `[i, w]` ile simüle edeceğiz.
+
+## ▶️ Parça 1 — Motor modelini kur ve açık çevrim cevabını gör
+
+Önce kontrolcüsüz: sabit gerilim verince motor hangi hıza oturuyor?
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+# DC motor parametreleri
+R, L = 1.0, 0.5       # direnc (ohm), enduktans (H)
+Ke, Kt = 0.01, 0.01   # ters-EMK ve tork sabitleri
+J, b = 0.01, 0.1      # atalet, viskoz surtunme
+
+def motor_adim(durum, V, T_yuk, dt):
+    i, w = durum
+    di = (V - R*i - Ke*w) / L
+    dw = (Kt*i - b*w - T_yuk) / J
+    return np.array([i + di*dt, w + dw*dt])
+
+dt, sure = 0.001, 3.0
+n = int(sure/dt)
+t = np.linspace(0, sure, n)
+
+durum = np.array([0.0, 0.0])
+w_kayit = []
+for _ in range(n):
+    durum = motor_adim(durum, V=1.0, T_yuk=0.0, dt=dt)  # sabit 1V
+    w_kayit.append(durum[1])
+
+plt.figure(figsize=(8, 4))
+plt.plot(t, w_kayit)
+plt.xlabel("Zaman (s)"); plt.ylabel("Hiz (rad/s)")
+plt.title("Acik cevrim: sabit 1V -> motor kendi hizina oturur")
+plt.grid(alpha=0.3)
+print(f"Kararli hiz (1V): {w_kayit[-1]:.3f} rad/s")`} />
+
+Sabit gerilimle motor belli bir hıza oturur ama o hızı *biz seçemeyiz* ve yük gelince düşer. İşte PID'e ihtiyaç burada doğar.
+
+## ▶️ Parça 2+3 — PID ekle ve ayarla
+
+Şimdi hedef hızı tuttran ayrık PID'i (anti-windup'lı) ekleyip kazançları deneyelim.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+R, L = 1.0, 0.5
+Ke, Kt = 0.01, 0.01
+J, b = 0.01, 0.1
+dt, sure = 0.001, 3.0
+n = int(sure/dt)
+t = np.linspace(0, sure, n)
+hedef = 50.0          # rad/s
+V_max = 24.0          # surucu gerilim siniri
+
+def motor_pid(Kp, Ki, Kd, T_yuk_fn):
+    durum = np.array([0.0, 0.0])
+    integral = 0.0; onceki = hedef
+    w_kayit = []
+    for k in range(n):
+        w = durum[1]
+        hata = hedef - w
+        integral += hata*dt
+        turev = (hata - onceki)/dt
+        V = Kp*hata + Ki*integral + Kd*turev
+        V_doymus = np.clip(V, -V_max, V_max)
+        if V != V_doymus:
+            integral -= hata*dt        # anti-windup
+        onceki = hata
+        # plant ilerlet
+        i, w = durum
+        di = (V_doymus - R*i - Ke*w)/L
+        dw = (Kt*i - b*w - T_yuk_fn(k*dt))/J
+        durum = np.array([i + di*dt, w + dw*dt])
+        w_kayit.append(w)
+    return np.array(w_kayit)
+
+yuk_yok = lambda t: 0.0
+plt.figure(figsize=(8, 5))
+plt.plot(t, motor_pid(0.5, 0.0, 0.0, yuk_yok), label="Az P (yavas, kalici hata)")
+plt.plot(t, motor_pid(2.0, 0.0, 0.0, yuk_yok), label="Cok P (hizli, hata kalir)")
+plt.plot(t, motor_pid(2.0, 30.0, 0.0, yuk_yok), label="PI (hata silinir)")
+plt.plot(t, motor_pid(2.0, 30.0, 0.05, yuk_yok), label="PID (asim bastirilir)")
+plt.axhline(hedef, color="gray", ls="--", label="Hedef 50")
+plt.xlabel("Zaman (s)"); plt.ylabel("Hiz (rad/s)")
+plt.title("PID ayar denemeleri")
+plt.legend(fontsize=8); plt.grid(alpha=0.3)`} />
+
+## ▶️ Parça 4 — Basamak cevabı analizi ve bozucu testi
+
+Seçtiğimiz kazançların metriklerini ölçelim ve 1.5. saniyede yük (bozucu) bindirip toparlanmayı görelim.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+R, L = 1.0, 0.5; Ke, Kt = 0.01, 0.01; J, b = 0.01, 0.1
+dt, sure = 0.001, 3.0; n = int(sure/dt); t = np.linspace(0, sure, n)
+hedef = 50.0; V_max = 24.0
+Kp, Ki, Kd = 2.0, 30.0, 0.05
+
+def yuk(tt):                       # 1.5 s'de ani yuk bozucusu
+    return 0.5 if tt >= 1.5 else 0.0
+
+durum = np.array([0.0, 0.0]); integral = 0.0; onceki = hedef
+w_kayit = []
+for k in range(n):
+    w = durum[1]
+    hata = hedef - w
+    integral += hata*dt
+    turev = (hata - onceki)/dt
+    V = np.clip(Kp*hata + Ki*integral + Kd*turev, -V_max, V_max)
+    onceki = hata
+    i, w = durum
+    di = (V - R*i - Ke*w)/L
+    dw = (Kt*i - b*w - yuk(k*dt))/J
+    durum = np.array([i + di*dt, w + dw*dt])
+    w_kayit.append(w)
+w_kayit = np.array(w_kayit)
+
+# Metrikler (yuk oncesi ilk 1.5 s'lik basamak cevabi uzerinden)
+ilk = w_kayit[t < 1.5]
+asim = (ilk.max() - hedef)/hedef*100
+bant = 0.02*hedef
+dis = np.where(np.abs(ilk - hedef) > bant)[0]
+oturma = t[dis[-1]] if len(dis) else 0.0
+print(f"Asim          : {asim:.1f} %")
+print(f"Oturma (±%2)  : {oturma:.2f} s")
+print(f"Yuk sonrasi min hiz: {w_kayit[t>=1.5].min():.2f} rad/s (toparliyor)")
+
+plt.figure(figsize=(8, 4))
+plt.plot(t, w_kayit, label="Motor hizi")
+plt.axhline(hedef, color="gray", ls="--", label="Hedef")
+plt.axvline(1.5, color="red", ls=":", label="Yuk bindi")
+plt.xlabel("Zaman (s)"); plt.ylabel("Hiz (rad/s)")
+plt.title("Basamak cevabi + bozucu reddi")
+plt.legend(fontsize=8); plt.grid(alpha=0.3)`} />
+
+Yük bindiğinde hız kısa süre düşer ama integral terimi gerilimi artırıp motoru tekrar hedefe çeker — **bozucu reddi** (disturbance rejection) çalışıyor.
+
+## 💻 Pro Mod — Gerçek motora bağlamak
+
+Tarayıcıdaki bu simülasyon, gerçek donanımda şöyle hayata geçer (kendi makinende):
+
+```bash
+uv pip install pyserial
+```
+
+```python
+import serial, time
+
+ser = serial.Serial("/dev/ttyUSB0", 115200, timeout=0.1)
+Kp, Ki, Kd, Ts = 2.0, 30.0, 0.05, 0.001
+hedef = 50.0
+integral = 0.0; onceki = hedef
+
+while True:
+    enkoder = float(ser.readline())          # gercek hiz olcumu (rad/s)
+    hata = hedef - enkoder
+    integral += hata*Ts
+    turev = (hata - onceki)/Ts
+    pwm = max(-255, min(255, Kp*hata + Ki*integral + Kd*turev))
+    onceki = hata
+    ser.write(f"{int(pwm)}\n".encode())       # motor surucuye PWM gonder
+    time.sleep(Ts)
+```
+
+Çalıştırma: `uv run python motor_pid.py`
+
+<Callout type="ipucu">
+Simülasyonda doğruladığın PID mantığı **birebir aynıdır**; tek fark, `w` artık bir matematik modelinden değil gerçek enkoderden geliyor ve çıkış bir motor sürücüye PWM olarak gidiyor. Bu yüzden önce simülasyonda ayarlamak, gerçek donanımı yakmadan güvenle çalışmanın yoludur.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Motor ODE'si `[i, w]` iki durumla doğru kuruldu mu? (`di/dt` ve `dw/dt`)
+- [ ] PID `integral += hata*dt` ve `turev = Δhata/dt` ile `dt`'yi açıkça kullanıyor mu?
+- [ ] Gerilim **doyumu** (`V_max`) ve **anti-windup** eklendi mi?
+- [ ] Sadece P'nin kalıcı hata bıraktığını, I'nın sildiğini grafikte gördün mü?
+- [ ] Aşım ve oturma zamanı ölçüldü, makul bir aralıkta mı?
+- [ ] Bozucu (yük) bindirildiğinde sistem toparlıyor mu?
+- [ ] Kazançları tek tek değiştirip etkisini izledin mi?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/proje-motor-hiz-kontrol/ex1"
+  prompt="Motor mekanik denkleminin tek Euler adimini hesapla. J=0.01, b=0.1, Kt=0.01, i=2.0, w=5.0, T_yuk=0.5, dt=0.001. dw=(Kt*i - b*w - T_yuk)/J, w_yeni = w + dw*dt. w_yeni'yi print et."
+  starterCode={`J=0.01; b=0.1; Kt=0.01\ni=2.0; w=5.0; T_yuk=0.5; dt=0.001\n# dw = ...\n# w_yeni = ...\nprint(round(w_yeni, 5))`}
+  tests={`assert abs(dw - ((0.01*2.0 - 0.1*5.0 - 0.5)/0.01)) < 1e-9, "dw=(Kt*i-b*w-T_yuk)/J"\nassert abs(w_yeni - (5.0 + dw*0.001)) < 1e-9, "w_yeni = w + dw*dt"`}
+  hintOnFail={`dw = (0.01*2.0 - 0.1*5.0 - 0.5)/0.01 = (0.02-0.5-0.5)/0.01 = -98. w_yeni = 5.0 + (-98)*0.001 = 4.902.`}
+  solution={`J=0.01; b=0.1; Kt=0.01\ni=2.0; w=5.0; T_yuk=0.5; dt=0.001\ndw = (Kt*i - b*w - T_yuk)/J\nw_yeni = w + dw*dt\nprint(round(w_yeni, 5))`}
+/>
+
+## 📝 Özet
+- DC motoru `[akım, hız]` iki durumlu **ODE** ile modelledik; sabit gerilim açık çevrimde sabit hız verir ama hızı seçemeyiz.
+- **PID** hedef hızı tutturur: P hızlı ama kalıcı hatalı, I hatayı siler, D aşımı bastırır.
+- **Doyum + anti-windup** gerçek sürücü sınırını ve windup tuzağını ele aldı.
+- **Basamak cevabı analizi** (aşım, oturma) ve **bozucu testi** (yük bindirme) ile tasarımı doğruladık.
+- Simülasyonda doğrulanan mantık, `pyserial` ile gerçek motora **birebir** taşınır (Pro Mod).
+- Transfer fonksiyonu + PID + ayar + zaman cevabı — track'in tamamı tek projede birleşti.

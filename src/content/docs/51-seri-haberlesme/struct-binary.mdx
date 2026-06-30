@@ -1,0 +1,139 @@
+---
+title: "struct ve İkili (Binary) Paketler"
+description: "struct.pack/unpack ile ikili paket çözme, endianness (byte sırası) ve verimli binary protokoller — struct canlı demosu"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Verimli protokoller veriyi **metin** olarak değil, **ikili (binary)** olarak taşır. Bu derste Python'ın `struct` modülüyle bir sayıyı baytlara paketlemeyi (`pack`) ve baytlardan geri çözmeyi (`unpack`) öğreneceksin. Gömülü dünyada en çok kafa karıştıran konu olan **endianness**'ı (bayt sırası) net kavrayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sayıyı yazıyla vs hanelerle yollamak:** `1453` sayısını birine iletmenin iki yolu var. Birincisi harf harf yazmak: `"1", "4", "5", "3"` — dört karakter, okunur ama yer kaplar (metin protokolü). İkincisi sayıyı doğrudan **iki baytlık** ham haliyle vermek: `0x05 0xAD` — yarı yer, anında işlenir (binary protokolü). Ama bir tuzak var: baytları **hangi sırayla** dizdin? Önce büyük basamak mı (`05 AD`), önce küçük mü (`AD 05`)? İki taraf aynı sırada okumazsa `1453` bir anda `44293` olur. İşte `struct` bu paketlemeyi, **endianness** de bu sırayı yönetir.
+</Callout>
+
+## 📖 Kavram
+`struct`, Python'da sayılar ile ham baytlar arasında köprü kurar (standart kütüphane, kurulum gerekmez, tarayıcıda da çalışır):
+
+- **`struct.pack(bicim, *degerler)`:** Sayıları, **biçim dizesine** (format string) göre `bytes`'a çevirir.
+- **`struct.unpack(bicim, ham)`:** `bytes`'ı tekrar sayılara çözer (bir tuple döner).
+- **`struct.calcsize(bicim)`:** O biçimin kaç bayt tuttuğunu söyler.
+
+**Biçim karakterleri** (her biri bir veri türü ve boyut):
+
+| Kod | Tür | Boyut |
+|-----|-----|-------|
+| `B` | unsigned char (uint8) | 1 bayt |
+| `b` | signed char (int8) | 1 bayt |
+| `H` | unsigned short (uint16) | 2 bayt |
+| `h` | signed short (int16) | 2 bayt |
+| `I` | unsigned int (uint32) | 4 bayt |
+| `f` | float (32-bit) | 4 bayt |
+
+**Endianness (bayt sırası)** — biçim dizesinin başındaki işaretle seçilir:
+
+- **`>` big-endian:** En anlamlı bayt **önce**. Ağ/network standardı; çoğu protokol bunu kullanır.
+- **`<` little-endian:** En anlamlı bayt **sonra**. Çoğu mikrodenetleyicinin (ARM, AVR, x86) bellek düzeni.
+- **`!`** = `>` (network) için okunur bir takma ad; **`=`** = yerel makine sırası.
+
+Karşı cihazın hangi endianness'ı yolladığını **bilmek zorundasın**; yanlış seçersen sayılar anlamsız çıkar.
+
+## 🔬 Canlı Örnek 1 — Bir ikili sensör paketi çöz
+Tarayıcıda gerçekten çalışır. Bir sensör paketini paketleyip (`pack`) geri çözüyoruz (`unpack`):
+
+<PyCell code={`import struct
+
+# Sensor paketi: uint8 id, int16 sicaklik(0.1 C), uint16 nem(0.01 %), uint32 zaman
+# '>' big-endian | B=uint8 h=int16 H=uint16 I=uint32
+bicim = ">BhHI"
+print("paket boyutu:", struct.calcsize(bicim), "bayt")
+
+ham = struct.pack(bicim, 7, -123, 4567, 100000)
+print("ham bayt:", ham.hex(" "))
+
+sensor_id, sicaklik_ham, nem_ham, zaman = struct.unpack(bicim, ham)
+print("id      :", sensor_id)
+print("sicaklik:", sicaklik_ham / 10, "C")     # 0.1 olcek -> bol
+print("nem     :", nem_ham / 100, "%")          # 0.01 olcek
+print("zaman   :", zaman, "ms")`} />
+
+Dikkat: `-123` gibi **negatif** sıcaklık ancak `h` (signed) ile doğru taşınır; `H` (unsigned) seçseydin çözümde dev bir pozitif sayı çıkardı. Tür seçimi anlamı belirler.
+
+## 🔬 Canlı Örnek 2 — Endianness: aynı baytlar, farklı sayı
+Aynı 4 baytı iki sırayla yazıp okuyunca ne olduğunu gör. Yanlış endianness sessizce **yanlış sayı** üretir:
+
+<PyCell code={`import struct
+
+deger = 0x12345678
+print("buyuk-endian (>I):", struct.pack(">I", deger).hex(" "))   # 12 34 56 78
+print("kucuk-endian (<I):", struct.pack("<I", deger).hex(" "))   # 78 56 34 12
+
+# Cihaz big-endian yolladi, ama biz yanlislikla little-endian okuduk:
+ham = struct.pack(">I", deger)        # cihazin yolladigi
+yanlis = struct.unpack("<I", ham)[0]  # bizim yanlis okumamiz
+dogru  = struct.unpack(">I", ham)[0]  # dogru okuma
+print("dogru okuma :", dogru, "=", hex(dogru))
+print("yanlis okuma:", yanlis, "=", hex(yanlis), "(SACMA!)")`} />
+
+## 📄 Statik Kod — pyserial ile binary paket okuma (yerelde)
+```python
+import serial
+import struct
+
+BICIM = ">BhHI"               # cihazla MUTABIK kalinmis paket bicimi
+BOYUT = struct.calcsize(BICIM)
+
+with serial.Serial("/dev/ttyUSB0", 115200, timeout=1) as ser:
+    ham = ser.read(BOYUT)     # tam paket boyutu kadar oku
+    if len(ham) == BOYUT:     # eksik gelmediginden EMIN ol
+        sid, sic, nem, t = struct.unpack(BICIM, ham)
+        print(sid, sic / 10, nem / 100, t)
+    else:
+        print("eksik paket / timeout")
+```
+
+## 🔬 Adım adım
+1. **Biçimi sözleş:** Cihazla **tam** paket düzeninde anlaş: hangi alan, hangi tür, hangi sırada, hangi endianness.
+2. **Boyutu hesapla:** `struct.calcsize(bicim)` ile bir paketin kaç bayt olduğunu bul; tam o kadar oku.
+3. **`unpack` et:** Okunan baytları sayılara çöz. Sonuç bir **tuple**'dır; alanları sırayla aç.
+4. **Ölçekle:** Gömülü sistemler ondalığı kaçınmak için tamsayı + ölçek kullanır (örn `235` = `23.5°C`); çözünce ilgili ölçeğe **böl**.
+5. **Eksik veriyi kontrol et:** `read(N)` timeout'ta daha az bayt dönebilir; `unpack` etmeden önce **uzunluğu doğrula**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Endianness'ı belirtmemek:** Biçim dizesine `>` veya `<` koymazsan `struct` **yerel makine sırasını ve hizalamayı (alignment/padding)** kullanır; bu makineden makineye değişir ve araya **dolgu baytları** ekleyebilir. Protokolde **her zaman** `>` veya `<` ile başla; tahmine bırakma.
+</Callout>
+
+<Callout type="uyari">
+**signed/unsigned karıştırmak:** Negatif olabilen bir değeri (sıcaklık, hız, açısal fark) `H`/`I` (unsigned) ile çözersen `-1` bir anda `65535` olur. İşaretli değerler için **küçük harf** (`b`, `h`, `i`) kullan.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış sayıda bayt vermek:** `unpack`, biçimin beklediği bayt sayısından farklı uzunlukta veri alırsa `struct.error` fırlatır. Daima `calcsize` kadar oku; `read(N)` eksik dönebileceği için uzunluğu kontrol etmeden `unpack` etme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="51-seri-haberlesme/struct-binary/ex1"
+  prompt="sicaklik_coz(ham) yaz: 2 baytlık big-endian signed int16 (0.1 C ölçekli) içeren 'ham' bytes'ını çöz ve gerçek sıcaklığı float (C) olarak döndür. Örn ham değer 235 ise 23.5, -123 ise -12.3 dönmeli."
+  starterCode={`import struct\n\ndef sicaklik_coz(ham):\n    # '>h' ile coz, sonra 10'a bol\n    pass`}
+  tests={`import struct\nassert abs(sicaklik_coz(struct.pack(">h", 235)) - 23.5) < 1e-9\nassert abs(sicaklik_coz(struct.pack(">h", -123)) - (-12.3)) < 1e-9`}
+  hintOnFail={`struct.unpack(">h", ham) bir tuple doner; ilk elemani al ve 10.0'a bol: return struct.unpack(">h", ham)[0] / 10.0`}
+  solution={`import struct\n\ndef sicaklik_coz(ham):\n    return struct.unpack(">h", ham)[0] / 10.0`}
+/>
+
+## 📝 Özet
+- Verimli protokoller veriyi **ikili (binary)** taşır; `struct` sayılar ↔ baytlar köprüsüdür (stdlib)
+- **`pack`** sayıları bayta çevirir, **`unpack`** geri çözer, **`calcsize`** boyutu verir
+- Biçim karakterleri türü/boyutu seçer: `B/b` (8-bit), `H/h` (16-bit), `I` (32-bit), `f` (float)
+- **Endianness** baytların sırasıdır: `>` big-endian (ağ standardı), `<` little-endian (çoğu MCU)
+- Endianness'ı **her zaman** belirt; yoksa yerel sıra + dolgu baytları sürpriz yapar
+- **signed/unsigned** ve **ölçek** (örn `/10`) doğru seçilmeli; yoksa sayı anlamsız çıkar
+- `unpack` etmeden önce **tam paket boyutu** kadar okunduğunu doğrula

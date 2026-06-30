@@ -1,0 +1,162 @@
+---
+title: "Görüntü Nedir? Sayılardan Oluşan Bir Dünya"
+description: "Görüntü = numpy dizisi (H×W×C): piksel, kanal, dtype ve renk uzayları (BGR/RGB/Gri/HSV); neden makine görüsü mekatronikte vazgeçilmez"
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir robotun "gördüğü" şeyin aslında ne olduğunu kökünden anlayacaksın: bir görüntü, gözümüze resim gibi görünse de bilgisayar için sadece bir **sayı dizisidir** (numpy array). Bu dersin sonunda bir görüntünün **şeklini** (yükseklik × genişlik × kanal), bir **pikselin** ne olduğunu, **renk uzaylarını** (RGB, Gri, HSV) ve bunların neden mekatronik/robotik için kritik olduğunu bileceksin. Bu, tüm görüntü işleme serisinin temel taşı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Milimetrik kağıt + boya kutusu:** Bir görüntüyü, her küçük karesine bir parlaklık sayısı yazılmış milimetrik bir kağıt gibi düşün. Gri tonlamada her kareye **tek bir sayı** (0 = simsiyah, 255 = bembeyaz) yazarsın. Renkli görüntüde ise her kareye **üç sayı** yazarsın: ne kadar Kırmızı, ne kadar Yeşil, ne kadar Mavi. Yani bir kamera, dünyayı bizim için bir **sayı tablosuna** çevirir. Robotun "görmesi" demek, bu tabloyu okuyup içinden anlam çıkarmak demektir.
+</Callout>
+
+## 📖 Kavram
+
+### Görüntü bir tensördür
+Bir gri görüntü **2 boyutlu** bir dizidir: `(H, W)` yani `(yükseklik, genişlik)`. Renkli bir görüntü **3 boyutludur**: `(H, W, C)` — son boyut **kanal** (channel) sayısıdır, genelde 3 (RGB) ya da 4 (RGBA, A = saydamlık/alpha).
+
+- **Piksel (pixel):** Görüntünün en küçük noktası. Gri görüntüde bir sayı; renklide bir `(R, G, B)` üçlüsü.
+- **dtype (veri tipi):** Pikseller genelde `uint8` (işaretsiz 8-bit tamsayı) ile saklanır → değer aralığı **0–255**. Bu, her kanal için tam 1 bayt demektir.
+- **Çözünürlük (resolution):** `1920×1080` gibi; ilk sayı genişlik, ikincisi yükseklik (insan dilinde). Ama numpy'da şekil `(1080, 1920, 3)` olur — **satır önce!**
+
+### İndeksleme: satır = y, sütun = x
+numpy'da `img[satir, sutun]` yani `img[y, x]` yazarız. Matematik dersindeki `(x, y)` alışkanlığının **tersi**: önce dikey konum (satır/y), sonra yatay konum (sütun/x) gelir. Robotikte bu karışıklık koordinat hatalarının bir numaralı kaynağıdır.
+
+### Renk uzayları (color spaces)
+Aynı rengi farklı sayı sistemleriyle ifade edebiliriz. Her biri farklı işe yarar:
+
+- **RGB:** Kırmızı-Yeşil-Mavi. Ekranların ve çoğu kütüphanenin doğal dili.
+- **BGR:** Aynı üç kanal ama **ters sırada** (Mavi-Yeşil-Kırmızı). OpenCV'nin tarihsel varsayılanı — sonraki derste bu tuzağı detaylı göreceğiz.
+- **Gri (grayscale):** Tek kanal, sadece parlaklık. Kenar/şekil işlemleri için renge gerek yoktur; tek kanal hem hızlı hem yeterlidir.
+- **HSV:** Hue (renk tonu), Saturation (doygunluk), Value (parlaklık). Bir nesneyi **rengine göre** ayıklamak (ör. kırmızı topu bulmak) için RGB'den çok daha sağlamdır, çünkü "renk" tek bir eksene (Hue) toplanır ve ışık değişiminden daha az etkilenir.
+
+### Neden mekatronikte makine görüsü?
+Bir robot kolu nesneyi tutmadan **nerede olduğunu** bilmeli; bir mobil robot **engeli** görmeli; bir kalite kontrol istasyonu **hatalı parçayı** ayırmalı. Bunların hepsi, kameradan gelen sayı tablosunu işleyip "nesne şurada, şu büyüklükte, şu renkte" gibi **karar verilebilir bilgiye** çevirmektir. İşte makine görüsü (machine vision) bu köprüdür: pikselden → eyleme.
+
+## ▶️ Canlı Örnek
+
+Bir görüntüyü sıfırdan numpy ile "elle" inşa edip yapısını tanıyalım. Hiçbir dosya/kamera yok — sadece sayılar.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# 3x4'lük renkli bir mini görüntü: (H=3, W=4, C=3) RGB, uint8
+img = np.zeros((3, 4, 3), dtype=np.uint8)
+
+# Sol üst pikseli (0,0) saf kırmızı yapalım: R=255, G=0, B=0
+img[0, 0] = [255, 0, 0]
+# Sağ alt pikseli (2,3) saf yeşil yapalım
+img[2, 3] = [0, 255, 0]
+
+print("Şekil (H, W, C):", img.shape)
+print("Veri tipi:", img.dtype, "-> deger araligi 0..255")
+print("Toplam piksel sayisi:", img.shape[0] * img.shape[1])
+print("Sol ust piksel (R,G,B):", img[0, 0])
+print("Sag alt piksel (R,G,B):", img[2, 3])
+print("Sadece Kirmizi kanal (H,W):")
+print(img[:, :, 0])`} />
+
+### Bir kanal ayıklamak ve gri tonlama
+
+Renkli görüntüyü tek sayıya (parlaklık) indirgemek = gri tonlama. İnsan gözü yeşile en duyarlı olduğu için ağırlıklar eşit değildir (BT.601 standardı).
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# 2x2 renkli görüntü
+img = np.array([
+    [[255, 0,   0],   [0, 255, 0]],
+    [[0,   0, 255],   [255, 255, 255]],
+], dtype=np.uint8)
+
+# Gri = 0.299*R + 0.587*G + 0.114*B  (insan gozune gore agirlikli)
+agirlik = np.array([0.299, 0.587, 0.114])
+gri = (img * agirlik).sum(axis=2)   # son ekseni (kanal) topla -> (2,2)
+
+print("Renkli sekil:", img.shape)
+print("Gri sekil   :", gri.shape, "(kanal kayboldu)")
+print("Gri degerler (yuvarlanmis):")
+print(np.round(gri, 1))
+print("Kirmizi (255,0,0) -> gri:", round(float(gri[0,0]), 1), "(yesilden donuk)")
+print("Yesil   (0,255,0) -> gri:", round(float(gri[0,1]), 1), "(en parlak)")`} />
+
+### Aynı rengi farklı uzaylarda görmek (RGB → HSV)
+
+`matplotlib.colors` ile RGB'yi HSV'ye çevirip "renk tonu"nun (Hue) nasıl tek eksene toplandığını görelim.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib.colors import rgb_to_hsv
+
+# 0..1 araliginda 3 saf renk (rgb_to_hsv float ister)
+renkler = np.array([
+    [1.0, 0.0, 0.0],   # kirmizi
+    [0.0, 1.0, 0.0],   # yesil
+    [0.0, 0.0, 1.0],   # mavi
+])
+hsv = rgb_to_hsv(renkler.reshape(1, 3, 3)).reshape(3, 3)
+
+isim = ["Kirmizi", "Yesil", "Mavi"]
+for ad, (h, s, v) in zip(isim, hsv):
+    print(ad, "-> Hue:", round(h*360, 1), "derece | Sat:", round(s,2), "| Val:", round(v,2))
+print()
+print("Dikkat: renk farki SADECE Hue ekseninde; S ve V ayni.")
+print("Iste bu yuzden renge gore ayiklamada HSV kullaniriz.")`} />
+
+### Görüntüyü gözle görmek (matplotlib ile)
+
+Sayıların gerçekten bir görüntü olduğunu doğrulayalım: yatay bir parlaklık gradyanı üretip çizdirelim.
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+# 0'dan 255'e yatay gradyan: her sutun bir oncekinden parlak
+gradyan = np.linspace(0, 255, 256, dtype=np.uint8)
+img = np.tile(gradyan, (64, 1))   # 64 satir, ayni gradyani tekrarla
+
+print("Sekil:", img.shape, "| sol kenar:", img[0,0], "| sag kenar:", img[0,-1])
+
+fig, ax = plt.subplots(figsize=(6, 2))
+ax.imshow(img, cmap="gray", vmin=0, vmax=255)
+ax.set_title("Bir gorseldeki sayilar: soldan saga parlaklik artiyor")
+ax.axis("off")`} />
+
+## 🔬 Adım adım
+1. **Şekli oku:** `img.shape`. İki eleman → gri `(H, W)`. Üç eleman → renkli `(H, W, C)`. Son eleman 3 ise RGB/BGR, 4 ise alfa kanalı var.
+2. **dtype'a bak:** `uint8` → 0–255 tamsayı. `float` → genelde 0.0–1.0 normalize. Aritmetik yapmadan önce hangisi olduğunu bil.
+3. **Piksel oku:** `img[y, x]` (satır önce!). Renkli ise üç sayı döner.
+4. **Kanal ayıkla:** `img[:, :, 0]` = tüm kırmızı kanal (RGB'de). Sonuç `(H, W)` olur.
+5. **Gri tonla:** Kanalları ağırlıkla çarpıp `axis=2`'de topla. Tek sayı kalır.
+6. **Renk uzayı seç:** Renge göre ayıklama gerekiyorsa HSV'ye geç; parlaklık/şekil yetiyorsa gri kal.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`(x, y)` değil `(y, x)`!** Matematikte alıştığın "önce x" sırası burada geçmez. numpy görüntüde `img[satir, sutun]` = `img[y, x]` yani **önce dikey** konum gelir. Bir nesnenin pikseldeki yerini robot koordinatına çevirirken bu sırayı karıştırmak, kolu yanlış yöne göndermenin klasik sebebidir.
+</Callout>
+
+<Callout type="uyari">
+**`uint8` taşar (overflow).** `uint8` bir görüntüde `200 + 100` işlemi 300 değil, **44** verir (256'da başa sarar). Parlaklık/kontrast gibi aritmetik yapacaksan önce `astype("float32")` veya `astype("int32")` ile çık, işlemi yap, sonra `np.clip(0, 255)` ile sınırla ve `astype("uint8")` ile geri dön.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/goruntu-nedir/ex1"
+  prompt="img verili: (2,2,3) uint8 RGB görüntü. Sadece YEŞİL kanalı (kanal indeksi 1) 'yesil' değişkenine ata; şekli (2,2) olsun. İpucu: son eksende 1 numaralı kanalı dilimle."
+  starterCode={`import numpy as np\nimg = np.array([[[10,200,30],[0,255,0]],[[5,5,5],[255,255,0]]], dtype='uint8')\n# yesil = ...  # shape (2,2)`}
+  tests={`import numpy as np\nassert yesil.shape == (2, 2), "Sekil (2,2) olmali"\nassert yesil.dtype == np.uint8\nassert np.array_equal(yesil, np.array([[200,255],[5,255]], dtype='uint8'))`}
+  hintOnFail={`Yesil kanal son eksende 1 numaralidir: img[:, :, 1]. Bu (2,2) seklinde tek kanal dondurur.`}
+  solution={`import numpy as np\nimg = np.array([[[10,200,30],[0,255,0]],[[5,5,5],[255,255,0]]], dtype='uint8')\nyesil = img[:, :, 1]`}
+/>
+
+## 📝 Özet
+- Görüntü = **sayı dizisi**: gri `(H, W)`, renkli `(H, W, C)`; piksel değeri genelde `uint8` (0–255).
+- numpy'da indeksleme **satır önce**: `img[y, x]` — matematikteki `(x, y)`'nin tersi.
+- **Renk uzayları** aynı rengin farklı dilleridir: RGB/BGR (ekran), Gri (parlaklık/şekil), HSV (renge göre ayıklama).
+- `uint8` **taşar**; aritmetik öncesi `float`'a çık, sonunda `clip(0,255)` ile dön.
+- Mekatronikte makine görüsü = pikselden **karar verilebilir bilgiye** giden köprü: nesne nerede, ne büyüklükte, ne renkte.

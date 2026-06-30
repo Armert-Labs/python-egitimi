@@ -1,0 +1,178 @@
+---
+title: "Kenar Bulma: Gradyan, Sobel ve Canny"
+description: "Gradyan ve Sobel ile kenar algılama, Canny boru hattı; kenarın neden bir 'özellik' olduğu — Sobel'i numpy ile elle hesaplama"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir görüntüde **kenarları** (edges) — yani parlaklığın ani değiştiği yerleri — nasıl bulduğunu öğreneceksin. Bunun arkasındaki matematik **gradyandır** (görüntünün eğimi). **Sobel** operatörünü saf numpy konvolüsyonuyla elle hesaplayacak, gradyan büyüklüğü ve yönünü çıkaracak, sonra endüstri standardı **Canny** boru hattının adımlarını kavrayacaksın. Kenarlar nesne sınırını verir; bu yüzden kenar, görü sisteminin en değerli **özelliğidir** (feature).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yürüyüş yolundaki yokuş:** Düz bir arazide yürürken yükseklik değişmez (eğim ≈ 0). Bir uçurum kenarına gelince yükseklik **birden** değişir — eğim çok büyük olur. Görüntüde "yükseklik" = parlaklık. Düz bir yüzeyde komşu pikseller birbirine yakın (eğim ≈ 0); bir nesnenin sınırında parlaklık birden sıçrar (eğim büyük). Gradyan, bu eğimi ölçer. **Kenar = parlaklık yokuşunun dik olduğu yer.** Yokuşun yönü ise bize kenarın hangi doğrultuda olduğunu söyler.
+</Callout>
+
+## 📖 Kavram
+
+### Gradyan: görüntünün eğimi
+Bir gri görüntünün her noktasında iki kısmi türev vardır:
+- `Gx` → yatay yöndeki değişim (sağ-sol parlaklık farkı).
+- `Gy` → dikey yöndeki değişim (alt-üst parlaklık farkı).
+
+Bunlardan iki büyüklük üretiriz:
+- **Gradyan büyüklüğü:** `M = sqrt(Gx² + Gy²)` → "burada ne kadar keskin bir kenar var?" Büyükse kenar.
+- **Gradyan yönü:** `θ = atan2(Gy, Gx)` → "kenar hangi doğrultuda?" (kenar çizgisi, gradyana diktir).
+
+### Sobel operatörü
+Türevi gürültüye dayanıklı hesaplamak için **Sobel** kernelleri kullanılır. Hem fark alır (türev) hem de dikey yönde hafif yumuşatır (gürültü bastırma). 3×3 kerneller:
+
+```
+Gx kerneli:        Gy kerneli:
+[-1  0  +1]        [-1 -2 -1]
+[-2  0  +2]        [ 0  0  0]
+[-1  0  +1]        [+1 +2 +1]
+```
+
+`Gx` soldaki ile sağdaki sütunun farkını alır (yatay kenarlara duyarlı); `Gy` üst ile alt satırın farkını alır (dikey kenarlara duyarlı). Bunlar önceki dersteki **konvolüsyonun** birer uygulamasıdır — sadece kernel değişti!
+
+### Canny: çok adımlı kenar boru hattı
+Tek Sobel "kalın, gürültülü" kenarlar verir. **Canny** (1986) endüstri standardı boru hattı şu adımlardan oluşur:
+1. **Gaussian ile yumuşat** (gürültü kenar sanılmasın).
+2. **Sobel ile gradyan** büyüklüğü + yönü.
+3. **Non-maximum suppression (tepe inceltme):** kalın kenarı, gradyan yönündeki yerel tepeye indirgeyip **1 piksel** kalınlığa düşür.
+4. **Çift eşik (hysteresis):** güçlü kenarları kesin kabul et; zayıfları sadece güçlü bir kenara **bağlıysa** kabul et. Böylece gürültü benekleri elenir, gerçek kenar zincirleri korunur.
+
+### Neden kenar bir "özellik"tir?
+Bir nesnenin nerede bittiği = kenarı. Şekil tanıma, kontur bulma, hizalama, ölçüm — hepsi kenardan başlar. Kenar, ham pikselden çok daha **az ve anlamlı** veridir: milyonlarca piksel yerine birkaç bin kenar noktası. Bu yüzden kenar, görü boru hattının ilk "özellik çıkarma" (feature extraction) adımıdır.
+
+## ▶️ Canlı Örnek
+
+### Sobel gradyanını elle hesapla
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import convolve
+
+# Sol yarisi koyu, sag yarisi parlak -> ortada DIK bir kenar
+img = np.zeros((6, 6), np.float32)
+img[:, 3:] = 100.0
+
+Kx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], np.float32)
+Ky = np.array([[-1,-2,-1],[0,0,0],[1,2,1]], np.float32)
+
+Gx = convolve(img, Kx, mode="reflect")
+Gy = convolve(img, Ky, mode="reflect")
+M = np.sqrt(Gx**2 + Gy**2)
+
+print("Yatay gradyan Gx (dikey kenari yakalar):")
+print(np.round(Gx, 0))
+print("Gradyan buyuklugu M (kenar 3. sutunda parlar):")
+print(np.round(M, 0))
+print("Dikey gradyan Gy ~0 (yatay kenar yok):", round(float(np.abs(Gy).max()),1))`} />
+
+### Gradyan yönü (kenarın doğrultusu)
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import convolve
+
+# Ust yarisi koyu, alt yarisi parlak -> YATAY kenar
+img = np.zeros((6, 6), np.float32)
+img[3:, :] = 100.0
+
+Kx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], np.float32)
+Ky = np.array([[-1,-2,-1],[0,0,0],[1,2,1]], np.float32)
+Gx = convolve(img, Kx)
+Gy = convolve(img, Ky)
+
+aci = np.degrees(np.arctan2(Gy, Gx))   # gradyan yonu (derece)
+# Kenarin oldugu satirda (2-3) gradyan yonu ~90 derece (dikey gradyan)
+print("Kenar bolgesinde gradyan yonu (derece):")
+print(np.round(aci[2:4, :3], 0))
+print("~90 derece -> gradyan yukari/asagi -> kenar YATAY dogrultuda.")`} />
+
+### Gerçekçi görüntüde kenar haritası
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy.ndimage import convolve, gaussian_filter
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+# Iki kare nesne + biraz gurultu
+img = np.zeros((90, 90), np.float32)
+img[15:40, 15:40] = 150
+img[50:80, 45:75] = 220
+img += rng.normal(0, 12, img.shape)
+
+# Once yumusat (Canny'nin 1. adimi gibi)
+img_s = gaussian_filter(img, sigma=1.2)
+Kx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], np.float32)
+Ky = np.array([[-1,-2,-1],[0,0,0],[1,2,1]], np.float32)
+M = np.sqrt(convolve(img_s,Kx)**2 + convolve(img_s,Ky)**2)
+kenar = (M > M.mean() + 2*M.std())   # basit esikle inceltme yerine
+
+fig, ax = plt.subplots(1, 2, figsize=(7, 3.5))
+ax[0].imshow(img, cmap="gray"); ax[0].set_title("Goruntu"); ax[0].axis("off")
+ax[1].imshow(kenar, cmap="gray"); ax[1].set_title("Sobel kenar haritasi"); ax[1].axis("off")`} />
+
+## 🔬 Adım adım
+1. **Griye geç:** kenar parlaklık değişiminden çıkar, renge gerek yok.
+2. **Yumuşat:** Gaussian ile gürültüyü bastır (yoksa sahte kenarlar).
+3. **Gx, Gy:** Sobel kernelleriyle konvolüsyon → iki yöndeki gradyan.
+4. **Büyüklük + yön:** `M = sqrt(Gx²+Gy²)`, `θ = atan2(Gy, Gx)`.
+5. **İncelt + eşikle:** Canny'de non-max suppression + çift eşik (hysteresis) ile 1 piksel kalın, temiz kenar.
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+import numpy as np
+
+img = cv2.imread("parca.jpg")
+gri = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+gri = cv2.GaussianBlur(gri, (5, 5), 1.2)     # once yumusat
+
+# Sobel (yon yon)
+Gx = cv2.Sobel(gri, cv2.CV_64F, 1, 0, ksize=3)
+Gy = cv2.Sobel(gri, cv2.CV_64F, 0, 1, ksize=3)
+M = cv2.magnitude(Gx, Gy)
+
+# Canny: iki esik (alt, ust) -> hysteresis
+kenarlar = cv2.Canny(gri, threshold1=80, threshold2=160)
+cv2.imwrite("kenarlar.png", kenarlar)
+```
+
+<Callout type="ipucu">
+**Canny'nin iki eşiği (alt/üst) çıktıyı belirler.** Üst eşikten güçlü kenarlar kesin; alt–üst arası zayıflar yalnızca güçlüye bağlıysa kabul. Pratik kural: `ust ≈ 2–3 × alt`. Çok kenar varsa ikisini de yükselt, az çıkıyorsa düşür. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yumuşatmadan Sobel/Canny çalıştırmak.** Gürültülü görüntüde her benek bir "ani değişim"dir; gradyan onu kenar sanar → çıktı kar taneleriyle dolar. Kenar bulmadan önce mutlaka hafif Gaussian uygula (ama abartma, gerçek kenarlar da silinir).
+</Callout>
+
+<Callout type="uyari">
+**Gradyanı `uint8`'de hesaplamak işareti yok eder.** `Gx` negatif olabilir (parlaktan koyuya geçiş). `uint8`'de negatifler 0'a kırpılır → bir yöndeki kenarları kaybedersin. Sobel'i `float` (cv2'de `CV_64F`) tipte hesapla, sonra büyüklüğü al.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/kenar-bulma/ex1"
+  prompt="img (float) görüntüsünde Sobel-X gradyanını hesapla. Kx kerneli verili; scipy.ndimage.convolve ile uygula, sonra mutlak değer alıp 'gx_abs' değişkenine ata (kenarın gücü, yönden bağımsız)."
+  starterCode={`import numpy as np\nfrom scipy.ndimage import convolve\nimg = np.zeros((5,5)); img[:, 3:] = 100.0\nKx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], float)\n# gx_abs = ...`}
+  tests={`import numpy as np\nassert gx_abs.shape == img.shape\nassert (gx_abs >= 0).all(), "Mutlak deger: hepsi >=0"\n# Kenar 2-3. sutunda guclu olmali\nassert gx_abs[:, 2].max() > 50, "Kenar sutununda guclu gradyan beklenir"`}
+  hintOnFail={`gx = convolve(img, Kx); gx_abs = np.abs(gx). Mutlak deger ile yon farketmeksizin kenar gucunu alirsin.`}
+  solution={`import numpy as np\nfrom scipy.ndimage import convolve\nimg = np.zeros((5,5)); img[:, 3:] = 100.0\nKx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], float)\ngx_abs = np.abs(convolve(img, Kx))`}
+/>
+
+## 📝 Özet
+- **Kenar** = parlaklığın ani değiştiği yer; bunu ölçen şey **gradyan** (görüntünün eğimi).
+- **Sobel** kernelleriyle (konvolüsyon!) `Gx` ve `Gy` bulunur; `M = sqrt(Gx²+Gy²)` kenar gücü, `θ = atan2(Gy,Gx)` kenar yönü.
+- **Canny boru hattı:** yumuşat → Sobel → non-max suppression (incelt) → çift eşik (hysteresis); ince ve temiz kenar.
+- Gradyanı **`float`'ta** hesapla (negatif işaret önemli); önce **yumuşat** (sahte kenar olmasın).
+- Kenar, ham pikselden az ve anlamlı bir **özelliktir**; şekil/kontur/ölçümün başlangıç noktası.

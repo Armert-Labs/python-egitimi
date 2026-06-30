@@ -1,0 +1,200 @@
+---
+title: "Özellikler ve Eşleştirme: Köşe, ORB, Şablon"
+description: "Köşe/özellik (Harris, ORB kavramsal) ve şablon eşleştirme ile nesne bulma; Harris ve korelasyonu numpy/scipy ile canlı"
+sidebar:
+  order: 8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Aynı nesneyi farklı kare, açı ve ölçekte **tekrar tanımanın** temelini öğreneceksin. Bunun için görüntüde "ayırt edici noktalar" (özellikler/features) bulmamız gerekir. **Harris köşe** algılayıcısının neden köşeleri seçtiğini matematiğiyle (yapısal tensör) göreceksin, **ORB** gibi modern özellik tanımlayıcılarını kavramsal olarak tanıyacak ve **şablon eşleştirme** (template matching) ile küçük bir deseni büyük bir sahnede nasıl bulduğumuzu — normalize çapraz korelasyon — saf numpy/scipy ile canlı hesaplayacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yapboz parçasını yerleştirmek:** Bir yapbozu birleştirirken düz mavi gökyüzü parçaları kâbustur — her yere uyar, hiçbir yere oturmaz. Ama bir **köşe** ya da iki rengin kesiştiği bir desen varsa, parçanın yerini hemen bulursun: o nokta **benzersizdir**. Görüde de öyle: düz bir duvar veya tek renk bölge takip için işe yaramaz (her yöne kaydırsan aynı görünür). **Köşeler** ise her yöne kaydırınca değişir — bu yüzden "iyi izlenebilir" noktalardır. Şablon eşleştirme ise küçük parçayı (şablon) büyük resmin her yerine bastırıp "en çok nereye uyuyor?" diye bakmaktır.
+</Callout>
+
+## 📖 Kavram
+
+### İyi bir özellik (feature) neye benzer?
+Bir noktayı küçük bir pencereyle çevrele ve her yöne biraz kaydır:
+- **Düz bölge:** kaydırınca pencere içeriği değişmez → ayırt edici değil.
+- **Kenar:** kenar boyunca kaydırınca değişmez, dik kaydırınca değişir → tek yönde belirsiz.
+- **Köşe:** **her yöne** kaydırınca içerik değişir → çok ayırt edici, izlemeye ideal.
+
+### Harris köşe algılayıcı (yapısal tensör)
+Harris, bu "her yöne değişim" fikrini matematikleştirir. Görüntü gradyanlarından (`Ix`, `Iy`) her piksel için 2×2 **yapısal tensör** (structure tensor) kurar:
+
+```
+M = [ Σ Ix²    Σ IxIy ]
+    [ Σ IxIy   Σ Iy²  ]
+```
+
+(toplamlar pikselin etrafındaki bir pencerede alınır.) Bu matrisin iki özdeğeri (`λ1, λ2`):
+- İkisi de küçük → düz bölge.
+- Biri büyük biri küçük → kenar.
+- **İkisi de büyük → köşe.**
+
+Özdeğer hesabından kaçınmak için Harris tepki skoru kullanılır: `R = det(M) − k·(trace(M))²` (`k≈0.04`). `R` büyük ve pozitifse köşe. Bunu numpy ile canlı kuracağız.
+
+### ORB (kavramsal)
+**ORB** (Oriented FAST and Rotated BRIEF) modern, hızlı, lisans-serbest bir özellik yöntemidir. İki parçası var:
+- **Anahtar nokta bulma (FAST):** köşe benzeri noktaları çok hızlı bulur, her birine bir **yön** atar (döndürmeye dayanıklılık için).
+- **Tanımlayıcı (BRIEF, binary descriptor):** her nokta etrafındaki deseni kısa bir **ikili kod** (bit dizisi) ile özetler. İki noktanın benzerliği = bit farkı sayısı (Hamming mesafesi) ile ölçülür → çok hızlı eşleştirme.
+
+ORB'un gücü: aynı nesneyi farklı **açı/ölçek/aydınlatmada** tanıyabilir; bu yüzden görsel lokalizasyon, panorama dikme ve SLAM'in temel taşıdır. (cv2 gerektirir → Pro Mod.)
+
+### Şablon eşleştirme (template matching)
+Küçük bir **şablon** (aranan desen) görüntü üzerinde kaydırılır; her konumda benzerlik ölçülür. En güvenilir ölçüt **normalize çapraz korelasyon** (NCC): parlaklık ofset/ölçeğinden bağımsız, −1 ile +1 arası benzerlik. En yüksek skorlu konum = nesnenin yeri. Hızlı ve basittir ama açı/ölçek değişimine **dayanıksızdır** (nesne dönerse/büyürse şablon tutmaz) — orada ORB gibi yöntemler gerekir.
+
+## ▶️ Canlı Örnek
+
+### Harris köşe skorunu elle kur
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import convolve, gaussian_filter
+
+# Ortada parlak bir kare -> 4 belirgin kose
+img = np.zeros((30, 30), np.float32)
+img[10:20, 10:20] = 255.0
+
+# Gradyanlar (Sobel)
+Kx = np.array([[-1,0,1],[-2,0,2],[-1,0,1]], np.float32)
+Ky = Kx.T
+Ix = convolve(img, Kx)
+Iy = convolve(img, Ky)
+
+# Yapisal tensor bilesenleri, pencere = Gaussian
+Sxx = gaussian_filter(Ix*Ix, 1.0)
+Syy = gaussian_filter(Iy*Iy, 1.0)
+Sxy = gaussian_filter(Ix*Iy, 1.0)
+
+# Harris tepkisi: det - k*trace^2
+det = Sxx*Syy - Sxy**2
+iz = Sxx + Syy
+R = det - 0.04 * iz**2
+
+esik = 0.1 * R.max()
+ys, xs = np.where(R > esik)
+print("Harris tepkisinin tepe sayisi (kose adaylari):", len(ys))
+print("Tepe konumlari (y,x) ~ karenin 4 kosesi civari:")
+for y, x in zip(ys[:8], xs[:8]):
+    print("  (", y, ",", x, ")")`} />
+
+### Şablon eşleştirme: deseni sahnede bul (NCC)
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+
+rng = np.random.default_rng(0)
+# Sahne: gurultulu arka plan, icine bir "arti" deseni gomelim
+sahne = rng.normal(100, 10, (40, 50)).astype(np.float32)
+desen = np.zeros((5,5), np.float32)
+desen[2,:] = 200; desen[:,2] = 200      # arti (+) sablon
+gy, gx = 22, 31                          # gercek konum
+sahne[gy:gy+5, gx:gx+5] = desen
+
+def ncc(sahne, sablon):
+    th, tw = sablon.shape
+    H, W = sahne.shape
+    s = sablon - sablon.mean()
+    s_norm = np.sqrt((s*s).sum()) + 1e-9
+    skor = np.full((H-th+1, W-tw+1), -1.0)
+    for i in range(skor.shape[0]):
+        for j in range(skor.shape[1]):
+            yama = sahne[i:i+th, j:j+tw]
+            y = yama - yama.mean()
+            payda = np.sqrt((y*y).sum()) * s_norm + 1e-9
+            skor[i,j] = (y * s).sum() / payda
+    return skor
+
+skor = ncc(sahne, desen)
+yi, xi = np.unravel_index(np.argmax(skor), skor.shape)
+print("En yuksek NCC skoru:", round(float(skor.max()), 3), "(1'e yakin = guclu eslesme)")
+print("Bulunan konum (y,x):", (yi, xi), "| gercek:", (gy, gx))`} />
+
+### scipy ile hızlı korelasyon
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.signal import correlate2d
+
+sahne = np.zeros((20, 25), np.float32)
+desen = np.array([[1,1,1],[1,0,1],[1,1,1]], np.float32)   # kucuk kare cerceve
+gy, gx = 8, 14
+sahne[gy:gy+3, gx:gx+3] = desen
+
+# Ortalamayi cikararak korelasyon (parlaklik ofsetine dayanikli)
+s = sahne - sahne.mean()
+d = desen - desen.mean()
+korel = correlate2d(s, d, mode="valid")
+yi, xi = np.unravel_index(np.argmax(korel), korel.shape)
+print("Korelasyon tepe konumu (y,x):", (yi, xi), "| gercek:", (gy, gx))`} />
+
+## 🔬 Adım adım
+1. **Özellik türü seç:** sadece konum yeterliyse köşe (Harris/FAST); farklı açı/ölçekte tanıma gerekiyorsa tanımlayıcılı yöntem (ORB).
+2. **Köşe için:** gradyan → yapısal tensör → Harris skoru `R` → eşik üstü tepe noktalar.
+3. **Tanıma için (ORB):** anahtar noktaları + ikili tanımlayıcıları çıkar; iki görüntüyü **Hamming mesafesiyle** eşleştir.
+4. **Bilinen sabit desen için:** şablon eşleştirme (NCC); en yüksek skorlu konum = nesne.
+5. **Doğrula:** en iyi skor bir eşiği aşıyor mu? Aşmıyorsa "nesne yok" de (yanlış pozitiften kaçın).
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+import numpy as np
+
+# --- Sablon eslestirme ---
+sahne = cv2.imread("sahne.jpg", cv2.IMREAD_GRAYSCALE)
+sablon = cv2.imread("nesne.jpg", cv2.IMREAD_GRAYSCALE)
+res = cv2.matchTemplate(sahne, sablon, cv2.TM_CCOEFF_NORMED)  # NCC
+_, maxVal, _, maxLoc = cv2.minMaxLoc(res)
+print("En iyi eslesme skoru:", maxVal, "konum:", maxLoc)
+
+# --- ORB ile ozellik eslestirme (acidan/olcekten bagimsiz) ---
+orb = cv2.ORB_create(nfeatures=500)
+k1, d1 = orb.detectAndCompute(sahne, None)
+k2, d2 = orb.detectAndCompute(sablon, None)
+bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)   # ikili -> Hamming
+eslesmeler = sorted(bf.match(d1, d2), key=lambda m: m.distance)
+print("Iyi eslesme sayisi:", len(eslesmeler))
+
+# --- Harris kose ---
+gri = np.float32(sahne)
+R = cv2.cornerHarris(gri, blockSize=2, ksize=3, k=0.04)
+koseler = R > 0.01 * R.max()
+print("Kose piksel sayisi:", int(koseler.sum()))
+```
+
+<Callout type="ipucu">
+**Şablon eşleştirme açı/ölçeğe dayanıksızdır.** Nesne döner ya da kameraya yaklaşırsa `matchTemplate` skoru düşer. Bu durumda **ORB** gibi ölçek/dönme-değişmez (invariant) tanımlayıcılar kullan; bunlar farklı bakış açılarında bile eşleşir. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Eşik koymadan "en iyi eşleşme"yi kabul etmek.** `matchTemplate`/ORB her zaman bir "en iyi" döndürür — nesne sahnede olmasa bile. Skoru bir eşikle (ör. NCC `>` 0.7 veya yeterli ORB eşleşme sayısı) karşılaştırmazsan, robot olmayan bir nesneyi "buldum" sanar.
+</Callout>
+
+<Callout type="uyari">
+**Düz/tek renk bölgede özellik aramak.** Köşesiz, desensiz yüzeylerde (boş duvar, tek renk masa) güvenilir özellik çıkmaz; eşleştirme rastgele yerlere kayar. Aydınlatma ve doku (texture) yeterli mi diye bak; gerekirse sahneye işaretleyici (marker) ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/ozellik-eslesme/ex1"
+  prompt="sahne içinde bir desen gömülü. scipy.signal.correlate2d ile (ikisinin de ortalamasını çıkararak) korelasyonu hesapla ve en yüksek skorun konumunu (satır, sütun) 'konum' değişkenine tuple olarak ata. İpucu: np.unravel_index(np.argmax(...), shape)."
+  starterCode={`import numpy as np\nfrom scipy.signal import correlate2d\nsahne = np.zeros((12,12), float); desen = np.array([[1,1],[1,1]], float)\nsahne[5:7, 8:10] = desen\n# konum = (satir, sutun)`}
+  tests={`assert tuple(konum) == (5, 8), "Desen (5,8)'de; korelasyon tepe noktasi orada olmali"`}
+  hintOnFail={`s = sahne - sahne.mean(); d = desen - desen.mean(); k = correlate2d(s, d, mode='valid'); konum = np.unravel_index(np.argmax(k), k.shape).`}
+  solution={`import numpy as np\nfrom scipy.signal import correlate2d\nsahne = np.zeros((12,12), float); desen = np.array([[1,1],[1,1]], float)\nsahne[5:7, 8:10] = desen\ns = sahne - sahne.mean(); d = desen - desen.mean()\nk = correlate2d(s, d, mode='valid')\nkonum = tuple(int(v) for v in np.unravel_index(np.argmax(k), k.shape))`}
+/>
+
+## 📝 Özet
+- İyi bir **özellik** her yöne kaydırınca değişir → **köşeler** ideal; düz bölge/kenar belirsizdir.
+- **Harris:** gradyanlardan **yapısal tensör** kurar; iki özdeğer de büyükse köşe. Skor `R = det − k·trace²`.
+- **ORB** (kavramsal): hızlı köşe bulma + **ikili tanımlayıcı**; Hamming mesafesiyle açı/ölçek değişse de eşleşir.
+- **Şablon eşleştirme** (NCC): deseni sahnede kaydırıp en benzer konumu bul; basit ama **açı/ölçeğe dayanıksız**.
+- Her zaman bir **eşik** koy: "en iyi" skor yeterli değilse "nesne yok" de.

@@ -1,0 +1,202 @@
+---
+title: "Kalibrasyon, Distorsiyon ve Homografi"
+description: "Kamera kalibrasyonu, lens distorsiyonu ve homografi/perspektif dönüşümü; pikseli gerçek dünyaya çevirme matematiği numpy ile canlı"
+sidebar:
+  order: 10
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir görü sistemi **ölçüm** yapacaksa (nesne kameradan kaç cm uzakta, kaç mm büyüklükte, bant üzerinde tam hangi noktada), pikseli **gerçek dünya koordinatına** çevirmesi gerekir. Bu dersin konusu tam olarak bu köprü: **kamera modeli** (pinhole), **iç parametreler** (intrinsics), **lens distorsiyonu** ve farklı düzlemler arası **homografi/perspektif dönüşümü**. Bu matematiğin tamamı matris çarpımıdır — numpy ile canlı kuracağız. (Gerçek kalibrasyon `cv2.calibrateCamera` ile yapılır → Pro Mod.)
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Eğik çekilmiş belgeyi düzleştirmek:** Bir kâğıdı masada eğik açıdan fotoğraflarsan, dikdörtgen kâğıt fotoğrafta yamuk (trapez) görünür; köşelerdeki cetvel bile eğri çıkar (lens distorsiyonu). Telefonundaki "belge tara" özelliği, yamuk dört köşeyi alıp tam kare bir görüntüye **geri çevirir** — işte bu **homografidir**: bir düzlemi başka bir düzleme eşleyen sihirli matris. Kalibrasyon ise kameranın "kişisel parmak izini" (odak, merkez, lens eğriliği) ölçmektir; bunu bilince pikseli güvenle santimetreye çevirebilirsin.
+</Callout>
+
+## 📖 Kavram
+
+### Pinhole kamera modeli ve iç parametreler (K)
+En basit kamera modeli: 3B dünya noktası, bir delikten geçip 2B görüntü düzlemine düşer. Matematiksel olarak iç parametre matrisi **K**:
+
+```
+K = [ fx   0  cx ]
+    [  0  fy  cy ]
+    [  0   0   1 ]
+```
+
+- `fx, fy` → **odak uzaklığı** (piksel cinsinden); büyüklük/uzaklık ölçeğini belirler.
+- `cx, cy` → **asal nokta** (principal point), görüntü merkezi (genelde ≈ genişlik/2, yükseklik/2).
+
+Bir 3B nokta `(X, Y, Z)`, `K` ile çarpılıp `Z`'ye bölünerek piksele düşer: `[u, v, 1]ᵀ ∝ K · [X, Y, Z]ᵀ`.
+
+### Lens distorsiyonu
+Gerçek lensler düz çizgileri eğer. En önemlisi **radyal distorsiyon**: görüntü merkezinden uzaklaştıkça noktalar içe (barrel) ya da dışa (pincushion) kayar. Model: `r² = x² + y²`, düzeltme `x_düz = x·(1 + k1·r² + k2·r⁴ + ...)`. `k1, k2, k3` ve teğetsel `p1, p2` katsayıları kalibrasyonla ölçülür. Düzeltmeden (undistort) yapılan ölçüm, kenarlarda **ciddi hata** verir.
+
+### Kalibrasyon (calibration)
+Bilinen geometrili bir hedef (genelde **satranç tahtası** deseni) farklı açılardan çekilir. Köşelerin gerçek (mm) konumları ile görüntüdeki piksel konumları eşleştirilerek `K` ve distorsiyon katsayıları **çözülür** (en küçük kareler). Sonuç: kameranı sayısallaştırmış olursun; artık piksel ↔ dünya dönüşümü güvenilir.
+
+### Homografi (perspektif dönüşümü)
+Bir **düzlemi** (ör. masa yüzeyi, zemin, bant) başka bir düzleme eşleyen 3×3 matris **H** ile yapılır. Homojen koordinatlarda:
+
+```
+[u', v', w]ᵀ = H · [x, y, 1]ᵀ ,   sonra  (u'/w, v'/w)
+```
+
+`w`'ye bölme (perspektif bölme) yamuk → düz dönüşümü mümkün kılar. 4 nokta eşleşmesi `H`'yi belirlemeye yeter. Kullanımı: bant üzerindeki nesneyi "kuşbakışı" düzleştirmek, oyun sahasını yukarıdan haritalamak, AR işaretleyiciyi yerleştirmek.
+
+## ▶️ Canlı Örnek
+
+### Pinhole projeksiyon: 3B nokta → piksel
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+# Ic parametreler
+fx = fy = 800.0
+cx, cy = 320.0, 240.0     # 640x480 goruntu merkezi
+K = np.array([[fx, 0, cx],
+              [0, fy, cy],
+              [0,  0,  1]])
+
+# Kamera onunde 3B noktalar (Z = uzaklik, metre)
+noktalar = np.array([
+    [0.0, 0.0, 2.0],     # tam karsida, 2m
+    [0.5, 0.0, 2.0],     # 0.5m saga
+    [0.0, 0.3, 4.0],     # yukarida ve daha uzakta
+])
+
+for X, Y, Z in noktalar:
+    p = K @ np.array([X, Y, Z])
+    u, v = p[0]/p[2], p[1]/p[2]      # perspektif bolme (Z'ye bol)
+    print("3B (", X, Y, Z, ") -> piksel (u,v): (", round(u,1), ",", round(v,1), ")")
+print()
+print("Dikkat: ayni X (0.5m) daha UZAKTA olsaydi merkeze daha yakin dusserdi.")`} />
+
+### Aynı nesne uzaklaştıkça küçülür (ölçek ~ 1/Z)
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+fx = 800.0
+gercek_genislik = 0.2     # 20 cm'lik nesne
+
+for Z in [1.0, 2.0, 4.0]:
+    piksel_genislik = fx * gercek_genislik / Z   # benzer ucgenler
+    print("Uzaklik", Z, "m -> goruntude", round(piksel_genislik, 1), "piksel genis")
+print()
+print("Iki kat uzak -> yari boyutta. Iste 'olcek 1/Z ile gider' kurali.")
+print("Bu yuzden tek kameradan mutlak boyut/uzaklik icin kalibrasyon + olcek referansi gerekir.")`} />
+
+### Radyal distorsiyon: köşelerde nasıl bozar?
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+k1, k2 = -0.28, 0.07     # tipik barrel distorsiyon
+# Normalize koordinatlar (merkeze gore), -1..1
+xs = np.array([0.0, 0.3, 0.6, 0.9])
+for x in xs:
+    r2 = x*x
+    x_bozuk = x * (1 + k1*r2 + k2*r2*r2)
+    kayma = (x_bozuk - x)
+    print("Merkezden uzaklik", x, "-> distorsiyon kaymasi:", round(kayma, 4))
+print()
+print("Merkezde kayma ~0; kenara dogru hizla artar.")
+print("Bu yuzden duzeltmesiz olcum, goruntu KENARLARINDA en cok hatali.")`} />
+
+### Homografi ile yamuk düzlemi düzleştir
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+
+# Goruntudeki yamuk dortgenin 4 kosesi (piksel)
+kaynak = np.array([[50, 60], [220, 40], [250, 200], [30, 180]], float)
+# Hedef: tam 200x200 kare (kus bakisi)
+hedef = np.array([[0, 0], [200, 0], [200, 200], [0, 200]], float)
+
+# H'yi 4 nokta eslesmesinden DLT ile coz (Ah=0)
+A = []
+for (x, y), (u, v) in zip(kaynak, hedef):
+    A.append([-x, -y, -1, 0, 0, 0, u*x, u*y, u])
+    A.append([0, 0, 0, -x, -y, -1, v*x, v*y, v])
+A = np.array(A)
+_, _, Vt = np.linalg.svd(A)
+H = Vt[-1].reshape(3, 3)
+H = H / H[2, 2]
+
+# Dogrula: kaynak koseleri H ile hedefe gidiyor mu?
+for (x, y), (u, v) in zip(kaynak, hedef):
+    p = H @ np.array([x, y, 1.0])
+    print("Kaynak (", x, y, ") -> (", round(p[0]/p[2],1), ",", round(p[1]/p[2],1),
+          ") | beklenen (", u, v, ")")`} />
+
+## 🔬 Adım adım
+1. **Kalibre et:** satranç tahtasını farklı açılardan çek; `K` ve distorsiyon katsayılarını çöz.
+2. **Düzelt (undistort):** her kareyi distorsiyon katsayılarıyla düzelt → kenarlardaki eğrilik gider.
+3. **Projeksiyon:** 3B nokta için `K·[X,Y,Z]ᵀ`, sonra `Z`'ye böl → piksel.
+4. **Homografi:** bir düzlem için 4 nokta eşleşmesinden `H`'yi çöz (DLT/SVD ya da `cv2.findHomography`).
+5. **Uygula:** piksel `[x,y,1]ᵀ` → `H` ile çarp → `w`'ye böl → hedef düzlem koordinatı (ör. mm/kuşbakışı).
+6. **Ölç:** artık piksel mesafelerini gerçek birime (mm/cm) çevirebilirsin.
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+import numpy as np
+
+# --- Kalibrasyon (satranc tahtasi: ic kose 9x6) ---
+desen = (9, 6)
+obj_p = np.zeros((desen[0]*desen[1], 3), np.float32)
+obj_p[:, :2] = np.mgrid[0:desen[0], 0:desen[1]].T.reshape(-1, 2)
+obj_pts, img_pts = [], []
+for img in kalibrasyon_kareleri:                  # bircok aci
+    gri = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    ok, koseler = cv2.findChessboardCorners(gri, desen, None)
+    if ok:
+        obj_pts.append(obj_p)
+        img_pts.append(koseler)
+ret, K, dist, rvecs, tvecs = cv2.calibrateCamera(
+    obj_pts, img_pts, gri.shape[::-1], None, None)
+print("K:\n", K, "\ndistorsiyon:", dist.ravel())
+
+# --- Distorsiyonu duzelt ---
+duz = cv2.undistort(frame, K, dist)
+
+# --- Homografi: yamuk -> kus bakisi ---
+src = np.float32([[50,60],[220,40],[250,200],[30,180]])
+dst = np.float32([[0,0],[200,0],[200,200],[0,200]])
+H, _ = cv2.findHomography(src, dst)
+kus_bakisi = cv2.warpPerspective(frame, H, (200, 200))
+```
+
+<Callout type="ipucu">
+**Tek kamera mutlak derinlik (Z) veremez.** Pinhole modelde ölçek `1/Z` ile gider; aynı nesne uzaktayken küçük görünür. Mutlak uzaklık için ya **stereo** (iki kamera), ya **bilinen boyutlu referans** (kalibrasyon hedefi), ya da **derinlik sensörü** (ToF/LiDAR) gerekir. Homografi yalnızca **düzlemsel** sahneler için geçerlidir. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Distorsiyonu düzeltmeden ölçüm yapmak.** Radyal distorsiyon görüntü **kenarlarında** noktaları belirgin kaydırır; düzeltmeden (undistort) hesaplanan mesafe/açı, kenarda yüzde birkaç hatalı olur. Önce kalibre et ve her kareyi `undistort` ile düzelt, sonra ölç.
+</Callout>
+
+<Callout type="uyari">
+**Homografiyi düzlemsel olmayan sahneye uygulamak.** Homografi yalnızca **tek bir düzlemi** (zemin, masa, bant) doğru eşler. Sahne 3B derinlikliyse (farklı yükseklikte nesneler) homografi yanlış konum verir. Düzlemsel varsayımının geçerli olduğundan emin ol; değilse tam kamera modeli + derinlik gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/perspektif-kalibrasyon/ex1"
+  prompt="İç parametre matrisi K ve 3B nokta (X,Y,Z) verili. Noktayı piksele yansıt: p = K @ [X,Y,Z], sonra perspektif bölme ile (u, v) = (p0/p2, p1/p2). Sonucu 'uv' değişkenine numpy dizisi [u, v] olarak ata."
+  starterCode={`import numpy as np\nK = np.array([[800,0,320],[0,800,240],[0,0,1]], float)\nP = np.array([0.5, 0.0, 2.0])\n# uv = ...`}
+  tests={`import numpy as np\np = K @ P\nbek = np.array([p[0]/p[2], p[1]/p[2]])\nassert np.allclose(uv, bek)\nassert np.allclose(uv, [520.0, 240.0]), "0.5m sag, 2m uzak -> u=520, v=240"`}
+  hintOnFail={`p = K @ P; uv = np.array([p[0]/p[2], p[1]/p[2]]). Perspektif bolme: homojen koordinati son bilesene bol.`}
+  solution={`import numpy as np\nK = np.array([[800,0,320],[0,800,240],[0,0,1]], float)\nP = np.array([0.5, 0.0, 2.0])\np = K @ P\nuv = np.array([p[0]/p[2], p[1]/p[2]])`}
+/>
+
+## 📝 Özet
+- **Pinhole model:** `K` (odak `fx,fy`, merkez `cx,cy`) ile 3B → 2B; piksel = `K·[X,Y,Z]ᵀ` sonra `Z`'ye böl.
+- Ölçek **1/Z** ile gider: uzak nesne küçük görünür; tek kamera mutlak derinlik veremez.
+- **Lens distorsiyonu** (radyal `k1,k2,...`) kenarlarda noktaları kaydırır; düzeltmeden ölçme **kenarlarda hatalı**.
+- **Kalibrasyon** (satranç tahtası) `K` ve distorsiyonu çözer; sonra `undistort` ile düzelt.
+- **Homografi** (3×3 `H`) bir **düzlemi** başka düzleme eşler (kuşbakışı/ölçüm); `w`'ye bölme = perspektif. Sadece düzlemsel sahnelerde geçerli.

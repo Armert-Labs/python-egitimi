@@ -1,0 +1,180 @@
+---
+title: "Morfoloji: Erozyon, Genleşme, Açma/Kapama"
+description: "İkili görüntü morfolojisi — erozyon/genleşme ve açma/kapama ile gürültü temizleme ve nesne bütünleme; numpy/scipy ile canlı"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Eşiklemeden sonra elinde gürültülü bir **ikili görüntü** (binary: 0/1) kalır: nesnenin içinde delikler, dışında dağınık benekler. **Morfolojik işlemler** bunları temizler. **Erozyon** (aşındırma) ve **genleşme** (dilation/şişirme) temel iki taştır; bunların birleşimi **açma** (opening) ve **kapama** (closing) ile küçük benekleri silersin ve deliklerle kopuk parçaları birleştirirsin. Hepsinin mantığını saf numpy/scipy ile canlı göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hamurla oynamak:** İkili görüntüyü, beyaz bir masaya yapıştırılmış nesne şeklinde bir hamur gibi düşün. **Erozyon** = hamurun her kenarından ince bir tabaka kazımak: nesne küçülür, ince çıkıntılar ve tek tük benekler tamamen yok olur. **Genleşme** = her kenara ince tabaka eklemek: nesne büyür, küçük delikler ve çatlaklar kapanır. **Açma** = önce kazı sonra ekle (küçük benekleri sil ama nesneyi koru). **Kapama** = önce ekle sonra kazı (delikleri/çatlakları kapat ama nesneyi büyütme). Kazıma/ekleme miktarını **yapısal eleman** (structuring element) belirler.
+</Callout>
+
+## 📖 Kavram
+
+### Yapısal eleman (structuring element / kernel)
+Morfolojide kernel, "komşuluk şeklidir": genelde 3×3 kare ya da artı (+) şeklinde. İşlem, bu şekli görüntüde gezdirerek tanımlanır.
+
+### Dört temel işlem
+- **Erozyon (erosion):** Bir piksel ancak **tüm** komşuları (yapısal elemanın örttüğü) nesneyse nesne kalır; aksi halde silinir. Sonuç: nesne **küçülür**, ince köprüler kopar, izole benekler kaybolur. (Mantıksal AND / yerel minimum.)
+- **Genleşme (dilation):** Bir piksel, komşularından **en az biri** nesneyse nesne olur. Sonuç: nesne **büyür**, küçük delikler dolar, yakın parçalar birleşir. (Mantıksal OR / yerel maksimum.)
+- **Açma (opening) = erozyon → genleşme:** Önce aşındırıp küçük gürültü beneklerini yok eder, sonra genleştirip kalan gerçek nesneyi eski boyutuna getirir. **Dıştaki tuz gürültüsünü** temizler.
+- **Kapama (closing) = genleşme → erozyon:** Önce şişirip delik/çatlakları kapatır, sonra aşındırıp boyutu geri verir. **İçteki delikleri** ve kopukları onarır.
+
+### Neden vazgeçilmez?
+Eşikleme tek başına asla temiz çıktı vermez: gölge, parlama, sensör gürültüsü yüzünden nesnenin içinde delikler, dışında benekler olur. Kontur bulma (sonraki ders) bu kirli maskede yanlış sayım yapar — her benek "ayrı nesne" sanılır. Morfoloji, kontur/sayım öncesi **maskeyi temizleyen** standart adımdır. Açma ile dış benekleri sil, kapama ile iç delikleri kapat → tek, temiz nesne.
+
+## ▶️ Canlı Örnek
+
+### Erozyon ve genleşmeyi elle anla (scipy)
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import binary_erosion, binary_dilation
+
+# Ikili nesne (1=nesne) + disarida tek bir benek gurultu
+A = np.array([
+    [0,0,0,0,0,0,0],
+    [0,1,1,1,1,0,0],
+    [0,1,1,1,1,0,1],   # sagda izole benek
+    [0,1,1,1,1,0,0],
+    [0,0,0,0,0,0,0],
+], dtype=bool)
+
+er = binary_erosion(A)     # asindir
+di = binary_dilation(A)    # sisir
+
+print("Orijinal nesne piksel sayisi:", int(A.sum()))
+print("Erozyon sonrasi  :", int(er.sum()), "(kuculdu, benek YOK oldu)")
+print("Genlesme sonrasi :", int(di.sum()), "(buyudu)")
+print()
+print("Erozyon ciktisi (benek kayboldu):")
+print(er.astype(int))`} />
+
+### Açma: dıştaki benekleri sil, nesneyi koru
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import binary_opening
+
+A = np.array([
+    [0,0,0,0,0,0,0,0],
+    [0,1,1,1,1,1,0,0],
+    [0,1,1,1,1,1,0,1],   # sag altta izole benek
+    [0,1,1,1,1,1,0,0],
+    [0,1,1,1,1,1,0,0],
+    [1,0,0,0,0,0,0,0],   # sol altta izole benek
+], dtype=bool)
+
+acik = binary_opening(A, structure=np.ones((2,2)))
+
+print("Once piksel:", int(A.sum()), "-> Acma sonrasi:", int(acik.sum()))
+print("Acma ciktisi: izole benekler gitti, ana nesne durdu")
+print(acik.astype(int))`} />
+
+### Kapama: içteki delikleri kapat
+
+<PyCell packages={['numpy', 'scipy']} code={`import numpy as np
+from scipy.ndimage import binary_closing
+
+# Nesnenin icinde delikler (0) var
+A = np.array([
+    [0,0,0,0,0,0,0],
+    [0,1,1,1,1,1,0],
+    [0,1,0,1,0,1,0],   # ic delikler
+    [0,1,1,0,1,1,0],
+    [0,1,1,1,1,1,0],
+    [0,0,0,0,0,0,0],
+], dtype=bool)
+
+kapali = binary_closing(A, structure=np.ones((3,3)))
+
+print("Once delik sayisi (nesne icinde 0):", int((A[1:5,1:6]==0).sum()))
+print("Kapama sonrasi delikler:", int((kapali[1:5,1:6]==0).sum()))
+print("Kapama ciktisi (delikler doldu):")
+print(kapali.astype(int))`} />
+
+### Tipik boru hattı: eşik → açma → kapama
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy.ndimage import binary_opening, binary_closing
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(2)
+# Daire nesne
+y, x = np.mgrid[0:70, 0:70]
+maske = ((x-35)**2 + (y-35)**2 < 18**2)
+# Gurultu: disarida tuz, iceride biber
+gurultulu = maske.copy()
+gurultulu[rng.random(maske.shape) > 0.97] = True    # dis benek
+gurultulu[(maske) & (rng.random(maske.shape) > 0.9)] = False  # ic delik
+
+temiz = binary_closing(binary_opening(gurultulu, np.ones((3,3))), np.ones((3,3)))
+
+fig, ax = plt.subplots(1, 2, figsize=(7, 3.5))
+ax[0].imshow(gurultulu, cmap="gray"); ax[0].set_title("Esik sonrasi (kirli)"); ax[0].axis("off")
+ax[1].imshow(temiz, cmap="gray"); ax[1].set_title("Acma + Kapama (temiz)"); ax[1].axis("off")`} />
+
+## 🔬 Adım adım
+1. **İkili görüntüyle başla:** morfoloji 0/1 (bool) maskede çalışır (eşikleme çıktısı).
+2. **Yapısal eleman seç:** 3×3 kare (her yöne) ya da artı (+) (sadece dik komşular). Büyük eleman = daha agresif.
+3. **Dış benek varsa → açma** (erozyon sonra genleşme): benekleri sil, nesneyi koru.
+4. **İç delik/çatlak varsa → kapama** (genleşme sonra erozyon): delik/kopukları onar.
+5. **İkisi de varsa:** önce açma sonra kapama (ya da tersi); sırayı çıktıya bakarak seç.
+6. **Tekrar (iterations):** eleman küçükse aynı işlemi birkaç kez uygula; etki birikir.
+
+## ▶️ Statik Örnek (Pro Mod — cv2)
+
+```python
+import cv2
+import numpy as np
+
+# ikili: 0/255 esiklenmis maske (orn. cv2.threshold ciktisi)
+kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+erozyon  = cv2.erode(ikili, kernel, iterations=1)
+genlesme = cv2.dilate(ikili, kernel, iterations=1)
+acma     = cv2.morphologyEx(ikili, cv2.MORPH_OPEN,  kernel)
+kapama   = cv2.morphologyEx(ikili, cv2.MORPH_CLOSE, kernel)
+
+# Tipik temizlik: once ac (dis gurultu), sonra kapat (ic delik)
+temiz = cv2.morphologyEx(ikili, cv2.MORPH_OPEN, kernel)
+temiz = cv2.morphologyEx(temiz, cv2.MORPH_CLOSE, kernel)
+cv2.imwrite("temiz_maske.png", temiz)
+```
+
+<Callout type="ipucu">
+**`getStructuringElement` ile şekil seç:** `MORPH_RECT` (kare), `MORPH_ELLIPSE` (daire — yuvarlak nesneler için daha doğal), `MORPH_CROSS` (artı). Eleman büyüdükçe etki güçlenir ama detay kaybı artar. Pro Mod: `uv pip install opencv-python`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Açma ve kapamayı karıştırmak.** Açma **dıştaki** beneği siler (nesneyi küçültmeden), kapama **içteki** deliği doldurur. Yanlış seçersen ya gürültü kalır ya nesnen erir/şişer. Hatırlatıcı: a**ç**ma = dışı temizler, **k**apama = içi kapatır.
+</Callout>
+
+<Callout type="uyari">
+**Çok büyük yapısal eleman / çok fazla iterasyon nesneyi yok eder.** Agresif erozyon, küçük ama gerçek nesneleri tamamen siler; agresif genleşme yakın nesneleri birbirine yapıştırır (sayımı bozar). En küçük etkili elemanla başla, gerekirse büyüt.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/morfoloji/ex1"
+  prompt="İkili maske A verili (bool). Dıştaki izole benekleri silmek için binary_opening uygula, sonucu bool olarak 'temiz' değişkenine ata. structure olarak 2x2'lik np.ones kullan."
+  starterCode={`import numpy as np\nfrom scipy.ndimage import binary_opening\nA = np.array([[0,0,0,0],[0,1,1,0],[0,1,1,0],[1,0,0,0]], dtype=bool)\n# temiz = ...`}
+  tests={`import numpy as np\nassert temiz.dtype == bool\nassert temiz[3,0] == False, "Sol alttaki izole benek silinmeli"\nassert temiz[1:3,1:3].sum() == 4, "2x2 ana blok korunmali"`}
+  hintOnFail={`temiz = binary_opening(A, structure=np.ones((2,2))). Acma 2x2 yapiya sigmayan izole benegi siler.`}
+  solution={`import numpy as np\nfrom scipy.ndimage import binary_opening\nA = np.array([[0,0,0,0],[0,1,1,0],[0,1,1,0],[1,0,0,0]], dtype=bool)\ntemiz = binary_opening(A, structure=np.ones((2,2)))`}
+/>
+
+## 📝 Özet
+- **Morfoloji** ikili maskeyi temizler; iki temel taş: **erozyon** (küçült/benek sil) ve **genleşme** (büyüt/delik kapat).
+- **Açma** (erozyon→genleşme) = **dış** benekleri siler, nesneyi korur. **Kapama** (genleşme→erozyon) = **iç** delik/çatlakları onarır.
+- **Yapısal eleman** (kare/daire/artı) ve **iterasyon** etkinin gücünü belirler; abartma nesneyi bozar.
+- Tipik boru hattı: eşik → **açma** → **kapama** → kontur. Kontur/sayım öncesi standart temizlik adımı.

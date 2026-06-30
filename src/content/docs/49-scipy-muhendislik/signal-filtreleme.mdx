@@ -1,0 +1,138 @@
+---
+title: "scipy.signal: Filtre Tasarımı, filtfilt ve Gürültü Temizleme"
+description: "butter ile IIR filtre, FIR/IIR farkı, filtfilt ile faz kaymasız filtreleme, pencereleme ve ham sensör sinyalini temizleme"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`scipy.signal` ile **filtre tasarlamayı** öğreneceksin: `butter` ile alçak/yüksek/bant geçiren IIR filtre, FIR ile IIR farkı, ve en kritiği — `filtfilt` ile **faz kaymasız** (sıfır gecikmeli) filtreleme. Ham sensör sinyalinin gürültüsünü, faydalı işareti bozmadan nasıl temizleyeceğini göreceksin. Bu, senior bir sinyal becerisidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bulanık camdan bakmak vs. gözlük takmak.** Ham sensör sinyali, üstüne yüksek frekanslı gürültü binmiş bir manzaradır. **Alçak-geçiren filtre** (low-pass), yüksek frekanslı titreşimi tutup yavaş değişen gerçek işareti geçiren bir gözlüktür. Ama ucuz bir gözlük her şeyi biraz **geciktirir** (faz kayması) — sinyal kayar. `filtfilt`, sinyali bir ileri bir geri filtreleyerek bu gecikmeyi tam olarak sıfırlayan özel bir gözlüktür: net görüş, sıfır kayma.
+</Callout>
+
+## 📖 Kavram
+Bir **dijital filtre**, sinyaldeki bazı frekansları geçirip bazılarını bastıran bir işlemdir. İki büyük aile:
+
+| Tür | Açılım | Özellik |
+|---|---|---|
+| **IIR** | Sonsuz dürtü yanıtı | Az katsayıyla keskin filtre; ama faz doğrusal değil, kararsızlaşabilir |
+| **FIR** | Sonlu dürtü yanıtı | Daima kararlı, doğrusal faz; ama çok katsayı gerekir |
+
+**Butterworth filtre (`butter`):** En yaygın IIR ailesi; geçirme bandında düz, yumuşak geçişli. Tasarım:
+```
+b, a = butter(N, Wn, btype="low")
+```
+- `N` → filtre derecesi (yüksek = daha keskin geçiş, ama daha çok gecikme/risk).
+- `Wn` → kesim frekansı, **normalize** (0–1 arası; `1` Nyquist'e karşılık). `Wn = f_kesim / (fs/2)`.
+- `btype` → `"low"`, `"high"`, `"band"`, `"bandstop"`.
+
+**filtfilt vs lfilter:**
+- `lfilter(b, a, x)` → filtreyi **bir kez ileri** uygular; gerçek-zamanlı çalışır ama **faz kaydırır** (sinyali geciktirir).
+- `filtfilt(b, a, x)` → filtreyi ileri + geri uygular; faz kaymasını **sıfırlar**, ama tüm sinyali bilmek gerekir (çevrimdışı analiz). Veri sonradan işleniyorsa daima `filtfilt`.
+
+## ▶️ Canlı Örnek — Gürültülü Sinyali Alçak-Geçirenle Temizle
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import butter, filtfilt
+
+fs = 1000                                   # ornekleme (Hz)
+t = np.arange(0, 1.0, 1/fs)
+rng = np.random.default_rng(0)
+# 5 Hz faydali isaret + 80 Hz gurultu + beyaz gurultu
+temiz = np.sin(2*np.pi*5*t)
+gurultulu = temiz + 0.6*np.sin(2*np.pi*80*t) + rng.normal(0, 0.2, t.size)
+
+# 15 Hz kesimli 4. derece Butterworth alcak-geciren
+f_kesim = 15.0
+Wn = f_kesim / (fs/2)                        # normalize kesim
+b, a = butter(4, Wn, btype="low")
+suzulmus = filtfilt(b, a, gurultulu)
+
+hata = np.sqrt(np.mean((suzulmus - temiz)**2))
+print("Filtreden once RMS hata:", round(np.sqrt(np.mean((gurultulu-temiz)**2)), 3))
+print("Filtreden sonra RMS hata:", round(hata, 3))`} />
+
+### Görsel: Ham vs Filtreli
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.signal import butter, filtfilt
+
+fs = 1000
+t = np.arange(0, 1.0, 1/fs)
+rng = np.random.default_rng(0)
+temiz = np.sin(2*np.pi*5*t)
+gurultulu = temiz + 0.6*np.sin(2*np.pi*80*t) + rng.normal(0, 0.2, t.size)
+b, a = butter(4, 15/(fs/2), btype="low")
+suzulmus = filtfilt(b, a, gurultulu)
+
+plt.plot(t, gurultulu, alpha=0.4, label="ham (gurultulu)")
+plt.plot(t, suzulmus, "r", lw=2, label="filtfilt")
+plt.plot(t, temiz, "k--", lw=1, label="gercek")
+plt.xlabel("Zaman (s)"); plt.ylabel("Genlik")
+plt.title("Alcak-geciren filtre ile gurultu temizleme")
+plt.legend()`} />
+
+### filtfilt vs lfilter: Faz Kayması
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.signal import butter, filtfilt, lfilter
+
+fs = 500
+t = np.arange(0, 1.0, 1/fs)
+x = np.sin(2*np.pi*5*t)
+b, a = butter(4, 20/(fs/2), btype="low")
+
+y_lf = lfilter(b, a, x)        # tek yon -> gecikme var
+y_ff = filtfilt(b, a, x)       # cift yon -> gecikme sifir
+
+# Tepe konumunu kiyasla (gecikme gostergesi)
+print("Orijinal ilk tepe indeksi :", np.argmax(x[:120]))
+print("lfilter  ilk tepe indeksi :", np.argmax(y_lf[:120]), "(kaymis)")
+print("filtfilt ilk tepe indeksi :", np.argmax(y_ff[:120]), "(kaymamis)")`} />
+
+## 🔬 Adım adım
+1. Örnekleme frekansı `fs`'yi ve geçirmek istediğin kesim frekansını `f_kesim` belirle.
+2. Kesimi **normalize** et: `Wn = f_kesim / (fs/2)` (Nyquist'e oranla 0–1 arası).
+3. `butter(N, Wn, btype="low")` ile `b, a` katsayılarını üret; `N` derecesini ihtiyaca göre seç (4 iyi başlangıç).
+4. Çevrimdışı analiz için `filtfilt(b, a, x)` uygula — faz kayması sıfır.
+5. Filtre sonrası RMS hatayı/spektrumu kontrol et: faydalı işaret korundu mu, gürültü gitti mi?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kesim frekansını Hz olarak vermek.** `butter`'ın `Wn`'i **normalize** ister (0–1, Nyquist'e oranla) — Hz değil. `butter(4, 15, "low")` yazarsan (15 Hz sanıp), `Wn=15` Nyquist'in çok üstündedir ve hata alırsın ya da saçma filtre üretirsin. Doğrusu `Wn = 15/(fs/2)`. (Yeni SciPy'da `fs=` parametresiyle Hz de verilebilir: `butter(4, 15, "low", fs=fs)`.)
+</Callout>
+
+<Callout type="uyari">
+**Gerçek-zamanlı sistemde `filtfilt` kullanmak.** `filtfilt` sinyali **geriye doğru** da işler — yani geleceği bilmesi gerekir. Canlı bir kontrol döngüsünde gelecek örnek yoktur; orada `lfilter` (ya da nedensel filtre) zorunludur ve faz gecikmesini kabul edersin. `filtfilt` yalnızca **kaydedilmiş** veriyi sonradan analiz ederken kullanılır.
+</Callout>
+
+<Callout type="ipucu">
+**Pencereleme (windowing).** FFT öncesi spektral sızıntıyı azaltmak için sinyale bir pencere uygulanır: `from scipy.signal.windows import hann; pencere = hann(len(x)); x_p = x * pencere`. Hann/Hamming pencereleri sinyalin kenarlarını yumuşatıp tepelerin daha keskin çıkmasını sağlar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/signal-filtreleme/ex1"
+  prompt="fs=800 Hz. 10 Hz kesimli 4. derece Butterworth alçak-geçiren filtre tasarlayıp gürültülü sinyale filtfilt uygula; sonucu 'suzulmus' değişkenine ata."
+  starterCode={`import numpy as np\nfrom scipy.signal import butter, filtfilt\nfs = 800\nt = np.arange(0, 1.0, 1/fs)\nrng = np.random.default_rng(0)\nx = np.sin(2*np.pi*3*t) + rng.normal(0, 0.3, t.size)\n# b, a = ...\n# suzulmus = ...`}
+  tests={`import numpy as np\nassert suzulmus.shape == x.shape\nassert np.std(suzulmus) < np.std(x)`}
+  hintOnFail={`b, a = butter(4, 10/(fs/2), btype="low"); suzulmus = filtfilt(b, a, x)`}
+  solution={`import numpy as np\nfrom scipy.signal import butter, filtfilt\nfs = 800\nt = np.arange(0, 1.0, 1/fs)\nrng = np.random.default_rng(0)\nx = np.sin(2*np.pi*3*t) + rng.normal(0, 0.3, t.size)\nb, a = butter(4, 10/(fs/2), btype="low")\nsuzulmus = filtfilt(b, a, x)`}
+/>
+
+## 📝 Özet
+- `butter(N, Wn, btype)` ile Butterworth IIR filtre tasarla; `Wn` **normalize** kesim = `f_kesim/(fs/2)`.
+- **IIR** az katsayıyla keskin ama faz doğrusal değil; **FIR** daima kararlı ve doğrusal fazlı ama çok katsayılı.
+- **filtfilt** faz kaymasını sıfırlar (çevrimdışı); **lfilter** gerçek-zamanlı ama geciktirir.
+- Filtre sonrası faydalı işaretin korunduğunu, gürültünün gittiğini RMS/spektrumla doğrula.
+- Kesim frekansını Hz değil normalize ver (ya da `fs=` parametresini kullan); canlı sistemde `filtfilt` kullanma.

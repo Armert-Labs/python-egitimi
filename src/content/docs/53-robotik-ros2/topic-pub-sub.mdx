@@ -1,0 +1,141 @@
+---
+title: Topic, Publisher ve Subscriber
+description: "Topic, publisher/subscriber, mesaj akışı, gevşek bağlılık ve neden asenkron — saf Python pub-sub mantığı canlı"
+sidebar:
+  order: 4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+ROS 2'de düğümlerin en yaygın haberleşme yolunu öğreneceksin: **topic** (isimli veri kanalı) üzerinden **publisher** (yayıncı) ile **subscriber** (abone). Sensör → işlemci → kontrol veri akışının neden **asenkron** ve **gevşek bağlı** (loosely coupled) kurulduğunu kavrayacak; bir publisher/subscriber sisteminin özünü saf Python ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Radyo yayını:** Bir publisher, bir **radyo istasyonu** gibidir — belirli bir frekanstan (topic adı, örn. `/scan`) yayın yapar ve **kim dinliyor bilmez, umursamaz**. Subscriber'lar o frekansa **ayarlanan** radyolardır: biri, beşi ya da hiçbiri dinliyor olabilir; istasyon yayınına aynı şekilde devam eder. Yayıncı dinleyiciyi beklemez (asenkron), dinleyici de yayıncıyı durduramaz. Bu yüzden bir aboneyi kapatıp yenisini açabilir, hatta sahte (test) bir abone takabilirsin — yayıncı bundan **habersiz** çalışır. Robotun "gevşek bağlı" mimarisi tam olarak bu radyo modelidir.
+</Callout>
+
+## 📖 Kavram
+**Topic akışı** tek yönlü ve çok-aboneli bir veri akışıdır:
+
+- **Publisher** → bir topic'e mesaj **yazar** (`publish`). Aboneleri bilmez.
+- **Subscriber** → bir topic'e **abone olur** (`create_subscription`); her yeni mesajda **callback**'i çalışır.
+- **Topic adı** sözleşmedir: `/cmd_vel`, `/scan`, `/odom`. Aynı adı ve aynı mesaj tipini paylaşan herkes konuşabilir.
+- **Çok-çok ilişki:** Bir topic'e birden çok publisher yazabilir, birden çok subscriber dinleyebilir.
+
+**Neden asenkron?** Sensör 40 Hz veri basarken, planlayıcı 10 Hz çalışıp ağır hesap yapabilir. Eğer publisher her mesajda subscriber'ın bitmesini **beklerse**, hızlı sensör yavaş planlayıcıya **takılır** ve gerçek-zaman kaybolur. Asenkron model bunları **ayırır**: herkes kendi hızında akar.
+
+**QoS (Quality of Service)** — DDS'in sunduğu "yayın kalitesi" ayarları:
+
+- **Reliability:** `RELIABLE` (her mesaj garanti, TCP gibi) veya `BEST_EFFORT` (kaybolabilir, sensör akışı için hızlı/UDP gibi).
+- **Depth (queue):** Abone yetişemezse kaç mesaj tamponda tutulur.
+- Uyumsuz QoS (örn. publisher BEST_EFFORT, subscriber RELIABLE) → **bağlantı kurulmaz**; sık tuzaktır.
+
+Gerçek `rclpy` ile bir publisher + subscriber çifti (statik, tarayıcıda çalışmaz):
+
+```python
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import Float64
+
+class Sensor(Node):
+    def __init__(self):
+        super().__init__('sensor')
+        self.pub = self.create_publisher(Float64, '/mesafe', 10)  # topic + queue=10
+        self.create_timer(0.1, self.oku)   # 10 Hz yayin
+
+    def oku(self):
+        msg = Float64()
+        msg.data = 0.42
+        self.pub.publish(msg)              # ABONELERI BILMEDEN yayinla
+
+class Planlayici(Node):
+    def __init__(self):
+        super().__init__('planlayici')
+        self.create_subscription(Float64, '/mesafe', self.geldi, 10)  # ABONE OL
+
+    def geldi(self, msg):                  # her mesajda CALLBACK
+        karar = 'DUR' if msg.data < 0.3 else 'ILERLE'
+        self.get_logger().info(f'{msg.data:.2f} m -> {karar}')
+```
+
+<Callout type="ipucu">
+Terminalden topic'leri keşfetmek için: `ros2 topic list` (tüm topic'ler), `ros2 topic echo /mesafe` (akan veriyi gör), `ros2 topic hz /mesafe` (yayın frekansı), `ros2 topic info /mesafe` (tip + publisher/subscriber sayısı). Bunlar hata ayıklamanın can simididir.
+</Callout>
+
+## ▶️ Canlı Örnek
+`rclpy` tarayıcıda çalışmaz, ama pub-sub'ın özü bir **kayıt defteri + dağıtım** mekanizmasıdır. Gevşek bağlılığı saf Python ile gösterelim: bir sensör yayın yapsın; iki farklı abone (kaydedici ve fren mantığı) aynı veriyi **birbirinden habersiz** dinlesin.
+
+<PyCell code={`# Pub-sub'in ozu: isimli kanal + abone listesi + dagitim.
+
+class Broker:
+    """DDS'in basit taklidi: topic -> abone callback listesi."""
+    def __init__(self):
+        self._abone = {}
+
+    def subscribe(self, topic, callback):
+        self._abone.setdefault(topic, []).append(callback)
+
+    def publish(self, topic, mesaj):
+        # Yayinci abonelerin KIM oldugunu bilmez; broker dagitir.
+        for cb in self._abone.get(topic, []):
+            cb(mesaj)
+
+broker = Broker()
+
+# --- Abone 1: gelen her mesafeyi kaydeder ---
+kayit = []
+broker.subscribe("/mesafe", lambda m: kayit.append(m))
+
+# --- Abone 2: fren mantigi (gevsek bagli, kaydiciyi tanimaz) ---
+def fren(mesafe):
+    if mesafe < 0.30:
+        print(f"  ABONE-2 [fren]: {mesafe:.2f} m -> ACIL DUR")
+    else:
+        print(f"  ABONE-2 [fren]: {mesafe:.2f} m -> devam")
+broker.subscribe("/mesafe", fren)
+
+# --- Publisher: sensor, 10 Hz gibi dusun, abonelerden HABERSIZ ---
+print("Sensor yayin yapiyor (/mesafe):")
+for olcum in [0.90, 0.55, 0.28, 0.12]:
+    broker.publish("/mesafe", olcum)
+
+print("Kaydedici (abone-1) toplam", len(kayit), "olcum biriktirdi:", kayit)`} />
+
+## 🔬 Adım adım
+1. `Broker` → DDS/topic altyapısının basit modeli: hangi callback hangi topic'i dinliyor, onu tutar.
+2. `subscribe("/mesafe", cb)` → bir aboneyi kanala kaydeder. Sensör bunu **görmez**.
+3. `publish("/mesafe", olcum)` → broker, o topic'in **tüm** abonelerine mesajı dağıtır; yayıncı abonelerin kim/kaç olduğunu bilmez.
+4. İki abone (`kayit`, `fren`) **birbirinden bağımsız** çalışır — biri veriyi biriktirir, biri fren kararı verir. Birini silersen diğeri etkilenmez: **gevşek bağlılık**.
+5. Gerçek ROS 2'de `Broker`'ın yerini DDS alır; mesajlar ağ üzerinden, ayrı süreçler ve makineler arasında, QoS kurallarıyla taşınır. Fikir birebir aynıdır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Topic adı veya mesaj tipi uyuşmazlığı.** Publisher `/cmd_vel` yazıp subscriber `/command_velocity` dinliyorsa **hiçbir şey akmaz** ve hata da çıkmaz — sessizce kopukturlar. Aynı şekilde tipler uyuşmazsa (biri `Twist`, diğeri `TwistStamped`) bağlanmazlar. `ros2 topic info /cmd_vel` ile publisher ve subscriber sayısının **ikisinin de** sıfırdan büyük olduğunu doğrula.
+</Callout>
+
+<Callout type="uyari">
+**Uyumsuz QoS.** Sensör verisi genelde `BEST_EFFORT` yayınlanır; subscriber'ı varsayılan `RELIABLE` ile açarsan **eşleşme olmaz** ve veri gelmez. Sensör/`/scan` türü yüksek hızlı akışlarda `qos_profile_sensor_data` gibi uyumlu bir profil kullan. QoS uyumsuzluğu "topic var ama mesaj gelmiyor" hatalarının bir numaralı sebebidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/topic-pub-sub/ex1"
+  prompt="Bir Broker kullan: /hiz topic'ine iki abone bagla. Birinci abone gelen hizlari 'gelenler' listesine eklesin, ikincisi 0.5'ten buyuk hizlari 'hizlilar' listesine eklesin. Sonra [0.2, 0.8, 0.5, 0.9] degerlerini yayinla."
+  starterCode={`class Broker:\n    def __init__(self):\n        self._abone = {}\n    def subscribe(self, topic, cb):\n        self._abone.setdefault(topic, []).append(cb)\n    def publish(self, topic, msg):\n        for cb in self._abone.get(topic, []):\n            cb(msg)\n\nbroker = Broker()\ngelenler = []\nhizlilar = []\n# iki abone bagla, sonra [0.2, 0.8, 0.5, 0.9] yayinla`}
+  tests={`assert gelenler == [0.2, 0.8, 0.5, 0.9]\nassert hizlilar == [0.8, 0.9]`}
+  hintOnFail={`broker.subscribe("/hiz", lambda m: gelenler.append(m)); broker.subscribe("/hiz", lambda m: hizlilar.append(m) if m > 0.5 else None); sonra for h in [0.2,0.8,0.5,0.9]: broker.publish("/hiz", h)`}
+  solution={`class Broker:\n    def __init__(self):\n        self._abone = {}\n    def subscribe(self, topic, cb):\n        self._abone.setdefault(topic, []).append(cb)\n    def publish(self, topic, msg):\n        for cb in self._abone.get(topic, []):\n            cb(msg)\n\nbroker = Broker()\ngelenler = []\nhizlilar = []\nbroker.subscribe("/hiz", lambda m: gelenler.append(m))\nbroker.subscribe("/hiz", lambda m: hizlilar.append(m) if m > 0.5 else None)\nfor h in [0.2, 0.8, 0.5, 0.9]:\n    broker.publish("/hiz", h)`}
+/>
+
+## 📝 Özet
+- **Topic** = isimli veri kanalı; **publisher** yazar, **subscriber** abone olur ve her mesajda callback çalışır.
+- Yayıncı abonelerini **tanımaz** (radyo modeli) → **gevşek bağlılık** ve modüler mimari.
+- Akış **asenkron**: hızlı sensör, yavaş planlayıcıya takılmaz; herkes kendi hızında.
+- **QoS** (reliability, depth) yayın kalitesini ayarlar; **uyumsuz QoS** sessiz kopukluğun başlıca sebebidir.
+- Hata ayıklama: `ros2 topic list/echo/hz/info`. Topic adı ve mesaj tipi **birebir** eşleşmeli.
+- Canlı örnekte pub-sub'ın özünü (broker + dağıtım) saf Python ile kurduk; gerçekte bu işi **DDS** yapar.

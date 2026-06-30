@@ -1,0 +1,117 @@
+---
+title: ROS 2 Nedir
+description: "ROS 2: otonom sistemlerin endüstri standardı iskeleti — algılama-planlama-kontrol bağlama, ROS1→ROS2, DDS ve dağıtık düğüm mimarisi"
+sidebar:
+  order: 1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**ROS 2**'nin (Robot Operating System 2, robotlar için açık kaynak yazılım iskeleti) ne olduğunu ve neden bir mekatronik mühendisi için "altın bilet" sayıldığını kavrayacaksın. Bir robotun üç beynini — **algılama** (sensörlerle çevreyi okuma), **planlama** (ne yapacağına karar verme) ve **kontrol** (motorları sürme) — birbirine nasıl bağladığını, **dağıtık düğüm mimarisi** ve **DDS** (Data Distribution Service, dağıtık veri taşıma katmanı) ile nasıl konuştuğunu öğreneceksin. Sonunda bu mimarinin kalbindeki "gevşek bağlı parçalar" fikrini saf Python ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoran mutfağı:** Robotu tek bir dev "her şeyi yapan" program olarak yazmak, tüm yemekleri tek bir aşçının baştan sona yapması gibidir — biri yavaşlarsa her şey durur, birini değiştirmek imkânsızdır. ROS 2 ise modern bir mutfaktır: **garson** (sensör düğümü) siparişi alır, mutfak **panosuna** (topic) asar; **aşçı** (planlayıcı) panodan okur, yemeği hazırlar, "servis" panosuna koyar; **servis elemanı** (kontrolcü) onu masaya götürür. Kimse diğerinin telefon numarasını bilmez, sadece **panoları** paylaşırlar. Bir aşçıyı işten çıkarıp yerine yenisini koyabilirsin; pano aynı kaldıkça sistem çalışmaya devam eder. İşte ROS 2'nin gücü budur: parçalar birbirini **doğrudan tanımaz**, ortak panolar üzerinden konuşur.
+</Callout>
+
+## 📖 Kavram
+ROS aslında bir "işletim sistemi" değildir; Linux üzerinde çalışan bir **orta katman** (middleware) ve araç takımıdır. Robot yazılımını küçük, bağımsız parçalara böler ve bu parçaların haberleşmesini standartlaştırır.
+
+Temel yapı taşları:
+
+- **Düğüm (node):** Tek bir işi yapan bağımsız program. Örnek: `lidar_surucu`, `engel_algilayici`, `motor_kontrolcu`. Her düğüm ayrı bir süreç (process) olarak çalışabilir.
+- **Topic (konu):** Düğümlerin veri yayınladığı/dinlediği isimli kanal. Örnek: `/scan`, `/cmd_vel`. Yayıncı (publisher) yazar, abone (subscriber) okur.
+- **Mesaj (message):** Topic üzerinden akan verinin tipi/şablonu. Örnek: hız komutu `Twist`, lazer taraması `LaserScan`.
+- **DDS:** ROS 2'nin altındaki taşıma katmanı. Düğümleri ağ üzerinde **merkezî bir sunucu olmadan** otomatik buluşturur (discovery), veriyi güvenilir/gerçek-zamanlı taşır. ROS 1'deki tek hata noktası olan merkezî `roscore` ortadan kalkmıştır.
+
+**ROS 1 → ROS 2 neden geçildi?**
+
+| Konu | ROS 1 | ROS 2 |
+|------|-------|-------|
+| Taşıma | Özel TCPROS, merkezî `roscore` | Standart **DDS**, merkezsiz keşif |
+| Gerçek zaman | Zayıf | Gerçek-zaman (real-time) hedefli |
+| Çoklu robot | Zor | Doğal destek |
+| Platform | Çoğunlukla Linux | Linux + Windows + gömülü (embedded) |
+| Üretim/güvenlik | Araştırma odaklı | Endüstriyel, güvenlik (DDS-Security) |
+
+**Neden mekatronikçi için kritik?** Bir otonom sistem üç katmandan oluşur: **algıla → planla → uygula** (sense → plan → act). ROS 2 bu üç katmanı birbirine bağlayan ortak dildir. Üstelik prototipi hızlı **Python** (`rclpy`) ile, gerçek-zaman gereken kritik kısmı **C++** (`rclcpp`) ile yazıp **aynı çatı altında** koşturabilirsin. Sektörde algılama, navigasyon (Nav2), manipülasyon (MoveIt) gibi olgun parçalar zaten ROS 2 üstünde hazır gelir — sıfırdan yazmazsın, bağlarsın.
+
+<Callout type="ipucu">
+**ROS 2 tarayıcıda çalışmaz.** Bu derste ROS 2'nin asıl API'sini (gerçek `rclpy`) **statik kod** olarak okuyacağız; altındaki **fikri** (gevşek bağlı, panolar üzerinden haberleşme) ise saf Python ile **canlı** çalıştıracağız. Sonraki derste gerçek kurulumu (Pro Mod) göreceğiz.
+</Callout>
+
+## ▶️ Canlı Örnek
+ROS 2'nin asıl sihri "gevşek bağlılık"tır: düğümler birbirini tanımaz, ortak bir **pano** (topic) üzerinden konuşur. Bunu saf Python ile minik bir "mesaj panosu" yazarak gösterelim. Algı → plan → kontrol zinciri, kimse diğerini doğrudan çağırmadan akar.
+
+<PyCell code={`# ROS 2 fikrinin ozu: dugumler birbirini TANIMADAN
+# ortak bir "pano" (topic) uzerinden konusur.
+
+class Pano:
+    """Minik bir topic panosu: abone ol, yayinla, dagit."""
+    def __init__(self):
+        self.aboneler = {}  # topic_adi -> [callback, ...]
+
+    def abone_ol(self, topic, callback):
+        self.aboneler.setdefault(topic, []).append(callback)
+
+    def yayinla(self, topic, mesaj):
+        for cb in self.aboneler.get(topic, []):
+            cb(mesaj)
+
+# --- Uc bagimsiz "dugum". Hicbiri digerini cagirmiyor. ---
+def algi_dugumu(pano, mesafe_cm):
+    print(f"[ALGI]     lidar okudu: {mesafe_cm} cm")
+    pano.yayinla("/engel", mesafe_cm)
+
+def planlayici(pano):
+    def engel_geldi(mesafe):
+        karar = "DUR" if mesafe < 30 else "ILERLE"
+        print(f"[PLAN]     {mesafe} cm -> karar: {karar}")
+        pano.yayinla("/komut", karar)
+    pano.abone_ol("/engel", engel_geldi)
+
+def kontrolcu(pano):
+    def komut_geldi(karar):
+        hiz = 0.0 if karar == "DUR" else 0.4
+        print(f"[KONTROL]  motor hizi -> {hiz} m/s")
+    pano.abone_ol("/komut", komut_geldi)
+
+# Sistemi kur: dugumler sadece panoyu paylasiyor
+pano = Pano()
+planlayici(pano)
+kontrolcu(pano)
+
+# Iki olcum akit: biri engelli, biri acik yol
+for mesafe in (18, 75):
+    print(f"--- yeni olcum ---")
+    algi_dugumu(pano, mesafe)`} />
+
+## 🔬 Adım adım
+1. `Pano` sınıfı = ROS 2'deki **topic altyapısının** (DDS) basit bir taklidi: kim neye abone, onu tutar.
+2. `algi_dugumu` → lidar verisini `/engel` topic'ine **yayınlar** (publish). Planlayıcının var olup olmadığını bilmez.
+3. `planlayici` → `/engel`'e **abone** olur (subscribe), karar üretir, `/komut`'a yayınlar. Algı düğümünü hiç çağırmaz.
+4. `kontrolcu` → `/komut`'a abone olur, kararı motor hızına çevirir. Planlayıcıyı tanımaz.
+5. `algi_dugumu(pano, mesafe)` çağrıldığında zincir **kendiliğinden** akar: algı → plan → kontrol. Hiçbir düğüm diğerinin adını referans almıyor — sadece **topic adları** ortak.
+
+İşte gerçek ROS 2'de de tam olarak bu olur; tek fark, `Pano` yerine DDS'in ağ üzerinden, süreçler ve hatta makineler arası taşıma yapmasıdır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**ROS'u tek dev program sanmak.** ROS 2 ile gelen en büyük zihinsel sıçrama: artık `main()` içinde "önce sensörü oku, sonra karar ver, sonra motoru sür" diye **doğrudan** çağrı yazmazsın. Bunun yerine bağımsız düğümler kurar, onları **topic'lerle gevşekçe** bağlarsın. Eski alışkanlıkla her şeyi tek düğüme tıkıştırmak ROS 2'nin tüm avantajını (modülerlik, yeniden kullanım, çoklu süreç) yok eder.
+</Callout>
+
+<Callout type="uyari">
+**ROS 1 ile ROS 2'yi karıştırmak.** İnternetteki birçok eğitim hâlâ ROS 1'dir (`roscore`, `rospy`, `catkin`). ROS 2'de bunların karşılığı yoktur: merkezî sunucu yok (DDS keşfi var), `rospy` yerine **`rclpy`**, `catkin` yerine **`colcon`** vardır. Yeni proje kurarken mutlaka ROS 2 (ör. Humble, Jazzy) dağıtımını ve `rclpy`'yi kullan.
+</Callout>
+
+## 📝 Özet
+- **ROS 2** = robot yazılımını bağımsız **düğümlere** bölen ve onları haberleştiren endüstri standardı orta katman.
+- Yapı taşları: **düğüm** (iş birimi), **topic** (isimli kanal), **mesaj** (veri şablonu), **DDS** (merkezsiz taşıma).
+- Otonom sistemin **algıla → planla → uygula** zincirini birbirine bağlayan ortak dildir.
+- **ROS 1 → ROS 2**: merkezî `roscore` gitti, yerine **DDS** geldi; gerçek-zaman, çoklu robot ve üretim odaklı.
+- Mekatronikçi için "altın bilet": prototip **Python** (`rclpy`), kritik kısım **C++** (`rclcpp`), aynı çatı; Nav2/MoveIt gibi olgun parçalar hazır.
+- Asıl fikir **gevşek bağlılık**: düğümler birbirini tanımaz, ortak topic'ler üzerinden konuşur — canlı örnekte bu zinciri saf Python ile kurduk.

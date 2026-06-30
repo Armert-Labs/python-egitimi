@@ -1,0 +1,137 @@
+---
+title: Parametreler ve Launch
+description: "Parametreler (declare/get), launch dosyaları (Python launch), çok-düğüm başlatma ve yapılandırma — Pro Mod"
+sidebar:
+  order: 7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek bir robotun onlarca düğümünü tek komutla başlatmayı ve kodu değiştirmeden ayarlamayı öğreneceksin: **parametreler** (parameters, çalışma anında okunan yapılandırma değerleri) ve **launch dosyaları** (Python tabanlı çok-düğüm başlatıcılar). `declare_parameter`/`get_parameter` ile bir düğümü dışarıdan nasıl ayarlayacağını kavrayacak; parametrelerin **öncelik/üzerine yazma** (override) mantığını saf Python ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Cihazın ayar menüsü:** Parametreler, bir cihazın **ayar menüsü** gibidir. Bir klimanın hedef sıcaklığını değiştirmek için içini açıp devre kartını lehimlemezsin — menüden 24°C'yi 22°C yaparsın. Düğümün `max_hiz` parametresi de böyledir: kodu yeniden derlemeden, başlatırken veya çalışırken değerini değiştirirsin. **Launch dosyası** ise evdeki "tek tuşla sahne" senaryosudur: "Film modu" tuşuna basınca ışıklar kısılır, perde iner, projeksiyon açılır — hepsi tek komutla, doğru ayarlarla. ROS 2 launch da onlarca düğümü, her birine doğru parametreyi vererek **tek `ros2 launch`** ile ayağa kaldırır.
+</Callout>
+
+## 📖 Kavram
+**Parametreler** — bir düğümün kodunu değiştirmeden ayarlanabilen değerleri:
+
+- Düğüm önce parametreyi **bildirir**: `self.declare_parameter('max_hiz', 1.0)` (ad + varsayılan).
+- Sonra **okur**: `self.get_parameter('max_hiz').value`.
+- Değer dışarıdan gelir: launch dosyası, komut satırı (`--ros-args -p max_hiz:=0.5`) veya YAML config dosyası.
+- **Öncelik (override):** Komut satırı / launch'ta verilen değer, koddaki **varsayılanı ezer**. Verilmezse varsayılan kullanılır.
+
+```python
+class Surucu(Node):
+    def __init__(self):
+        super().__init__('surucu')
+        self.declare_parameter('max_hiz', 1.0)      # varsayilan
+        self.declare_parameter('frame_id', 'base_link')
+        mh = self.get_parameter('max_hiz').value     # etkin deger
+        self.get_logger().info(f'max_hiz = {mh}')
+```
+
+**Launch dosyaları** — birçok düğümü tek seferde, doğru ayarlarla başlatır. ROS 2'de launch **Python** ile yazılır (esnek, koşullu, döngülü):
+
+```python
+# launch/robot.launch.py
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(package='benim_robotum', executable='surucu',
+             name='surucu',
+             parameters=[{'max_hiz': 0.5}]),          # varsayilani EZER
+        Node(package='benim_robotum', executable='lidar',
+             name='lidar'),
+        Node(package='benim_robotum', executable='planlayici',
+             name='planlayici',
+             parameters=['config/plan.yaml']),         # YAML'dan oku
+    ])
+```
+
+Çalıştırma: `ros2 launch benim_robotum robot.launch.py`. Tek komutla üç düğüm + ayarları ayağa kalkar.
+
+**YAML parametre dosyası** — ayarları koddan ayırır:
+
+```yaml
+# config/plan.yaml
+planlayici:
+  ros__parameters:
+    hedef_tolerans: 0.2
+    yeniden_planla_hz: 5.0
+```
+
+<Callout type="ipucu">
+Çalışan düğümün parametrelerini terminalden gör/değiştir: `ros2 param list`, `ros2 param get /surucu max_hiz`, `ros2 param set /surucu max_hiz 0.8`. Bazı parametreler çalışırken değiştirilebilir (dynamic) — robotu durdurmadan ince ayar yaparsın.
+</Callout>
+
+## ▶️ Canlı Örnek
+Parametrelerin kalbi **öncelik çözümlemesidir**: aynı parametre hem kodda varsayılan, hem YAML'da, hem komut satırında verilebilir — hangisi kazanır? ROS 2'nin kuralını (komut satırı > YAML > kod varsayılanı) saf Python ile çözelim.
+
+<PyCell code={`# ROS 2 parametre oncelik kurali:
+#   komut satiri (CLI)  >  launch/YAML  >  kod varsayilani
+# En yuksek oncelikli, var olan deger kazanir.
+
+def parametre_coz(varsayilan, yaml=None, cli=None):
+    """Oncelik sirasiyla ilk 'verilmis' degeri sec."""
+    for kaynak_adi, deger in [("CLI", cli), ("YAML", yaml), ("varsayilan", varsayilan)]:
+        if deger is not None:
+            return deger, kaynak_adi
+    return None, "yok"
+
+senaryolar = [
+    # (varsayilan, yaml, cli)
+    (1.0,  None,  None),   # sadece kod varsayilani
+    (1.0,  0.5,   None),   # YAML ezer
+    (1.0,  0.5,   0.8),    # CLI hepsini ezer
+    (1.0,  None,  0.3),    # YAML yok, CLI ezer
+]
+
+print("max_hiz parametresi nasil cozulur:")
+print(f"{'varsayilan':>10} {'YAML':>6} {'CLI':>6}  ->  {'etkin':>6}  ({'kaynak'})")
+for vars_, yaml, cli in senaryolar:
+    deger, kaynak = parametre_coz(vars_, yaml, cli)
+    g = lambda x: "-" if x is None else x
+    print(f"{vars_:>10} {str(g(yaml)):>6} {str(g(cli)):>6}  ->  {deger:>6}  ({kaynak})")`} />
+
+## 🔬 Adım adım
+1. `parametre_coz` → ROS 2'nin parametre çözümleme kuralını modeller: en yüksek öncelikli **verilmiş** (None olmayan) değeri seçer.
+2. Öncelik sırası: **CLI** (`-p max_hiz:=0.8`) > **YAML/launch** > **kod varsayılanı** (`declare_parameter`'daki değer).
+3. İlk senaryo: sadece varsayılan var → `1.0` kullanılır.
+4. İkinci/üçüncü: YAML ve CLI sırayla **ezer** (override); en üstteki kaynak kazanır.
+5. Gerçek ROS 2'de bu çözümlemeyi `rclcpp`/`rclpy` parametre altyapısı yapar; sen sadece `declare_parameter` + `get_parameter` yazarsın. Kuralı bilmek "neden benim YAML'ım çalışmıyor" tuzaklarından kurtarır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bildirmeden (declare) parametre okumak.** `declare_parameter('max_hiz', ...)` yapmadan `get_parameter('max_hiz')` çağırırsan, ROS 2 `ParameterNotDeclaredException` fırlatır. Kural: **önce bildir, sonra oku.** (Dinamik senaryolar için `allow_undeclared_parameters` seçeneği vardır ama varsayılan değildir.)
+</Callout>
+
+<Callout type="uyari">
+**YAML'da düğüm adı / `ros__parameters` yapısını yanlış kurmak.** YAML dosyasındaki en üst anahtar, düğümün **çalışma adıyla** birebir eşleşmeli ve altında mutlaka `ros__parameters:` olmalı. Düğümü `name='planlayici'` ile başlatıp YAML'da `planner:` yazarsan parametreler **yüklenmez** ve sessizce varsayılanlar kalır. Ayrıca tip önemlidir: `5.0` (float) ile `5` (int) farklı kabul edilir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/parametre-launch/ex1"
+  prompt="ROS 2 oncelik kuralini uygula: varsayilan=2.0, yaml=None, cli=1.5 verildi. Etkin degeri (None olmayan en yuksek oncelik: CLI > YAML > varsayilan) 'etkin' degiskenine ata."
+  starterCode={`varsayilan = 2.0\nyaml = None\ncli = 1.5\n# Oncelik: cli > yaml > varsayilan. None olani atla.\n# etkin = ...`}
+  tests={`assert etkin == 1.5`}
+  hintOnFail={`for d in (cli, yaml, varsayilan): if d is not None: etkin = d; break  -> cli=1.5 secilir`}
+  solution={`varsayilan = 2.0\nyaml = None\ncli = 1.5\netkin = None\nfor d in (cli, yaml, varsayilan):\n    if d is not None:\n        etkin = d\n        break`}
+/>
+
+## 📝 Özet
+- **Parametreler** = kodu değiştirmeden ayarlanan değerler; `declare_parameter` (bildir) + `get_parameter` (oku).
+- Değer **kod varsayılanı / YAML / launch / CLI**'den gelir; **öncelik: CLI > YAML > varsayılan** — üstteki ezer.
+- **Launch dosyaları** (Python) onlarca düğümü doğru parametrelerle **tek `ros2 launch`** ile başlatır.
+- **YAML config** ayarları koddan ayırır; üst anahtar düğümün **adıyla eşleşmeli** ve altında `ros__parameters:` olmalı.
+- Bildirmeden okumak hata fırlatır; YAML yapısı yanlışsa parametreler **sessizce** yüklenmez.
+- Canlı örnekte parametre öncelik çözümlemesini saf Python ile kurduk; terminalden `ros2 param get/set` ile canlı ayar yapılır.

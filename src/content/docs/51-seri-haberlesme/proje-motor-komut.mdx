@@ -1,0 +1,187 @@
+---
+title: "Proje: Motor/Servo Komut Protokolü"
+description: "PC'den motor/servo komut protokolü tasarla: çerçeveleme + checksum + ACK ile güvenli komut gönderimi, tekrar deneme ve zaman aşımı — uçtan uca"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede PC'den bir motoru/servoyu süren **güvenli bir komut protokolü** tasarlayacaksın. Komutu **çerçeveler** (framing), **checksum** ile koruyacak, mikrodenetleyiciden **ACK** (acknowledgement — onay) bekleyecek; onay gelmezse **tekrar deneyecek** (retry) ve sürekli başarısızsa **güvenli duruşa** geçeceksin. Protokol tasarımını, bütünlüğü ve el sıkışmayı bir **kontrol komutu** senaryosunda uçtan uca uygular.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Vinç operatörüne komut vermek:** Bir vinç operatörüne (motor) telsizle "yükü 2 metre sağa al" dersin. Ama körlemesine güvenmezsin — operatör **"anlaşıldı, sağa 2 metre"** diye tekrar eder (ACK). Bu onayı duymadan bir sonraki komutu vermezsin. Telsiz cızırdayıp komut bozulursa ("sğa 2…"), operatör **onaylamaz**, sen de tekrar söylersin (retry). Birkaç denemede de cevap yoksa, vinci **durdurursun** (güvenli duruş) — emin olmadığın bir komutla devam etmek tehlikelidir. Güvenli komut protokolü tam bu disiplindir: çerçevele → koru → gönder → onay bekle → gerekirse tekrarla → olmuyorsa güvenli dur.
+</Callout>
+
+## 🗺️ Plan
+Protokolü dört parçada kuruyoruz; mantık tarayıcıda canlı, gerçek port yerelde:
+
+1. **Komut çerçevesi** — komutu START + payload + checksum ile paketle.
+2. **ACK/NACK çözme** — mikrodenetleyiciden gelen onay/ret yanıtını yorumla.
+3. **Güvenli gönderici** — gönder, ACK bekle, zaman aşımında tekrar dene, olmuyorsa güvenli duruş.
+4. **Gerçek port entegrasyonu** — pyserial ile canlı bağla (Pro Mod).
+
+**Komut biçimi:** `[START=0xAA][SEQ][CMD][DEGER][CHECKSUM]`
+- `SEQ` = sıra numarası (0-255 döngüsel) — hangi komutun onaylandığını eşlemek için.
+- `CMD` = komut kodu (örn `0x03` = servo açısı ayarla).
+- `DEGER` = parametre (örn açı 0-180).
+- `CHECKSUM` = `SEQ ^ CMD ^ DEGER`.
+
+**Yanıt biçimi:** `[0x55][SEQ][DURUM]` — `DURUM`: `0x06`=ACK, `0x15`=NACK (bozuk/red).
+
+## 🧩 Parça 1+2 — Komut çerçevele ve ACK çöz (canlı)
+Komut üretme ve yanıt çözme mantığı saf Python, tarayıcıda çalışır:
+
+<PyCell code={`START = 0xAA
+RESP = 0x55
+ACK, NACK = 0x06, 0x15
+CMD_SERVO = 0x03
+
+def komut_yap(seq, cmd, deger):
+    cs = seq ^ cmd ^ deger
+    return bytes([START, seq, cmd, deger, cs])
+
+def yanit_coz(paket, beklenen_seq):
+    # Yanit: [0x55][SEQ][DURUM]
+    if len(paket) != 3 or paket[0] != RESP:
+        return "GECERSIZ"
+    _, seq, durum = paket
+    if seq != beklenen_seq:          # baska komutun yaniti -> es degil
+        return "ESLESMEDI"
+    if durum == ACK:
+        return "ACK"
+    if durum == NACK:
+        return "NACK"
+    return "GECERSIZ"
+
+# Servoyu 90 dereceye al (seq=7)
+k = komut_yap(7, CMD_SERVO, 90)
+print("komut cercevesi:", list(k))
+
+# Olasi yanitlar:
+print("dogru ACK   :", yanit_coz(bytes([RESP, 7, ACK]), 7))
+print("NACK (red)  :", yanit_coz(bytes([RESP, 7, NACK]), 7))
+print("yanlis seq  :", yanit_coz(bytes([RESP, 4, ACK]), 7))`} />
+
+## 🧩 Parça 3 — Güvenli gönderici (canlı simülasyon)
+Asıl güvenlik mantığı burada: gönder, ACK bekle, gelmezse tekrar dene, deneme bitince **güvenli duruş**. Gerçek portu, kayıp/bozuk yanıtları taklit eden bir sahte cihazla canlı simüle ediyoruz:
+
+<PyCell code={`START, RESP, ACK, NACK = 0xAA, 0x55, 0x06, 0x15
+
+def checksum(seq, cmd, deger):
+    return seq ^ cmd ^ deger
+
+class SahteMotor:
+    """Bazen yaniti kaybeden/bozan bir mikrodenetleyici taklidi."""
+    def __init__(self, kayip_deseni):
+        self.kayip = list(kayip_deseni)   # her denemede: True=yanit kaybolur
+        self.uygulanan = None
+
+    def komut_al(self, cerceve):
+        bozuk = (self.kayip.pop(0) if self.kayip else False)
+        start, seq, cmd, deger, cs = cerceve
+        if start != START or cs != checksum(seq, cmd, deger):
+            return bytes([RESP, seq, NACK])      # butunluk bozuk -> reddet
+        if bozuk:
+            return b""                            # yanit yolda kayboldu (timeout)
+        self.uygulanan = (cmd, deger)
+        return bytes([RESP, seq, ACK])
+
+def guvenli_gonder(motor, seq, cmd, deger, max_deneme=3):
+    cerceve = bytes([START, seq, cmd, deger, checksum(seq, cmd, deger)])
+    for deneme in range(1, max_deneme + 1):
+        yanit = motor.komut_al(cerceve)
+        if len(yanit) == 3 and yanit[0] == RESP and yanit[1] == seq and yanit[2] == ACK:
+            print(f"  deneme {deneme}: ACK -> komut onaylandi")
+            return True
+        print(f"  deneme {deneme}: yanit yok/NACK -> tekrar")
+    print("  TUM DENEMELER BASARISIZ -> GUVENLI DURUS (motor durduruldu)")
+    return False
+
+# Senaryo: ilk 2 yanit kaybolur, 3.'de ACK gelir
+print("Senaryo A (ilk 2 kayip, sonra basari):")
+motorA = SahteMotor(kayip_deseni=[True, True, False])
+guvenli_gonder(motorA, seq=7, cmd=0x03, deger=90)
+print("uygulanan komut:", motorA.uygulanan)
+
+print("\\nSenaryo B (hep kayip -> guvenli durus):")
+motorB = SahteMotor(kayip_deseni=[True, True, True])
+guvenli_gonder(motorB, seq=8, cmd=0x03, deger=120)
+print("uygulanan komut:", motorB.uygulanan)`} />
+
+## 🧩 Parça 4 — Gerçek seri porta bağla (STATİK, Pro Mod)
+Aynı `guvenli_gonder` mantığı; tek fark, sahte motor yerine gerçek `pyserial` portu:
+
+```python
+# uv pip install pyserial
+import serial
+import time
+
+START, RESP, ACK = 0xAA, 0x55, 0x06
+
+def checksum(seq, cmd, deger):
+    return seq ^ cmd ^ deger
+
+def guvenli_gonder(ser, seq, cmd, deger, max_deneme=3, zaman_asimi=0.2):
+    cerceve = bytes([START, seq, cmd, deger, checksum(seq, cmd, deger)])
+    for deneme in range(1, max_deneme + 1):
+        ser.reset_input_buffer()
+        ser.write(cerceve)
+        son = time.time()
+        yanit = b""
+        while time.time() - son < zaman_asimi:     # ACK'yi bekle
+            yanit += ser.read(3 - len(yanit))
+            if len(yanit) == 3:
+                break
+        if len(yanit) == 3 and yanit[0] == RESP and yanit[1] == seq and yanit[2] == ACK:
+            return True
+        time.sleep(0.02)                            # kisa bekle, tekrar dene
+    # Buraya ulastiysak: onay alinamadi -> GUVENLI DURUS
+    ser.write(bytes([START, (seq + 1) & 0xFF, 0x00, 0x00, (seq + 1) & 0xFF]))  # DUR komutu
+    return False
+
+seq = 0
+with serial.Serial("/dev/ttyUSB0", 115200, timeout=0.05) as ser:
+    time.sleep(2); ser.reset_input_buffer()        # Arduino reset bekle
+    for aci in (0, 90, 180, 90):
+        seq = (seq + 1) & 0xFF                      # her komuta yeni sira no
+        ok = guvenli_gonder(ser, seq, 0x03, aci)
+        print(f"servo {aci} -> {'OK' if ok else 'BASARISIZ (guvenli durus)'}")
+        if not ok:
+            break                                   # guvenli durusta dur
+```
+
+## ✅ Kontrol Listesi
+- [ ] Her komutta **checksum** hesaplanıp çerçeveye ekleniyor mu?
+- [ ] Gönderici **ACK gelmeden** bir sonraki komuta geçmiyor mu?
+- [ ] ACK, doğru **SEQ** ile eşleştiriliyor mu (başka komutun yanıtı kabul edilmesin)?
+- [ ] Zaman aşımında komut **tekrar deneniyor** (retry) mu?
+- [ ] Tüm denemeler başarısızsa **güvenli duruşa** (DUR komutu) geçiliyor mu?
+- [ ] Her denemeden önce giriş tamponu temizleniyor (eski yanıt karışmasın) mı?
+- [ ] SEQ 255'ten sonra 0'a **döngüsel** sarıyor mu (`& 0xFF`)?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Ateşle ve unut" (ACK beklememek):** Komutu yollayıp onay beklemeden devam edersen, komut yolda kaybolsa bile haberin olmaz; motor beklediğin yerde değildir ama sen öyle sanırsın. Hareket eden sistemlerde **her komut onaylanmalı**; onaysız ilerleme tehlikelidir.
+</Callout>
+
+<Callout type="uyari">
+**SEQ eşlemesini atlamak:** ACK'leri sıra numarasıyla eşlemezsen, gecikmiş bir önceki ACK'yi yeni komutun onayı sanabilirsin. Her komuta **artan bir SEQ** ver ve gelen ACK'nin SEQ'i **beklenenle** uyuşmalı; uyuşmuyorsa onay sayma.
+</Callout>
+
+<Callout type="uyari">
+**Başarısızlıkta "güvenli duruş" tanımlamamak:** Bağlantı koparsa motor son komutla **sonsuza dek** dönmeye devam edebilir. Protokolde bir başarısızlık davranışı (DUR komutu, motoru serbest bırakma, ya da MCU tarafında "komut gelmezse N ms sonra dur" watchdog) **mutlaka** olmalı. Sessiz kalmak en tehlikeli durumdur.
+</Callout>
+
+## 📝 Özet
+- Güvenli komut protokolü: **çerçevele → checksum ile koru → gönder → ACK bekle → gerekirse tekrarla → olmuyorsa güvenli dur**
+- **ACK/NACK** ile her komut onaylanır; onaysız bir sonraki komuta geçilmez
+- **SEQ** (sıra numarası) ile ACK doğru komuta eşlenir; gecikmiş yanıt yanlış sayılmaz
+- **Retry + zaman aşımı:** yanıt kaybolursa tekrar dene; sınırlı deneme sonunda pes et
+- **Güvenli duruş** zorunludur: başarısızlıkta motoru durdur; sessiz kalma
+- MCU tarafında **watchdog** (belirli süre komut gelmezse otomatik dur) ek güvenlik sağlar
+- Tüm protokol mantığı tarayıcıda canlı çalışır; gerçek motor sürmek Pro Mod: `uv pip install pyserial`

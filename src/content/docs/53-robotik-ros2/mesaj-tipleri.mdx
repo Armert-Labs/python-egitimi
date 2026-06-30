@@ -1,0 +1,141 @@
+---
+title: Mesaj Tipleri
+description: "Mesaj tipleri (std_msgs, geometry_msgs/Twist, sensor_msgs), özel .msg ve serileştirme — mesaj yapısı canlı"
+sidebar:
+  order: 5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Düğümlerin ortak "dilini" oluşturan **mesaj tiplerini** öğreneceksin: `std_msgs` (temel tipler), `geometry_msgs/Twist` (hız komutu), `sensor_msgs` (sensör verileri). Kendi **`.msg`** dosyanı tanımlamayı, **serileştirmenin** (serialization, mesajı baytlara çevirip ağ üzerinden taşıma) ne olduğunu kavrayacaksın. Bir robotu sürmenin anahtarı olan `Twist` mesajının iç yapısını ve onun `numpy` ile fiziksel anlamını canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak form/şablon:** Mesaj tipi, iki kurumun anlaşması için doldurulan **standart bir formdur**. `Twist` formunda "ileri hız", "yana hız", "dönüş hızı" gibi kutucuklar vardır. Yayıncı bu kutucukları doldurur, abone aynı formu okuyup hangi kutuda ne olduğunu **tam olarak** bilir — çünkü ikisi de aynı şablonu paylaşır. Şablon olmadan biri "0.5" yazsa, diğeri bunun hız mı, açı mı, mesafe mi olduğunu bilemez. ROS 2'de `.msg` dosyaları bu formların **resmî matbu hâlidir**: alan adları ve tipleri sabittir, herkes aynı formu kullanır.
+</Callout>
+
+## 📖 Kavram
+Bir **mesaj tipi**, alan adları + tiplerinden oluşan bir veri şablonudur. ROS 2 ile hazır gelen paketler:
+
+- **`std_msgs`** — temel sarmalayıcılar: `Bool`, `Int32`, `Float64`, `String`, `Header` (zaman damgası + çerçeve).
+- **`geometry_msgs`** — uzaysal/geometrik tipler:
+  - `Vector3` → `{x, y, z}` (3B vektör)
+  - `Twist` → `{linear: Vector3, angular: Vector3}` — **hız komutu**: doğrusal + açısal hız
+  - `Pose`, `Transform`, `Point`, `Quaternion` → konum/yönelim
+- **`sensor_msgs`** — sensör verileri: `LaserScan` (lidar), `Image` (kamera), `Imu`, `PointCloud2`, `JointState`.
+
+**`Twist` neden kritik?** Bir diferansiyel/holonomik robotu sürmenin standart komut tipidir. `/cmd_vel` topic'ine `Twist` yazarsın:
+
+```
+Twist
+├── linear   (Vector3)  -> linear.x = ileri/geri hiz (m/s)
+│                          linear.y = yana hiz (holonomik robotlarda)
+│                          linear.z = dikey hiz (drone)
+└── angular  (Vector3)  -> angular.z = yatay donus hizi (rad/s, yaw)
+```
+
+Bir kara robotu için genelde sadece `linear.x` (ileri hız) ve `angular.z` (dönüş hızı) kullanılır.
+
+**Özel `.msg` dosyası** — kendi mesaj tipini tanımlarsın. `msg/Pil.msg`:
+
+```
+# Pil.msg  --  ozel mesaj tanimi
+std_msgs/Header header
+float32 voltaj
+float32 yuzde
+bool sarj_oluyor
+```
+
+Derleyince `from benim_paketim.msg import Pil` ile kullanılır hâle gelir.
+
+**Serileştirme:** Mesaj ağ üzerinden gitmeden önce **bayt dizisine** çevrilir (serialize), karşıda geri çözülür (deserialize). ROS 2'de bunu DDS otomatik yapar; sen sadece alanları doldurursun. Ama altında yatan fikir — yapılandırılmış veriyi sabit bir bayt düzenine koymak — `struct` ile birebir gösterilebilir.
+
+Gerçek `rclpy` ile `Twist` doldurma (statik):
+
+```python
+from geometry_msgs.msg import Twist
+
+cmd = Twist()
+cmd.linear.x = 0.5     # 0.5 m/s ileri
+cmd.angular.z = 0.3    # 0.3 rad/s sola don
+publisher.publish(cmd)
+```
+
+## ▶️ Canlı Örnek
+`geometry_msgs` tarayıcıda yok, ama `Twist`'in **anlamı** saf matematiktir: doğrusal hız + açısal hız, robotun bir adımda nereye gideceğini belirler. `Twist`'i bir `dataclass` ile temsil edip, `numpy` ile robotun yeni pozunu (x, y, açı) hesaplayalım — yani mesajın fiziksel karşılığını görelim.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+from dataclasses import dataclass, field
+
+@dataclass
+class Vector3:
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+@dataclass
+class Twist:               # geometry_msgs/Twist'in birebir yapisi
+    linear: Vector3 = field(default_factory=Vector3)
+    angular: Vector3 = field(default_factory=Vector3)
+
+def poz_guncelle(poz, cmd, dt):
+    """Twist komutunu dt sure uygula; (x, y, theta) yeni pozu dondur."""
+    x, y, theta = poz
+    v = cmd.linear.x          # ileri hiz (m/s)
+    w = cmd.angular.z         # donus hizi (rad/s)
+    # Diferansiyel surus kinematigi (basit Euler entegrasyonu)
+    x_yeni = x + v * np.cos(theta) * dt
+    y_yeni = y + v * np.sin(theta) * dt
+    theta_yeni = theta + w * dt
+    return np.array([x_yeni, y_yeni, theta_yeni])
+
+# "Yarim daire ciz": ileri 0.5 m/s + sabit donus
+cmd = Twist(linear=Vector3(x=0.5), angular=Vector3(z=0.5))
+print("cmd_vel ->  linear.x =", cmd.linear.x, " angular.z =", cmd.angular.z)
+
+poz = np.array([0.0, 0.0, 0.0])   # (x, y, theta)
+dt = 0.5
+for adim in range(4):
+    poz = poz_guncelle(poz, cmd, dt)
+    print(f"t={(adim+1)*dt:.1f}s  x={poz[0]:+.2f}  y={poz[1]:+.2f}  theta={np.degrees(poz[2]):+.0f} derece")`} />
+
+## 🔬 Adım adım
+1. `Vector3` ve `Twist` → `geometry_msgs`'teki gerçek mesaj yapısının birebir Python karşılığı; `Twist` iki `Vector3` (linear + angular) içerir.
+2. `cmd.linear.x = 0.5` → robot 0.5 m/s ileri; `cmd.angular.z = 0.5` → 0.5 rad/s döner. İşte `/cmd_vel`'e yazdığın komut budur.
+3. `poz_guncelle` → **diferansiyel sürüş kinematiği**: ileri hız robotun baktığı yöne (`theta`) eklenir, dönüş hızı açıyı çevirir.
+4. Döngü, komutu küçük zaman adımlarıyla (`dt`) entegre eder; robot bir **yay** çizer — `Twist`'in fiziksel sonucu.
+5. Gerçek ROS 2'de bu hesabı sen yapmazsın: `Twist`'i `/cmd_vel`'e yayınlarsın, robotun sürücüsü (veya simülatör) kinematiği uygular. Ama mesajın **ne anlama geldiğini** bilmek bu matematiği bilmektir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yanlış alan / birim kullanmak.** Kara robotunda `linear.y` veya `linear.z` yazmak çoğu zaman **etkisizdir** (robot yana/yukarı süzülemez); sadece `linear.x` ve `angular.z` iş görür. Ayrıca açısal hız **radyan/saniye**dir, derece değil: `angular.z = 90` yazmak 90 rad/s (saniyede ~14 tam tur) demektir, felakettir. Derece kullanacaksan `np.radians(...)` ile çevir.
+</Callout>
+
+<Callout type="uyari">
+**Mesaj tipini ezbere uydurmak.** "String mesajının alanı `text`'tir" diye varsaymak yanlış olabilir — `std_msgs/String`'in alanı `data`'dır. Tipi doğrula: `ros2 interface show std_msgs/msg/String` veya `ros2 interface show geometry_msgs/msg/Twist` sana alanların **tam adını ve tipini** verir. Alan adını yanlış yazmak (`cmd.lineer.x`) çalışma anında hata fırlatır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/mesaj-tipleri/ex1"
+  prompt="Bir robot (x=0, y=0, theta=0) noktasinda. Twist linear.x=1.0, angular.z=0.0 (duz ileri) komutunu dt=2.0 ile bir adim uygula. Yeni x'i 'yeni_x' degiskenine ata. (theta=0 oldugu icin duz x ekseninde ilerler.)"
+  starterCode={`import numpy as np\n\nx, y, theta = 0.0, 0.0, 0.0\nv = 1.0      # linear.x\nw = 0.0      # angular.z\ndt = 2.0\n# x_yeni = x + v*cos(theta)*dt\n# yeni_x = ...`}
+  setup={`import numpy as np`}
+  tests={`assert abs(yeni_x - 2.0) < 1e-6`}
+  packages={['numpy']}
+  hintOnFail={`yeni_x = x + v * np.cos(theta) * dt -> 0 + 1.0*cos(0)*2.0 = 2.0`}
+  solution={`import numpy as np\n\nx, y, theta = 0.0, 0.0, 0.0\nv = 1.0\nw = 0.0\ndt = 2.0\nyeni_x = x + v * np.cos(theta) * dt`}
+/>
+
+## 📝 Özet
+- **Mesaj tipi** = alan adı + tip şablonu; düğümlerin ortak sözleşmesi (`.msg` dosyalarıyla tanımlı).
+- **`std_msgs`** (temel), **`geometry_msgs`** (uzaysal, `Twist`), **`sensor_msgs`** (lidar/kamera/IMU) en çok kullanılanlar.
+- **`Twist`** = hız komutu: `linear.x` (ileri), `angular.z` (dönüş, rad/s); `/cmd_vel`'e yazarak robotu sürersin.
+- **Özel `.msg`** ile kendi tipini tanımlar, derleyip import edersin.
+- **Serileştirme** (mesaj ↔ bayt) işini DDS otomatik yapar; sen alanları doldurursun.
+- Canlı örnekte `Twist`'in fiziksel karşılığını (diferansiyel kinematik) `numpy` ile hesapladık; birim **radyan/saniye**, alan adlarını `ros2 interface show` ile doğrula.

@@ -1,0 +1,144 @@
+---
+title: Service ve Action
+description: "Service (senkron istek-yanıt) vs Action (uzun görev + geri bildirim + iptal), ne zaman hangisi — mantık canlı simülasyon"
+sidebar:
+  order: 6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Topic'lerin dışındaki iki haberleşme biçimini öğreneceksin: **service** (servis, senkron istek-yanıt) ve **action** (aksiyon, uzun süren görev + geri bildirim + iptal). Bir robotun "şu an pil ne durumda?" gibi **anlık sorgularını** service ile, "şuraya git" gibi **dakikalarca sürebilecek görevlerini** action ile yönetmenin neden doğru olduğunu kavrayacak; ikisinin mantığını saf Python ile canlı çalıştıracaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tezgâhtar vs kargo siparişi:** **Service**, market tezgâhtarına "bu ürün kaç para?" diye sormak gibidir — anında cevap alırsın, beklersin ama saniyesini sürer (senkron istek-yanıt). **Action** ise online kargo siparişi gibidir: "şu adrese teslim et" dersin, iş **dakikalarca/günlerce** sürer; bu sırada **takip bildirimi** alırsın ("yola çıktı", "%60 yolda" — feedback) ve istersen **iptal** edebilirsin (cancel). Tezgâhtara "şehrin öbür ucuna yürü ve bana haber ver" diyemezsin (service uzun iş için yanlış araçtır); kargoya da "kaç para?" diye soramazsın (action anlık sorgu için fazla ağırdır). Doğru aracı işin **süresine** göre seçersin.
+</Callout>
+
+## 📖 Kavram
+ROS 2'de üç haberleşme deseni vardır; hangisini seçeceğin **işin doğasına** bağlıdır:
+
+| Desen | Yön | Süre | Kullanım |
+|-------|-----|------|----------|
+| **Topic** | tek yön, sürekli akış | sürekli | Sensör verisi, hız komutu (`/scan`, `/cmd_vel`) |
+| **Service** | istek → yanıt (çift yön) | **kısa** (ms) | Anlık sorgu/komut: "pili oku", "ışığı aç" |
+| **Action** | hedef → (feedback…) → sonuç | **uzun** (s/dk) | "Şuraya git", "nesneyi kaldır", "haritala" |
+
+**Service** — senkron, blok temelli:
+
+- İstemci (client) bir **istek** (request) gönderir, sunucu (server) işler, bir **yanıt** (response) döner.
+- `.srv` dosyası iki bölümdür: istek alanları `---` ile yanıt alanlarından ayrılır.
+
+```
+# IkiSayiTopla.srv
+int64 a
+int64 b
+---
+int64 toplam
+```
+
+**Action** — uzun görevler için, üç parçalı:
+
+- **Goal (hedef):** "x=5, y=3'e git".
+- **Feedback (geri bildirim):** iş sürerken periyodik ilerleme: "kalan mesafe 2.1 m".
+- **Result (sonuç):** iş bitince: "ulaşıldı" / "başarısız".
+- Ayrıca **cancel** (iptal) desteği vardır — yürüyen görevi durdurabilirsin. Action, altta topic + service kombinasyonuyla çalışır.
+
+```
+# Git.action
+geometry_msgs/Point hedef     # GOAL
+---
+bool basarili                 # RESULT
+---
+float32 kalan_mesafe          # FEEDBACK
+```
+
+**Karar kuralı:** İş **anında** bitiyorsa ve cevap istiyorsan → **service**. İş **uzun sürüyorsa**, ilerleme görmek veya **iptal** edebilmek istiyorsan → **action**. Sürekli veri akışı → **topic**.
+
+Gerçek `rclpy` service sunucusu (statik):
+
+```python
+from example_interfaces.srv import AddTwoInts
+
+class ToplamaSunucu(Node):
+    def __init__(self):
+        super().__init__('toplama')
+        self.srv = self.create_service(AddTwoInts, 'topla', self.hesapla)
+
+    def hesapla(self, istek, yanit):       # CALLBACK: istek gelir, yanit doner
+        yanit.sum = istek.a + istek.b
+        return yanit
+```
+
+<Callout type="ipucu">
+Terminalden test: `ros2 service list`, `ros2 service call /topla example_interfaces/srv/AddTwoInts "{a: 3, b: 4}"`. Action için: `ros2 action list`, `ros2 action send_goal /git ... --feedback` ile feedback'i canlı izlersin.
+</Callout>
+
+## ▶️ Canlı Örnek
+İkisinin davranış farkını saf Python ile gösterelim. **Service** anında tek yanıt döner; **action** ise yürürken **feedback** üretir, **iptal** edilebilir ve sonunda **result** verir.
+
+<PyCell code={`# SERVICE: senkron istek -> yanit (anlik)
+def service_topla(istek):
+    return {"toplam": istek["a"] + istek["b"]}
+
+yanit = service_topla({"a": 3, "b": 4})
+print("[SERVICE] istek a=3,b=4 -> yanit:", yanit)
+print()
+
+# ACTION: uzun gorev -> feedback'ler -> result, iptal edilebilir
+def action_git(hedef_mesafe, iptal_esigi=None):
+    konum = 0.0
+    adim = 1.0
+    while konum < hedef_mesafe:
+        konum += adim
+        kalan = hedef_mesafe - konum
+        print(f"  [FEEDBACK] konum={konum:.0f} m, kalan={kalan:.0f} m")
+        if iptal_esigi is not None and konum >= iptal_esigi:
+            print(f"  [CANCEL]   {konum:.0f} m'de iptal istendi -> gorev durduruldu")
+            return {"basarili": False, "ulasilan": konum}
+    return {"basarili": True, "ulasilan": konum}
+
+print("[ACTION] Hedef: 5 m ileri git")
+print("Sonuc:", action_git(5.0))
+print()
+
+print("[ACTION] Ayni gorev ama 3 m'de iptal edilirse:")
+print("Sonuc:", action_git(5.0, iptal_esigi=3.0))`} />
+
+## 🔬 Adım adım
+1. `service_topla` → **service** modeli: bir istek alır, **anında** tek bir yanıt döndürür. Arada hiçbir ara bildirim yok. Çağıran beklerken iş zaten milisaniyede biter.
+2. `action_git` → **action** modeli: hedef (5 m) verilir, iş **adım adım** ilerler.
+3. Her adımda `[FEEDBACK]` basılır → action'ın imzası: yürürken **ilerleme bildirir** (kalan mesafe).
+4. `iptal_esigi` → action'ın **cancel** yeteneği: görev tamamlanmadan dışarıdan durdurulabilir; yarıda kesilince `basarili=False` döner.
+5. İş bitince `result` döner (`basarili` + ulaşılan konum). Service'te böyle bir "süreç" yoktur — tek atımlık soru-cevaptır. Gerçek ROS 2'de bu akışı action sunucusu/istemcisi DDS üzerinden yürütür; mantık aynıdır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Uzun görevi service ile yapmak.** "Şuraya git" gibi dakikalarca sürecek bir işi service callback'inde çalıştırırsan, callback **bloklar**: çağıran taraf donar, feedback alamazsın, **iptal edemezsin** ve düğümün tüm diğer callback'leri (sensör dahil) bekler. Süresi belirsiz/uzun her iş **action** ile yapılmalı. Service yalnızca "hızlı bitecek" işler içindir.
+</Callout>
+
+<Callout type="uyari">
+**Service'i sürekli/yüksek frekanslı veri için kullanmak.** Sensör akışını her okumada service ile sormak (polling) hem yavaş hem israftır; bu iş **topic**'in işidir (yayınla, dinle). Üç deseni karıştırma: sürekli akış → topic, anlık soru → service, uzun görev → action. Yanlış desen seçimi mimariyi en baştan hasta eder.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/service-action/ex1"
+  prompt="Bir action gorevini simule et: hedef_mesafe=10, her adim 2 m. Gorev 6 m'ye ulasinca iptal edilsin. Iptal anindaki konumu 'ulasilan' degiskenine ata."
+  starterCode={`hedef_mesafe = 10\nadim = 2\niptal_esigi = 6\nkonum = 0\n# konum hedef_mesafe'ye ulasana kadar adim ekle.\n# konum iptal_esigi'ne ulasinca dur ve ulasilan = konum yap.`}
+  tests={`assert ulasilan == 6`}
+  hintOnFail={`while konum < hedef_mesafe: konum += adim; if konum >= iptal_esigi: ulasilan = konum; break`}
+  solution={`hedef_mesafe = 10\nadim = 2\niptal_esigi = 6\nkonum = 0\nulasilan = None\nwhile konum < hedef_mesafe:\n    konum += adim\n    if konum >= iptal_esigi:\n        ulasilan = konum\n        break`}
+/>
+
+## 📝 Özet
+- ROS 2'de üç haberleşme deseni: **topic** (sürekli akış), **service** (anlık istek-yanıt), **action** (uzun görev).
+- **Service** = senkron, kısa; `.srv` dosyası istek `---` yanıt iki bölümlüdür ("pili oku", "ışığı aç").
+- **Action** = uzun görev; **goal → feedback → result** + **cancel**; "şuraya git", "haritala".
+- Karar kuralı: anlık ve cevaplı → service; uzun, ilerleme/iptal gerektiren → action; sürekli veri → topic.
+- Uzun işi service'e koymak callback'i **bloklar** (donma, iptal yok) — en sık mimari hatası.
+- Canlı örnekte service'in tek-atımlık yanıtını ve action'ın feedback + cancel davranışını saf Python ile gösterdik.

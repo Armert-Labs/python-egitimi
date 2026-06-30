@@ -1,0 +1,191 @@
+---
+title: "Proje: Ters Sarkaç Denge Kontrolü"
+description: "Durum-uzayı modeli + durum geri beslemesi ile kararsız bir sistemi (denge robotu/ters sarkaç) dengeleme"
+sidebar:
+  order: 13
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede kontrol mühendisliğinin klasik "zor problemini" çözeceğiz: **ters sarkacı** (segway/denge robotu) dik tutmak. Bu sistem **doğası gereği kararsızdır** — kontrolcü olmadan hemen devrilir. Durum-uzayı modeli kuracak, **durum geri beslemesiyle** (`u = -K·x`) kutupları sol yarı düzleme taşıyıp kararsız sistemi dengeleyeceğiz. Durum-uzayı + kararlılık + geri beslemenin doruk noktası.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Avucunda süpürge dengelemek.** Süpürgeyi sapından tutup baş aşağı, dik tutmaya çalış. Hiçbir şey yapmazsan devrilir (kararsız!). Ama elini sürekli, süpürgenin eğildiği yöne doğru kaydırırsan dik kalır. Beynin tam olarak bir **durum geri beslemesi** yapıyor: süpürgenin açısını *ve* açısal hızını (iki durum) gözünle ölçüp, elini ne yöne ne hızda kaydıracağına karar veriyor. Ters sarkaç kontrolü, bu içgüdüyü matematikle yazmaktır.
+</Callout>
+
+## 📖 Plan
+
+1. **Sistemi modelle:** Araba üstündeki ters sarkacı, denge noktası civarında doğrusallaştırıp durum-uzayı (`A, B`) olarak yaz. Durum: `[konum, hız, açı, açısal hız]`.
+2. **Kararsızlığı göster:** `A`'nın özdeğerlerinden birinin **sağ yarı düzlemde** olduğunu (pozitif gerçek kısım) doğrula — sistem kendi başına devrilir.
+3. **Geri besleme tasarla:** `u = -K·x` kontrol yasasıyla kapalı çevrim `A - B·K`'nın özdeğerlerini sola taşı (kutup yerleştirme).
+4. **Simüle et:** Küçük bir başlangıç eğikliğinden sarkacın dengeye oturmasını izle.
+
+### Doğrusallaştırılmış model
+Denge noktası (dik, `θ ≈ 0`) civarında ters sarkaç-araba sisteminin durum-uzayı yaklaşık şöyledir (durum `x = [konum, hız, açı, açısal_hız]`, giriş `u` = arabaya uygulanan kuvvet):
+
+```
+x' = A·x + B·u
+```
+
+`A`'nın yapısında **yerçekiminin sarkacı devirme eğilimi** pozitif bir özdeğer olarak görünür — kararsızlığın matematiksel kaynağı budur.
+
+## ▶️ Parça 1+2 — Modeli kur, kararsızlığı kanıtla
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+# Ters sarkac-araba (denge noktasinda dogrusallastirilmis)
+M = 0.5    # araba kutlesi
+m = 0.2    # sarkac kutlesi
+ell = 0.3  # sarkac uzunlugu (yari)
+g = 9.81
+bb = 0.1   # araba surtunmesi
+I = 0.006  # sarkac ataleti
+
+p = I*(M+m) + M*m*ell**2   # ortak payda
+A = np.array([
+    [0, 1, 0, 0],
+    [0, -(I+m*ell**2)*bb/p,  (m**2*g*ell**2)/p, 0],
+    [0, 0, 0, 1],
+    [0, -(m*ell*bb)/p,  m*g*ell*(M+m)/p, 0],
+])
+B = np.array([[0], [(I+m*ell**2)/p], [0], [m*ell/p]])
+
+ozdeg = np.linalg.eigvals(A)
+print("Acik cevrim ozdegerleri:")
+for e in ozdeg:
+    isaret = "SAG (kararsiz!)" if e.real > 1e-9 else "sol"
+    print(f"  {e:.3f}   -> {isaret}")
+print("\\nEn az bir ozdeger sagda -> sistem kendiliginden devrilir.")`} />
+
+Özdeğerlerden biri pozitif gerçek kısımlı çıkıyor: **sistem açık çevrimde kararsız**. Hiçbir şey yapmazsak sarkaç devrilir.
+
+## ▶️ Parça 3 — Durum geri beslemesiyle dengele
+
+Kontrol yasası `u = -K·x`. Kazanç vektörü `K`'yı, kapalı çevrim `A - B·K`'nın özdeğerleri istediğimiz (sol yarı düzlem) yerlere düşecek şekilde **kutup yerleştirme** ile seçeriz. `scipy.signal.place_poles` bunu yapar.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+
+M, m, ell, g, bb, I = 0.5, 0.2, 0.3, 9.81, 0.1, 0.006
+p = I*(M+m) + M*m*ell**2
+A = np.array([
+    [0, 1, 0, 0],
+    [0, -(I+m*ell**2)*bb/p, (m**2*g*ell**2)/p, 0],
+    [0, 0, 0, 1],
+    [0, -(m*ell*bb)/p, m*g*ell*(M+m)/p, 0],
+])
+B = np.array([[0], [(I+m*ell**2)/p], [0], [m*ell/p]])
+
+# Istenen kapali cevrim kutuplari: hepsi solda, makul sonum
+istenen = [-2.0, -2.5, -3.0, -3.5]
+yer = signal.place_poles(A, B, istenen)
+K = yer.gain_matrix
+print("Hesaplanan K kazanc vektoru:", np.round(K, 2))
+
+kapali = A - B @ K
+print("Kapali cevrim ozdegerleri:", np.round(np.linalg.eigvals(kapali), 2))
+print("--> Hepsi solda: kararsiz sistem artik KARARLI")`} />
+
+`place_poles` öyle bir `K` buldu ki `A - B·K`'nın bütün özdeğerleri sol yarı düzlemde. Kararsız sistemi geri beslemeyle **kararlı** yaptık.
+
+## ▶️ Parça 4 — Dengeyi simüle et
+
+Sarkacı 0.2 radyan eğik başlatıp kontrolcünün onu dik konuma getirmesini izleyelim.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+M, m, ell, g, bb, I = 0.5, 0.2, 0.3, 9.81, 0.1, 0.006
+p = I*(M+m) + M*m*ell**2
+A = np.array([
+    [0, 1, 0, 0],
+    [0, -(I+m*ell**2)*bb/p, (m**2*g*ell**2)/p, 0],
+    [0, 0, 0, 1],
+    [0, -(m*ell*bb)/p, m*g*ell*(M+m)/p, 0],
+])
+B = np.array([[0], [(I+m*ell**2)/p], [0], [m*ell/p]])
+K = signal.place_poles(A, B, [-2.0, -2.5, -3.0, -3.5]).gain_matrix
+
+dt, sure = 0.005, 5.0
+n = int(sure/dt); t = np.linspace(0, sure, n)
+x = np.array([0.0, 0.0, 0.2, 0.0])   # 0.2 rad egik baslangic
+aci_kayit, konum_kayit, u_kayit = [], [], []
+for _ in range(n):
+    u = float(-K @ x)                 # durum geri beslemesi
+    xdot = A @ x + B.flatten()*u
+    x = x + xdot*dt
+    aci_kayit.append(x[2]); konum_kayit.append(x[0]); u_kayit.append(u)
+
+fig, ax = plt.subplots(3, 1, figsize=(8, 7), sharex=True)
+ax[0].plot(t, np.degrees(aci_kayit), color="tab:red")
+ax[0].axhline(0, color="gray", ls="--")
+ax[0].set_ylabel("Aci (derece)"); ax[0].set_title("Sarkac dik konuma dengeleniyor")
+ax[0].grid(alpha=0.3)
+ax[1].plot(t, konum_kayit, color="tab:blue")
+ax[1].set_ylabel("Araba konumu (m)"); ax[1].grid(alpha=0.3)
+ax[2].plot(t, u_kayit, color="tab:green")
+ax[2].set_ylabel("Kuvvet u (N)"); ax[2].set_xlabel("Zaman (s)"); ax[2].grid(alpha=0.3)`} />
+
+Açı (kırmızı) 0.2 radyandan başlayıp hızla sıfıra (dik) oturuyor; araba bir miktar kayıp dengeyi sağlıyor; kontrol kuvveti başta büyük, sonra sıfıra iniyor. Kararsız sistemi dengeledik.
+
+## 💻 Pro Mod — LQR ile optimal kazanç
+
+Kutupları elle seçmek yerine, **LQR** (Linear Quadratic Regulator) bir maliyet fonksiyonunu (durum sapması + kontrol eforu) minimize ederek `K`'yı *optimal* seçer. python-control'de tek satır:
+
+```bash
+uv pip install control
+```
+
+```python
+import control as ct
+import numpy as np
+
+# A, B yukaridaki gibi
+Q = np.diag([1, 1, 10, 1])    # aci hatasina (3. durum) daha cok ceza
+Rmat = np.array([[0.01]])     # kontrol eforu cezasi
+K, S, E = ct.lqr(A, B, Q, Rmat)
+print("LQR kazanci K:", K)
+print("Kapali cevrim kutuplari:", E)
+```
+
+Çalıştırma: `uv run python lqr.py`
+
+<Callout type="ipucu">
+`place_poles` "kutupları tam şuraya koy" der; LQR ise "şu maliyeti minimize edecek en iyi yeri sen bul" der. `Q` matrisinde açıya yüksek ceza verirsen kontrolcü açıyı daha sıkı tutar (ama daha çok efor harcar). LQR, çok durumlu sistemlerde kutupları elle seçmekten çok daha pratiktir — modern robotik kontrolünün belkemiğidir.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Durum vektörü `[konum, hız, açı, açısal hız]` doğru sırada mı?
+- [ ] `A`'nın bir özdeğerinin **sağ yarı düzlemde** olduğunu (kararsızlık) doğruladın mı?
+- [ ] `place_poles` ile istenen sol-yarı-düzlem kutupları için `K` hesaplandı mı?
+- [ ] Kapalı çevrim `A - B·K` özdeğerleri gerçekten solda mı?
+- [ ] Eğik başlangıçtan sarkaç dik konuma oturuyor mu?
+- [ ] Kontrol kuvveti başta büyük, dengede sıfıra iniyor mu?
+- [ ] (Pro Mod) LQR ile farklı `Q`/`R` denedin, davranış değişimini gördün mü?
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/proje-denge-kontrol/ex1"
+  prompt="Durum geri beslemesinin kapali cevrim matrisini kur ve kararliligini dogrula. A=[[0,1],[2,0]] (kararsiz: ozdegerler ±1.41), B=[[0],[1]], K=[[3,4]] verili. kapali = A - B@K hesapla, ozdegerlerini ozdeg'e al. Tum gercek kisimlar negatif olmali."
+  packages={['numpy']}
+  starterCode={`import numpy as np\nA = np.array([[0,1],[2,0]])\nB = np.array([[0],[1]])\nK = np.array([[3,4]])\n# kapali = A - B @ K\n# ozdeg = np.linalg.eigvals(kapali)\nprint(ozdeg)`}
+  tests={`import numpy as np\nacik = np.linalg.eigvals(A)\nassert acik.real.max() > 0, "Acik cevrim kararsiz olmali"\nassert np.all(ozdeg.real < 0), "Geri besleme sonrasi tum ozdegerler solda (kararli) olmali"`}
+  hintOnFail={`kapali = A - B @ K. Matris carpimi icin @ kullan. ozdeg = np.linalg.eigvals(kapali).`}
+  solution={`import numpy as np\nA = np.array([[0,1],[2,0]])\nB = np.array([[0],[1]])\nK = np.array([[3,4]])\nkapali = A - B @ K\nozdeg = np.linalg.eigvals(kapali)\nprint(ozdeg)`}
+/>
+
+## 📝 Özet
+- **Ters sarkaç** doğası gereği kararsızdır: `A`'nın bir özdeğeri sağ yarı düzlemdedir, kendiliğinden devrilir.
+- **Durum-uzayı** modeli, dört durumu (`[konum, hız, açı, açısal hız]`) tek matris denkleminde tutar.
+- **Durum geri beslemesi** `u = -K·x`: `A - B·K`'nın kutuplarını sol yarı düzleme taşıyarak kararsız sistemi **kararlı** yapar.
+- `scipy.signal.place_poles` istenen kutuplar için `K`'yı hesaplar.
+- **LQR** (`control.lqr`, Pro Mod) bir maliyeti minimize ederek `K`'yı optimal seçer — modern robotik kontrolünün standardı.
+- Durum-uzayı + kararlılık + geri besleme, bu zorlu problemde tek bir çözümde birleşti.

@@ -1,0 +1,196 @@
+---
+title: "Proje: Ölçüm Verisinden Sistem Parametresi Kestir (System Identification)"
+description: "curve_fit + solve_ivp + linalg ile gürültülü ölçümden kütle-yay-sönüm parametrelerini çıkar — 'veriden model çıkar' senior becerisi"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Mühendisliğin en güçlü becerilerinden birini uygulayacaksın: **sistem kimliği** (system identification) — gürültülü ölçümden gizli fiziksel parametreleri çıkarmak. Bir kütle-yay-sönüm sisteminin serbest titreşim yanıtını "ölçeceğiz", sonra `solve_ivp` ile model kurup `curve_fit`/`optimize` ile **sönüm `c` ve yay sabiti `k`** değerlerini geri kestireceğiz. Bu proje `optimize` + `integrate` + `linalg` derslerini "veriden model çıkar" hattında birleştirir.
+
+## 🗺️ Plan
+Beş parça:
+
+1. **Gerçeği üret:** Bilinen `(m, c, k)` ile `solve_ivp` çözüp üstüne ölçüm gürültüsü ekle (bu bizim "laboratuvar verimiz").
+2. **Analitik model:** Az sönümlü serbest titreşim için kapalı-form yanıtı yaz (`curve_fit` için hızlı).
+3. **curve_fit ile kestirim:** Ölçüme analitik modeli uydurup `ζ`, `ωn` çıkar → `c`, `k`.
+4. **Doğrulama:** Kestirilen parametrelerle `solve_ivp`'yi yeniden çöz, ölçümle çakıştır.
+5. **Alternatif:** `optimize.minimize` ile doğrudan ODE-temelli kestirim (analitik form olmadan).
+
+## 📦 Parça 1 — "Laboratuvar" Verisini Üret
+Gerçek sistemi biz biliyoruz (`m=1, c=0.6, k=40`) ama kestirim adımı bunu "bilmiyormuş" gibi davranacak.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import solve_ivp
+
+m, c_gercek, k_gercek = 1.0, 0.6, 40.0
+
+def sistem(t, y):
+    x, v = y
+    return [v, (-c_gercek*v - k_gercek*x)/m]
+
+t = np.linspace(0, 5, 300)
+sol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)
+
+rng = np.random.default_rng(7)
+x_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)   # +olcum gurultusu
+
+wn = np.sqrt(k_gercek/m)
+zeta = c_gercek/(2*np.sqrt(k_gercek*m))
+print("GERCEK (kestirim bunu bulmali):")
+print("  dogal frekans wn:", round(wn, 3), "rad/s")
+print("  sonum orani zeta:", round(zeta, 4))`} />
+
+## 📦 Parça 2 — Analitik Model (Az Sönümlü Serbest Titreşim)
+Az sönümlü serbest yanıt kapalı formdadır: `x(t) = A·e^(−ζωn·t)·cos(ωd·t + φ)`, `ωd = ωn·√(1−ζ²)`. Bunu `curve_fit` için model yaparız.
+
+<PyCell packages={['numpy']} code={`import numpy as np
+
+def model(t, A, zeta, wn, phi):
+    wd = wn * np.sqrt(1 - zeta**2)           # sonumlu frekans
+    return A * np.exp(-zeta*wn*t) * np.cos(wd*t + phi)
+
+# Hizli kontrol: gercek parametrelerle egri makul mu?
+t = np.linspace(0, 5, 300)
+ornek = model(t, 1.0, 0.0474, 6.32, 0.0)
+print("t=0 deger:", round(ornek[0], 3), "(~1 olmali)")
+print("Sonumlenme var mi:", ornek[0] > abs(ornek[-1]))`} />
+
+## 📦 Parça 3 — curve_fit ile Parametre Kestir
+Ölçüme analitik modeli uydur; `ζ` ve `ωn`'den geri `c`, `k` çöz.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.optimize import curve_fit
+
+# --- olcum verisini yeniden uret ---
+m = 1.0
+def sistem(t, y): return [y[1], (-0.6*y[1] - 40.0*y[0])/m]
+t = np.linspace(0, 5, 300)
+sol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)
+rng = np.random.default_rng(7)
+x_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)
+
+# --- kestirim ---
+def model(t, A, zeta, wn, phi):
+    wd = wn*np.sqrt(1 - zeta**2)
+    return A*np.exp(-zeta*wn*t)*np.cos(wd*t + phi)
+
+p0 = [1.0, 0.05, 6.0, 0.0]                    # makul baslangic
+popt, pcov = curve_fit(model, t, x_olcum, p0=p0)
+A, zeta, wn, phi = popt
+
+k_hat = wn**2 * m
+c_hat = 2*zeta*wn*m
+print("Kestirilen wn  :", round(wn, 3),  "(gercek 6.325)")
+print("Kestirilen zeta:", round(zeta, 4), "(gercek 0.0474)")
+print("Kestirilen k   :", round(k_hat, 2), "(gercek 40.0)")
+print("Kestirilen c   :", round(c_hat, 3), "(gercek 0.6)")`} />
+
+## 📦 Parça 4 — Doğrulama: Modeli Ölçümle Çakıştır
+Kestirilen parametrelerle ODE'yi yeniden çöz; ölçümün üstüne otursun.
+
+<PyCell packages={['numpy','scipy','matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+from scipy.integrate import solve_ivp
+from scipy.optimize import curve_fit
+
+m = 1.0
+def sistem(t, y): return [y[1], (-0.6*y[1] - 40.0*y[0])/m]
+t = np.linspace(0, 5, 300)
+sol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)
+rng = np.random.default_rng(7)
+x_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)
+
+def model(t, A, zeta, wn, phi):
+    wd = wn*np.sqrt(1 - zeta**2)
+    return A*np.exp(-zeta*wn*t)*np.cos(wd*t + phi)
+popt, _ = curve_fit(model, t, x_olcum, p0=[1.0, 0.05, 6.0, 0.0])
+
+# Kestirilen parametrelerle yeniden simule et
+c_hat = 2*popt[1]*popt[2]*m
+k_hat = popt[2]**2 * m
+def sistem_hat(t, y): return [y[1], (-c_hat*y[1] - k_hat*y[0])/m]
+sol_hat = solve_ivp(sistem_hat, (0, 5), [1.0, 0.0], t_eval=t)
+
+plt.plot(t, x_olcum, ".", ms=3, alpha=0.4, label="olcum")
+plt.plot(t, sol_hat.y[0], "r", lw=2, label="kestirilen model")
+plt.xlabel("Zaman (s)"); plt.ylabel("Konum x (m)")
+plt.title("Sistem kimligi: model olcumun ustune oturuyor")
+plt.legend()`} />
+
+## 📦 Parça 5 — Alternatif: ODE-Temelli Doğrudan Kestirim
+Analitik form yoksa (zorlanmış/nonlineer sistem), `minimize` ile her denemede `solve_ivp` çözüp ölçümle hatayı en aza indirebilirsin.
+
+<PyCell packages={['numpy','scipy']} code={`import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.optimize import minimize
+
+m = 1.0
+def sistem(t, y): return [y[1], (-0.6*y[1] - 40.0*y[0])/m]
+t = np.linspace(0, 5, 300)
+sol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)
+rng = np.random.default_rng(7)
+x_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)
+
+def maliyet(p):
+    c, k = p
+    f = lambda t, y: [y[1], (-c*y[1] - k*y[0])/m]
+    sim = solve_ivp(f, (0, 5), [1.0, 0.0], t_eval=t)
+    return np.sum((sim.y[0] - x_olcum)**2)        # hata kareleri
+
+res = minimize(maliyet, x0=[1.0, 30.0], method="Nelder-Mead")
+print("ODE-temelli kestirim c, k:", np.round(res.x, 3), "(gercek 0.6, 40.0)")`} />
+
+## ✅ Kontrol Listesi
+- [ ] "Gerçek" parametreler kestirim adımından gizlendi mi (sadece ölçüm kullanıldı)?
+- [ ] Ölçüme gürültü eklendi mi (gerçekçi senaryo)?
+- [ ] `curve_fit`'e makul bir `p0` verildi mi?
+- [ ] Kestirilen `c`, `k` gerçeğe yakın mı?
+- [ ] Doğrulamada kestirilen model ölçümün üstüne oturdu mu?
+- [ ] ODE-temelli alternatif benzer sonuç verdi mi?
+
+<Callout type="uyari">
+**Tanımlanabilirlik (identifiability).** Her parametre her veriden kestirilemez. Örneğin sönüm çok büyükse sistem hiç salınmaz; o zaman `ωd`'yi ölçemezsin ve `ωn`, `ζ` birbirinden ayrılamaz. Kestirim öncesi sor: "Bu ölçüm, aradığım parametreyi gerçekten içeriyor mu?" `pcov` köşegeni çok büyükse, o parametre **veriden belirlenemiyor** demektir.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod — gerçek sistem kimliği araçları.** Endüstride transfer fonksiyonu/durum-uzayı kestirimi için özel kütüphaneler kullanılır; tarayıcıda çalışmaz. Yerelde:
+
+```bash
+uv pip install control scipy
+```
+
+```python
+import numpy as np
+from scipy.signal import find_peaks
+# Logaritmik azalim (log decrement) ile zeta kestirimi:
+tepe_idx, _ = find_peaks(x_olcum)
+tepeler = x_olcum[tepe_idx]
+delta = np.log(tepeler[0] / tepeler[1])          # ardisik tepe orani
+zeta = delta / np.sqrt(4*np.pi**2 + delta**2)
+```
+
+`control` ile frekans-yanıt verisinden doğrudan transfer fonksiyonu da uydurabilirsin; mantık aynıdır: **modeli veriye en iyi oturt.**
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="49-scipy-muhendislik/proje-sistem-kimligi/ex1"
+  prompt="curve_fit ile kestirilen wn ve zeta'dan k=wn**2*m ve c=2*zeta*wn*m formülleriyle yay sabitini hesapla; sonucu 'k_hat' değişkenine ata (m=1). (40'a yakın çıkmalı.)"
+  starterCode={`import numpy as np\nfrom scipy.integrate import solve_ivp\nfrom scipy.optimize import curve_fit\nm = 1.0\ndef sistem(t, y): return [y[1], (-0.6*y[1] - 40.0*y[0])/m]\nt = np.linspace(0, 5, 300)\nsol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)\nrng = np.random.default_rng(7)\nx_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)\ndef model(t, A, zeta, wn, phi):\n    wd = wn*np.sqrt(1 - zeta**2)\n    return A*np.exp(-zeta*wn*t)*np.cos(wd*t + phi)\npopt, _ = curve_fit(model, t, x_olcum, p0=[1.0, 0.05, 6.0, 0.0])\nwn = popt[2]\n# k_hat = ...`}
+  tests={`assert abs(k_hat - 40.0) < 2.0`}
+  hintOnFail={`k_hat = wn**2 * m. wn dogal frekanstir, k = m*wn^2.`}
+  solution={`import numpy as np\nfrom scipy.integrate import solve_ivp\nfrom scipy.optimize import curve_fit\nm = 1.0\ndef sistem(t, y): return [y[1], (-0.6*y[1] - 40.0*y[0])/m]\nt = np.linspace(0, 5, 300)\nsol = solve_ivp(sistem, (0, 5), [1.0, 0.0], t_eval=t)\nrng = np.random.default_rng(7)\nx_olcum = sol.y[0] + rng.normal(0, 0.02, t.size)\ndef model(t, A, zeta, wn, phi):\n    wd = wn*np.sqrt(1 - zeta**2)\n    return A*np.exp(-zeta*wn*t)*np.cos(wd*t + phi)\npopt, _ = curve_fit(model, t, x_olcum, p0=[1.0, 0.05, 6.0, 0.0])\nwn = popt[2]\nk_hat = wn**2 * m`}
+/>
+
+## 📝 Özet
+- **Sistem kimliği:** gürültülü ölçümden gizli fiziksel parametreleri (`c`, `k`) geri kestirmek.
+- İki yol: (1) analitik modele `curve_fit`, (2) her denemede `solve_ivp` çözüp `minimize` ile hata karelerini en aza indirme.
+- Doğal frekans `ωn = √(k/m)` ve sönüm oranı `ζ = c/(2√(km))` üzerinden parametrelere geç.
+- Kestirimi **doğrula**: parametrelerle yeniden simüle et, ölçümün üstüne otursun.
+- **Tanımlanabilirliği** sorgula; `pcov` büyükse parametre veriden belirlenemiyor demektir.

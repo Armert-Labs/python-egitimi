@@ -1,0 +1,205 @@
+---
+title: "Proje: Renk + Şekil Tabanlı Nesne Tespiti"
+description: "HSV maske → morfoloji → kontur → konum: uçtan uca bir nesne tespit hattını saf numpy/scipy ile canlı kurma projesi"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki derslerin hepsini tek bir **uçtan uca tespit hattında** birleştireceksin: bir sahnedeki renkli nesneleri (ör. kırmızı bloklar) bul, sayım yap, her birinin **konumunu** (merkez) ve **büyüklüğünü** (alan) çıkar. Boru hattı: **HSV maske → morfoloji (temizlik) → bağlı bileşen/kontur → konum & alan**. Tamamını saf numpy/scipy ile tarayıcıda **canlı** kuracağız; sonunda aynı hattın OpenCV karşılığını Pro Mod olarak vereceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bant başındaki ayıklama operatörü:** Bir bant üzerinden kırmızı, yeşil, mavi bloklar geçiyor. Senin işin sadece kırmızıları seçip "şu konumda, şu büyüklükte" diye sisteme bildirmek. Önce gözünle rengi süzersin (HSV maske), sonra göz yanılmalarını (parıltı benekleri, gölge delikleri) temizlersin (morfoloji), sonra ayrı ayrı blokları sayıp her birinin yerini gösterirsin (kontur/merkez). Bu proje, bir robot kolun "hangi parçayı, nereden tutacağını" bilmesi için gereken görü zincirinin tamamıdır.
+</Callout>
+
+## 📖 Plan
+
+Boru hattı dört aşamalı:
+
+1. **Renk maskesi (HSV):** RGB sahneyi HSV'ye çevir, hedef rengin Hue/Sat/Val aralığıyla ikili maske üret. (Renge göre ayıklama RGB'den sağlam — `piksel-esikleme` dersi.)
+2. **Morfolojik temizlik:** açma ile dış benekleri sil, kapama ile iç delikleri kapat — tek, temiz nesne kütleleri. (`morfoloji` dersi.)
+3. **Bağlı bileşen/kontur:** ayrı nesneleri etiketle, çok küçükleri (gürültü) alanla ele. (`kontur-sekil` dersi.)
+4. **Konum & alan:** her nesnenin ağırlık merkezini ve alanını çıkar → robot kararı için çıktı.
+
+<Callout type="ipucu">
+Gerçek sahnede görüntü kamera/dosyadan gelir. Tarayıcıda dosya/kamera olmadığı için sahneyi **numpy ile üreteceğiz** (renkli bloklar + gürültü). Hattın mantığı birebir aynı; sadece girdi kaynağı değişir. Gerçek görüntüyle Pro Mod'da `cv2.imread`/`VideoCapture` kullanırsın.
+</Callout>
+
+## 🧩 Parçalar ve Kod
+
+### 1) Sentetik sahne üret (renkli bloklar + gürültü)
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(7)
+H, W = 90, 120
+sahne = np.zeros((H, W, 3), dtype=np.uint8)
+sahne[:, :] = [30, 90, 50]               # yesilimsi arka plan
+
+# 3 kirmizi blok (farkli boyut/konum)
+bloklar = [(15, 20, 18, 22), (50, 70, 20, 28), (20, 85, 12, 16)]  # y,x,h,w
+for y, x, h, w in bloklar:
+    sahne[y:y+h, x:x+w] = [200, 40, 35]
+
+# Biraz kirmizi 'parazit' benek (gurultu)
+for _ in range(40):
+    yy, xx = rng.integers(0, H), rng.integers(0, W)
+    sahne[yy, xx] = [190, 50, 45]
+
+plt.imshow(sahne); plt.title("Sahne: 3 kirmizi blok + parazit"); plt.axis("off")
+print("Sahne sekli:", sahne.shape)`} />
+
+### 2) HSV renk maskesi
+
+<PyCell packages={['numpy', 'matplotlib']} code={`import numpy as np
+from matplotlib.colors import rgb_to_hsv
+
+def kirmizi_maske(sahne):
+    hsv = rgb_to_hsv(sahne.astype(np.float32) / 255.0)
+    Hue = hsv[..., 0] * 360.0
+    Sat = hsv[..., 1]
+    Val = hsv[..., 2]
+    # Kirmizi: Hue cemberinin iki ucu + yeterli doygunluk/parlaklik
+    return ((Hue < 20) | (Hue > 340)) & (Sat > 0.4) & (Val > 0.3)
+
+# Ayni sahneyi yeniden uret (hucreler bagimsiz calisir)
+rng = np.random.default_rng(7)
+H, W = 90, 120
+sahne = np.zeros((H, W, 3), np.uint8); sahne[:, :] = [30, 90, 50]
+for y, x, h, w in [(15,20,18,22),(50,70,20,28),(20,85,12,16)]:
+    sahne[y:y+h, x:x+w] = [200, 40, 35]
+for _ in range(40):
+    sahne[rng.integers(0,H), rng.integers(0,W)] = [190, 50, 45]
+
+maske = kirmizi_maske(sahne)
+print("Maskedeki kirmizi piksel sayisi (bloklar + parazit):", int(maske.sum()))`} />
+
+### 3) Morfolojik temizlik (açma + kapama)
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from matplotlib.colors import rgb_to_hsv
+from scipy.ndimage import binary_opening, binary_closing
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(7)
+H, W = 90, 120
+sahne = np.zeros((H, W, 3), np.uint8); sahne[:, :] = [30, 90, 50]
+for y, x, h, w in [(15,20,18,22),(50,70,20,28),(20,85,12,16)]:
+    sahne[y:y+h, x:x+w] = [200, 40, 35]
+for _ in range(40):
+    sahne[rng.integers(0,H), rng.integers(0,W)] = [190, 50, 45]
+
+hsv = rgb_to_hsv(sahne.astype(np.float32)/255.0)
+Hue, Sat, Val = hsv[...,0]*360, hsv[...,1], hsv[...,2]
+maske = ((Hue<20)|(Hue>340)) & (Sat>0.4) & (Val>0.3)
+
+# Acma: tek piksellik parazitleri sil. Kapama: blok ici delikleri kapat.
+temiz = binary_closing(binary_opening(maske, np.ones((3,3))), np.ones((3,3)))
+
+fig, ax = plt.subplots(1, 2, figsize=(8, 3))
+ax[0].imshow(maske, cmap="gray"); ax[0].set_title("Ham maske (parazitli)"); ax[0].axis("off")
+ax[1].imshow(temiz, cmap="gray"); ax[1].set_title("Acma+Kapama (temiz)"); ax[1].axis("off")
+print("Temizlik sonrasi kirmizi piksel:", int(temiz.sum()))`} />
+
+### 4) Nesneleri say, konum ve alan çıkar
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from matplotlib.colors import rgb_to_hsv
+from scipy.ndimage import binary_opening, binary_closing, label, center_of_mass
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(7)
+H, W = 90, 120
+sahne = np.zeros((H, W, 3), np.uint8); sahne[:, :] = [30, 90, 50]
+for y, x, h, w in [(15,20,18,22),(50,70,20,28),(20,85,12,16)]:
+    sahne[y:y+h, x:x+w] = [200, 40, 35]
+for _ in range(40):
+    sahne[rng.integers(0,H), rng.integers(0,W)] = [190, 50, 45]
+
+hsv = rgb_to_hsv(sahne.astype(np.float32)/255.0)
+Hue, Sat, Val = hsv[...,0]*360, hsv[...,1], hsv[...,2]
+maske = ((Hue<20)|(Hue>340)) & (Sat>0.4) & (Val>0.3)
+temiz = binary_closing(binary_opening(maske, np.ones((3,3))), np.ones((3,3)))
+
+etiketli, sayi = label(temiz)
+alanlar = np.bincount(etiketli.ravel())
+# Alan filtresi: 30 pikselden buyuk = gercek blok
+gercek = [e for e in range(1, sayi+1) if alanlar[e] >= 30]
+print("Ham bilesen:", sayi, "-> alan filtresi sonrasi gercek nesne:", len(gercek))
+
+merkezler = center_of_mass(temiz, etiketli, gercek)
+fig, ax = plt.subplots(figsize=(6, 4)); ax.imshow(sahne); ax.axis("off")
+for e, (cy, cx) in zip(gercek, merkezler):
+    print("Nesne | alan:", int(alanlar[e]), "| merkez (x,y): (", round(cx,1), ",", round(cy,1), ")")
+    ax.plot(cx, cy, "y+", markersize=14, markeredgewidth=3)
+ax.set_title("Tespit edilen bloklarin merkezleri")`} />
+
+## ✅ Kontrol Listesi
+- [ ] Sahneyi HSV'ye çevirip **renk aralığıyla** maske ürettin mi? (RGB değil, HSV.)
+- [ ] **Açma** ile dış parazitleri, **kapama** ile iç delikleri temizledin mi?
+- [ ] Bileşenleri etiketleyip **alan filtresiyle** küçük gürültüyü eledin mi?
+- [ ] Her gerçek nesne için **merkez (x,y)** ve **alan** çıkardın mı?
+- [ ] Ham bileşen sayısı (parazitli) ile filtrelenmiş sayı arasındaki farkı gözlemledin mi?
+- [ ] `(x, y)` ↔ `(satır, sütun)` konvansiyonunu robot çıktısında tutarlı tuttun mu?
+
+## ▶️ Statik Örnek (Pro Mod — cv2 ile aynı hat)
+
+```python
+import cv2
+import numpy as np
+
+img = cv2.imread("sahne.jpg")                 # BGR
+hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)    # cv2'de H: 0..179
+
+# 1) Kirmizi maske (Hue iki ucta -> iki aralik)
+a1, u1 = np.array([0,100,80]),   np.array([10,255,255])
+a2, u2 = np.array([170,100,80]), np.array([179,255,255])
+maske = cv2.inRange(hsv, a1, u1) | cv2.inRange(hsv, a2, u2)
+
+# 2) Morfoloji
+k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5,5))
+maske = cv2.morphologyEx(maske, cv2.MORPH_OPEN, k)
+maske = cv2.morphologyEx(maske, cv2.MORPH_CLOSE, k)
+
+# 3) Konturlar -> 4) konum & alan
+konturlar, _ = cv2.findContours(maske, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+for c in konturlar:
+    alan = cv2.contourArea(c)
+    if alan < 200:
+        continue
+    M = cv2.moments(c)
+    cx, cy = M["m10"]/M["m00"], M["m01"]/M["m00"]
+    x, y, w, h = cv2.boundingRect(c)
+    cv2.rectangle(img, (x,y), (x+w,y+h), (0,255,0), 2)
+    cv2.circle(img, (int(cx), int(cy)), 4, (0,255,255), -1)
+    print(f"nesne alan={alan:.0f} merkez=({cx:.0f},{cy:.0f})")
+cv2.imwrite("tespit.png", img)
+```
+
+<Callout type="ipucu">
+**Renk aralığını sahneye göre ayarla.** Aydınlatma değişirse Sat/Val alt sınırlarını gevşet; yanlış renkler giriyorsa Hue aralığını daralt. En sağlam yol: birkaç örnek pikselin HSV değerine bakıp aralığı oradan seçmek. Pro Mod: `uv pip install opencv-python numpy`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="50-goruntu-isleme/proje-nesne-tespiti/ex1"
+  prompt="Etiketli harita 'etiketli' ve nesne sayısı 'sayi' verili. Alanı 5 pikselden BÜYÜK-EŞİT olan gerçek nesneleri say (küçük benekleri ele) ve sonucu 'gercek_sayi' (int) değişkenine ata. İpucu: np.bincount(etiketli.ravel())[1:] her nesnenin alanını verir ([1:] arka planı atlar)."
+  starterCode={`import numpy as np\nfrom scipy.ndimage import label\nmaske = np.array([[1,1,1,0,1],[1,1,1,0,0],[0,0,0,0,0],[0,0,0,1,1]], dtype=int)\netiketli, sayi = label(maske)\n# gercek_sayi = ...`}
+  tests={`import numpy as np\nassert isinstance(gercek_sayi, (int, np.integer))\n_al = np.bincount(etiketli.ravel())[1:]\nassert gercek_sayi == int((_al >= 5).sum())\nassert gercek_sayi == 1, "Sadece 6 piksellik blok esigi gecer; 1px ve 2px benekler elenir"`}
+  hintOnFail={`alanlar = np.bincount(etiketli.ravel())[1:]; gercek_sayi = int((alanlar >= 5).sum()). [1:] arka plani atlar.`}
+  solution={`import numpy as np\nfrom scipy.ndimage import label\nmaske = np.array([[1,1,1,0,1],[1,1,1,0,0],[0,0,0,0,0],[0,0,0,1,1]], dtype=int)\netiketli, sayi = label(maske)\nalanlar = np.bincount(etiketli.ravel())[1:]\ngercek_sayi = int((alanlar >= 5).sum())`}
+/>
+
+## 📝 Özet
+- Uçtan uca tespit hattı: **HSV maske → morfoloji → bağlı bileşen/kontur → konum & alan**.
+- **HSV maske** renge göre ayıklar (RGB'den sağlam); kırmızı Hue çemberinin **iki ucundadır**.
+- **Açma** dış parazitleri, **kapama** iç delikleri temizler; sonra **alan filtresiyle** küçük gürültüyü ele.
+- Her nesnenin **merkezi** (ağırlık merkezi) ve **alanı** = robot için "nerede, ne büyüklükte" kararı.
+- Mantık numpy/cv2'de birebir aynı; tek fark girdi kaynağı (üretilmiş sahne ↔ `imread`/kamera) ve cv2'de **Hue 0–179**.

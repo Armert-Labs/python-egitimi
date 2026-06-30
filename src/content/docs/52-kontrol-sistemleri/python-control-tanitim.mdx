@@ -1,0 +1,170 @@
+---
+title: "python-control Kütüphanesi Tanıtımı"
+description: "tf, feedback, step_response, root_locus, margin — kontrol dersini doğrudan koda döken Pro Mod kütüphane"
+sidebar:
+  order: 11
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye kadar her şeyi `scipy.signal` ve elle kurduğumuz matematikle yaptık. **python-control** kütüphanesi, bu işin tamamını kontrol mühendisinin diliyle yazar: `tf`, `feedback`, `step_response`, `root_locus`, `margin`. Bu derste kütüphanenin ne sunduğunu, `scipy`'ye göre farkını ve tipik bir tasarım akışını **Pro Mod** (kendi makinende) olarak göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ham unla ekmek yapmak vs hazır hamur.** `scipy.signal` sana un, su, maya verir — her şeyi elinle yoğurursun (kutupları kendin çıkarır, geri beslemeyi elle kurar, marjı kendin hesaplarsın). Öğrenirken bu harikadır, çünkü hamurun içinde ne olduğunu görürsün. Ama günlük işte **python-control**, kontrol mühendisinin "hazır mutfağıdır": `feedback(C*G)` yazarsın, kapalı çevrimi senin yerine kurar; `margin(L)` dersin, faz/kazanç payını tek satırda verir. Aynı matematik, ama senin diline çevrilmiş arayüz.
+</Callout>
+
+## 📖 Kavram
+
+**python-control** (kısaca `control`), MATLAB'ın Control System Toolbox'ına çok benzeyen açık kaynak bir Python kütüphanesidir. Altında `numpy`/`scipy` çalışır ama API'si tamamen kontrol kavramlarıyla konuşur:
+
+| İş | python-control | scipy karşılığı |
+|---|---|---|
+| Transfer fn kur | `ct.tf([1],[1,2,1])` | `signal.TransferFunction(...)` |
+| Sistemleri çarp/seri bağla | `C * G` | polinom çarpımı elle |
+| Kapalı çevrim | `ct.feedback(C*G)` | cebiri elle |
+| Basamak cevabı | `ct.step_response(sys)` | `signal.step(...)` |
+| Kök yer eğrisi | `ct.root_locus(L)` | scipy'de **yok** (elle) |
+| Kazanç/faz payı | `ct.margin(L)` | elle hesap |
+| LQR / yer atama | `ct.lqr(...)`, `ct.place(...)` | scipy'de kısıtlı |
+
+**Neden tarayıcıda çalışmaz?** `control` paketi Pyodide ortamında paketlenmemiştir (bazı bağımlılıkları ve derlenmiş kısımları yüzünden). Bu yüzden bu dersin kodları **statik**tir; kendi makinende `uv` ile kurup çalıştırırsın. Ama merak etme: altındaki matematiği önceki derslerde `scipy` ile **canlı** gördük; `control` sadece onu paketliyor.
+
+<Callout type="ipucu">
+Öğrenirken `scipy.signal` ile başla (matematiği görürsün), profesyonel/araştırma işinde `control`'e geç (hız ve okunabilirlik). İkisi aynı kavramları paylaşır: `tf`, kutup, basamak cevabı, marj. `control` öğrenmek, `scipy` bildikten sonra bir günlük iştir.
+</Callout>
+
+## 💻 Komut — Kurulum ve temel kullanım
+
+Kendi makinende sanal ortam ve kurulum:
+
+```bash
+uv venv
+uv pip install control matplotlib numpy
+```
+
+Temel tasarım akışı — plant + PID kontrolcü + kapalı çevrim:
+
+```python
+import control as ct
+import numpy as np
+import matplotlib.pyplot as plt
+
+# 1) Plant: G(s) = 1 / (s^2 + 1.2s + 1)
+G = ct.tf([1], [1, 1.2, 1])
+
+# 2) PID kontrolcu: C(s) = Kp + Ki/s + Kd*s
+Kp, Ki, Kd = 8.0, 6.0, 2.0
+C = ct.tf([Kd, Kp, Ki], [1, 0])     # (Kd s^2 + Kp s + Ki) / s
+
+# 3) Acik cevrim ve kapali cevrim
+L = C * G                            # seri baglama
+T = ct.feedback(L, 1)                # birim geri besleme ile kapali cevrim
+
+# 4) Basamak cevabi
+t, y = ct.step_response(T, T=np.linspace(0, 8, 800))
+plt.plot(t, y); plt.axhline(1, ls="--", color="gray")
+plt.xlabel("Zaman (s)"); plt.ylabel("Cikis"); plt.title("Kapali cevrim basamak cevabi")
+plt.grid(alpha=0.3)
+plt.savefig("cevap.png", dpi=120)
+
+# 5) Kararlilik marjlari
+gm, pm, wcg, wcp = ct.margin(L)
+print(f"Kazanc payi: {20*np.log10(gm):.1f} dB  |  Faz payi: {pm:.1f} derece")
+```
+
+Çalıştırma: `uv run python tasarim.py`
+
+### Kök yer eğrisi (root locus)
+
+`Kp` değiştikçe kapalı çevrim kutuplarının `s` düzleminde çizdiği yola **kök yer eğrisi** denir; kazanç seçiminin sistemi nereye götürdüğünü tek bakışta gösterir. `scipy`'de hazır yok, `control`'de tek satır:
+
+```python
+import control as ct
+import matplotlib.pyplot as plt
+
+G = ct.tf([1], [1, 3, 2, 0])    # acik cevrim
+ct.root_locus(G, plot=True)     # Kp: 0 -> sonsuz icin kutup yollari
+plt.title("Kok yer egrisi")
+plt.savefig("locus.png", dpi=120)
+```
+
+Çalıştırma: `uv run python locus.py`
+
+<Callout type="ipucu">
+**Pro Mod köprüsü:** Yukarıdaki `ct.feedback`, `ct.step_response`, `ct.margin`'ın her biri, önceki derslerde `scipy` ile elle yaptığımız işlemlerin paketlenmiş halidir. `ct.tf([Kd,Kp,Ki],[1,0])` ifadesi de PID'in `Kp + Ki/s + Kd·s` transfer fonksiyonundan başka bir şey değildir. Yani yeni bir kavram öğrenmiyorsun; bildiğin kavramlara kısa bir API takıyorsun.
+</Callout>
+
+## ▶️ Canlı Örnek — control'ün yaptığını scipy ile doğrula
+
+`control` tarayıcıda yok ama `ct.feedback`'in ne yaptığını `scipy` ile canlı gösterebiliriz. PID + plant kapalı çevrimini elle kurup basamak cevabını çizelim — `control` makinende tam bunu üretir.
+
+<PyCell packages={['numpy', 'scipy', 'matplotlib']} code={`import numpy as np
+from scipy import signal
+import matplotlib.pyplot as plt
+
+# Plant G = 1/(s^2+1.2s+1), PID C=(Kd s^2 + Kp s + Ki)/s
+Kp, Ki, Kd = 8.0, 6.0, 2.0
+G_num, G_den = [1], [1, 1.2, 1]
+C_num, C_den = [Kd, Kp, Ki], [1, 0]
+
+# Acik cevrim L = C*G  (pay ve payda polinom carpimi)
+L_num = np.polymul(C_num, G_num)
+L_den = np.polymul(C_den, G_den)
+
+# Kapali cevrim T = L/(1+L) = L_num / (L_den + L_num)   (birim geri besleme)
+T_num = L_num
+T_den = np.polyadd(L_den, L_num)
+T = signal.TransferFunction(T_num, T_den)
+
+t = np.linspace(0, 8, 800)
+t, y = signal.step(T, T=t)
+plt.figure(figsize=(8, 4))
+plt.plot(t, y)
+plt.axhline(1, ls="--", color="gray")
+plt.xlabel("Zaman (s)"); plt.ylabel("Cikis")
+plt.title("ct.feedback'in elle karsiligi (scipy ile canli)")
+plt.grid(alpha=0.3)
+print("Kapali cevrim kutuplari:", T.poles)`} />
+
+`np.polyadd(L_den, L_num)` adımı, `ct.feedback`'in kalbidir: `1 + L`'nin paydası budur. `control` bunu `feedback()` çağrısının arkasında yapar.
+
+## 🔬 Adım adım
+1. **Kur:** `uv pip install control` (tarayıcıda yok, yereldeki Pro Mod).
+2. **Tanımla:** `ct.tf(pay, payda)` ile plant ve `ct.tf([Kd,Kp,Ki],[1,0])` ile PID.
+3. **Bağla:** Seri için `C*G`, kapalı çevrim için `ct.feedback(L, 1)`.
+4. **Analiz et:** `ct.step_response`, `ct.margin`, `ct.root_locus` ile cevap ve kararlılığı oku.
+5. **Doğrula:** Aynı sonucu `scipy` ile `polymul`/`polyadd` kurarak çıkarabilirsin — kütüphane sadece kısaltır.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`control`'ü tarayıcıda/Pyodide'de çalıştırmaya çalışmak:** Bu derslerin canlı hücrelerinde `import control` **çalışmaz**. Kütüphaneyi yalnızca kendi makinende `uv`/`pip` ile kurup kullan. Tarayıcıda denemek istediğin matematiği `scipy.signal` ile kur — sonuç aynıdır.
+</Callout>
+
+<Callout type="uyari">
+**PID'i yanlış transfer fonksiyonuyla yazmak:** PID `Kp + Ki/s + Kd·s`'tir; ortak paydaya alınca `(Kd·s² + Kp·s + Ki)/s` olur, yani `ct.tf([Kd, Kp, Ki], [1, 0])`. Katsayı sırasını (`s²`, `s¹`, `s⁰`) karıştırırsan bambaşka bir kontrolcü kurarsın. Payda `[1, 0]` integralin `1/s`'idir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="52-kontrol-sistemleri/python-control-tanitim/ex1"
+  prompt="ct.feedback'in elle karsiligini kur. L_num=[2], L_den=[1,3,0] verili acik cevrim icin birim geri beslemeli kapali cevrim paydasini T_den = polyadd(L_den, L_num) ile hesapla (numpy). T_den listesini print et."
+  packages={['numpy']}
+  starterCode={`import numpy as np\nL_num = [2]\nL_den = [1, 3, 0]\n# T_den = np.polyadd(...)\nprint(list(T_den))`}
+  tests={`import numpy as np\nassert list(T_den) == [1, 3, 2], "1+L paydasi: s^2+3s+0 + 2 = [1,3,2]"`}
+  hintOnFail={`Kapali cevrim T = L/(1+L); paydasi L_den + L_num. np.polyadd([1,3,0],[2]) = [1,3,2].`}
+  solution={`import numpy as np\nL_num = [2]\nL_den = [1, 3, 0]\nT_den = np.polyadd(L_den, L_num)\nprint(list(T_den))`}
+/>
+
+## 📝 Özet
+- **python-control** (`control`): kontrol mühendisinin diliyle konuşan, MATLAB'a benzer kütüphane; `numpy`/`scipy` üstüne kurulu.
+- `ct.tf`, `ct.feedback`, `ct.step_response`, `ct.root_locus`, `ct.margin` ile tasarım akışı tek satırlara iner.
+- `scipy`'de olmayan **kök yer eğrisi** ve kolay **marj/LQR** hesapları burada hazır gelir.
+- Tarayıcıda **çalışmaz** (Pro Mod): `uv pip install control`, `uv run python ...`.
+- Her `control` çağrısı, önceki derslerde `scipy` ile elle yaptığımız matematiğin paketlenmiş halidir — yeni kavram değil, kısa API.
+- Öğren `scipy` ile, üret `control` ile.

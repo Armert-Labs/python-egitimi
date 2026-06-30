@@ -1,0 +1,210 @@
+---
+title: "Proje: Algılama → Planlama → Kontrol Boru Hattı"
+description: "Algılama→planlama→kontrol mini boru hattı: 3 düğüm (algı/planlayıcı/kontrolcü) ve topic mimarisi tasarımı — bitirme projesi"
+sidebar:
+  order: 13
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Track'in bitirme projesini kuracaksın: ROS 2'nin asıl değerini — **modülleri birbirine bağlamayı** — gösteren bir **algıla → planla → uygula** (sense → plan → act) boru hattı. Üç bağımsız düğüm (**algı**, **planlayıcı**, **kontrolcü**) ve aralarındaki **topic mimarisini** tasarlayacaksın. Tüm zinciri saf Python pub-sub ile uçtan uca canlı çalıştırıp, sonra gerçek ROS 2 düğüm/topic iskeletini göreceksin. Bu proje, track boyunca öğrendiğin **düğüm + topic + mesaj** kavramlarını tek bir sistemde birleştirir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Refleks zinciri:** Elini sıcak sobaya değdirdiğinde olan şey tam bir algıla-planla-uygula zinciridir. **Deri** (algı düğümü) sıcaklığı algılar ve sinire sinyal yollar. **Omurilik** (planlayıcı) sinyali değerlendirir ve "çek!" kararını üretir. **Kas** (kontrolcü) kararı harekete çevirir, eli geri çeker. Üç organ ayrıdır, her biri tek işini yapar ve **sinirlerle** (topic) bağlanır — deri kası doğrudan tanımaz, aralarından sinyal akar. Bir organı (örn. planlayıcıyı) değiştirsen bile, sinyal yolları (topic'ler) aynı kaldıkça refleks çalışmaya devam eder. Otonom robotun beyni de bu üç katmanlı refleks zincirinin mühendislik hâlidir.
+</Callout>
+
+## 📋 Proje Planı
+Bir bitirme projesini parçalara bölüyoruz:
+
+- **Parça 1 — Mimari tasarım:** Hangi düğüm, hangi topic'e yazar/okur? Veri akışını (data flow) çiz.
+- **Parça 2 — Mesaj sözleşmeleri:** Düğümler arası topic'lerde hangi tip akar? (`Range`, `String`/karar, `Twist`).
+- **Parça 3 — Boru hattını kur (canlı):** Üç düğümü saf Python pub-sub ile bağla, uçtan uca çalıştır.
+- **Parça 4 — rclpy düğümleri (statik):** Aynı mimariyi gerçek ROS 2'ye taşı.
+- **Parça 5 — Kontrol listesi + yaygın tuzaklar.**
+
+## 🧩 Parça 1 — Mimari tasarım
+Üç düğüm, iki topic ile zincirlenir. Veri tek yönde akar:
+
+```
+ [ALGI dugumu]              [PLANLAYICI dugumu]            [KONTROLCU dugumu]
+  lidar okur                karar verir                    motoru surer
+       |                          |                              |
+       |  /engel_mesafe           |  /hareket_karari             |  /cmd_vel
+       |  (Range: float m)        |  (String: ILERLE/DUR/DON)    |  (Twist)
+       +-----------> --- abone -> +-----------> --- abone ----> +----------->
+```
+
+- **Algı** `/engel_mesafe`'ye **yayınlar** (en yakın engelin mesafesi).
+- **Planlayıcı** `/engel_mesafe`'yi **dinler**, bir karar üretir, `/hareket_karari`'na **yayınlar**.
+- **Kontrolcü** `/hareket_karari`'nı **dinler**, `Twist` hız komutuna çevirip `/cmd_vel`'e **yayınlar**.
+
+Hiçbir düğüm diğerini **doğrudan çağırmaz** — hepsi topic'ler üzerinden gevşekçe bağlıdır. Planlayıcıyı (örn. daha akıllı bir kaçınma mantığıyla) değiştirebilirsin; algı ve kontrolcü **dokunulmadan** çalışmaya devam eder.
+
+## 🧩 Parça 2 — Mesaj sözleşmeleri
+| Topic | Tip | İçerik | Yazan | Okuyan |
+|-------|-----|--------|-------|--------|
+| `/engel_mesafe` | `sensor_msgs/Range` | en yakın engel (m) | Algı | Planlayıcı |
+| `/hareket_karari` | `std_msgs/String` | `ILERLE` / `DON` / `DUR` | Planlayıcı | Kontrolcü |
+| `/cmd_vel` | `geometry_msgs/Twist` | hız komutu | Kontrolcü | (robot sürücüsü) |
+
+**Planlama kuralı (örnek):** mesafe `> 1.0 m` → `ILERLE`; `0.3–1.0 m` → `DON` (engelden kaç); `< 0.3 m` → `DUR` (acil).
+
+## ▶️ Parça 3 — Boru hattını kur (canlı)
+Üç düğümü saf Python pub-sub ile bağlayıp uçtan uca çalıştıralım. Farklı lidar ölçümleri sisteme girince, zincirin nasıl **kendiliğinden** akıp `Twist`'e dönüştüğünü göreceksin.
+
+<PyCell code={`# --- Ortak altyapi: minik topic brokeri (DDS taklidi) ---
+class Broker:
+    def __init__(self):
+        self._abone = {}
+    def subscribe(self, topic, cb):
+        self._abone.setdefault(topic, []).append(cb)
+    def publish(self, topic, msg):
+        for cb in self._abone.get(topic, []):
+            cb(msg)
+
+# --- DUGUM 1: ALGI -> /engel_mesafe yayinlar ---
+class Algi:
+    def __init__(self, broker):
+        self.broker = broker
+    def lidar_oku(self, mesafe_m):
+        print(f"[ALGI]       lidar: {mesafe_m:.2f} m")
+        self.broker.publish("/engel_mesafe", mesafe_m)
+
+# --- DUGUM 2: PLANLAYICI -> /engel_mesafe dinler, /hareket_karari yayinlar ---
+class Planlayici:
+    def __init__(self, broker):
+        self.broker = broker
+        broker.subscribe("/engel_mesafe", self.karar_ver)
+    def karar_ver(self, mesafe):
+        if mesafe > 1.0:
+            karar = "ILERLE"
+        elif mesafe > 0.3:
+            karar = "DON"
+        else:
+            karar = "DUR"
+        print(f"[PLAN]       {mesafe:.2f} m -> {karar}")
+        self.broker.publish("/hareket_karari", karar)
+
+# --- DUGUM 3: KONTROLCU -> /hareket_karari dinler, /cmd_vel yayinlar ---
+class Kontrolcu:
+    def __init__(self, broker):
+        self.broker = broker
+        self.son_cmd = None
+        broker.subscribe("/hareket_karari", self.uygula)
+    def uygula(self, karar):
+        tablo = {"ILERLE": (0.20, 0.0), "DON": (0.0, 0.50), "DUR": (0.0, 0.0)}
+        vx, wz = tablo.get(karar, (0.0, 0.0))
+        self.son_cmd = (vx, wz)
+        print(f"[KONTROL]    {karar} -> /cmd_vel  linear.x={vx:+.2f} angular.z={wz:+.2f}")
+        self.broker.publish("/cmd_vel", {"linear_x": vx, "angular_z": wz})
+
+# --- Sistemi kur: dugumler sadece broker'i paylasir ---
+broker = Broker()
+algi = Algi(broker)
+Planlayici(broker)
+Kontrolcu(broker)
+
+# --- Uc farkli senaryoyu sisteme akit ---
+for mesafe in (2.5, 0.7, 0.15):
+    print("--- yeni lidar olcumu ---")
+    algi.lidar_oku(mesafe)`} />
+
+## 🔬 Adım adım
+1. `Broker` → DDS/topic altyapısının taklidi; üç düğüm yalnızca bu broker'ı paylaşır, **birbirini referans almaz**.
+2. `Algi.lidar_oku` → bir ölçümü `/engel_mesafe`'ye **yayınlar**. Planlayıcının varlığından habersizdir.
+3. `Planlayici` → `/engel_mesafe`'ye **abone**; her ölçümde karar üretip `/hareket_karari`'na yayınlar. Algıyı çağırmaz.
+4. `Kontrolcu` → `/hareket_karari`'na **abone**; kararı `Twist`'e (`linear.x`, `angular.z`) çevirip `/cmd_vel`'e yayınlar.
+5. Tek bir `algi.lidar_oku(mesafe)` çağrısı **tüm zinciri** tetikler: algı → plan → kontrol, kimse diğerini doğrudan çağırmadan. İşte ROS 2'nin asıl gücü: **modülleri topic'lerle bağlamak**.
+
+## 🧩 Parça 4 — rclpy düğümleri (statik)
+Aynı mimarinin gerçek ROS 2 hâli. Üç ayrı düğüm dosyası olur; burada planlayıcı düğümünü örnekliyoruz (tarayıcıda çalışmaz):
+
+```python
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Range
+from std_msgs.msg import String
+
+class Planlayici(Node):
+    def __init__(self):
+        super().__init__('planlayici')
+        # ABONE: algidan gelen mesafe
+        self.create_subscription(Range, '/engel_mesafe', self.karar_ver, 10)
+        # YAYINCI: kontrolcuye karar
+        self.pub = self.create_publisher(String, '/hareket_karari', 10)
+
+    def karar_ver(self, msg):                 # her mesafe mesajinda CALLBACK
+        m = msg.range
+        if m > 1.0:
+            karar = 'ILERLE'
+        elif m > 0.3:
+            karar = 'DON'
+        else:
+            karar = 'DUR'
+        self.pub.publish(String(data=karar))   # /hareket_karari'na yayinla
+
+def main():
+    rclpy.init()
+    rclpy.spin(Planlayici())
+    rclpy.shutdown()
+```
+
+Üç düğümü tek launch dosyasıyla başlatırsın:
+
+```python
+# launch/boru_hatti.launch.py
+from launch import LaunchDescription
+from launch_ros.actions import Node
+
+def generate_launch_description():
+    return LaunchDescription([
+        Node(package='benim_robotum', executable='algi'),
+        Node(package='benim_robotum', executable='planlayici'),
+        Node(package='benim_robotum', executable='kontrolcu'),
+    ])
+```
+
+<Callout type="ipucu">
+**Pro Mod (çalıştır ve gözle):** `ros2 launch benim_robotum boru_hatti.launch.py` ile üçünü başlat. Akışı izle: `ros2 topic echo /hareket_karari` (kararları gör), `rqt_graph` (düğüm-topic bağlantı grafiğini görselleştir). `rqt_graph` sana tam olarak Parça 1'de çizdiğin oku **canlı** gösterir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/proje-algilama-planlama/ex1"
+  prompt="Planlayicinin karar mantigini yaz: planla(mesafe) -> mesafe>1.0 ise 'ILERLE', 0.3<mesafe<=1.0 ise 'DON', degilse 'DUR'. mesafe=0.5 icin sonucu 'karar' degiskenine ata."
+  starterCode={`def planla(mesafe):\n    # >1.0 -> ILERLE, >0.3 -> DON, yoksa DUR\n    pass\n\nkarar = planla(0.5)`}
+  tests={`assert planla(2.0) == 'ILERLE'\nassert planla(0.5) == 'DON'\nassert planla(0.1) == 'DUR'\nassert planla(1.0) == 'DON'\nassert karar == 'DON'`}
+  hintOnFail={`if mesafe > 1.0: return 'ILERLE'; elif mesafe > 0.3: return 'DON'; else: return 'DUR'. mesafe=1.0 tam sinir: >1.0 yanlis oldugu icin 'DON'.`}
+  solution={`def planla(mesafe):\n    if mesafe > 1.0:\n        return 'ILERLE'\n    elif mesafe > 0.3:\n        return 'DON'\n    else:\n        return 'DUR'\n\nkarar = planla(0.5)`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] **Mimariyi önce çizdim**: hangi düğüm hangi topic'e yazar/okur (veri akışı tek yönlü).
+- [ ] Her topic için **mesaj tipini** belirledim (`Range`, `String`, `Twist`).
+- [ ] Üç düğüm **birbirini doğrudan çağırmıyor**, sadece topic'lerle bağlı (gevşek bağlılık).
+- [ ] Her düğüm **tek sorumluluk** taşıyor (algı sadece algılar, planlayıcı sadece karar verir).
+- [ ] Zinciri **uçtan uca** test ettim: lidar ölçümü → `Twist` komutu.
+- [ ] `rqt_graph` ile bağlantıların tasarladığım mimariyle eşleştiğini doğruladım.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Üç katmanı tek düğüme tıkıştırmak.** Algılama, planlama ve kontrolü tek bir `main` döngüsüne yazmak kısa vadede kolay görünür ama ROS 2'nin tüm avantajını yok eder: planlayıcıyı tek başına test edemez, algıyı başka robotta yeniden kullanamaz, bir katmanı C++'a taşıyamazsın. **Tek sorumluluk** ilkesine sadık kal: her katman ayrı düğüm, aralarında topic.
+</Callout>
+
+<Callout type="uyari">
+**Topic adı/tip uyuşmazlığı ile sessiz kopukluk.** Planlayıcı `/hareket_karari` yazıp kontrolcü `/karar` dinlerse, ya da biri `String` diğeri farklı tip beklerse, zincir **sessizce kopar** — hata çıkmaz, robot tepkisiz kalır. Topic adlarını tek yerde sabit tut, `ros2 topic info /hareket_karari` ile publisher **ve** subscriber sayısının ikisinin de 1+ olduğunu doğrula. Ayrıca QoS uyumuna dikkat et.
+</Callout>
+
+## 📝 Özet
+- Bitirme projesi: **algıla → planla → uygula** boru hattı; üç bağımsız düğüm + iki ara topic.
+- Mimari: **Algı** (`/engel_mesafe`) → **Planlayıcı** (`/hareket_karari`) → **Kontrolcü** (`/cmd_vel`); akış tek yönlü.
+- ROS 2'nin asıl değeri: düğümler **birbirini tanımadan**, yalnızca topic'lerle **gevşekçe** bağlanır → modüler, test edilebilir, yeniden kullanılabilir.
+- Her düğüm **tek sorumluluk** taşır; bir katmanı değiştirmek diğerlerini bozmaz.
+- Canlı örnekte tüm zinciri saf Python pub-sub ile uçtan uca çalıştırdık; gerçek `rclpy` düğümleri + tek `launch` ile aynısını kurarsın.
+- Tuzaklar: katmanları **tek düğüme** tıkıştırmak ve **topic adı/tip** uyuşmazlığıyla sessiz kopukluk; `rqt_graph` ile mimariyi doğrula.

@@ -1,0 +1,190 @@
+---
+title: "Proje: Klavyeden Robot Sürme (Teleop)"
+description: "Klavyeden robot sürme (teleop): tuş → Twist mesajı publisher mantığı + mesaj tasarımı — simülasyon projesi"
+sidebar:
+  order: 12
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İlk uçtan uca ROS 2 projeni kuracaksın: **teleop** (teleoperation, uzaktan elle sürme) düğümü. Klavyeden basılan tuşları (`w/a/s/d/x`) bir **`Twist`** hız komutuna çevirip `/cmd_vel` topic'ine yayınlayan bir publisher tasarlayacaksın. Önceki derslerin üçünü — **düğüm**, **pub-sub**, **mesaj tipleri (Twist)** — "robotu sür" senaryosunda birleştireceksin. Tuş→Twist eşleme mantığını saf Python ile canlı çalıştırıp, sonra gerçek `rclpy` düğüm iskeletini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Oyun kolu / uzaktan kumanda:** Teleop düğümü, robotun **oyun kumandasıdır**. Sen bir tuşa basarsın (`w`), kumanda bunu "ileri git" komutuna çevirir ve telsizle araca yollar. Kumanda motorları **doğrudan** sürmez — sadece "niyetini" standart bir komuta (`Twist`) çevirip yayınlar; aracın sürücüsü o komutu alıp tekerlekleri çevirir. Bu ayrım önemlidir: aynı kumandayla farklı robotları sürebilirsin, çünkü hepsi aynı "ileri/dön" dilini (`/cmd_vel` + `Twist`) konuşur. Senin işin, **tuşları bu ortak dile tercüme eden** küçük ama kritik düğümü yazmak.
+</Callout>
+
+## 📋 Proje Planı
+Projeyi parçalara bölelim:
+
+- **Parça 1 — Tuş haritası tasarımı:** Hangi tuş hangi (`linear.x`, `angular.z`) değerine karşılık gelir? Bu, projenin "sözleşmesidir".
+- **Parça 2 — Çevirici mantık (canlı):** Bir tuş dizisini alıp her biri için `Twist` üreten saf Python fonksiyonu. Burada test edeceğiz.
+- **Parça 3 — rclpy düğümü (statik):** Aynı mantığı gerçek bir ROS 2 publisher düğümüne sarmak.
+- **Parça 4 — Çalıştırma:** Düğümü gerçek/simülasyon robotuyla (TurtleBot3, Gazebo) sürmek.
+- **Parça 5 — Kontrol listesi:** Doğru kurduk mu?
+
+## 🧩 Parça 1 — Tuş haritası (mesaj tasarımı)
+Önce sözleşmeyi netleştirelim. Kara robotu için sadece `linear.x` (ileri/geri) ve `angular.z` (dönüş) kullanırız:
+
+| Tuş | Anlam | linear.x | angular.z |
+|-----|-------|----------|-----------|
+| `w` | ileri | +0.20 | 0.00 |
+| `x` | geri | -0.20 | 0.00 |
+| `a` | sola dön | 0.00 | +0.50 |
+| `d` | sağa dön | 0.00 | -0.50 |
+| `s` | **dur** | 0.00 | 0.00 |
+| (diğer) | yok say → dur | 0.00 | 0.00 |
+
+`s` (ve tanınmayan tuş) **acil dur** demektir — güvenlik için kritik.
+
+## ▶️ Parça 2 — Çevirici mantığı (canlı)
+Teleop düğümünün kalbi: tuş → `Twist`. Bu mantığı saf Python ile kurup test edelim. `Twist`'i bir `dataclass` ile temsil ediyoruz.
+
+<PyCell code={`from dataclasses import dataclass
+
+@dataclass
+class Vector3:
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+
+@dataclass
+class Twist:
+    linear: Vector3
+    angular: Vector3
+
+# Tus haritasi: tus -> (linear.x, angular.z)
+TUS_HARITASI = {
+    "w": ( 0.20,  0.00),   # ileri
+    "x": (-0.20,  0.00),   # geri
+    "a": ( 0.00,  0.50),   # sola don
+    "d": ( 0.00, -0.50),   # saga don
+    "s": ( 0.00,  0.00),   # dur
+}
+
+def tus_to_twist(tus):
+    """Bir tusu Twist hiz komutuna cevir. Taninmayan tus -> DUR (guvenlik)."""
+    vx, wz = TUS_HARITASI.get(tus, (0.0, 0.0))
+    return Twist(linear=Vector3(x=vx), angular=Vector3(z=wz))
+
+# Bir surus seansini simule et: ileri, sola, ileri, dur
+seans = ["w", "a", "w", "q", "s"]
+print("Klavye -> /cmd_vel (Twist) yayini:")
+for tus in seans:
+    cmd = tus_to_twist(tus)
+    etiket = "TANINMADI->DUR" if tus not in TUS_HARITASI else "ok"
+    print(f"  '{tus}' -> linear.x={cmd.linear.x:+.2f}  angular.z={cmd.angular.z:+.2f}  ({etiket})")`} />
+
+## 🔬 Adım adım
+1. `TUS_HARITASI` → projenin sözleşmesi: her tuş bir (ileri hız, dönüş hızı) çiftine eşlenir.
+2. `tus_to_twist` → tek sorumluluk: tuşu `Twist`'e çevirir. Tanınmayan tuşta `.get(tus, (0.0, 0.0))` ile **güvenli dur** döner.
+3. Seansta `q` tanınmaz → robot otomatik durur. Bu, "garip tuşa basınca robot kaçmasın" güvenlik kuralıdır.
+4. Üretilen her `Twist` gerçek düğümde `/cmd_vel`'e **publish** edilir; burada yazdırarak doğruladık.
+5. Mantık saf ve test edilebilir olduğu için, onu ROS 2 düğümüne sarmak artık kolaydır (Parça 3).
+
+## 🧩 Parça 3 — rclpy düğümü (statik)
+Aynı mantığı gerçek bir ROS 2 publisher düğümüne saralım. Tarayıcıda çalışmaz; kendi ortamında dene:
+
+```python
+import rclpy
+from rclpy.node import Node
+from geometry_msgs.msg import Twist
+import sys, termios, tty
+
+TUS_HARITASI = {
+    'w': (0.20, 0.0), 'x': (-0.20, 0.0),
+    'a': (0.0, 0.50), 'd': (0.0, -0.50), 's': (0.0, 0.0),
+}
+
+def tek_tus_oku():
+    """Terminalden Enter beklemeden tek tus oku."""
+    fd = sys.stdin.fileno()
+    eski = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        return sys.stdin.read(1)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, eski)
+
+class Teleop(Node):
+    def __init__(self):
+        super().__init__('teleop_klavye')
+        self.pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.get_logger().info("w/a/s/d/x ile sur, q ile cik")
+
+    def dongu(self):
+        while rclpy.ok():
+            tus = tek_tus_oku()
+            if tus == 'q':
+                break
+            vx, wz = TUS_HARITASI.get(tus, (0.0, 0.0))   # bilinmeyen -> DUR
+            cmd = Twist()
+            cmd.linear.x = vx
+            cmd.angular.z = wz
+            self.pub.publish(cmd)                         # /cmd_vel'e yayinla
+
+def main():
+    rclpy.init()
+    dugum = Teleop()
+    try:
+        dugum.dongu()
+    finally:
+        dugum.pub.publish(Twist())   # cikista DUR (guvenlik)
+        dugum.destroy_node()
+        rclpy.shutdown()
+
+if __name__ == '__main__':
+    main()
+```
+
+<Callout type="ipucu">
+**Pro Mod (çalıştır):** TurtleBot3'ü Gazebo'da açıp kendi teleop'unla sür:
+
+```bash
+export TURTLEBOT3_MODEL=burger
+ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py   # 1. terminal
+ros2 run benim_robotum teleop_klavye                       # 2. terminal
+```
+
+Hazır referans olarak `ros2 run teleop_twist_keyboard teleop_twist_keyboard` da vardır — kendi düğümünü onunla kıyaslayabilirsin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="53-robotik-ros2/proje-teleop-dugum/ex1"
+  prompt="tus_to_komut(tus) fonksiyonunu yaz: 'w'->(0.2, 0.0), 'a'->(0.0, 0.5), 's'->(0.0, 0.0) dondursun; TANINMAYAN her tus guvenlik icin (0.0, 0.0) dondursun. ('linear.x', 'angular.z') ikilisi don. 'z' tusu icin sonucu 'komut_z' degiskenine ata."
+  starterCode={`harita = {"w": (0.2, 0.0), "a": (0.0, 0.5), "s": (0.0, 0.0)}\n\ndef tus_to_komut(tus):\n    # taninmayan tus -> (0.0, 0.0)\n    pass\n\nkomut_z = tus_to_komut("z")`}
+  tests={`assert tus_to_komut("w") == (0.2, 0.0)\nassert tus_to_komut("a") == (0.0, 0.5)\nassert tus_to_komut("s") == (0.0, 0.0)\nassert tus_to_komut("z") == (0.0, 0.0)\nassert komut_z == (0.0, 0.0)`}
+  hintOnFail={`return harita.get(tus, (0.0, 0.0)) -> bilinmeyen tus icin varsayilan (0.0, 0.0)`}
+  solution={`harita = {"w": (0.2, 0.0), "a": (0.0, 0.5), "s": (0.0, 0.0)}\n\ndef tus_to_komut(tus):\n    return harita.get(tus, (0.0, 0.0))\n\nkomut_z = tus_to_komut("z")`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] Tuş haritasını (sözleşme) önce netleştirdim: hangi tuş hangi `Twist` değeri.
+- [ ] Çevirici mantığı **saf/test edilebilir** bir fonksiyonda tuttum (düğümden ayrı).
+- [ ] Tanınmayan tuş ve `s` → **güvenli dur** (0, 0) yapıyor.
+- [ ] Düğüm `/cmd_vel` topic'ine `Twist` **yayınlıyor** (publisher).
+- [ ] Çıkışta robotu durdurdum (kapanırken boş `Twist` yayını).
+- [ ] Birimleri doğruladım: `angular.z` **radyan/saniye**, makul küçük değerler.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tanınmayan tuşta son komutu sürdürmek.** Eşlemede `.get(tus, (0.0, 0.0))` yerine sadece bilinen tuşları işleyip diğerlerini **yok sayarsan**, robot son komutla (örn. ileri) **sürmeye devam eder** — kullanıcı yanlış tuşa basınca robot kaçar. Kural: bilinmeyen her girdi güvenli **dur** olmalı. Ayrıca çıkışta mutlaka boş `Twist` yayınla, yoksa robot son hızıyla gider.
+</Callout>
+
+<Callout type="uyari">
+**Çok büyük hız değerleri / yanlış birim.** `angular.z = 2.0` saniyede ~115 derece dönüş demektir, çoğu robot için fazla agresiftir; `linear.x = 1.0` küçük bir iç mekan robotunda kontrolü kaybettirir. Küçük değerlerle (`0.1–0.3 m/s`, `0.3–0.5 rad/s`) başla. Unutma: `angular.z` derece değil **radyan/saniye**dir.
+</Callout>
+
+## 📝 Özet
+- **Teleop** projesi = klavye tuşunu `Twist` hız komutuna çevirip `/cmd_vel`'e yayınlayan bir publisher düğümü.
+- Üç dersi birleştirdik: **düğüm** + **pub-sub** + **mesaj tipi (`Twist`)** → "robotu sür" senaryosu.
+- Mimari ders: **çevirici mantığı** saf/test edilebilir tut, sonra ROS 2 düğümüne **sar** — kolay test, kolay yeniden kullanım.
+- **Güvenlik**: tanınmayan tuş ve çıkış → her zaman **dur** (boş `Twist`).
+- Canlı örnekte tuş→`Twist` eşlemesini saf Python ile kurup test ettik; gerçek `rclpy` düğümünü Pro Mod ile TurtleBot3/Gazebo'da sürdük.
+- Birim disiplini: `linear.x` m/s, `angular.z` rad/s — küçük değerlerle başla.

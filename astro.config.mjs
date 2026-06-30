@@ -15,11 +15,11 @@ function pwaIntegration() {
 
         // Write manifest.webmanifest
         const manifest = {
-          name: 'Python Öğretici',
-          short_name: 'PyOgretici',
-          description: 'Tarayıcıda çalışan offline Python eğitimi',
-          theme_color: '#1e1e2e',
-          background_color: '#1e1e2e',
+          name: 'Python · Armert Labs',
+          short_name: 'Python',
+          description: 'Tarayıcıda çalışan, internetsiz, ücretsiz Türkçe Python eğitimi — Armert Labs',
+          theme_color: '#070a11',
+          background_color: '#070a11',
           display: 'standalone',
           start_url: '/',
           icons: [
@@ -87,15 +87,23 @@ function pwaIntegration() {
 
 export default defineConfig({
   output: 'static',
-  site: 'http://localhost:4321',
+  site: 'https://python.armert.com.tr',
   integrations: [
     starlight({
-      title: 'Python Öğretici',
+      title: 'Python · Armert Labs',
       defaultLocale: 'root',
       locales: {
         root: { label: 'Türkçe', lang: 'tr' },
       },
       pagefind: true,
+      components: {
+        SiteTitle: './src/components/starlight/SiteTitle.astro',
+        Hero: './src/components/starlight/Hero.astro',
+      },
+      social: [
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/MertcanMert' },
+        { icon: 'external', label: 'Armert', href: 'https://armert.com.tr' },
+      ],
       customCss: ['./src/styles/pyog.css'],
       sidebar: [
         { label: 'Başlangıç', items: [{ autogenerate: { directory: '01-baslangic' } }] },
@@ -154,7 +162,59 @@ export default defineConfig({
         { label: 'Robotik (ROS 2 / rclpy)', items: [{ autogenerate: { directory: '53-robotik-ros2' } }] },
       ],
       head: [
+        // Koyu varsayılan: ilk ziyarette tema seçilmemişse 'dark'. Dönen kullanıcının tercihi korunur.
+        { tag: 'script', content: `try{if(!localStorage.getItem('starlight-theme')){localStorage.setItem('starlight-theme','dark');document.documentElement.dataset.theme='dark'}}catch(e){}` },
         { tag: 'link', attrs: { rel: 'manifest', href: '/manifest.webmanifest' } },
+        { tag: 'meta', attrs: { name: 'theme-color', content: '#070a11' } },
+        { tag: 'meta', attrs: { name: 'author', content: 'Armert Labs · Mertcan Mert' } },
+        { tag: 'meta', attrs: { name: 'keywords', content: 'Python öğren, Python eğitimi, tarayıcıda Python, Türkçe Python, ücretsiz Python kursu, interaktif Python, Pyodide, Armert Labs, sıfırdan Python, veri bilimi, makine öğrenmesi, mekatronik' } },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/pwa-192x192.png' } },
+        { tag: 'link', attrs: { rel: 'alternate', hreflang: 'tr', href: 'https://python.armert.com.tr/' } },
+        { tag: 'link', attrs: { rel: 'alternate', hreflang: 'x-default', href: 'https://python.armert.com.tr/' } },
+        // OpenGraph / Twitter (Starlight og:title/description/url'i otomatik üretir; görsel + site adı + kart tipini ekliyoruz)
+        { tag: 'meta', attrs: { property: 'og:site_name', content: 'Python · Armert Labs' } },
+        { tag: 'meta', attrs: { property: 'og:image', content: 'https://python.armert.com.tr/og.png' } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+        { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: 'https://python.armert.com.tr/og.png' } },
+        // Structured data — eğitim sitesi + organizasyon (SEO zengin sonuç)
+        {
+          tag: 'script',
+          attrs: { type: 'application/ld+json' },
+          content: JSON.stringify({
+            '@context': 'https://schema.org',
+            '@graph': [
+              {
+                '@type': 'EducationalOrganization',
+                '@id': 'https://python.armert.com.tr/#org',
+                name: 'Armert Labs',
+                url: 'https://armert.com.tr',
+                logo: 'https://python.armert.com.tr/logo.svg',
+                sameAs: ['https://github.com/MertcanMert'],
+              },
+              {
+                '@type': 'WebSite',
+                '@id': 'https://python.armert.com.tr/#website',
+                url: 'https://python.armert.com.tr/',
+                name: 'Python · Armert Labs',
+                inLanguage: 'tr-TR',
+                description: 'Sıfırdan ileri seviyeye, tamamen tarayıcıda çalışan, internetsiz ve ücretsiz Türkçe Python eğitimi.',
+                publisher: { '@id': 'https://python.armert.com.tr/#org' },
+              },
+              {
+                '@type': 'Course',
+                name: 'Sıfırdan İleri Seviye Python (Türkçe)',
+                description: 'Python temelleri, veri bilimi, makine öğrenmesi, yazılım mühendisliği ve mekatronik/robotik dahil 53 modül, 743 interaktif ders. Tarayıcıda çalışır, kurulum gerektirmez.',
+                inLanguage: 'tr-TR',
+                url: 'https://python.armert.com.tr/',
+                provider: { '@id': 'https://python.armert.com.tr/#org' },
+                isAccessibleForFree: true,
+                offers: { '@type': 'Offer', price: '0', priceCurrency: 'TRY', category: 'Free' },
+              },
+            ],
+          }),
+        },
         { tag: 'script', content: `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js',{scope:'/'})})}` },
       ],
     }),

@@ -1,6 +1,6 @@
-# Python Öğretici
+# Python · by Armert Labs
 
-Tamamen lokal/offline çalışan, tarayıcı tabanlı Türkçe Python öğrenme uygulaması. Pyodide ile Python kodu tarayıcıda çalışır — sunucu, bulut veya internet bağlantısı gerekmez.
+Tamamen lokal/offline çalışan, tarayıcı tabanlı Türkçe Python öğrenme uygulaması — **Armert Labs**. Pyodide ile Python kodu tarayıcıda çalışır; sunucu, bulut veya internet bağlantısı gerekmez. Sıfırdan ileri seviyeye **53 modül / 743 ders** (temellerden veri bilimi, ML, yazılım mühendisliği ve mekatronik/robotiğe). Yayın: `https://python.armert.com.tr`.
 
 ## Hızlı Başlangıç
 

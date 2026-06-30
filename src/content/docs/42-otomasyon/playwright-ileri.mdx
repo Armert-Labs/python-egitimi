@@ -1,0 +1,154 @@
+---
+title: "Playwright İleri: Bekleme, Ağ Yakalama ve Oturum"
+description: Akıllı bekleme (auto-wait vs explicit), ağ isteklerini yakalama (gizli API bulma), login/oturum saklama ve headless/screenshot
+sidebar:
+  order: 2.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki "Tarayıcı Otomasyonu" dersi "aç-tıkla" seviyesindeydi. Burada Playwright'ı **gerçek işe** yarar hale getireceksin: **akıllı bekleme** (auto-wait vs explicit wait), **ağ isteklerini yakalama** ile sayfanın arkasındaki **gizli JSON API**'yi bulma, **login** olup **oturumu saklama** (`storage_state`) ve **headless** çalışıp **ekran görüntüsü** alma. En güçlü numara: çoğu zaman sayfayı kazımak yerine, sayfanın kullandığı gizli API'yi keşfedip onu çağırmaktır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfağı izlemek:** Bir restoranda tabaktaki yemeği kaşık kaşık analiz edip tarifi çıkarmaya çalışmak (HTML kazımak) zordur. Ama mutfağın kapısı aralıksa, **garsonun mutfaktan ne taşıdığını** izlersen tarifi doğrudan görürsün. Playwright'ın "ağ yakalama" özelliği tam budur: sayfa yüklenirken sunucudan gelen **ham veriyi** (genelde temiz JSON) yakalarsın. HTML'i didiklemek yerine kaynağı yakalarsın.
+</Callout>
+
+## 📖 Kavram
+Playwright'ın ileri seviye dört aracı:
+
+- **Auto-wait (otomatik bekleme):** `click`/`fill` çağırdığında Playwright öğenin **görünür ve etkileşilebilir** olmasını **kendiliğinden** bekler. Yani çoğu yerde elle beklemen gerekmez — bu Selenium'a göre büyük kolaylık.
+- **Explicit wait (açık bekleme):** Veri JavaScript ile **sonradan** geliyorsa, `wait_for_selector` veya `wait_for_load_state("networkidle")` ile o ana kadar beklersin. `expect(...).to_be_visible()` modern yoludur.
+- **Ağ yakalama:** `page.on("response", ...)` ile sayfanın yaptığı **tüm istekleri** dinlersin. İçlerinde genelde `/api/...` dönen JSON vardır — asıl veri kaynağı odur.
+- **Oturum saklama:** Bir kez login olup `context.storage_state(path="oturum.json")` ile çerez/depoyu kaydedersin; sonra her çalıştırmada tekrar login olmadan o oturumu yüklersin.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Playwright gerçek bir tarayıcı süreci başlatır; tarayıcı ortamında çalışmaz. Kendi bilgisayarında:
+
+```bash
+uv pip install playwright
+playwright install chromium
+```
+
+Gizli API'yi keşfetmek için tarayıcının **Ağ (Network)** sekmesini açıp `Fetch/XHR` filtreleyebilirsin.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Ağ yakalama: gizli API'yi bul
+
+```python
+from playwright.sync_api import sync_playwright
+
+yakalanan = []
+
+with sync_playwright() as p:
+    tarayici = p.chromium.launch(headless=True)
+    sayfa = tarayici.new_page()
+
+    # Her gelen cevabi dinle; JSON donen /api/ isteklerini topla
+    def cevap_geldi(yanit):
+        if "/api/" in yanit.url and "application/json" in yanit.headers.get("content-type", ""):
+            yakalanan.append(yanit.url)
+
+    sayfa.on("response", cevap_geldi)
+    sayfa.goto("https://site.com/urunler")
+    sayfa.wait_for_load_state("networkidle")   # ag sakinlesene kadar bekle
+    print("Gizli API uclari:", yakalanan)
+
+    tarayici.close()
+```
+
+### Login + oturumu saklama ve tekrar kullanma
+
+```python
+# 1) Bir kez login ol, oturumu diske yaz
+with sync_playwright() as p:
+    tarayici = p.chromium.launch()
+    baglam = tarayici.new_context()
+    sayfa = baglam.new_page()
+    sayfa.goto("https://site.com/giris")
+    sayfa.fill("#kullanici", "ahmet")
+    sayfa.fill("#sifre", "gizli")
+    sayfa.click("button[type=submit]")
+    sayfa.wait_for_url("**/panel")
+    baglam.storage_state(path="oturum.json")    # cerez + localStorage kaydet
+    tarayici.close()
+
+# 2) Sonraki calismalarda tekrar login OLMADAN yukle
+with sync_playwright() as p:
+    tarayici = p.chromium.launch()
+    baglam = tarayici.new_context(storage_state="oturum.json")
+    sayfa = baglam.new_page()
+    sayfa.goto("https://site.com/panel")        # zaten giris yapilmis
+    sayfa.screenshot(path="panel.png")          # kanit/ekran goruntusu
+    tarayici.close()
+```
+
+## 🔬 Adım adım
+1. **Auto-wait'e güven:** `click`/`fill` zaten bekler; gereksiz `sleep` koyma.
+2. **Gerekirse açık bekle:** Veri sonradan geliyorsa `wait_for_selector` veya `wait_for_load_state("networkidle")`.
+3. **Ağı dinle:** `page.on("response", ...)` ile istekleri yakala; `Fetch/XHR` türünde `/api/` dönenler asıl veridir.
+4. **Gizli API'yi tercih et:** Bulduğun JSON ucunu doğrudan `requests`/`httpx` ile çağır — tarayıcıya hiç gerek kalmayabilir, çok daha hızlıdır.
+5. **Oturumu sakla:** Bir kez login ol, `storage_state` ile kaydet, sonra yükle — her sefer login olma.
+
+Ağ yakalamanın **özünü** saf Python ile canlandıralım: yakalanan isteklerin içinden gerçek **veri taşıyan API** uçlarını süzelim:
+
+<PyCell code={`# Sayfa yuklenirken yapilan AG ISTEKLERINI yakaladigimizi dusunelim.
+ag_istekleri = [
+    {"url": "https://site.com/urunler",            "tur": "document"},
+    {"url": "https://site.com/app.css",            "tur": "stylesheet"},
+    {"url": "https://site.com/logo.png",           "tur": "image"},
+    {"url": "https://site.com/api/v1/urunler?s=1",  "tur": "xhr"},
+    {"url": "https://site.com/api/v1/stok",         "tur": "fetch"},
+]
+
+# Veri tasiyan istekler genelde xhr/fetch turundedir ve "/api/" icerir
+def gizli_apiler(istekler):
+    bulunan = []
+    for istek in istekler:
+        veri_turu = istek["tur"] in ("xhr", "fetch")
+        api_yolu = "/api/" in istek["url"]
+        if veri_turu and api_yolu:
+            bulunan.append(istek["url"])
+    return bulunan
+
+for u in gizli_apiler(ag_istekleri):
+    print("gizli API ->", u)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Auto-wait varken sabit `sleep` serpiştirmek:** `time.sleep(3)` hem yavaşlatır hem güvenilmezdir (bazen az, bazen çok bekler). Playwright zaten öğeyi bekler; gerçekten gerekiyorsa `wait_for_selector`/`expect` gibi **koşullu** bekleme kullan.
+</Callout>
+
+<Callout type="uyari">
+**Gizli API dururken HTML didiklemek:** Sayfa zaten arka planda temiz JSON çekiyorsa, o JSON'u yakalamak yerine kırılgan CSS seçicilerle HTML kazımak boşa emektir. Önce **Network** sekmesine bak; API varsa onu kullan.
+</Callout>
+
+<Callout type="uyari">
+**Her çalıştırmada yeniden login olmak:** Login akışı yavaş ve kırılgandır (captcha, 2FA). `storage_state` ile oturumu bir kez kaydedip yüklersen hem hızlanır hem sunucuyu daha az yorarsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/playwright-ileri/ex1"
+  prompt="istekler listesinden tur'u 'xhr' olanların url'lerini 'api_uclari' listesine topla."
+  starterCode={`istekler = [\n    {"url": "/api/a", "tur": "xhr"},\n    {"url": "/x.css", "tur": "stylesheet"},\n    {"url": "/api/b", "tur": "xhr"},\n]\n# api_uclari = ...`}
+  tests={`assert api_uclari == ["/api/a", "/api/b"]`}
+  hintOnFail={`Liste kavrayisi: [i["url"] for i in istekler if i["tur"] == "xhr"]`}
+  solution={`istekler = [\n    {"url": "/api/a", "tur": "xhr"},\n    {"url": "/x.css", "tur": "stylesheet"},\n    {"url": "/api/b", "tur": "xhr"},\n]\napi_uclari = [i["url"] for i in istekler if i["tur"] == "xhr"]`}
+/>
+
+## 📝 Özet
+- **Auto-wait:** `click`/`fill` öğeyi kendiliğinden bekler; gereksiz `sleep` koyma
+- **Explicit wait:** veri sonradan geliyorsa `wait_for_selector` / `wait_for_load_state("networkidle")`
+- **Ağ yakalama:** `page.on("response", ...)` ile gizli **JSON API**'yi bul; HTML'den daha temizdir
+- Mümkünse gizli API'yi doğrudan `httpx`/`requests` ile çağır — tarayıcıya gerek kalmaz
+- **Oturum:** bir kez login ol, `storage_state` ile sakla, sonra yükle — her sefer login olma
+- **headless + screenshot:** sunucuda ekransız çalış, kanıt için görüntü al
+- Pro Mod: `uv pip install playwright` + `playwright install chromium`

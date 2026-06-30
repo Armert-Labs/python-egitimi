@@ -1,0 +1,143 @@
+---
+title: Dosya Sistemi ve İzinler
+description: Linux dosya sistemi hiyerarşisi (/etc, /var/log, /tmp) ve izinler — chmod, chown, rwx ve permission denied hatasını çözmek
+sidebar:
+  order: 1.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Linux'ta dosyaların **nerede durduğunu** (dosya sistemi hiyerarşisi: `/etc`, `/var/log`, `/tmp`) ve her dosyanın **kimin neyi yapabileceğini** belirleyen **izinleri** öğreneceksin. `rwx` harflerini, sayısal izinleri (`chmod 644`), sahibi değiştirmeyi (`chown`) ve üretimde herkesin başına gelen **`permission denied`** (izin reddedildi) hatasını nasıl çözeceğini göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir apartman ve daire anahtarları:** Linux dosya sistemi büyük bir apartmandır. `/etc` yönetim ofisidir (ayarlar burada), `/var/log` kapıcının tuttuğu olay defteridir (kayıtlar burada), `/tmp` ortak çöp/geçici alanıdır. Her dairenin (dosyanın) bir **sahibi**, bir **grubu** ve bir de **herkes** için kuralı vardır: kim **okur** (r), kim **yazar** (w), kim **çalıştırır/girer** (x). `permission denied`, yanlış anahtarla yanlış kapıyı açmaya çalışmaktır.
+</Callout>
+
+## 📖 Kavram
+Linux'ta her şey tek bir ağaçta, kökü `/` (slash) olan **dosya sistemi hiyerarşisinde** durur. Senior'ın günlük işinde en çok karşılaştığı klasörler:
+
+- **`/etc`** — sistem ve servis **ayar** dosyaları (konfigürasyon). Örnek: `/etc/nginx/nginx.conf`.
+- **`/var/log`** — uygulama ve sistem **log** (kayıt) dosyaları. Üretim hatası önce burada aranır.
+- **`/tmp`** — geçici dosyalar. Yeniden başlatmada silinebilir; kalıcı veri koyma.
+- **`/home/kullanici`** — kullanıcının kişisel klasörü (kısaca `~`).
+
+Her dosyanın **izinleri** üç kişi grubu için ayrı tanımlıdır:
+
+- **owner** (sahip) — dosyayı oluşturan kullanıcı
+- **group** (grup) — dosyanın ait olduğu kullanıcı grubu
+- **others** (diğer herkes)
+
+Her grup için üç yetki vardır — **rwx**:
+
+- **r** (read / oku) = 4
+- **w** (write / yaz) = 2
+- **x** (execute / çalıştır; klasörse "içine gir") = 1
+
+Bir grubun izni bu üç sayının **toplamıdır**. Örnek: `rw-` = 4+2 = **6**, `r-x` = 4+1 = **5**. Üç grubu yan yana yazınca üç haneli **sayısal izin** çıkar: `rw-r--r--` → **644**.
+
+İki temel komut:
+
+- **`chmod`** (change mode) — izinleri değiştirir: `chmod 644 dosya.txt`.
+- **`chown`** (change owner) — sahibi/grubu değiştirir: `chown deploy:web app.log`.
+
+## 💻 Komut Örneği
+
+Bu komutlar **tarayıcıda çalışmaz** — gerçek bir terminal ister. Ama mantığını okuyarak öğreniyorsun:
+
+```bash
+# İzinleri detaylı gör: en soldaki 10 harf izinleri anlatır
+ls -l /var/log/app.log
+# -rw-r--r-- 1 deploy web 2048 Jun 29 10:00 /var/log/app.log
+#  ^         ^      ^
+#  izinler   sahip  grup
+
+# İzin ver: sahip oku+yaz, grup ve digerleri sadece oku (644)
+chmod 644 app.log
+
+# Bir script'i calistirilabilir yap (sahibe +x)
+chmod +x baslat.sh
+
+# Sahibi ve grubu degistir (cogu zaman sudo gerekir)
+sudo chown deploy:web /var/log/app.log
+```
+
+İzin harflerinin (`-rw-r--r--`) okunuşu: ilk harf dosya tipidir (`-` dosya, `d` dizin), sonra **üçer üçer** sahip / grup / diğerleri gelir.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kendi makinende dene. Bir dosya oluştur, `ls -l` ile izinlerine bak, `chmod` ile değiştir ve tekrar bak:
+
+```bash
+touch deneme.txt
+ls -l deneme.txt        # baslangic izinleri
+chmod 600 deneme.txt    # sadece sahip oku+yaz
+ls -l deneme.txt        # -rw------- oldu mu?
+```
+</Callout>
+
+## 🔬 Adım adım
+1. **Hatayı oku:** `permission denied` görünce panik yok. Komut sana hangi dosyada takıldığını söyler.
+2. **İzinlere bak:** `ls -l dosya` ile o dosyanın izinlerini ve sahibini gör.
+3. **Kim olduğunu öğren:** `whoami` ile hangi kullanıcı olduğunu, `id` ile hangi gruplarda olduğunu gör.
+4. **Karar ver:** Senin kullanıcının o dosyada `r`/`w`/`x` yetkisi var mı? Yoksa ya `chmod` ile izni aç ya da doğru kullanıcı/grupla eriş.
+5. **Gerekirse yetkiyle:** Sistem dosyalarında `sudo` gerekebilir — ama `chmod 777` gibi "herkese her şey" çözümünden kaçın (güvenlik açığı).
+
+`rwx` harflerini sayısal izne çeviren mantık saf Python'dur ve **gerçekten çalışır**:
+
+<PyCell code={`# rwx string'ini sayisal (octal) izne ceviren fonksiyon
+def rwx_to_sayi(perm):
+    # perm: 9 karakter, ornek "rwxr-xr--"
+    degerler = {"r": 4, "w": 2, "x": 1, "-": 0}
+    sonuc = ""
+    for i in range(0, 9, 3):
+        grup = perm[i:i+3]          # sahip / grup / digerleri
+        toplam = sum(degerler[c] for c in grup)
+        sonuc += str(toplam)
+    return sonuc
+
+print("rwxr-xr--", "->", rwx_to_sayi("rwxr-xr--"))   # 754
+print("rw-r--r--", "->", rwx_to_sayi("rw-r--r--"))   # 644
+print("rwx------", "->", rwx_to_sayi("rwx------"))   # 700
+
+# 'permission denied' mantigi: kullanici dosyayi okuyabilir mi?
+def okuyabilir_mi(grup_izni):
+    return grup_izni[0] == "r"
+
+print("Digerleri (r--) okuyabilir mi:", okuyabilir_mi("r--"))
+print("Digerleri (---) okuyabilir mi:", okuyabilir_mi("---"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`chmod 777` ile her şeyi açmak:** "İzin sorunu" görünce bütün dosyaya `777` (herkese oku+yaz+çalıştır) vermek en kötü çözümdür. Bu, kapıyı söküp çöpe atmaktır — herkes secret'ını okuyabilir, dosyanı değiştirebilir. Gerçek ihtiyaç neyse onu ver: çoğu dosya için `644`, çalıştırılabilir script için `755`.
+</Callout>
+
+<Callout type="uyari">
+**Log dosyasına yazamamak:** Servisin `/var/log/app.log` dosyasına yazamıyorsa, genelde dosyanın sahibi farklı bir kullanıcıdır. `ls -l` ile sahibe bak; servisi çalıştıran kullanıcıya `chown` ile sahipliği ver. Çoğu üretim "log boş kalıyor" sorununun sebebi budur.
+</Callout>
+
+<Callout type="uyari">
+**Klasörde `x` yetkisini unutmak:** Bir klasöre "girmek" (içindeki dosyalara ulaşmak) için `x` izni gerekir. `r` var ama `x` yoksa klasörü listeleyemezsin bile. Klasör izni `755` çoğu zaman doğrudur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/dosya-sistemi-ve-izinler/ex1"
+  prompt="uclu bir rwx grubunu ('rw-', 'r-x' gibi) sayısal izne çevir: r=4, w=2, x=1 toplamını 'deger' değişkenine ata."
+  starterCode={`uclu = "rw-"\n# deger = ...`}
+  tests={`assert deger == 6`}
+  hintOnFail={`deger = (4 if "r" in uclu else 0) + (2 if "w" in uclu else 0) + (1 if "x" in uclu else 0)`}
+  solution={`uclu = "rw-"\ndeger = (4 if "r" in uclu else 0) + (2 if "w" in uclu else 0) + (1 if "x" in uclu else 0)`}
+/>
+
+## 📝 Özet
+- Linux tek bir ağaçtır; kökü `/`. Önemli klasörler: `/etc` (ayar), `/var/log` (log), `/tmp` (geçici), `~` (ev)
+- Her dosyanın izni üç kişi için ayrıdır: **owner / group / others**
+- Yetkiler **rwx**: oku=4, yaz=2, çalıştır=1; toplamları üç haneli sayısal izni verir (`rw-r--r--` = 644)
+- `chmod` izni, `chown` sahibi değiştirir; `ls -l` ile izinleri okursun
+- `permission denied`: önce `ls -l` + `whoami`, sonra doğru izni/sahibi ayarla
+- `chmod 777`'den kaçın; dosya için 644, script için 755, klasör için 755 tipik doğru değerlerdir

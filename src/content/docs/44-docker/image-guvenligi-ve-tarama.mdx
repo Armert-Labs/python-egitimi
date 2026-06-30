@@ -1,0 +1,161 @@
+---
+title: İmaj Güvenliği ve Tarama
+description: "Non-root user, read-only fs, no-new-privileges, Trivy/Grype ile CVE tarama, SBOM ve cosign ile imza"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İmajını **güvenli** hale getirmeyi öğreneceksin. İki cephe var: **çalışma zamanı sertleştirme** (non-root kullanıcı, read-only dosya sistemi, ayrıcalık yükseltmeyi kapatmak) ve **tedarik zinciri güvenliği** (CVE tarama, SBOM, imza). Amaç: container ele geçirilse bile saldırganın elindeki gücü en aza indirmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otel odası vs. kasa anahtarı:** Container'ını **root** (yönetici) olarak çalıştırmak, misafire **otelin ana anahtarını** vermek gibidir — bir oda yerine bütün binayı açar. Misafir (uygulama) ele geçirilirse, saldırgan tüm kata yayılabilir.
+
+**Non-root kullanıcı** ise sadece **kendi odasının** anahtarıdır. **Read-only dosya sistemi**, odadaki mobilyanın yere sabitlenmiş olması; saldırgan eşyayı değiştiremez. **CVE tarama** ise misafir gelmeden önce odada bozuk kilit, kırık pencere var mı diye **denetim** yapmaktır.
+</Callout>
+
+## 📖 Kavram
+
+**Çalışma zamanı sertleştirme** (runtime hardening):
+
+- **Non-root user (`USER`):** Container varsayılan olarak **root** çalışır. Bir açık (privilege escalation = ayrıcalık yükseltme) ile saldırgan host'a sıçrayabilir. `USER` ile normal bir kullanıcıya geç.
+- **Read-only filesystem:** `--read-only` ile container'ın kök dosya sistemini **yazılamaz** yap. Geçici yazma gerekiyorsa sadece `/tmp`'i `tmpfs` olarak aç.
+- **`no-new-privileges`:** `setuid` binary'lerle ayrıcalık kazanmayı **yasaklar**. Saldırganın `sudo`-benzeri kaçışlarını keser.
+- **Capabilities düşürmek:** `--cap-drop=ALL` ile Linux yeteneklerini sıfırla, sadece gerekeni geri ver.
+
+**Tedarik zinciri güvenliği** (supply-chain security):
+
+- **CVE tarama:** İmajın içindeki paketlerde **bilinen açık** (CVE = Common Vulnerabilities and Exposures) var mı? **Trivy** veya **Grype** tarar.
+- **SBOM (Software Bill of Materials):** İmajın "içindekiler etiketi" — hangi paket, hangi sürüm. Yeni bir CVE çıkınca "etkilendim mi?" diye buna bakarsın.
+- **İmzalama (cosign):** İmajı **imzalarsın**, çalıştıran taraf imzayı **doğrular**. Böylece "bu imaj gerçekten bizim CI'ımızdan mı çıktı, yoksa biri araya mı girdi?" sorusu cevaplanır (provenance = köken kanıtı).
+
+## 📄 Örnek: Sertleştirilmiş Dockerfile
+
+```dockerfile
+FROM python:3.12-slim
+
+# Once normal bir kullanici olustur (root DEGIL)
+RUN groupadd --gid 10001 app \
+ && useradd --uid 10001 --gid app --no-create-home app
+
+WORKDIR /app
+COPY --chown=app:app . .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Bundan SONRA calisan her sey 'app' kullanicisi olur
+USER 10001
+
+# HEALTHCHECK opsiyonel ama onerilir (sonraki ders)
+CMD ["python", "-m", "app"]
+```
+
+Çalıştırırken ek kalkanlar (orchestrator veya `docker run`):
+
+```bash
+docker run \
+  --read-only \
+  --tmpfs /tmp \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --user 10001:10001 \
+  benim-app:1.0
+```
+
+## 📄 Komut: Tara ve İmzala
+
+```bash
+# 1) CVE tarama (Trivy) - HIGH/CRITICAL varsa CI'yi kir
+trivy image --severity HIGH,CRITICAL --exit-code 1 benim-app:1.0
+
+# Alternatif: Grype
+grype benim-app:1.0
+
+# 2) SBOM uret (icindekiler etiketi)
+trivy image --format cyclonedx --output sbom.json benim-app:1.0
+# veya: syft benim-app:1.0 -o spdx-json > sbom.json
+
+# 3) Imzala (cosign) - kokeni kanitla
+cosign sign benim-app:1.0
+
+# Calistirmadan once dogrula
+cosign verify benim-app:1.0
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Bu komutlar tarayıcıda çalışmaz; kendi makinende `docker`, `trivy`/`grype` ve `cosign` kurulu olmalı. CI'da (GitHub Actions) `trivy image --exit-code 1` adımını koyarsan, **kritik açıklı imaj** asla yayına çıkmaz — pipeline kırılır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Kullanıcı yarat:** Dockerfile'da `useradd` ile sayısal UID'li (`10001`) bir kullanıcı oluştur, dosyaları `--chown` ile ona ver.
+2. **`USER`'a geç:** Kurulumlardan **sonra** `USER 10001` koy; bundan sonrası root değildir.
+3. **Çalışmayı sertleştir:** `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges` ile çalıştır; yazma gerekiyorsa sadece `--tmpfs /tmp`.
+4. **Tara:** `trivy image --severity HIGH,CRITICAL --exit-code 1` ile CI'da açıkları yakala.
+5. **SBOM + imza:** SBOM üret, `cosign sign`/`verify` ile imajın kökenini kanıtla.
+
+Non-root'un neden önemli olduğunu saf Python ile somutlaştıralım: aynı açık, root vs non-root container'da ne kadar zarar verir.
+
+<PyCell code={`# Bir container ele gecirildiginde "ulasilabilir" yetki kumesi.
+# Sertlestirme her katmanda saldirganin elindeki gucu kuculur.
+
+tum_yetkiler = {"root_fs_yaz", "yeni_paket_kur", "ag_dinle",
+                "host_mount_oku", "ayricalik_yukselt", "uygulama_oku"}
+
+def kalan_yetki(non_root, read_only, no_new_priv, cap_drop):
+    yetki = set(tum_yetkiler)
+    if non_root:
+        yetki.discard("host_mount_oku")
+        yetki.discard("yeni_paket_kur")
+    if read_only:
+        yetki.discard("root_fs_yaz")
+    if no_new_priv:
+        yetki.discard("ayricalik_yukselt")
+    if cap_drop:
+        yetki.discard("ag_dinle")
+    return yetki
+
+print("Root container (hicbir kalkan yok):")
+print(" ", sorted(kalan_yetki(False, False, False, False)))
+
+print("\\nTam sertlestirilmis container:")
+kalan = kalan_yetki(True, True, True, True)
+print(" ", sorted(kalan))
+print(f"\\nSaldirganin elinde {len(kalan)} yetki kaldi (oncesi {len(tum_yetkiler)}).")
+print("Kalan tek sey: sadece uygulamanin kendi okuma izni.")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`USER`'ı en başa koymak:** Kurulum (`pip install`, `apt-get`) genelde root ister. `USER`'ı kurulumlardan **sonra** koy; çok erken koyarsan build "permission denied" ile patlar.
+</Callout>
+
+<Callout type="uyari">
+**Tarama sonucunu yok saymak:** `trivy` çıktısına bakıp "sonra hallederiz" demek, açığı **yayına** taşımaktır. `--exit-code 1` ile CI'yı kır; HIGH/CRITICAL düzeltilmeden imaj geçmesin.
+</Callout>
+
+<Callout type="uyari">
+**İmzasız imaj çalıştırmak:** İmza doğrulaması olmadan, registry'ye sızan biri imajını **değiştirebilir** ve kimse fark etmez. Üretimde `cosign verify` (veya admission policy) ile sadece imzalı imajların çalışmasına izin ver.
+</Callout>
+
+## 📝 Alıştırma
+
+<Exercise
+  id="44-docker/image-guvenligi-ve-tarama/ex1"
+  prompt="gecmeli_mi(cve_listesi) fonksiyonu yaz: her CVE bir sozluk, ornek {'id': 'CVE-2024-1', 'severity': 'HIGH'}. severity 'HIGH' veya 'CRITICAL' olan EN AZ bir CVE varsa False dondur (imaj yayina gecmesin), yoksa True dondur. Bos listede True."
+  starterCode={`def gecmeli_mi(cve_listesi):\n    # HIGH/CRITICAL varsa False, yoksa True\n    pass`}
+  tests={`assert gecmeli_mi([]) == True\nassert gecmeli_mi([{'id': 'a', 'severity': 'LOW'}]) == True\nassert gecmeli_mi([{'id': 'b', 'severity': 'HIGH'}]) == False\nassert gecmeli_mi([{'id': 'c', 'severity': 'MEDIUM'}, {'id': 'd', 'severity': 'CRITICAL'}]) == False`}
+  hintOnFail={`any() kullan: bloklar = {'HIGH', 'CRITICAL'}; return not any(c['severity'] in bloklar for c in cve_listesi)`}
+  solution={`def gecmeli_mi(cve_listesi):\n    bloklar = {"HIGH", "CRITICAL"}\n    return not any(c["severity"] in bloklar for c in cve_listesi)`}
+/>
+
+## 📝 Özet
+- **Non-root (`USER`):** container'ı normal kullanıcı olarak çalıştır; root, ele geçirilince host'a sıçrama riskidir
+- **Read-only fs + `no-new-privileges` + `cap-drop=ALL`:** çalışma zamanında saldırganın elindeki gücü kıs
+- **CVE tarama (Trivy/Grype):** bilinen açıkları bul; CI'da `--exit-code 1` ile kritik açıklı imajı **engelle**
+- **SBOM:** imajın "içindekiler etiketi"; yeni CVE çıkınca etkilenip etkilenmediğini hızlı görürsün
+- **cosign imza/doğrulama:** imajın kökenini (provenance) kanıtla; imzasız/değiştirilmiş imaj çalışmasın
+- Bunlar tarayıcıda değil, **Pro Mod**'da (`docker`/`trivy`/`cosign`) ve CI pipeline'ında uygulanır

@@ -1,0 +1,109 @@
+---
+title: Idempotent Pipeline Mekaniği
+description: "Partition-overwrite, MERGE upsert, incremental load, watermark / CDC, backfill ve late-arriving veri ile rerun-güvenli pipeline"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Production veri mühendisliğinin **en kritik** kavramını derinleştireceksin: **idempotency** (eş-güçlülük). Bir pipeline'ı **iki kez** çalıştırınca sonuç **bir kez** çalıştırmış gibi olmalı. Mekanizmaları öğreneceksin: **partition-overwrite** (bölüm-üstüne-yazma), **MERGE upsert** (varsa güncelle yoksa ekle), **incremental load** (artımlı yükleme), **watermark/CDC** (su işareti / değişiklik yakalama), **backfill** (geçmişi doldurma) ve **late-arriving** (geç gelen) veri.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Asansör düğmesi vs. sayaç:**
+
+- **Idempotent değil (sayaç):** Her basışta sayı bir artar. Beş kez basarsan beş artar. Pipeline'ı beş kez `INSERT` ile çalıştırırsan veri beş katına çıkar — felaket.
+- **Idempotent (asansör düğmesi):** Kaç kez basarsan bas, asansör **aynı kata** gelir. İlk basış da, onuncu basış da aynı sonucu verir.
+
+İyi bir pipeline asansör düğmesi gibidir: yarıda çöküp baştan başlasa da, on kez çalışsa da ambardaki sonuç **hep aynı**.
+</Callout>
+
+## 📖 Kavram
+
+Pipeline'lar **çöker** ve **yeniden çalıştırılır** — bu istisna değil, kuraldır. Ağ kopar, makine yeniden başlar, biri DAG'ı elle tetikler. Soru şu: yeniden çalışınca veri **bozulur mu**? Idempotent tasarımda bozulmaz.
+
+### İki temel yazma deseni
+
+- **Partition-overwrite** (bölüm-üstüne-yazma): Veriyi tarihe göre bölümlere ayır; bir bölümü yazmadan **önce o bölümü tümüyle sil**, sonra yaz. "2026-06-01" partition'ı kaç kez yazılırsa yazılsın, içinde hep o günün tam verisi olur. (Mevcut ETL dersindeki "önce sil sonra yaz" bunun gün bazlı halidir.)
+- **MERGE upsert** (birleştir): Her satırın bir **anahtarı** vardır. Yüklerken "bu anahtar varsa **güncelle**, yoksa **ekle**" dersin. Aynı satır iki kez gelse de tek satır kalır — çünkü ikincisi birincinin **üstüne** yazar.
+
+### Incremental load + watermark
+Her gece tüm tabloyu baştan işlemek pahalıdır. **Incremental load**: sadece **değişen** satırları çek. Bunu **watermark** (su işareti) ile yaparsın — "en son nereye kadar işledim?" değerini saklarsın (örn. en büyük `guncelleme_zamani`). Sonraki çalıştırmada sadece bu işaretten **sonra** geleni çekersin, sonra işareti ilerletirsin.
+
+**CDC** (Change Data Capture — değişiklik yakalama): Kaynak veritabanının değişiklik kaydını (insert/update/delete) okuyup ambara taşıma. Watermark'ın daha güçlü, silmeleri de yakalayan biçimidir.
+
+### Backfill ve late-arriving veri
+- **Backfill** (geçmişi doldurma): Pipeline'ı yeni yazdın ama geçmiş 90 günü de doldurmak istiyorsun; ya da bir bug'ı düzelttin, eski günleri **yeniden işlemen** gerek. Idempotent pipeline'da backfill güvenlidir: ilgili partition'ları overwrite edersin, kimse çift kayıttan korkmaz.
+- **Late-arriving** (geç gelen): "2026-06-01"e ait bir kayıt 3 gün **geç** geldi. Idempotent partition-overwrite ile o günün partition'ını yeniden yazarsın; geç gelen satır da dahil olur, geçmiş düzelir.
+
+## 🔬 Adım adım: MERGE upsert ile rerun güvenliği (çalışır)
+Idempotency'nin kalbini saf Python'la gösterelim. Hedefi anahtar bazlı bir sözlükle tutalım; aynı batch'i ister bir kez ister beş kez çalıştır, sonuç değişmesin:
+
+<PyCell code={`hedef = {}   # id -> kayit (ambar tablosunun zihinsel modeli)
+
+def merge_upsert(hedef, kayitlar):
+    for k in kayitlar:
+        hedef[k["id"]] = k     # anahtar varsa USTUNE yaz, yoksa ekle -> ikilenme YOK
+    return hedef
+
+# Ilk yukleme
+merge_upsert(hedef, [{"id": 1, "tutar": 100}, {"id": 2, "tutar": 50}])
+# Ikinci batch: id=2 GUNCELLENDI, id=3 EKLENDI
+merge_upsert(hedef, [{"id": 2, "tutar": 70}, {"id": 3, "tutar": 30}])
+print("Yukleme sonrasi:", hedef)
+
+# Pipeline coktu, AYNI ikinci batch'i TEKRAR calistirdik (rerun)
+merge_upsert(hedef, [{"id": 2, "tutar": 70}, {"id": 3, "tutar": 30}])
+print("Rerun sonrasi  :", hedef)
+print("Ikilenme var mi?", len(hedef) == 3)   # 3 -> idempotent`} />
+
+### Watermark ile incremental load (çalışır)
+Sadece son işaretten **sonra** geleni çek, sonra işareti ilerlet:
+
+<PyCell code={`kaynak = [
+    {"id": 1, "guncelleme": "2026-06-01"},
+    {"id": 2, "guncelleme": "2026-06-02"},
+    {"id": 3, "guncelleme": "2026-06-03"},
+]
+watermark = "2026-06-01"   # en son buraya kadar islemistik
+
+yeni = [r for r in kaynak if r["guncelleme"] > watermark]
+print("Cekilecek (incremental):", yeni)
+
+if yeni:
+    watermark = max(r["guncelleme"] for r in yeni)   # isareti ilerlet
+print("Yeni watermark:", watermark)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Körü körüne `INSERT` (append-only) yapmak:** Pipeline her çalıştığında satırları sadece **eklersen**, bir rerun veya backfill anında veriyi ikilersin; raporlardaki tüm toplamlar şişer. Doğru desen partition-overwrite ya da MERGE upsert: yeniden çalışmak veriyi **bozmamalı**.
+</Callout>
+
+<Callout type="uyari">
+**Watermark'ı işlemeden ilerletmek:** Önce watermark'ı ileri alıp sonra yükleme çökerse, o aradaki satırlar **bir daha asla** çekilmez (kalıcı veri kaybı). Sırayı koru: önce veriyi **başarıyla** işle, **sonra** watermark'ı ilerlet. Çökme olursa watermark eski kalsın ki o aralık tekrar denensin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/idempotent-pipeline/ex1"
+  prompt="hedef sözlüğüne (id -> kayit) idempotent yazan upsert(hedef, kayitlar) yaz: her kaydı id'sine göre koy (varsa üstüne yaz). Aynı batch iki kez gelse de çift kayıt olmasın. hedef'i döndür."
+  starterCode={`def upsert(hedef, kayitlar):\n    # her kaydi id anahtariyla yaz -> rerun guvenli\n    ...`}
+  tests={`h = {}\nupsert(h, [{"id": 1, "v": 10}, {"id": 2, "v": 20}])\nupsert(h, [{"id": 2, "v": 99}])\nassert h == {1: {"id": 1, "v": 10}, 2: {"id": 2, "v": 99}}\nupsert(h, [{"id": 2, "v": 99}])\nassert h == {1: {"id": 1, "v": 10}, 2: {"id": 2, "v": 99}}`}
+  hintOnFail={`for k in kayitlar:\n    hedef[k["id"]] = k\nreturn hedef`}
+  solution={`def upsert(hedef, kayitlar):\n    for k in kayitlar:\n        hedef[k["id"]] = k\n    return hedef`}
+/>
+
+## 📝 Özet
+- **Idempotency** = pipeline'ı kaç kez çalıştırırsan çalıştır, sonuç bir kez çalışmış gibi (asansör düğmesi)
+- **Partition-overwrite** = bir bölümü yazmadan önce tümüyle sil, sonra yaz
+- **MERGE upsert** = anahtar varsa güncelle, yoksa ekle; aynı satır ikilenmez
+- **Incremental load + watermark** = sadece son işaretten sonra geleni çek; önce işle **sonra** işareti ilerlet
+- **CDC** = kaynak değişikliklerini (insert/update/delete) yakalayıp taşıma
+- **Backfill / late-arriving** = idempotent partition-overwrite ile geçmişi güvenle yeniden işle
+- Asla körü körüne append etme; rerun veriyi **bozmamalı**

@@ -1,0 +1,119 @@
+---
+title: Dimensional Modeling ve SCD Type 2
+description: "Fact vs dimension, star vs snowflake, grain, surrogate key ve geçmişi koruyan SCD Type 2 ile time-travel sorgu"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veri ambarını **profesyonelce** modellemeyi öğreneceksin. Yeni kavramlar: **grain** (tanecik — bir fact satırı neyi temsil eder), **surrogate key** (yapay anahtar), **star vs snowflake** şema, ve en kritik olanı **SCD Type 2** (Slowly Changing Dimension — yavaş değişen boyut, Tip 2): bir müşterinin bölgesi değiştiğinde **geçmişi silmeden** versiyonlama. Bununla "satış anındaki müşteri bölgesi neydi?" sorusunu yanıtlarsın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üzerini çizmek vs. yeni satır eklemek:**
+
+Bir müşteri Ege'den Marmara'ya taşındı. İki seçenek var:
+
+- **SCD Type 1 (üzerine yaz):** Eski bölgeyi **siler**, yerine "Marmara" yazarsın. Defterde tek satır. Ama artık geçmiş **kayıp** — geçen yılki satışın hangi bölgede olduğunu asla bilemezsin.
+- **SCD Type 2 (yeni versiyon):** Eski satırı **kapatırsın** (geçerlilik bitiş tarihi koyarsın), altına **yeni bir satır** açarsın. Defterde iki satır: "1 Oca 2024 – 1 Mar 2025: Ege" ve "1 Mar 2025 – şimdi: Marmara". Geçmiş **korunur**.
+
+SCD2, defterde üzerini çizmeyip **yeni satır** eklemektir.
+</Callout>
+
+## 📖 Kavram
+
+**Boyutlu modelleme (dimensional modeling)** veri ambarının dilidir. İki tür tablo vardır:
+
+- **Fact tablosu** (olgu): ölçülen sayısal olaylar — satış, tıklama, ödeme. Çok satırlı.
+- **Dimension tablosu** (boyut): olayın bağlamı — kim, ne, nerede, ne zaman.
+
+### Grain (tanecik)
+Bir fact tablosu tasarlarken **ilk** belirlenecek şey grain'dir: "Bir satır **tam olarak neyi** temsil ediyor?" Örneğin "her satış **kalemi** (ürün satırı)" mı, yoksa "her **fiş**" mi? Grain'i karıştırırsan toplamların yanlış çıkar. Önce grain'i sabitle, sonra ölçü ve boyutları ekle.
+
+### Surrogate Key (yapay anahtar)
+Boyut tablosunda iki tür anahtar bulunur:
+
+- **Natural / business key** (doğal anahtar): gerçek dünyadan gelen kimlik, örn. `musteri_id = "M1"`. Değişmez ama versiyonları ayırt edemez.
+- **Surrogate key** (yapay anahtar): ambarın kendi ürettiği, **her versiyona** özel sayı (`sk = 1, 2, 3...`). SCD2'de aynı müşterinin iki versiyonu farklı surrogate key alır; fact tablosu bu `sk`'ye bağlanır. Böylece fact, **o anki** versiyonu işaret eder.
+
+### Star vs Snowflake
+- **Star schema** (yıldız): fact ortada, boyutlar tek halka — boyutlar **denormalize** (örn. şehir ve ülke aynı boyutta). Az JOIN, hızlı okuma.
+- **Snowflake schema** (kar tanesi): boyutlar da kendi içinde alt boyutlara **normalize** edilir (şehir → il → ülke ayrı tablolar). Daha düzenli ama çok JOIN. Çoğu ambar **star** tercih eder.
+
+### Medallion (madalyon) mimarisi
+Modern göl/ambarlarda veri üç katmandan geçer: **Bronze** (ham, dokunulmamış) → **Silver** (temizlenmiş, birleştirilmiş) → **Gold** (iş kurallarıyla hazır, star schema). Kimball'ın boyutlu modeli genelde Gold katmanında yaşar.
+
+## 🔬 Adım adım: SCD Type 2 ve time-travel (çalışır)
+SCD2'nin kalbi: bir boyut özelliği değişince eski satırı **kapat**, yeni versiyon **aç**. Sonra "o tarihte hangi versiyon geçerliydi?" diye **time-travel** sorgusu yap. Saf Python'la canlandıralım:
+
+<PyCell code={`from datetime import date
+
+dim = []          # her satir bir VERSIYON
+sk_sayac = 0      # surrogate key uretici
+
+def scd2_upsert(is_key, yeni_bolge, gecerli_bas):
+    global sk_sayac
+    # Su an ACIK (current) versiyonu bul
+    acik = next((r for r in dim if r["musteri_id"] == is_key and r["gecerli_son"] is None), None)
+    if acik and acik["bolge"] == yeni_bolge:
+        return                                  # degisiklik yok -> yeni versiyon ACMA
+    if acik:
+        acik["gecerli_son"] = gecerli_bas       # eski versiyonu KAPAT
+    sk_sayac += 1
+    dim.append({
+        "sk": sk_sayac,                          # surrogate key: her versiyon benzersiz
+        "musteri_id": is_key,                    # natural key: degismez
+        "bolge": yeni_bolge,
+        "gecerli_bas": gecerli_bas,
+        "gecerli_son": None,                     # None = guncel (acik) versiyon
+    })
+
+scd2_upsert("M1", "Ege", date(2024, 1, 1))
+scd2_upsert("M1", "Marmara", date(2025, 3, 1))   # M1 tasindi -> yeni versiyon
+
+# TIME-TRAVEL: belirli bir tarihte hangi bolge gecerliydi?
+def bolge_o_an(is_key, t):
+    for r in dim:
+        bas, son = r["gecerli_bas"], r["gecerli_son"]
+        if r["musteri_id"] == is_key and bas <= t and (son is None or t < son):
+            return r["bolge"]
+    return None
+
+print("Versiyon sayisi:", len(dim))
+print("2024 satisinin bolgesi:", bolge_o_an("M1", date(2024, 6, 1)))   # Ege
+print("2025 satisinin bolgesi:", bolge_o_an("M1", date(2025, 6, 1)))   # Marmara`} />
+
+İşte SCD2'nin değeri: aynı müşteri, aynı `musteri_id`, ama **satış anındaki** bölgeyi doğru veriyor — çünkü geçmişi silmedik, versiyonladık.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Boyutu SCD Type 1 ile (üzerine yazarak) güncelleyip geçmiş rapor beklemek:** Müşterinin bölgesini her değiştiğinde üzerine yazarsan, geçen yılki satışlar **bugünkü** bölgeyle raporlanır — tarihsel analiz tamamen bozulur. Geçmişi koruman gerekiyorsa **SCD Type 2** (yeni versiyon satırı) şart.
+</Callout>
+
+<Callout type="uyari">
+**Fact tablosunu natural key'e bağlamak:** Fact'i `musteri_id`'ye bağlarsan, müşterinin hangi **versiyonunu** kastettiğin belirsizleşir; SCD2 boyutta birden çok satır vardır. Fact, o satış anındaki versiyonun **surrogate key**'ine (`sk`) bağlanmalı — böylece point-in-time (o ana ait) doğruluk korunur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/dimensional-scd2/ex1"
+  prompt="SCD2 boyutunda time-travel sorgusu yap. dim (versiyon listesi) ve t (gün sayısı) verilince, gecerli_bas <= t < gecerli_son (son None ise sonsuz) koşulunu sağlayan satırın bolge değerini döndür; yoksa None."
+  starterCode={`def bolge_o_an(dim, t):\n    # dim: [{"bolge":..,"gecerli_bas":int,"gecerli_son":int|None}, ...]\n    for r in dim:\n        ...`}
+  tests={`dim = [\n    {"bolge": "Ege", "gecerli_bas": 0, "gecerli_son": 100},\n    {"bolge": "Marmara", "gecerli_bas": 100, "gecerli_son": None},\n]\nassert bolge_o_an(dim, 50) == "Ege"\nassert bolge_o_an(dim, 150) == "Marmara"\nassert bolge_o_an(dim, 100) == "Marmara"\nassert bolge_o_an([], 10) is None`}
+  hintOnFail={`for r in dim:\n    bas, son = r["gecerli_bas"], r["gecerli_son"]\n    if bas <= t and (son is None or t < son):\n        return r["bolge"]\nreturn None`}
+  solution={`def bolge_o_an(dim, t):\n    for r in dim:\n        bas, son = r["gecerli_bas"], r["gecerli_son"]\n        if bas <= t and (son is None or t < son):\n            return r["bolge"]\n    return None`}
+/>
+
+## 📝 Özet
+- **Grain** = bir fact satırının tam olarak neyi temsil ettiği; önce onu sabitle
+- **Surrogate key** = her boyut versiyonuna özel yapay anahtar; fact buna bağlanır (point-in-time doğruluk)
+- **Star** = denormalize, az JOIN, hızlı; **Snowflake** = normalize, çok JOIN
+- **SCD Type 1** = üzerine yaz (geçmiş kaybolur); **SCD Type 2** = yeni versiyon satırı (geçmiş korunur)
+- **SCD2** = eski versiyonu kapat (`gecerli_son`), yenisini aç; time-travel ile "o anki" değer
+- **Medallion** = Bronze (ham) → Silver (temiz) → Gold (star schema, iş kuralları)

@@ -1,0 +1,257 @@
+---
+title: "Proje: SQLite Destekli CRUD Masaüstü Aracı"
+description: "Tkinter grid + StringVar + after()/thread ile donmayan, SQLite destekli kişi defteri"
+sidebar:
+  order: 2.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track'te öğrendiğin her şeyi birleştiren bir **kişi defteri** masaüstü uygulaması kuracaksın: kişi ekle, listele, güncelle, sil — veriler bir **SQLite** veritabanında kalıcı. `grid` ile düzenli form, `StringVar` ile alanlar, `Treeview` ile liste, ve uzun süren bir "dışa aktarma" işini **donmadan** çalıştırmak için `after()` + thread. Bu, gerçek bir CRUD uygulamasının minik ama tam bir örneği.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telefon rehberi defteri:** Uygulama eski bir **adres defteri** gibidir. Yeni tanıdık → bir **satır eklersin** (create), defteri açıp **hepsine bakarsın** (read), numara değişince **üstünü düzeltirsin** (update), biriyle görüşmeyi kesince **çizersin** (delete). Defter (SQLite dosyası) sen kapatsan da kalır. "Tümünü dışa aktar" gibi uzun işi yaparken telefonun **donmasın** diye o işi arka planda yaptırırsın.
+</Callout>
+
+## 📖 Plan
+Uygulamayı katmanlara böleceğiz — veri katmanı arayüzü bilmesin (önceki derslerdeki MVC fikri):
+
+| Parça | İş |
+|-------|-----|
+| **Veri katmanı** (`KisiDB`) | SQLite tablo + ekle/listele/guncelle/sil (saf, arayüzsüz) |
+| **Form** | `grid` ile ad/telefon alanları, `StringVar` ile bağlı |
+| **Liste** | `ttk.Treeview` ile kişileri göster |
+| **Donma çözümü** | "Dışa aktar" işini thread + `queue` + `after()` ile |
+
+Veri katmanı tarayıcıda **çalışır** (SQLite gömülü gelir), arayüz kodu **statik** okunur.
+
+## 🧩 Parça 1: Veri Katmanı (SQLite — çalışır)
+
+Önce arayüzden tamamen bağımsız bir `KisiDB` sınıfı. Tek başına test edilebilir olması, iyi mimarinin işaretidir:
+
+<PyCell code={`import sqlite3
+
+class KisiDB:
+    def __init__(self, yol=":memory:"):
+        self.baglanti = sqlite3.connect(yol)
+        self.baglanti.execute(
+            "CREATE TABLE IF NOT EXISTS kisi ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "ad TEXT NOT NULL, telefon TEXT)"
+        )
+        self.baglanti.commit()
+
+    def ekle(self, ad, telefon):
+        c = self.baglanti.execute(
+            "INSERT INTO kisi (ad, telefon) VALUES (?, ?)", (ad, telefon)
+        )
+        self.baglanti.commit()
+        return c.lastrowid
+
+    def listele(self):
+        return self.baglanti.execute(
+            "SELECT id, ad, telefon FROM kisi ORDER BY ad"
+        ).fetchall()
+
+    def guncelle(self, kisi_id, ad, telefon):
+        self.baglanti.execute(
+            "UPDATE kisi SET ad=?, telefon=? WHERE id=?", (ad, telefon, kisi_id)
+        )
+        self.baglanti.commit()
+
+    def sil(self, kisi_id):
+        self.baglanti.execute("DELETE FROM kisi WHERE id=?", (kisi_id,))
+        self.baglanti.commit()
+
+# Hizli deneme (bellek ici DB)
+db = KisiDB()
+db.ekle("Ada", "555-1000")
+ikinci = db.ekle("Burak", "555-2000")
+db.guncelle(ikinci, "Burak Yilmaz", "555-2222")
+db.sil(1)
+for satir in db.listele():
+    print(satir)`} />
+
+Tüm SQL parametreleri `?` ile geçilir — string birleştirme **yok** (SQL injection güvenliği). Veri katmanı hiçbir widget tanımıyor.
+
+## 🧩 Parça 2: Form + Liste (statik arayüz)
+
+Şimdi arayüzü bir sınıfta toplayalım. `grid` ile form, `StringVar` ile alanlar, `Treeview` ile liste:
+
+```python
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+class KisiUygulamasi:
+    def __init__(self, kok, db):
+        self.kok, self.db = kok, db
+        kok.title("Kisi Defteri")
+        self.ad = tk.StringVar()
+        self.tel = tk.StringVar()
+        self.secili_id = None
+
+        # Form (grid)
+        tk.Label(kok, text="Ad:").grid(row=0, column=0, sticky="e")
+        tk.Entry(kok, textvariable=self.ad).grid(row=0, column=1)
+        tk.Label(kok, text="Telefon:").grid(row=1, column=0, sticky="e")
+        tk.Entry(kok, textvariable=self.tel).grid(row=1, column=1)
+        tk.Button(kok, text="Kaydet", command=self.kaydet).grid(row=2, column=0)
+        tk.Button(kok, text="Sil", command=self.sil).grid(row=2, column=1)
+
+        # Liste (Treeview)
+        self.liste = ttk.Treeview(kok, columns=("ad", "tel"), show="headings")
+        self.liste.heading("ad", text="Ad")
+        self.liste.heading("tel", text="Telefon")
+        self.liste.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        self.liste.bind("<<TreeviewSelect>>", self.secildi)
+        self.yenile()
+
+    def yenile(self):
+        self.liste.delete(*self.liste.get_children())
+        for kid, ad, tel in self.db.listele():
+            self.liste.insert("", "end", iid=str(kid), values=(ad, tel))
+
+    def secildi(self, _olay):
+        secim = self.liste.selection()
+        if secim:
+            self.secili_id = int(secim[0])
+            ad, tel = self.liste.item(secim[0], "values")
+            self.ad.set(ad); self.tel.set(tel)
+
+    def kaydet(self):
+        if not self.ad.get():
+            messagebox.showwarning("Eksik", "Ad bos olamaz")
+            return
+        if self.secili_id:                       # update
+            self.db.guncelle(self.secili_id, self.ad.get(), self.tel.get())
+        else:                                    # create
+            self.db.ekle(self.ad.get(), self.tel.get())
+        self.secili_id = None
+        self.ad.set(""); self.tel.set("")
+        self.yenile()
+
+    def sil(self):
+        if self.secili_id:
+            self.db.sil(self.secili_id)
+            self.secili_id = None
+            self.yenile()
+```
+
+Arayüz sadece `self.db`'yi çağırır; SQL'i hiç bilmez. Aynı uygulamayı yarın PyQt'ye taşısan `KisiDB` değişmez.
+
+## 🧩 Parça 3: Donmayan Dışa Aktarma (statik)
+
+"Tümünü dosyaya aktar" uzun sürebilir. Donmamak için thread + `queue` + `after()` (bkz. donma dersi):
+
+```python
+import threading, queue
+
+class KisiUygulamasi(KisiUygulamasi):   # ayni sinifa eklendi varsayalim
+    def disa_aktar(self):
+        self.kuyruk = queue.Queue()
+        t = threading.Thread(target=self._aktar_isi, daemon=True)
+        t.start()
+        self.kok.after(100, self._aktarmayi_dinle)
+
+    def _aktar_isi(self):
+        # AYRI thread: agir is — DB'yi okuyup dosyaya yaz
+        kisiler = self.db.listele()
+        with open("kisiler.csv", "w", encoding="utf-8") as f:
+            for kid, ad, tel in kisiler:
+                f.write(f"{ad},{tel}\n")
+        self.kuyruk.put("bitti")
+
+    def _aktarmayi_dinle(self):
+        try:
+            if self.kuyruk.get_nowait() == "bitti":
+                messagebox.showinfo("Tamam", "Disa aktarildi")
+                return
+        except queue.Empty:
+            pass
+        self.kok.after(100, self._aktarmayi_dinle)
+```
+
+## 🔬 Adım Adım: Veri Katmanını Çalıştır
+
+Arayüzsüz CRUD akışını uçtan uca deneyelim — ekle, güncelle, sil, listele:
+
+<PyCell code={`import sqlite3
+
+class KisiDB:
+    def __init__(self, yol=":memory:"):
+        self.baglanti = sqlite3.connect(yol)
+        self.baglanti.execute(
+            "CREATE TABLE IF NOT EXISTS kisi ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, ad TEXT NOT NULL, telefon TEXT)"
+        )
+    def ekle(self, ad, telefon):
+        c = self.baglanti.execute("INSERT INTO kisi (ad, telefon) VALUES (?, ?)", (ad, telefon))
+        return c.lastrowid
+    def listele(self):
+        return self.baglanti.execute("SELECT id, ad, telefon FROM kisi ORDER BY ad").fetchall()
+    def guncelle(self, i, ad, telefon):
+        self.baglanti.execute("UPDATE kisi SET ad=?, telefon=? WHERE id=?", (ad, telefon, i))
+    def sil(self, i):
+        self.baglanti.execute("DELETE FROM kisi WHERE id=?", (i,))
+
+db = KisiDB()
+a = db.ekle("Ayse", "555-0001")
+b = db.ekle("Mehmet", "555-0002")
+c = db.ekle("Zeynep", "555-0003")
+
+db.guncelle(b, "Mehmet Kaya", "555-9999")
+db.sil(a)
+
+print("Kalan kisiler:")
+for satir in db.listele():
+    print(" ", satir)
+print("Toplam:", len(db.listele()))`} />
+
+## ✅ Kontrol Listesi
+Uygulaman tamamsa şunları yapabilmeli:
+
+- [ ] `KisiDB` arayüzü **hiç tanımıyor** (tek başına test edilebilir)
+- [ ] Tüm SQL parametreleri `?` ile geçiyor (string birleştirme yok)
+- [ ] Form `grid` ile hizalı; alanlar `StringVar`'a bağlı
+- [ ] `Treeview` seçimi formu doldurur; "Kaydet" seçiliyse **günceller**, değilse **ekler**
+- [ ] Boş ad uyarı veriyor (validation)
+- [ ] Dışa aktarma thread + `after()` ile çalışıyor; arayüz **donmuyor**
+- [ ] Program kapanıp açılınca veriler **duruyor** (dosya tabanlı DB ile)
+
+<Callout type="ipucu">
+**Pro Mod:** Bellek içi yerine kalıcı dosya kullan: `KisiDB("kisiler.db")`. Tüm parçaları tek dosyada birleştir ve çalıştır:
+
+```bash
+uv run python kisi_defteri.py
+```
+
+Sonra `pyinstaller --onefile --windowed kisi_defteri.py` ile paketleyip arkadaşına gönder.
+</Callout>
+
+## ✏️ Alıştırma
+
+Veri katmanına bir **arama** özelliği ekle: ada göre filtreleyen güvenli bir sorgu yaz.
+
+<Exercise
+  id="41-gui/proje-crud-masaustu/ex1"
+  prompt="KisiDB ornegi 'db' verildi (Ada, Ayse, Burak eklenmis). ada gore arayan ara(parca) metodunu DUSUN: LIKE ve ? parametresi ile 'A' ile baslayanlari bul. Burada sonucu hesapla: 'A' ile BASLAYAN adlarin sayisini 'kac' degiskenine ata."
+  starterCode={`import sqlite3\ncon = sqlite3.connect(":memory:")\ncon.execute("CREATE TABLE kisi (id INTEGER PRIMARY KEY, ad TEXT)")\nfor ad in ["Ada", "Ayse", "Burak"]:\n    con.execute("INSERT INTO kisi (ad) VALUES (?)", (ad,))\n\n# 'A' ile baslayanlari ? ve LIKE ile say\n# kac = ...`}
+  tests={`assert kac == 2`}
+  hintOnFail={`kac = con.execute("SELECT COUNT(*) FROM kisi WHERE ad LIKE ?", ("A%",)).fetchone()[0]`}
+  solution={`import sqlite3\ncon = sqlite3.connect(":memory:")\ncon.execute("CREATE TABLE kisi (id INTEGER PRIMARY KEY, ad TEXT)")\nfor ad in ["Ada", "Ayse", "Burak"]:\n    con.execute("INSERT INTO kisi (ad) VALUES (?)", (ad,))\nkac = con.execute("SELECT COUNT(*) FROM kisi WHERE ad LIKE ?", ("A%",)).fetchone()[0]`}
+/>
+
+## 📝 Özet
+- **CRUD** = Oluştur/Oku/Güncelle/Sil; SQLite ile kalıcı kişi defteri
+- **Veri katmanı (`KisiDB`)** arayüzü bilmez → tek başına test edilir, taşınabilir
+- Tüm SQL **`?` parametresiyle** → SQL injection güvenliği
+- Form `grid` + `StringVar`, liste `ttk.Treeview`; seçim formu doldurur
+- "Kaydet" seçiliyse **update**, değilse **insert**; boş ad validation
+- Uzun dışa aktarma **thread + `after()`** ile → arayüz donmaz
+- Pro Mod: `KisiDB("kisiler.db")` ile kalıcı, sonra PyInstaller ile paketle

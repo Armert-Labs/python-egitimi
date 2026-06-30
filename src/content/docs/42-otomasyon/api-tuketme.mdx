@@ -1,0 +1,146 @@
+---
+title: "Scraping Yerine API: REST, Sayfalama ve Auth"
+description: JSON API tüketme, pagination ve API key/token auth ile rate limit/quota; çoğu zaman resmî API HTML kazımaktan daha sağlamdır
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Senior bir geliştirici HTML kazımaya başlamadan **önce** "resmî bir API var mı?" diye sorar. **API** (Application Programming Interface — bir servisin veriyi makineler için sunduğu resmî kapı), genelde temiz **JSON** döndürür, kırılmaz ve yasaldır. Bu derste bir **REST API** tüketmeyi, çok kayıt gelince **sayfalama** (pagination) ile hepsini almayı, **API key/token** ile kimlik doğrulamayı (auth) ve **rate limit/quota** sınırlarına uymayı öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Arka kapıdan eşya taşımak ile resepsiyondan istemek:** HTML kazımak, bir şirketin **çöpünü karıştırıp** işine yarayan kâğıtları ayıklamak gibidir — dağınık, kırılgan, sayfa tasarımı değişince çöker. API ise **resepsiyona gidip** "şu kaydı rica edeyim" demektir: görevli sana **düzgün bir dosya** (JSON) uzatır. Resmî, temiz, güvenilir. Tabii resepsiyonun kuralları var: kimliğini göster (auth) ve "saatte en fazla şu kadar" sınırına uy (rate limit).
+</Callout>
+
+## 📖 Kavram
+Bir API'yi tüketmenin dört parçası:
+
+- **REST isteği:** Bir URL'ye `GET` (veri al), `POST` (veri gönder) gibi bir **HTTP metoduyla** istek atarsın; cevap genelde **JSON**'dur. `requests`/`httpx` ile `.json()` çağırıp doğrudan sözlüğe çevirirsin — HTML parse yok.
+- **Auth (kimlik doğrulama):** API seni tanımak ister. İki yaygın yol: **API key** (genelde `?api_key=...` veya bir başlık) ve **Bearer token** (`Authorization: Bearer <token>` başlığı).
+- **Pagination (sayfalama):** API binlerce kaydı tek seferde vermez; **sayfalara** böler. İki tarz: **offset/limit** (`?sayfa=2`) ve **cursor** (cevapta gelen `next` imlecini bir sonraki isteğe verirsin).
+- **Rate limit / quota:** API saatte/günde kaç istek atabileceğini sınırlar. Cevap başlıklarında `X-RateLimit-Remaining` gibi sayaçlar gelir; `429` alırsan yavaşla.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Gerçek API çağrıları tarayıcı ortamında çalışmaz. Kendi bilgisayarında:
+
+```bash
+uv pip install requests
+```
+
+API anahtarını **koda gömme**; bir ortam değişkeninde (`os.environ`) sakla. Aşağıda sayfalama mantığını saf Python ile canlı deneyeceğiz.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Auth'lu istek + JSON okuma
+
+```python
+import os
+import requests
+
+token = os.environ["API_TOKEN"]            # anahtari koda gomme!
+oturum = requests.Session()
+oturum.headers["Authorization"] = f"Bearer {token}"
+
+yanit = oturum.get("https://api.site.com/v1/urunler", timeout=10)
+yanit.raise_for_status()
+veri = yanit.json()                        # JSON -> Python sozlugu/listesi
+print(veri["urunler"][0]["ad"])
+```
+
+### Cursor tabanlı sayfalama: tüm kayıtları topla
+
+```python
+def tum_urunler(oturum):
+    toplanan = []
+    imlec = None
+    while True:
+        params = {"limit": 100}
+        if imlec is not None:
+            params["cursor"] = imlec
+        yanit = oturum.get("https://api.site.com/v1/urunler",
+                           params=params, timeout=10)
+        if yanit.status_code == 429:       # rate limit: bekle ve tekrar dene
+            import time
+            time.sleep(int(yanit.headers.get("Retry-After", "5")))
+            continue
+        yanit.raise_for_status()
+        veri = yanit.json()
+        toplanan.extend(veri["urunler"])
+        imlec = veri.get("next_cursor")    # yoksa None -> bitti
+        if imlec is None:
+            break
+    return toplanan
+```
+
+## 🔬 Adım adım
+1. **Dokümana bak:** API'nin uç noktalarını (endpoint), auth yöntemini ve rate limit'ini dokümandan öğren.
+2. **Kimliğini ekle:** API key veya Bearer token'ı başlığa koy; anahtarı ortam değişkeninde tut.
+3. **İste ve çevir:** `oturum.get(...)` → `raise_for_status()` → `.json()`. Artık veri bir Python sözlüğü.
+4. **Sayfaları dolaş:** `next` imleci `None` olana kadar döngüye gir, her sayfanın kayıtlarını biriktir.
+5. **Sınıra uy:** `429` gelirse `Retry-After` kadar bekle; kalan kotanı başlıklardan izle.
+
+Cursor tabanlı **sayfalamayı** saf Python ile canlandıralım. Sahte API her sayfada bir sonrakinin imlecini verir; `None` gelince biter:
+
+<PyCell code={`# Sahte sayfali API: her sayfa, bir sonrakinin imlecini (cursor) verir.
+sahte_api = {
+    None: {"veri": ["a", "b"], "sonraki": "c1"},
+    "c1": {"veri": ["c", "d"], "sonraki": "c2"},
+    "c2": {"veri": ["e"],      "sonraki": None},
+}
+
+def sayfa_getir(imlec):
+    # Gercekte: oturum.get(url, params={"cursor": imlec}).json()
+    return sahte_api[imlec]
+
+def hepsini_topla():
+    toplanan = []
+    imlec = None
+    while True:
+        cevap = sayfa_getir(imlec)
+        toplanan.extend(cevap["veri"])
+        imlec = cevap["sonraki"]
+        if imlec is None:
+            break
+    return toplanan
+
+print("Tum kayitlar:", hepsini_topla())`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**API dururken HTML kazımak:** Çoğu site verisini bir API'den çeker; sen de o API'yi kullanabilirsin. Önce dokümana / `Network` sekmesine bak. API, HTML kazımaktan daha temiz, hızlı ve yasaldır.
+</Callout>
+
+<Callout type="uyari">
+**Sadece ilk sayfayı almak:** `.json()` ile gelen ilk sayfayı "tüm veri" sanmak klasik hatadır. Cevapta `next`/`next_cursor`/toplam sayfa bilgisi var mı bak; **döngüyle** tüm sayfaları dolaş.
+</Callout>
+
+<Callout type="uyari">
+**API anahtarını koda/Git'e gömmek:** Anahtarı kaynak koda yazıp commit'lemek onu herkese açık eder ve kötüye kullanılır. Anahtarı **ortam değişkeninde** (`os.environ`) tut, koda asla yazma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/api-tuketme/ex1"
+  prompt="sahte_api sözlüğünde None imlecinden başlayıp 'sonraki' zincirini izleyerek tüm 'veri' öğelerini 'tum' listesine topla."
+  starterCode={`sahte_api = {\n    None: {"veri": [1], "sonraki": "x"},\n    "x": {"veri": [2, 3], "sonraki": None},\n}\n# tum = ...`}
+  tests={`assert tum == [1, 2, 3]`}
+  hintOnFail={`while True döngüsü: imlec=None ile basla, sahte_api[imlec]['veri']'yi extend et, imlec=...['sonraki']; None olunca break`}
+  solution={`sahte_api = {\n    None: {"veri": [1], "sonraki": "x"},\n    "x": {"veri": [2, 3], "sonraki": None},\n}\ntum = []\nimlec = None\nwhile True:\n    c = sahte_api[imlec]\n    tum.extend(c["veri"])\n    imlec = c["sonraki"]\n    if imlec is None:\n        break`}
+/>
+
+## 📝 Özet
+- Senior önce **resmî API** arar; varsa HTML kazımaya hiç girme
+- REST isteği → `.json()` → doğrudan Python sözlüğü; **HTML parse yok**
+- **Auth:** API key veya `Authorization: Bearer <token>`; anahtarı **ortam değişkeninde** tut
+- **Pagination:** ilk sayfa "her şey" değildir; `next`/cursor `None` olana kadar **döngüyle** topla
+- **Rate limit/quota:** `429`'da `Retry-After` kadar bekle, kalan kotanı izle
+- API; HTML kazımaktan daha **temiz, hızlı ve yasaldır**
+- Pro Mod: `uv pip install requests`

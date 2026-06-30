@@ -1,0 +1,212 @@
+---
+title: "Proje: Qt İlerleme Çubuklu Toplu Dosya Aracı"
+description: "QThread + sinyalle ilerleme + model/view liste + QSS stil + PyInstaller ile uçtan uca uygulama"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Qt'de öğrendiğin her parçayı birleştiren orta ölçekli bir uygulama kuracaksın: bir klasördeki dosyaları **toplu işleyen** (örneğin yeniden adlandıran/dönüştüren) bir araç. Arka planda **`QThread`** çalışır, **ilerleme çubuğunu** sinyalle günceller, işlenen dosyaları **model/view** listede gösterir, görünümü **QSS** ile modernleştirir ve sonunda **PyInstaller** ile paketlersin. Bu, gerçek bir masaüstü aracının iskeleti.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çamaşırhane:** Uygulama bir **çamaşırhane** gibidir. Sen kirli çamaşırları (dosyalar) makineye koyarsın, "başlat"a basarsın ve **başka işine bakarsın** — makine arka planda çalışır (worker thread). Üstteki **gösterge** kaç dakika kaldığını söyler (ilerleme çubuğu, sinyalle güncellenir). Biten her parça **askıya asılır** (listeye eklenir). Makinenin tasarımı şık olabilir (QSS), ama asıl marifet: sen beklerken **dükkân donmaz**, gezinebilirsin.
+</Callout>
+
+## 📖 Plan
+Parçalara bölelim; her biri önceki Qt derslerine dayanır:
+
+| Parça | Dayandığı ders |
+|-------|----------------|
+| **Worker** (`Isci`) dosyaları işler | QThread + sinyal (güvenli threading) |
+| **İlerleme sinyali** çubuğu günceller | sinyalle veri taşıma |
+| **Model/View** işlenen dosya listesi | Qt Model/View |
+| **QSS** ile görünüm | ttk/QSS stil dersi |
+| **PyInstaller** ile paket | paketleme dersleri |
+
+İş mantığını (dosya işleme) arayüzden ayrı, **saf-Python** bir fonksiyon olarak yazacağız — o tarayıcıda çalışır ve test edilir.
+
+## 🧩 Parça 1: Saf İş Mantığı (çalışır)
+
+Önce arayüzsüz çekirdek: bir dosya adı listesini "işleyip" sonuç raporu üreten saf fonksiyon. Worker bunu çağıracak. Tek başına test edilebilir olması önemlidir:
+
+<PyCell code={`def dosyayi_isle(ad):
+    # Gercekte: yeniden adlandir / formata cevir / kuculttur...
+    # Burada ornek bir donusum: uzantiyi .bak ekleyerek "isle"
+    yeni_ad = ad.rsplit(".", 1)[0] + ".bak"
+    return {"kaynak": ad, "sonuc": yeni_ad, "durum": "tamam"}
+
+def toplu_isle(dosyalar, ilerleme_geri=None):
+    rapor = []
+    toplam = len(dosyalar)
+    for i, ad in enumerate(dosyalar, start=1):
+        rapor.append(dosyayi_isle(ad))
+        if ilerleme_geri:                 # worker bunu 'emit' icin kullanir
+            ilerleme_geri(int(i / toplam * 100))
+    return rapor
+
+# Deneme: ilerleme yuzdelerini toplayalim
+yuzdeler = []
+dosyalar = ["a.txt", "b.csv", "c.log", "d.json"]
+rapor = toplu_isle(dosyalar, ilerleme_geri=yuzdeler.append)
+
+for satir in rapor:
+    print(satir["kaynak"], "->", satir["sonuc"], satir["durum"])
+print("Ilerleme adimlari:", yuzdeler)`} />
+
+`ilerleme_geri` bir geri-çağrı (callback): saf mantık, ilerlemeyi "kime" bildireceğini bilmez. Qt'de bu geri-çağrının yerini bir **sinyal** alır.
+
+## 🧩 Parça 2: Worker (QThread + sinyal — statik)
+
+Saf mantığı bir `QThread` içine sarıp ilerlemeyi ve sonucu **sinyalle** taşıyalım (worker GUI'ye dokunmaz):
+
+```python
+from PyQt5.QtCore import QThread, pyqtSignal
+
+class Isci(QThread):
+    ilerleme = pyqtSignal(int)        # yuzde
+    dosya_bitti = pyqtSignal(dict)    # tek dosya raporu
+    hepsi_bitti = pyqtSignal()
+
+    def __init__(self, dosyalar):
+        super().__init__()
+        self.dosyalar = dosyalar
+
+    def run(self):
+        toplam = len(self.dosyalar)
+        for i, ad in enumerate(self.dosyalar, start=1):
+            sonuc = dosyayi_isle(ad)          # saf mantik
+            self.dosya_bitti.emit(sonuc)      # GUI'ye dokunmaz, sinyal yollar
+            self.ilerleme.emit(int(i / toplam * 100))
+        self.hepsi_bitti.emit()
+```
+
+## 🧩 Parça 3: Pencere — Çubuk, Liste, QSS (statik)
+
+Worker'ı başlatan, ilerleme çubuğunu ve model/view listeyi sinyallere bağlayan pencere. Worker'ı `self.isci` ile **sakla** (referans tuzağı):
+
+```python
+from PyQt5.QtWidgets import (
+    QWidget, QVBoxLayout, QPushButton, QProgressBar, QListView
+)
+from PyQt5.QtCore import QStringListModel
+
+class Pencere(QWidget):
+    def __init__(self, dosyalar):
+        super().__init__()
+        self.dosyalar = dosyalar
+        self.model = QStringListModel([])      # model/view: islenen dosyalar
+        duzen = QVBoxLayout(self)
+
+        self.cubuk = QProgressBar()
+        self.liste = QListView(); self.liste.setModel(self.model)
+        self.buton = QPushButton("Basla")
+        self.buton.clicked.connect(self.basla)
+        for w in (self.cubuk, self.liste, self.buton):
+            duzen.addWidget(w)
+
+        self.setStyleSheet("""
+            QProgressBar { border: 1px solid #ccc; border-radius: 4px; text-align: center; }
+            QProgressBar::chunk { background-color: #2d7d46; }
+            QPushButton { background: #2d7d46; color: white; padding: 8px; border-radius: 6px; }
+        """)
+
+    def basla(self):
+        self.buton.setEnabled(False)
+        self.isci = Isci(self.dosyalar)        # self. ile SAKLA
+        self.isci.ilerleme.connect(self.cubuk.setValue)
+        self.isci.dosya_bitti.connect(self.dosya_ekle)
+        self.isci.hepsi_bitti.connect(lambda: self.buton.setEnabled(True))
+        self.isci.start()
+
+    def dosya_ekle(self, rapor):               # MAIN thread slotu — guvenli
+        satirlar = self.model.stringList()
+        satirlar.append(f"{rapor['kaynak']} -> {rapor['sonuc']}")
+        self.model.setStringList(satirlar)
+```
+
+`self.isci.ilerleme.connect(self.cubuk.setValue)` — worker'ın yolladığı yüzde doğrudan çubuğa gider. Tüm widget güncellemeleri main thread'deki slotlarda olur.
+
+## 🔬 Adım Adım: Çekirdeği Çalıştır
+
+Tüm Qt'yi kurmadan, ilerleme + raporlama çekirdeğini uçtan uca deneyelim:
+
+<PyCell code={`def dosyayi_isle(ad):
+    yeni_ad = ad.rsplit(".", 1)[0] + ".bak"
+    return {"kaynak": ad, "sonuc": yeni_ad, "durum": "tamam"}
+
+def toplu_isle(dosyalar, ilerleme_geri=None):
+    rapor = []
+    toplam = len(dosyalar)
+    for i, ad in enumerate(dosyalar, start=1):
+        rapor.append(dosyayi_isle(ad))
+        if ilerleme_geri:
+            ilerleme_geri(int(i / toplam * 100))
+    return rapor
+
+# 'View' yerine: ilerleme ve bitenleri toplayalim
+ilerlemeler = []
+bitenler = []
+
+def view_ilerleme(p):
+    ilerlemeler.append(p)
+
+dosyalar = ["foto1.png", "foto2.png", "rapor.pdf", "veri.csv", "not.txt"]
+rapor = toplu_isle(dosyalar, ilerleme_geri=view_ilerleme)
+bitenler = [f"{r['kaynak']} -> {r['sonuc']}" for r in rapor]
+
+print("Son ilerleme:", ilerlemeler[-1], "%")
+print("Ilerleme adimlari:", ilerlemeler)
+print("Islenen dosyalar:")
+for b in bitenler:
+    print(" ", b)`} />
+
+## ✅ Kontrol Listesi
+Uygulaman tamamsa:
+
+- [ ] İş mantığı (`dosyayi_isle`/`toplu_isle`) **arayüzsüz** ve test edilebilir
+- [ ] Worker `QThread` içinde çalışıyor; GUI'ye **doğrudan dokunmuyor**
+- [ ] İlerleme ve sonuç **sinyalle** taşınıyor; slotlar main thread'de
+- [ ] Worker `self.isci` ile **saklanıyor** (referans tuzağı yok)
+- [ ] İşlenen dosyalar **model/view** (`QStringListModel` + `QListView`) ile gösteriliyor
+- [ ] İşlem sürerken pencere **donmuyor** (sürüklenebiliyor)
+- [ ] Görünüm **QSS** ile stillenmiş
+- [ ] `pyinstaller --onefile --windowed` ile paketlenip açılıyor
+
+<Callout type="ipucu">
+**Pro Mod:** `uv pip install pyqt5 pyinstaller`. Parçaları tek dosyada birleştir, gerçek bir klasörü `os.listdir(...)` ile tara ve çalıştır:
+
+```bash
+uv run python dosya_araci.py
+pyinstaller --onefile --windowed dosya_araci.py
+```
+
+Büyük bir klasörle dene; ilerleme çubuğu dolarken pencereyi sürükleyebildiğini gör — donmuyor demektir.
+</Callout>
+
+## ✏️ Alıştırma
+
+İlerleme yüzdesi hesaplayan saf mantığı yaz — worker bunu `emit` etmek için kullanır.
+
+<Exercise
+  id="41-gui/proje-qt-dosya-isleyici/ex1"
+  prompt="toplam 8 dosya, su ana kadar 6 tanesi islendi. Yuzde ilerlemeyi (0-100, tam sayi) 'yuzde' degiskenine hesapla. Ayrica 4 dosyadan 4'u bitince yuzde 100 olmali — onu da 'tam' degiskenine hesapla."
+  starterCode={`islenen, toplam = 6, 8\n# yuzde = ...\n\nislenen2, toplam2 = 4, 4\n# tam = ...`}
+  tests={`assert yuzde == 75\nassert tam == 100`}
+  hintOnFail={`yuzde = int(islenen / toplam * 100)\ntam = int(islenen2 / toplam2 * 100)`}
+  solution={`islenen, toplam = 6, 8\nyuzde = int(islenen / toplam * 100)\n\nislenen2, toplam2 = 4, 4\ntam = int(islenen2 / toplam2 * 100)`}
+/>
+
+## 📝 Özet
+- İş mantığını **arayüzsüz** saf fonksiyon yap → test edilebilir, taşınabilir
+- Worker **`QThread`** içinde; ilerleme/sonuç **sinyalle** taşınır, slotlar main thread'de
+- Worker'ı **`self.isci`** ile sakla (referans tuzağından kaçın)
+- İşlenen dosyalar **model/view** (`QStringListModel` + `QListView`) ile gösterilir
+- **`QProgressBar`** sinyalle güncellenir; işlem sürerken pencere donmaz
+- **QSS** ile modern görünüm; **PyInstaller** ile tek dosyaya paketle

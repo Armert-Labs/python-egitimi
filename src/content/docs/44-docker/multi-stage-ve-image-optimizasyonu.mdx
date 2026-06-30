@@ -1,0 +1,151 @@
+---
+title: Multi-stage Build ve İmaj Optimizasyonu
+description: "Multi-stage build derinlemesine, uv ile build/runtime ayrımı, base image seçimi (slim/alpine/distroless) ve layer cache stratejisi"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir Docker imajını **1 GB'tan ~180 MB'a** indirmeyi öğreneceksin. Bunun için dört araç var: **multi-stage build** (çok aşamalı yapı), **uv** ile build ve runtime ayrımı, doğru **base image** (temel imaj) seçimi ve **layer cache** (katman önbelleği) stratejisi. Küçük imaj sadece "şık" değil; **maliyet** (depolama + indirme) ve **güvenlik** (az araç = az açık) meselesidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Taşınırken eşya seçmek:** Yeni eve taşınıyorsun. Bütün evi olduğu gibi kamyona doldurabilirsin — matkap, boya kutuları, ambalaj kartonları dahil. Ama varınca o ağırlığı her gün taşırsın.
+
+**Multi-stage build**, taşınmanın iki odasıdır: **hazırlık odasında** (builder) matkabı kullanır, mobilyayı monte edersin. **Yeni eve** (final imaj) ise sadece **monte edilmiş mobilyayı** götürürsün — matkap hazırlık odasında kalır. Sonuç: aynı kullanışlı ev, ama taşıdığın yük üçte bir.
+</Callout>
+
+## 📖 Kavram
+
+**Multi-stage build**, tek bir `Dockerfile` içinde birden çok `FROM` satırı kullanmaktır. Her `FROM` yeni bir **aşama** başlatır. Son aşama dışındakiler sadece **ara işçilik** içindir; final imaja yalnızca `COPY --from=...` ile **seçtiğin dosyalar** taşınır, gerisi atılır.
+
+Üç kavramı netleştirelim:
+
+- **Base image (temel imaj) seçimi:** İmajın altına ne koyduğun boyutu belirler.
+  - `python:3.12` → ~1 GB (derleyiciler, git, build araçları dahil). Geliştirme için.
+  - `python:3.12-slim` → ~150 MB (sadece Python + minimum). **Çoğu üretim için doğru seçim.**
+  - `python:3.12-alpine` → ~50 MB ama `musl libc` kullanır; bazı C uzantılı paketler (`numpy`, `pandas`) derdi olabilir, derleme yavaşlar.
+  - `gcr.io/distroless/python3` → kabuk (shell) bile yok, sadece Python çalışma zamanı. **En güvenli**, en az saldırı yüzeyi; ama `apt`, `bash` yok — debug zor.
+- **uv ile build/runtime ayrımı:** **uv** (hızlı Python paket yöneticisi), bağımlılıkları builder aşamasında kurar; final aşamaya sadece kurulu `.venv` taşınır. uv'nin kendisi final imajda **olmak zorunda değil**.
+- **Layer cache (katman önbelleği):** Her `RUN`, `COPY`, `ADD` bir **katman** üretir. Bir katman değişirse, **altındaki tüm katmanlar** yeniden kurulur. Bu yüzden **az değişen şey üstte**, sık değişen kod **altta** olmalı.
+
+## 📄 Örnek: uv ile multi-stage Dockerfile
+
+```dockerfile
+# --- 1. ASAMA: bagimliliklari kur (builder) ---
+FROM python:3.12-slim AS builder
+
+# uv'yi resmi imajdan kopyala (pip'ten cok daha hizli)
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+
+# ONCE sadece kilit dosyalari kopyala -> cache dostu
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-dev
+
+# SONRA uygulama kodunu kopyala (sik degisen kisim en altta)
+COPY . .
+RUN uv sync --frozen --no-dev
+
+# --- 2. ASAMA: kucuk son imaj ---
+FROM python:3.12-slim
+
+WORKDIR /app
+# Builder'dan SADECE hazir sanal ortami ve kodu al
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app .
+
+# .venv'i PATH'e koy ki "python" dogru ortami kullansin
+ENV PATH="/app/.venv/bin:$PATH"
+
+CMD ["python", "-m", "app"]
+```
+
+Burada kritik olan **sıralama**: `pyproject.toml`/`uv.lock` koddan **önce** kopyalanıp `uv sync` çalıştırılır. Böylece sadece kodun değiştiği build'lerde pahalı paket kurulumu **cache'ten** gelir.
+
+`.dockerignore` dosyasını da unutma (yoksa `COPY . .` her şeyi imaja sokar):
+
+```text
+.git
+__pycache__/
+*.pyc
+.venv
+.pytest_cache
+.mypy_cache
+tests/
+*.md
+```
+
+## 🔬 Adım adım
+1. **Base image seç:** Çoğu durumda `python:3.12-slim`. Aşırı küçük gerekiyor ve C paketin yoksa `distroless` düşün.
+2. **İki aşama kur:** `AS builder` ile bağımlılıkları kur, final aşamada sadece `.venv`'i `COPY --from=builder` ile al.
+3. **Cache için sırala:** Önce `pyproject.toml`/`uv.lock` + `uv sync`, **sonra** `COPY . .`. Az değişen üstte.
+4. **`.dockerignore` yaz:** `.git`, `__pycache__`, `tests`, `.venv` gibi gereksizleri imaj dışında bırak.
+5. **Ölç:** `docker images` ile önce/sonra boyutu karşılaştır; `docker history <imaj>` ile hangi katmanın şişirdiğini gör.
+
+Layer cache'in neyi yeniden kurduğunu saf Python ile canlandıralım: hangi katman değişirse, altındaki her şey yeniden kurulur.
+
+<PyCell code={`# Docker katmanlari yukaridan asagi kurulur.
+# Bir katman degisirse, ALTINDAKI tum katmanlar cache'i kaybeder.
+katmanlar = [
+    "FROM python:3.12-slim",         # 0 - neredeyse hic degismez
+    "COPY pyproject.toml uv.lock",   # 1 - bagimlilik degisince
+    "RUN uv sync (PAHALI)",          # 2 - 1 degisince yeniden
+    "COPY . .  (uygulama kodu)",     # 3 - HER commit'te degisir
+]
+
+def build_et(degisen_index):
+    for i, ad in enumerate(katmanlar):
+        if i < degisen_index:
+            print(f"  CACHE  {ad}")
+        else:
+            print(f"  KURDU  {ad}")
+
+print("Senaryo A: sadece kod degisti (index 3)")
+build_et(3)
+print("  -> Pahali 'uv sync' CACHE'ten geldi, build saniyeler surdu.\\n")
+
+print("Senaryo B: requirements/uv.lock degisti (index 1)")
+build_et(1)
+print("  -> 'uv sync' yeniden kosuldu (kacinilmaz, bagimlilik degisti).\\n")
+
+print("DERS: pahali kurulumu, sik degisen 'COPY . .' USTUNE koy.")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`COPY . .`'yi `uv sync`'ten önce koymak:** O zaman her kod değişikliğinde bağımlılıklar **baştan** kurulur — build dakikalarca sürer. Önce kilit dosyaları kopyala + kur, **sonra** kodu kopyala.
+</Callout>
+
+<Callout type="uyari">
+**uv/derleyicileri final imajda bırakmak:** Builder aşamasında kurulan `uv`, `gcc` gibi araçlar **çalışmak için gerekli değil**. Final aşamaya sadece `.venv` + kodu taşı; aksi halde imaj boşuna şişer ve saldırı yüzeyi büyür.
+</Callout>
+
+<Callout type="uyari">
+**Düşünmeden alpine seçmek:** `alpine` küçük görünür ama `musl libc` yüzünden `numpy`/`pandas` gibi paketleri **kaynaktan derlemek** gerekebilir — build saatlerce sürer, imaj beklediğinden büyük çıkar. Veri/ML yığını varsa `slim` daha öngörülebilir.
+</Callout>
+
+## 📝 Alıştırma
+
+<Exercise
+  id="44-docker/multi-stage-ve-image-optimizasyonu/ex1"
+  prompt="yeniden_kurulan_katman(toplam, degisen_index) fonksiyonu yaz: toplam katman sayisi ve degisen katmanin index'i (0'dan baslar) verilince, yeniden kurulacak katman sayisini dondur. Kural: degisen katman ve onun ALTINDAKI tum katmanlar yeniden kurulur."
+  starterCode={`def yeniden_kurulan_katman(toplam, degisen_index):\n    # degisen dahil, altindaki her sey yeniden kurulur\n    pass`}
+  tests={`assert yeniden_kurulan_katman(4, 3) == 1, "en alt katman degisince sadece 1"\nassert yeniden_kurulan_katman(4, 1) == 3, "index 1 degisince 1,2,3 = 3 katman"\nassert yeniden_kurulan_katman(4, 0) == 4, "temel degisince hepsi"\nassert yeniden_kurulan_katman(5, 4) == 1`}
+  hintOnFail={`Yeniden kurulan katman sayisi = toplam - degisen_index. Cunku degisen index'ten itibaren sona kadar her sey yeniden kurulur.`}
+  solution={`def yeniden_kurulan_katman(toplam, degisen_index):\n    return toplam - degisen_index`}
+/>
+
+## 📝 Özet
+- **Multi-stage build:** builder aşamasında her şeyi kur, final aşamaya sadece `.venv` + kodu `COPY --from=` ile taşı
+- **Base image:** çoğu üretim için `slim`; en sıkı güvenlik için `distroless`; `alpine`'i C paketler yüzünden dikkatli seç
+- **uv:** bağımlılıkları builder'da kurar, final imajda uv'nin kendisi gerekmez; hızlı ve tekrarlanabilir (`--frozen`)
+- **Layer cache:** az değişen üstte (base, bağımlılıklar), sık değişen kod altta → hızlı build
+- **`.dockerignore`** ile `.git`/`__pycache__`/`tests` gibi gereksizleri imaj dışında bırak
+- Hedef: 1 GB'lık imajı ~180 MB'a indir → daha az depolama, daha hızlı indirme, daha küçük saldırı yüzeyi

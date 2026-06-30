@@ -1,0 +1,159 @@
+---
+title: Airflow ve dbt Pratiği
+description: "DAG / task / operator, idempotent task, XCom / sensor / backfill, dbt model / ref / test / contract ve breaking change yakalama"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Pipeline'ları **cron script** ile değil, profesyonel araçlarla yönetmeyi öğreneceksin. **Airflow** orkestrasyon (ne zaman, hangi sırada) sağlar: **DAG**, **task/operator**, **XCom**, **sensor**, **backfill**. **dbt** ambardaki dönüşümü yazılım disipliniyle yapar: **model**, **ref**, **test**, **contract** (sözleşme) — ve en önemlisi bir değişikliğin aşağıdaki modelleri **kırıp kırmadığını** önceden yakalamak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Orkestra şefi vs. tek tek müzisyenler:**
+
+- **Cron script** = her müzisyene "sen saat 3'te çal" demek. Biri gecikirse, biri susarsa kimsenin haberi olmaz; uyum bozulur.
+- **Airflow** = bir **orkestra şefi**. "Önce keman (extract), o bitince piyano (transform), o bitince davul (load)" diye **sırayı** ve **bağımlılığı** yönetir. Biri çökerse şef durur, haber verir, o parçayı yeniden çaldırır.
+- **dbt** = **nota düzeltmeni**. Her notayı (model) test eder; bir notayı değiştirince ona **bağlı** sonraki notaların bozulup bozulmadığını söyler.
+</Callout>
+
+## 📖 Kavram
+
+### Airflow
+- **DAG** (Directed Acyclic Graph — döngüsüz yönlü çizge): Görevlerin bağımlılık grafiği. "Önce A, sonra B, B bitince C." Döngü olamaz (A → B → A yasak).
+- **Task / Operator**: Bir adım. **Operator** adımın türüdür (`PythonOperator`, `BashOperator`); **task** o operator'ün DAG'daki örneğidir.
+- **Idempotent task**: Her task **yeniden çalıştırılabilir** olmalı (önceki ders!). Airflow bir task'ı otomatik retry eder; idempotent değilse retry veriyi bozar.
+- **XCom** (cross-communication): Task'lar arası küçük veri aktarımı ("extract 1200 satır çekti" bilgisini transform'a geçir). Büyük veri için değil — onu ambara yaz, sadece **referansı** (yol/tarih) XCom'la geçir.
+- **Sensor**: "Bir koşul gerçekleşene kadar bekle" task'ı. Örn. "kaynak dosya gelene kadar bekle, sonra başla."
+- **Backfill**: Bir DAG'ı geçmiş tarihler için çalıştırma. Idempotent task'larla güvenlidir.
+
+### dbt (data build tool)
+- **Model**: Bir `SELECT` sorgusu = bir tablo/görünüm. `models/gunluk_satis.sql` dosyası bir modeldir.
+- **ref**: Modeller arası bağımlılık. `{{ ref('ham_siparisler') }}` yazınca dbt, bu modelin ötekine bağlı olduğunu **anlar** ve doğru sırada çalıştırır (Airflow'un DAG'ı gibi, ama SQL modelleri arasında).
+- **test**: Veri kalitesi kontrolü. `unique`, `not_null`, `accepted_values` — "bu sütun benzersiz olmalı" gibi kuralları SQL üretmeden tanımlarsın.
+- **contract** (sözleşme): Bir modelin **çıktı şeması** sabittir; sütun adı/tipi sözleşmedir. Birisi bir sütunu silerse veya tipini değiştirirse dbt **çalışmadan önce** hata verir — buna **breaking change** (bozan değişiklik) yakalama denir.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+Airflow ve dbt tarayıcıda çalışmaz; tipik kod şöyle görünür.
+
+**Airflow — idempotent task + sensor + XCom içeren DAG:**
+
+```python
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from airflow.sensors.filesystem import FileSensor
+from datetime import datetime
+
+def extract(ti):
+    satir_sayisi = 1200                      # kaynaktan cek
+    ti.xcom_push(key="adet", value=satir_sayisi)   # kucuk bilgiyi XCom'a koy
+
+def load(ti, ds):                            # ds = calistirma tarihi (partition anahtari)
+    adet = ti.xcom_pull(key="adet")          # onceki task'tan al
+    # IDEMPOTENT: once bu gunun partition'ini sil, sonra yaz
+    print(f"{ds} partition overwrite, {adet} satir")
+
+with DAG("gunluk_satis", start_date=datetime(2026, 1, 1),
+         schedule="@daily", catchup=False) as dag:
+    bekle = FileSensor(task_id="dosya_bekle", filepath="/veri/satis.csv")
+    t_extract = PythonOperator(task_id="extract", python_callable=extract)
+    t_load = PythonOperator(task_id="load", python_callable=load)
+
+    bekle >> t_extract >> t_load   # sira: dosyayi bekle -> cek -> yaz
+```
+
+**dbt — ref + test + contract içeren model:**
+
+```yaml
+# models/schema.yml  -> contract ve testler
+models:
+  - name: gunluk_satis
+    config:
+      contract: { enforced: true }   # sema SOZLESME: sutun silme/tip degisimi -> hata
+    columns:
+      - name: gun
+        data_type: date
+        tests: [not_null]
+      - name: gunluk_toplam
+        data_type: numeric
+        tests: [not_null]
+```
+
+```sql
+-- models/gunluk_satis.sql  -> ref ile bagimlilik
+SELECT DATE(siparis_zamani) AS gun,
+       SUM(tutar)           AS gunluk_toplam
+FROM {{ ref('ham_siparisler') }}   -- dbt sirayi buradan anlar
+GROUP BY 1
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install apache-airflow dbt-core dbt-duckdb
+```
+
+Airflow'u `airflow standalone` ile ayağa kaldır; dbt için `dbt run` (modelleri kur), `dbt test` (kalite kontrol), `dbt build` (ikisi birden). Başlangıç için **dbt + DuckDB** ikilisi sunucusuz ve en kolayıdır.
+</Callout>
+
+## 🔬 Adım adım: breaking change'i yakalamak (çalışır)
+dbt contract'ın özü: bir modelin yeni şeması, ona **bağlı** modellerin beklediği sözleşmeyi bozuyor mu? Saf Python'la yakalayalım — silinen sütun veya değişen tip bir breaking change'tir:
+
+<PyCell code={`# Bir modelin cikti semasi: sutun_adi -> tip
+eski = {"id": "int", "tutar": "float", "sehir": "str"}
+yeni = {"id": "int", "tutar": "str"}     # 'sehir' silindi, 'tutar' tipi degisti
+
+def bozan_degisiklik(eski, yeni):
+    sorunlar = []
+    for ad, tip in eski.items():
+        if ad not in yeni:
+            sorunlar.append(f"SILINDI: {ad}")
+        elif yeni[ad] != tip:
+            sorunlar.append(f"TIP DEGISTI: {ad} ({tip} -> {yeni[ad]})")
+    return sorunlar
+
+sorunlar = bozan_degisiklik(eski, yeni)
+if sorunlar:
+    print("Breaking change yakalandi, deploy DURDURULDU:")
+    for s in sorunlar:
+        print("  -", s)
+else:
+    print("Sema uyumlu, devam.")`} />
+
+Gerçek dbt bunu `contract: enforced` ile **deploy'dan önce** yapar; CI (sürekli entegrasyon) bu testte takılırsa kod birleştirilmez — aşağı akıştaki raporlar hiç kırılmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Büyük veriyi XCom ile geçirmek:** XCom küçük metadata içindir (satır sayısı, dosya yolu, tarih). Bir DataFrame'i ya da binlerce satırı XCom'a koyarsan Airflow'un metadata veritabanı şişer ve yavaşlar. Büyük veriyi ambara/depoya yaz; XCom'la sadece **referansını** (yol veya partition tarihi) geçir.
+</Callout>
+
+<Callout type="uyari">
+**Task'ları idempotent yazmayıp retry'a güvenmek:** Airflow başarısız task'ı otomatik **yeniden dener**. Task append-only `INSERT` yapıyorsa, bu retry veriyi ikiye katlar. Her task partition-overwrite/MERGE ile idempotent olmalı; orkestrasyon güvenilirliği buna **bağlıdır**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/airflow-dbt/ex1"
+  prompt="dbt contract mantığı: eski ve yeni şema sözlüğünü (sütun -> tip) karşılaştırıp breaking change listesi döndüren bozan_degisiklik(eski, yeni) yaz. Silinen sütun için 'sil:<ad>', tip değişimi için 'tip:<ad>' ekle. Yeni sütun sorun değildir."
+  starterCode={`def bozan_degisiklik(eski, yeni):\n    sorunlar = []\n    # eski'deki her sutunu yeni'de ara\n    ...\n    return sorunlar`}
+  tests={`e = {"id": "int", "tutar": "float", "sehir": "str"}\ny = {"id": "int", "tutar": "str", "yeni_kolon": "int"}\nassert bozan_degisiklik(e, y) == ["tip:tutar", "sil:sehir"]\nassert bozan_degisiklik({"a": "int"}, {"a": "int"}) == []`}
+  hintOnFail={`for ad, tip in eski.items():\n    if ad not in yeni:\n        sorunlar.append("sil:" + ad)\n    elif yeni[ad] != tip:\n        sorunlar.append("tip:" + ad)`}
+  solution={`def bozan_degisiklik(eski, yeni):\n    sorunlar = []\n    for ad, tip in eski.items():\n        if ad not in yeni:\n            sorunlar.append("sil:" + ad)\n        elif yeni[ad] != tip:\n            sorunlar.append("tip:" + ad)\n    return sorunlar`}
+/>
+
+## 📝 Özet
+- **Airflow** = orkestra şefi: **DAG** ile sıra/bağımlılık, çökerse durur ve yeniden dener
+- **Operator** adımın türü, **task** onun DAG'daki örneği; **sensor** bir koşulu bekler
+- **XCom** = task'lar arası küçük metadata; büyük veri için değil (sadece referans geçir)
+- **Idempotent task** şart: Airflow retry eder, append-only task retry'da veriyi ikiler
+- **dbt** = **model** (SELECT = tablo), **ref** (bağımlılık/sıra), **test** (kalite), **contract** (şema sözleşmesi)
+- **Breaking change** = silinen sütun / değişen tip; contract bunu deploy'dan **önce** yakalar
+- Pro Mod: `uv pip install apache-airflow dbt-core dbt-duckdb`

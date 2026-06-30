@@ -1,0 +1,155 @@
+---
+title: "Qt Model/View: Büyük Veriyi Performanslı Gösterme"
+description: "QAbstractItemModel ile binlerce satırı donmadan gösterme ve veri-görünüm ayrımı"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir listeye 100 bin satır koyman gerekiyor. Hepsini tek tek widget olarak eklersen uygulama **donar** ve bellek şişer. Qt'nin **Model/View** mimarisi bu sorunu çözer: veriyi bir **model** tutar, görünüm (view) yalnızca **ekranda görünen** satırları modelden ister. Bu derste `QAbstractListModel`/`QAbstractTableModel` fikrini ve veri ile görünümün neden ayrıldığını öğreneceksin — ciddi masaüstü uygulamalarının ölçeklenme sırrı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphane ve görevli:** 100 bin kitabı (veri) masaya yığıp tek tek göstermeye kalkmazsın — masa çöker. Bunun yerine kitaplar **rafta** durur (model). Sen bir **görevliye** (view) "şu an gözümün önündeki 20 kitabı getir" dersin. Sayfayı kaydırınca görevli eski 20'yi rafa koyup yeni 20'yi getirir. Kütüphanede 100 bin de olsa, görevli her an sadece **20 kitap** taşır → hızlı kalır. View, kitapların tamamını asla aynı anda elinde tutmaz; modele "şu satırdaki veri ne?" diye **ihtiyaç oldukça** sorar.
+</Callout>
+
+## 📖 Kavram
+- **Model:** veriyi tutan ve "kaç satır var?", "şu satırdaki değer ne?" sorularına cevap veren nesne. Qt'de `QAbstractListModel` / `QAbstractTableModel` alt sınıflanır.
+- **View:** `QListView` / `QTableView` — veriyi çizen widget. Veriyi **kendi tutmaz**, modele sorar.
+- **Sanal kaydırma (lazy/virtual rendering):** View, yalnızca **görünür** satırlar için modele `data()` çağırır. 100 bin satır olsa da bir anda ~30 satır sorulur.
+- **Gerekli iki metot:**
+  - `rowCount()` → toplam satır sayısı.
+  - `data(index, role)` → o satır/sütundaki değeri döndürür (`role` neyin istendiğini söyler: gösterilecek metin, hizalama, renk...).
+- **Veri-görünüm ayrımı:** Aynı modeli birden çok view paylaşabilir; veri değişince tüm view'lar güncellenir.
+
+<Callout type="uyari">
+Gerçek `QTableView` **tarayıcıda çalışmaz**. Qt model kodunu statik okuyacağız; "sadece görünür satırı iste" mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 📄 QAbstractTableModel (statik)
+
+```python
+from PyQt5.QtCore import QAbstractTableModel, Qt
+
+class KisiModeli(QAbstractTableModel):
+    def __init__(self, veri):
+        super().__init__()
+        self._veri = veri              # ornek: [(ad, telefon), ...] 100.000 satir
+        self._basliklar = ["Ad", "Telefon"]
+
+    def rowCount(self, parent=None):
+        return len(self._veri)         # view kac satir oldugunu buradan ogrenir
+
+    def columnCount(self, parent=None):
+        return len(self._basliklar)
+
+    def data(self, index, role=Qt.DisplayRole):
+        # SADECE gorunur hucreler icin cagrilir
+        if role == Qt.DisplayRole:
+            return self._veri[index.row()][index.column()]
+        return None
+
+    def headerData(self, bolum, yon, role=Qt.DisplayRole):
+        if role == Qt.DisplayRole and yon == Qt.Horizontal:
+            return self._basliklar[bolum]
+        return None
+
+# Kullanim:
+# veri = [(f"Kisi {i}", f"555-{i:05}") for i in range(100_000)]
+# model = KisiModeli(veri)
+# tablo = QTableView()
+# tablo.setModel(model)     # 100.000 satir ANINDA acilir — cunku hepsi cizilmez
+```
+
+`tablo.setModel(model)` dediğinde Qt 100 bin satırı çizmez; sadece pencereye sığan ~30 satır için `data()` çağırır. Kaydırdıkça yeni satırları ister. Bu yüzden anında açılır.
+
+## ▶️ "Sadece Görüneni İste" Mantığı (saf Python)
+
+Model/View'in özü: view, modele tüm veriyi değil yalnızca **görünür pencereyi** sorar. Bir model ve ona "görünür aralığı" soran bir view taklidi yazalım — 100 bin satır olsa da sadece birkaçına dokunulduğunu göreceğiz:
+
+<PyCell code={`class Model:
+    def __init__(self, veri):
+        self._veri = veri
+        self.cagri_sayisi = 0          # data() kac kez cagrildi?
+
+    def row_count(self):
+        return len(self._veri)
+
+    def data(self, satir):
+        self.cagri_sayisi += 1         # her hucre erisimini sayalim
+        return self._veri[satir]
+
+class View:
+    def __init__(self, model):
+        self.model = model
+        self.ust = 0                   # gorunur pencerenin ust satiri
+
+    def ciz(self, gorunur=20):
+        # SADECE gorunur araligi modelden iste
+        alt = min(self.ust + gorunur, self.model.row_count())
+        return [self.model.data(s) for s in range(self.ust, alt)]
+
+# 100.000 satirlik dev veri
+veri = [f"Kisi {i}" for i in range(100_000)]
+model = Model(veri)
+view = View(model)
+
+ilk_sayfa = view.ciz()                 # sadece 20 satir cizilir
+print("Ilk satir:", ilk_sayfa[0])
+print("Son gorunur:", ilk_sayfa[-1])
+print("Toplam satir:", model.row_count())
+print("data() cagrisi:", model.cagri_sayisi, "(100.000 degil!)")`} />
+
+Toplam 100 bin satır olmasına rağmen `data()` yalnızca **20 kez** çağrıldı. Donmama sırrı bu: view, görmediğin satırlara hiç dokunmaz.
+
+## 🔬 Adım adım
+1. **Modeli yaz:** `QAbstractTableModel` alt sınıfla; veriyi `__init__`'te al, `self._veri`'de tut.
+2. **`rowCount` / `columnCount`:** Kaç satır/sütun olduğunu döndür (veriden say).
+3. **`data(index, role)`:** İstenen hücrenin değerini döndür; `role == DisplayRole` ise gösterilecek metni ver.
+4. **View'a bağla:** `tablo = QTableView(); tablo.setModel(model)`.
+5. **Veri değişince haber ver:** Satır eklerken `beginInsertRows`/`endInsertRows`, tümü değişince `beginResetModel`/`endResetModel` çağır ki view yenilensin.
+
+<Callout type="ipucu">
+**Pro Mod:** `uv pip install pyqt5`. Bir `QTableView` + `KisiModeli` ile 100 bin satırlık veriyi yükle ve **anında** açıldığını gör. Karşılaştır: aynı veriyi `QTableWidget`'a tek tek `setItem` ile koymayı dene — saniyelerce donar. Model/View'in farkı budur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`QTableWidget`'a binlerce `setItem`:** "Widget" sürümü (`QTableWidget`/`QListWidget`) her hücre için gerçek nesne yaratır → binlerce satırda donar ve bellek şişer. Büyük veride **her zaman** Model/View (`QTableView` + model) kullan.
+</Callout>
+
+<Callout type="uyari">
+**`data()` içinde ağır iş:** `data()` görünür her hücre için, kaydırdıkça defalarca çağrılır. İçinde dosya okuma/hesap yaparsan kaydırma takılır. `data()` sadece hazır veriyi **döndürmeli**, üretmemeli.
+</Callout>
+
+<Callout type="uyari">
+**Veriyi sessizce değiştirmek:** `self._veri`'yi doğrudan değiştirip view'a haber vermezsen ekran güncellenmez. Değişiklikte `beginInsertRows`/`endResetModel` gibi bildirimleri çağırmalısın.
+</Callout>
+
+## ✏️ Alıştırma
+
+View'in sadece görünür aralığı modelden istediğini doğrula: belirli bir pencere için kaç `data()` çağrısı yapıldığını hesapla.
+
+<Exercise
+  id="41-gui/qt-model-view/ex1"
+  prompt="Model ve View siniflari verildi. 50.000 satirlik veri var, gorunur pencere 30 satir. view.ciz(30) cagir ve modelin yaptigi data() cagri sayisini 'cagri' degiskenine al. 30 olmali (50.000 degil)."
+  starterCode={`class Model:\n    def __init__(self, veri):\n        self._veri = veri\n        self.cagri_sayisi = 0\n    def row_count(self): return len(self._veri)\n    def data(self, s):\n        self.cagri_sayisi += 1\n        return self._veri[s]\n\nclass View:\n    def __init__(self, model):\n        self.model = model\n        self.ust = 0\n    def ciz(self, gorunur):\n        alt = min(self.ust + gorunur, self.model.row_count())\n        return [self.model.data(s) for s in range(self.ust, alt)]\n\nveri = [i for i in range(50_000)]\nmodel = Model(veri)\nview = View(model)\n# view.ciz(...) cagir\n# cagri = ...`}
+  tests={`assert cagri == 30`}
+  hintOnFail={`view.ciz(30)\ncagri = model.cagri_sayisi`}
+  solution={`class Model:\n    def __init__(self, veri):\n        self._veri = veri\n        self.cagri_sayisi = 0\n    def row_count(self): return len(self._veri)\n    def data(self, s):\n        self.cagri_sayisi += 1\n        return self._veri[s]\n\nclass View:\n    def __init__(self, model):\n        self.model = model\n        self.ust = 0\n    def ciz(self, gorunur):\n        alt = min(self.ust + gorunur, self.model.row_count())\n        return [self.model.data(s) for s in range(self.ust, alt)]\n\nveri = [i for i in range(50_000)]\nmodel = Model(veri)\nview = View(model)\nview.ciz(30)\ncagri = model.cagri_sayisi`}
+/>
+
+## 📝 Özet
+- **Model/View:** veri modelde durur, view yalnızca **görünür** satırları ister → büyük veride donmaz
+- Model: `QAbstractTableModel` alt sınıfı; `rowCount`, `columnCount`, `data(index, role)` yazılır
+- View: `QTableView`/`QListView`; `setModel(model)` ile bağlanır, veriyi kendi tutmaz
+- 100 bin satır **anında** açılır; `data()` sadece görünen hücreler için çağrılır
+- Büyük veride `QTableWidget`/`setItem` **yapma** — donar; Model/View kullan
+- Veri değişince `beginInsertRows`/`endResetModel` ile view'a **haber ver**

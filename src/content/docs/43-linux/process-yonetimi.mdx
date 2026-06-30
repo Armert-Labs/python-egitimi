@@ -1,0 +1,126 @@
+---
+title: Process (Süreç) Yönetimi
+description: ps, top, htop, kill, nohup, jobs, fg, bg — donmuş veya kaynak yiyen üretim sürecini teşhis edip durdurmak
+sidebar:
+  order: 1.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Çalışan programları (**process** / süreç) görmeyi, kaynak (CPU/bellek) tüketenleri bulmayı ve gerektiğinde durdurmayı öğreneceksin: `ps`, `top`/`htop` (canlı izleme), `kill` ve sert versiyonu `kill -9`, arka planda kalıcı çalıştırma `nohup`, terminal işlerini yönetme `jobs`/`fg`/`bg`. Donmuş veya sunucuyu yiyen bir üretim sürecini teşhis edip öldürmek temel müdahaledir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir restoranın mutfağı:** Her tencere (process) ocakta yer kaplar (CPU) ve malzeme tüketir (bellek). `ps`/`top`, şefin mutfağa şöyle bir bakıp "hangi tencere taşıyor, hangisi yanıyor?" diye görmesidir. `kill`, garsona "şu siparişi nazikçe iptal et, tezgahı toplasın" demektir. `kill -9` ise tencereyi doğrudan ocaktan kaldırıp çöpe atmaktır — hızlıdır ama içindekiler dökülür (kaydedilmemiş iş kaybolur).
+</Callout>
+
+## 📖 Kavram
+Bilgisayarda çalışan her program bir **process**'tir ve her birinin benzersiz bir numarası vardır: **PID** (Process ID). Süreçleri yönetmek bu PID üzerinden olur.
+
+Temel araçlar:
+
+- **`ps`** — o anki süreçlerin bir **fotoğrafını** verir (anlık liste). Sık kalıp: `ps aux`.
+- **`top`** / **`htop`** — süreçleri **canlı** ve sıralı gösterir (en çok CPU/bellek üstte). `htop` renkli ve daha kolaydır.
+- **`kill PID`** — sürece "kibarca kapan" sinyali (SIGTERM) gönderir; süreç temizlik yapıp çıkar.
+- **`kill -9 PID`** — "şimdi öl" sinyali (SIGKILL). Süreç temizlik yapamaz; **son çare**.
+- **`nohup ... &`** — süreci terminal kapansa bile çalışmaya devam edecek şekilde başlatır.
+- **`jobs` / `fg` / `bg`** — aynı terminaldeki işleri yönetir: listele, öne al (foreground), arkaya at (background).
+
+İş akışı genelde şu: önce **bul** (`top`/`ps`), sonra **karar ver** (gerçekten takılmış mı?), en son **durdur** (`kill`, gerekirse `kill -9`).
+
+## 💻 Komut Örneği
+
+Bu komutlar gerçek bir terminalde çalışır (tarayıcıda değil):
+
+```bash
+# Tum surecleri detayli listele
+ps aux
+
+# Sadece 'python' iceren surecleri bul (pipe ile suzme)
+ps aux | grep python
+
+# Canli izle: en cok CPU/bellek yiyeni gor (q ile cik)
+top
+# ya da daha okunakli:
+htop
+
+# PID'i 4012 olan sureci kibarca durdur
+kill 4012
+
+# Yanit vermiyorsa son care: zorla oldur
+kill -9 4012
+
+# Terminal kapansa bile calismaya devam et, ciktiyi dosyaya yaz
+nohup python uzun_is.py > cikti.log 2>&1 &
+
+# Bu terminaldeki arka plan islerini gor
+jobs
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Donmuş bir süreci kendin canlandır. Bir terminalde sonsuz döngü başlat (`python -c "while True: pass"`), başka terminalde `top` ile onu bul (CPU %100), PID'ini al ve önce `kill PID`, cevap vermezse `kill -9 PID` ile durdur. Bir işi öne/arkaya almak için: `Ctrl+Z` (durdur), `bg` (arkada devam ettir), `fg` (öne al).
+</Callout>
+
+## 🔬 Adım adım
+1. **Bul:** `top` veya `htop` aç, en üstteki (en çok kaynak yiyen) süreci ve PID'ini not et.
+2. **Doğrula:** Gerçekten sorun mu? Bazı süreçler kısa süre yüksek CPU kullanır ve normaldir. Birkaç saniye izle.
+3. **Kibar dur:** `kill PID` ile SIGTERM gönder. Çoğu uygulama bunu yakalayıp düzgün kapanır (açık dosyaları kaydeder, bağlantıları kapatır).
+4. **Direnirse:** Birkaç saniye sonra hâlâ duruyorsa `kill -9 PID` ile zorla öldür. Bunu **alışkanlık** yapma; veri kaybına yol açabilir.
+5. **Tekrarı önle:** Sürecin neden takıldığını `/var/log` veya kendi log'undan araştır.
+
+Bir "süreç tablosu" üzerinde en çok kaynak yiyeni bulma ve `kill` (tablodan düşürme) mantığı saf Python'dur:
+
+<PyCell code={`# 'ps aux' ciktisini taklit eden bir surec tablosu
+prosesler = [
+    {"pid": 101, "ad": "python",   "cpu": 4.2,  "mem": 120},
+    {"pid": 102, "ad": "gunicorn", "cpu": 88.5, "mem": 540},
+    {"pid": 103, "ad": "nginx",    "cpu": 1.1,  "mem": 60},
+    {"pid": 104, "ad": "postgres", "cpu": 12.0, "mem": 800},
+]
+
+# 'top' mantigi: en cok CPU yiyen surec
+en_yogun = max(prosesler, key=lambda p: p["cpu"])
+print("En cok CPU:", en_yogun["ad"], "(PID", en_yogun["pid"], ",", en_yogun["cpu"], "%)")
+
+# 'kill PID' mantigi: o PID'i tablodan dusur
+def kill(tablo, pid):
+    return [p for p in tablo if p["pid"] != pid]
+
+kalan = kill(prosesler, 102)
+print("kill 102 sonrasi kalan PID'ler:", [p["pid"] for p in kalan])`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hemen `kill -9` çekmek:** SIGKILL (`-9`) süreci aniden keser; süreç açık dosyaları kaydedemez, veritabanı işlemi yarıda kalabilir. Önce her zaman düz `kill` (SIGTERM) dene; sadece yanıt vermiyorsa `-9`'a geç.
+</Callout>
+
+<Callout type="uyari">
+**Yanlış PID'i öldürmek:** `ps aux | grep python` çıktısında `grep`'in kendisi de listede görünür ve PID'leri karıştırabilirsin. Öldürmeden önce sütunlara dikkatle bak; yanlış süreci kapatmak başka bir servisi düşürebilir.
+</Callout>
+
+<Callout type="uyari">
+**`nohup` ve `&` olmadan uzun iş başlatmak:** SSH oturumunda `python uzun_is.py` çalıştırıp terminali kapatırsan süreç de ölür. Kalıcı çalışması için `nohup ... &` kullan veya daha iyisi onu bir **servis** yap (systemd dersine bak).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/process-yonetimi/ex1"
+  prompt="prosesler listesinde en çok 'mem' kullanan sürecin 'pid' değerini 'hedef_pid' değişkenine ata."
+  starterCode={`prosesler = [{"pid": 1, "mem": 100}, {"pid": 2, "mem": 540}, {"pid": 3, "mem": 60}]\n# hedef_pid = ...`}
+  tests={`assert hedef_pid == 2`}
+  hintOnFail={`hedef_pid = max(prosesler, key=lambda p: p["mem"])["pid"]`}
+  solution={`prosesler = [{"pid": 1, "mem": 100}, {"pid": 2, "mem": 540}, {"pid": 3, "mem": 60}]\nhedef_pid = max(prosesler, key=lambda p: p["mem"])["pid"]`}
+/>
+
+## 📝 Özet
+- Her çalışan program bir **process**'tir; benzersiz numarası **PID**'dir
+- `ps aux` anlık liste, `top`/`htop` canlı sıralı izleme verir
+- `kill PID` kibar durdurma (SIGTERM); `kill -9 PID` zorla öldürme (SIGKILL, son çare)
+- `nohup ... &` terminal kapansa da çalışmaya devam ettirir
+- `jobs`/`fg`/`bg` ile terminal işlerini öne/arkaya alırsın
+- Akış: **bul → doğrula → kibar dur → direnirse zorla → sebebini araştır**

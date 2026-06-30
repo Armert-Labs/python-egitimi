@@ -1,0 +1,171 @@
+---
+title: Graceful Shutdown ve Entrypoint
+description: "SIGTERM ile graceful shutdown, HEALTHCHECK, restart policy, tini/dumb-init ile zombie process ve gunicorn/uvicorn worker"
+sidebar:
+  order: 3.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir container **kapatılırken veri kaybetmeden** durmayı öğreneceksin. Orchestrator (Docker/Kubernetes) bir container'ı durdururken ona **SIGTERM** sinyali gönderir. Bu sinyali yakalayıp uçuştaki işleri bitiren container'a **graceful** (zarif) denir. Ayrıca **HEALTHCHECK**, **restart policy**, **PID 1 / zombie process** sorunu ve **gunicorn/uvicorn** worker yapısını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kapanış saati gelen kasiyer:** Mağaza kapanıyor (orchestrator pod'u durduruyor). İki kasiyer tipi var:
+
+**Kaba kasiyer:** Saat gelince elindeki müşteriyi yarıda bırakıp ışıkları kapatır — müşterinin sepeti ortada kalır, ödeme yarım, **veri kaybı**.
+
+**Zarif kasiyer (graceful):** "Kapanıyoruz" anonsunu (SIGTERM) duyunca **yeni müşteri almaz**, ama sıradaki müşterilerin işlemini **bitirir**, sonra kasayı kapatır. Hiçbir işlem yarıda kalmaz. İyi container budur: SIGTERM'i duyar, yeni istek almaz, uçuştakileri tamamlar, sonra temiz çıkar.
+</Callout>
+
+## 📖 Kavram
+
+**Sinyaller:** Linux'ta süreçlere mesaj göndermenin yolu.
+- **SIGTERM (15):** "Lütfen düzgünce kapan." Orchestrator önce bunu yollar.
+- **SIGKILL (9):** "Hemen öl." SIGTERM'den sonra **grace period** (genelde 30 sn) içinde kapanmazsan zorla öldürülürsün — işte o zaman veri kaybedersin.
+
+**Graceful shutdown:** SIGTERM gelince: (1) yeni istek alma, (2) uçuştakileri bitir, (3) bağlantıları/DB'yi kapat, (4) `exit 0`.
+
+**PID 1 ve zombie process:** Container içinde ilk süreç **PID 1**'dir ve özel görevleri vardır: çocuk süreçler ölünce onları **reap** (toplama) etmek. Python'u doğrudan PID 1 yaparsan, alt süreçlerin **zombie** (ölmüş ama tablodan silinmemiş) olarak birikebilir ve sinyaller düzgün iletilmeyebilir. Çözüm: **tini** veya **dumb-init** gibi küçük bir init'i PID 1 yapmak; o, sinyalleri iletir ve zombie'leri temizler.
+
+**HEALTHCHECK:** Container'ın "sağ ama hasta" olup olmadığını anlamanın yolu. Tanımlarsan Docker periyodik kontrol eder, başarısızsa container'ı `unhealthy` işaretler.
+
+**Restart policy:** Container çökerse ne olsun? `no`, `on-failure`, `always`, `unless-stopped`.
+
+**gunicorn/uvicorn worker:** Tek Python süreci tek çekirdek kullanır. **gunicorn** (veya uvicorn worker'ları) birden çok **worker** süreci açar; **master** süreç SIGTERM'i alıp worker'lara graceful iletir.
+
+## 📄 Örnek: tini + graceful Dockerfile
+
+```dockerfile
+FROM python:3.12-slim
+
+# tini'yi init olarak ekle: sinyalleri iletir, zombie'leri temizler
+RUN pip install --no-cache-dir tini gunicorn uvicorn
+
+WORKDIR /app
+COPY . .
+RUN pip install --no-cache-dir -r requirements.txt
+RUN useradd --uid 10001 app
+USER 10001
+
+# Container saglik kontrolu
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+
+# tini PID 1 olur (--), gunicorn'u o baslatir
+ENTRYPOINT ["tini", "--"]
+CMD ["gunicorn", "app:app", \
+     "-k", "uvicorn.workers.UvicornWorker", \
+     "--workers", "4", \
+     "--bind", "0.0.0.0:8000", \
+     "--graceful-timeout", "30"]
+```
+
+Uygulama kodunda SIGTERM'i yakalamak (FastAPI/uvicorn bunu kendi yapar ama prensip):
+
+```python
+import signal
+
+kapaniyor = False
+
+def _sigterm(signum, frame):
+    global kapaniyor
+    kapaniyor = True
+    print("SIGTERM alindi: yeni istek yok, ucustakileri bitir")
+
+signal.signal(signal.SIGTERM, _sigterm)
+```
+
+Compose'da restart policy:
+
+```yaml
+services:
+  web:
+    image: benim-app:1.0
+    restart: unless-stopped   # cokerse yeniden baslat, elle durdurursam baslatma
+    stop_grace_period: 30s    # SIGTERM'den SIGKILL'e kadar bekleme
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Container'ın SIGTERM'e zarif tepki verdiğini gör:
+
+```bash
+docker run -d --name g benim-app:1.0
+docker stop g          # SIGTERM yollar, 10sn (varsayilan) bekler
+docker logs g          # "SIGTERM alindi... temiz cikis" gormalisi
+docker inspect g --format '{{.State.Health.Status}}'   # healthy?
+```
+</Callout>
+
+## 🔬 Adım adım
+1. **PID 1'i çöz:** `ENTRYPOINT ["tini", "--"]` ile init'i öne koy; o sinyalleri iletir, zombie'leri toplar.
+2. **SIGTERM'i yakala:** Uygulama (veya gunicorn/uvicorn) SIGTERM'de yeni istek almayı durdurur, uçuştakileri bitirir.
+3. **Grace period tanı:** SIGTERM ile SIGKILL arası süre (`stop_grace_period`/`terminationGracePeriodSeconds`) içinde işini bitir.
+4. **HEALTHCHECK ekle:** "Sağ ama hasta" durumu yakalansın; orchestrator unhealthy pod'u değiştirebilsin.
+5. **Restart policy belirle:** Üretimde genelde `unless-stopped`/`always`; geçici işlerde `on-failure`.
+
+SIGTERM'de drenajın (uçuştaki işleri bitirme) nasıl işlediğini saf Python ile canlandıralım.
+
+<PyCell code={`# Graceful shutdown: SIGTERM gelince yeni istek alma, ucustakileri bitir.
+kapaniyor = False
+ucustaki = ["odeme-1", "odeme-2", "odeme-3"]
+gelen_yeni = ["istek-A", "istek-B"]   # SIGTERM sonrasi gelenler
+
+def sigterm():
+    global kapaniyor
+    kapaniyor = True
+    print("** SIGTERM ** yeni istek REDDET, ucustakileri bitir\\n")
+
+# Normal calisma sirasinda orchestrator durdurmak istiyor:
+sigterm()
+
+# 1) Yeni gelenleri reddet (503 - henuz hazir degil / kapaniyoruz)
+for istek in gelen_yeni:
+    if kapaniyor:
+        print(f"  RED   {istek}  (503, baska pod'a gitsin)")
+
+# 2) Ucustakileri SONUNA kadar bitir (veri kaybi YOK)
+print()
+while ucustaki:
+    is_ = ucustaki.pop(0)
+    print(f"  BITTI {is_}  (commit edildi)")
+
+# 3) Temiz cikis
+print("\\nTum islemler tamam -> baglantilar kapandi -> exit 0")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**SIGTERM'i yutmak / dinlememek:** Sinyali yakalamazsan grace period dolar, orchestrator **SIGKILL** ile zorla öldürür; uçuştaki istek/transaction yarıda kalır → **veri kaybı**. Mutlaka SIGTERM'de drenaj yap.
+</Callout>
+
+<Callout type="uyari">
+**`CMD ["sh", "-c", "python app.py"]` kullanmak:** Shell formu sinyalleri çocuğa **iletmeyebilir** ve Python PID 1 olur. `exec` formu (`CMD ["python", "app.py"]`) + `tini` ENTRYPOINT kullan ki SIGTERM doğru sürece ulaşsın.
+</Callout>
+
+<Callout type="uyari">
+**HEALTHCHECK'i probe sanmak:** Docker `HEALTHCHECK` ile Kubernetes `livenessProbe` farklı katmanlardır. K8s'te container probe'ları **manifest**'te tanımlanır (sonraki ders); Dockerfile HEALTHCHECK'i tek başına Compose/Docker içindir.
+</Callout>
+
+## 📝 Alıştırma
+
+<Exercise
+  id="44-docker/graceful-shutdown-ve-entrypoint/ex1"
+  prompt="drenaj_yap(ucustaki, gelen, kapaniyor) fonksiyonu yaz: ucustaki ve gelen istek listeleri ile kapaniyor bayragi verilir. (kabul_edilen, reddedilen) ikilisi dondur. kapaniyor True ise gelenlerin HEPSI reddedilir, ucustakiler kabul edilir. kapaniyor False ise hepsi (ucustaki + gelen) kabul edilir, reddedilen bos."
+  starterCode={`def drenaj_yap(ucustaki, gelen, kapaniyor):\n    # (kabul_edilen_liste, reddedilen_liste) dondur\n    pass`}
+  tests={`k, r = drenaj_yap(['o1', 'o2'], ['a', 'b'], True)\nassert k == ['o1', 'o2'], "ucustakiler her zaman bitirilir"\nassert r == ['a', 'b'], "kapanirken yeni gelenler reddedilir"\nk2, r2 = drenaj_yap(['o1'], ['a'], False)\nassert k2 == ['o1', 'a'] and r2 == [], "normalde hepsi kabul"\nk3, r3 = drenaj_yap([], [], True)\nassert k3 == [] and r3 == []`}
+  hintOnFail={`kapaniyor True ise: kabul = list(ucustaki), reddedilen = list(gelen). Degilse: kabul = list(ucustaki) + list(gelen), reddedilen = [].`}
+  solution={`def drenaj_yap(ucustaki, gelen, kapaniyor):\n    if kapaniyor:\n        return list(ucustaki), list(gelen)\n    return list(ucustaki) + list(gelen), []`}
+/>
+
+## 📝 Özet
+- Orchestrator durdururken **SIGTERM** yollar; grace period içinde kapanmazsan **SIGKILL** ile zorla öldürülürsün
+- **Graceful shutdown:** yeni istek alma → uçuştakileri bitir → bağlantıları kapat → `exit 0`
+- **PID 1 sorunu:** Python'u doğrudan PID 1 yapma; **tini/dumb-init** ile sinyaller iletilir, zombie süreçler temizlenir
+- `CMD`/`ENTRYPOINT`'te **exec formu** (`["python", "app.py"]`) kullan ki sinyaller doğru ulaşsın
+- **HEALTHCHECK** "sağ ama hasta"yı yakalar; **restart policy** (`unless-stopped` vb.) çökünce davranışı belirler
+- **gunicorn/uvicorn:** master SIGTERM'i alır, worker'lara graceful iletir; `--graceful-timeout` ile drenaj süresi
+- Bunlar tarayıcıda değil **Pro Mod**'da denenir: `docker stop` + `docker logs` ile zarif çıkışı doğrula

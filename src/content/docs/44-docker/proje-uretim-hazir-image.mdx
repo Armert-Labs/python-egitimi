@@ -1,0 +1,198 @@
+---
+title: "Proje: Üretim-Hazır İmaj"
+description: "FastAPI uygulaması için multi-stage, non-root, Trivy ile taranmış, healthcheck'li ve graceful kapanan bir Dockerfile inşa et"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir FastAPI uygulaması için **üretime hazır** tek bir imaj artefaktı üreteceğiz. Bu proje, önceki dört dersi tek dosyada birleştirir: **multi-stage** (küçük imaj), **non-root + sertleştirme** (güvenlik), **HEALTHCHECK + graceful shutdown** (dayanıklılık) ve **Trivy taraması** (CVE kontrolü). Sonuç: ~180 MB, root değil, taranmış, SIGTERM'e zarif tepki veren bir imaj.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçuşa hazır uçak kontrolü:** Bir uçak kalkıştan önce **checklist**'ten geçer: yakıt (bağımlılıklar), ağırlık (imaj boyutu), kapılar kilitli mi (non-root), hasar var mı (CVE tarama), acil prosedürler hazır mı (graceful shutdown). Tek bir madde atlanırsa uçak kalkamaz. Bu projede de imajımızı bir **uçuş öncesi checklist**'inden geçireceğiz; her madde bir önceki dersin karşılığı.
+</Callout>
+
+## 🗺️ Plan
+1. **Uygulama:** Küçük bir FastAPI app — `/health`, `/ready` ve bir iş ucu.
+2. **Bağımlılıklar:** `pyproject.toml` / `requirements.txt`.
+3. **Dockerfile:** multi-stage (builder + final), non-root `USER`, `HEALTHCHECK`, `tini` ENTRYPOINT, gunicorn+uvicorn worker.
+4. **`.dockerignore`:** Gereksizleri imaj dışında tut.
+5. **Build + tara + çalıştır:** `docker build`, `trivy image`, `docker run` ile sertleştirme bayrakları.
+6. **Doğrula:** Boyut, kullanıcı, healthcheck, graceful kapanış.
+
+## 🧩 Parça 1: FastAPI uygulaması (`app.py`)
+
+```python
+from fastapi import FastAPI
+
+app = FastAPI()
+
+# Uygulama acilir acilmaz hazir degil olabilir (DB baglantisi vb.)
+_hazir = False
+
+@app.on_event("startup")
+async def basla():
+    global _hazir
+    # Gercekte: DB/cache baglan, modeli yukle...
+    _hazir = True
+
+@app.get("/health")        # liveness: surec ayakta mi?
+async def health():
+    return {"status": "ok"}
+
+@app.get("/ready")         # readiness: istek alabilir mi?
+async def ready():
+    if not _hazir:
+        return {"status": "starting"}, 503
+    return {"status": "ready"}
+
+@app.get("/topla")
+async def topla(a: int, b: int):
+    return {"sonuc": a + b}
+```
+
+## 🧩 Parça 2: Bağımlılıklar (`requirements.txt`)
+
+```text
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+gunicorn==23.*
+```
+
+## 🧩 Parça 3: `.dockerignore`
+
+```text
+.git
+__pycache__/
+*.pyc
+.venv
+tests/
+*.md
+.pytest_cache
+```
+
+## 🧩 Parça 4: Üretim Dockerfile'ı
+
+```dockerfile
+# ============ 1. ASAMA: builder ============
+FROM python:3.12-slim AS builder
+
+WORKDIR /app
+# Bagimliliklari ayri bir prefix'e kur ki tek seferde kopyalayabilelim
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# ============ 2. ASAMA: final ============
+FROM python:3.12-slim
+
+# tini: PID 1, sinyalleri iletir + zombie temizler
+RUN pip install --no-cache-dir tini
+
+# Non-root kullanici (sayisal UID)
+RUN useradd --uid 10001 --no-create-home app
+
+WORKDIR /app
+# Builder'dan SADECE kurulu paketleri al (derleyici/cache gelmez)
+COPY --from=builder /install /usr/local
+COPY --chown=app:app app.py .
+
+USER 10001
+EXPOSE 8000
+
+# Saglik kontrolu: /health'e bas
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"
+
+# tini PID 1; gunicorn master SIGTERM'i worker'lara graceful iletir
+ENTRYPOINT ["tini", "--"]
+CMD ["gunicorn", "app:app", \
+     "-k", "uvicorn.workers.UvicornWorker", \
+     "--workers", "4", \
+     "--bind", "0.0.0.0:8000", \
+     "--graceful-timeout", "30", \
+     "--access-logfile", "-"]
+```
+
+## 🧩 Parça 5: Build, tara, çalıştır
+
+```bash
+# 1) Imaji uret
+docker build -t uretim-api:1.0 .
+
+# 2) Boyutu gor (slim + multi-stage sayesinde kucuk olmali)
+docker images uretim-api:1.0
+
+# 3) CVE tara - HIGH/CRITICAL varsa CI'yi kir
+trivy image --severity HIGH,CRITICAL --exit-code 1 uretim-api:1.0
+
+# 4) Sertlestirilmis calistir
+docker run -d --name api \
+  --read-only --tmpfs /tmp \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  -p 8000:8000 \
+  uretim-api:1.0
+
+# 5) Graceful kapanisi test et
+docker stop api          # SIGTERM -> 30sn grace -> temiz cikis
+docker logs api          # gunicorn worker'larin graceful kapandigini gor
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Bu adımlar tarayıcıda çalışmaz; `docker` + `trivy` kurulu bir makinede dene. CI'da (GitHub Actions) `build` → `trivy --exit-code 1` → `push` sırası, **kritik açıklı imajın** asla registry'ye gitmemesini garanti eder.
+</Callout>
+
+## ✅ Kontrol Listesi
+Aşağıdaki simülasyon, imajının "üretime hazır mı?" checklist'ini puanlar.
+
+<PyCell code={`# Uretim-hazir imaj checklist'i: her madde bir onceki dersin karsiligi.
+checklist = {
+    "multi_stage":      True,   # builder + final
+    "slim_base":        True,   # python:3.12-slim
+    "non_root_user":    True,   # USER 10001
+    "read_only_run":    True,   # --read-only
+    "no_new_priv":      True,   # --security-opt
+    "healthcheck":      True,   # HEALTHCHECK
+    "tini_init":        True,   # PID 1 / zombie
+    "graceful_timeout": True,   # gunicorn --graceful-timeout
+    "trivy_temiz":      True,   # HIGH/CRITICAL yok
+    "dockerignore":     True,   # .dockerignore
+}
+
+gecen = [k for k, v in checklist.items() if v]
+kalan = [k for k, v in checklist.items() if not v]
+puan = round(100 * len(gecen) / len(checklist))
+
+print(f"Checklist: {len(gecen)}/{len(checklist)} madde gecti  (puan: %{puan})")
+if kalan:
+    print("Eksikler:", ", ".join(kalan))
+    print("-> Bu imaj HENUZ uretime hazir DEGIL.")
+else:
+    print("Tum maddeler gecti -> imaj uretime hazir.")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`--reload` veya tek uvicorn ile üretime çıkmak:** `uvicorn app:app --reload` geliştirme içindir. Üretimde **gunicorn + UvicornWorker** (çok worker) kullan; reload kapalı olsun.
+</Callout>
+
+<Callout type="uyari">
+**Tarama adımını CI'dan çıkarmak:** Build edip push etmek kolay; ama `trivy --exit-code 1` olmadan kritik açıklı imaj sessizce yayına gider. Tarama adımı **zorunlu** olsun.
+</Callout>
+
+<Callout type="uyari">
+**`/health` ve `/ready`'yi karıştırmak:** `/health` (liveness) sadece "süreç ayakta mı" der; `/ready` (readiness) bağımlılıklar hazır mı diye bakar. İkisini aynı yapmak, daha açılmamış pod'a trafik gönderilmesine yol açar.
+</Callout>
+
+## 📝 Özet
+- Tek imajda **dört dersi birleştirdik:** multi-stage + güvenlik + dayanıklılık + tarama
+- **Multi-stage + slim:** builder'dan sadece kurulu paketleri taşıdık → küçük imaj
+- **Non-root + read-only + cap-drop + no-new-privileges:** çalışma zamanı sertleştirme
+- **tini ENTRYPOINT + gunicorn graceful-timeout:** PID 1/zombie çözüldü, SIGTERM'e zarif kapanış
+- **HEALTHCHECK + `/health`/`/ready` ayrımı:** liveness ve readiness doğru kuruldu
+- **Trivy `--exit-code 1`:** kritik açıklı imaj CI'da engellendi
+- Tümü **Pro Mod**'da denenir; checklist'in her maddesi geçmeden imaj üretime hazır sayılmaz

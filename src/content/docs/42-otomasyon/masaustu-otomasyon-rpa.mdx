@@ -1,0 +1,127 @@
+---
+title: "Masaüstü Otomasyonu (RPA): pyautogui"
+description: Fare/klavye otomasyonu, ekran görüntüsü/görüntü eşleme ve API'si olmayan eski programları sürme; web dışı otomasyonun boyutu
+sidebar:
+  order: 4.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Her programın API'si yoktur. Eski bir muhasebe yazılımı, bir masaüstü uygulaması, web'i olmayan bir araç... Bunları otomatikleştirmenin tek yolu, **insan gibi** fareyi oynatıp klavyeden yazmaktır. Buna **RPA** (Robotic Process Automation — tekrarlayan masaüstü işlerini robotla yapma) denir. Bu derste `pyautogui` ile **fare/klavye kontrolü**, **ekran görüntüsü** alma ve **görüntü eşleme** (bir butonun ekranda nerede olduğunu resimle bulma) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Görünmez bir asistanın elleri:** API ile konuşmak, biriyle **telefonda** anlaşmaktır — net ve doğrudan. Ama bazı programların telefonu yok. O zaman görünmez bir asistana "şu köşedeki kaydet düğmesine **bak**, onu **bul**, üstüne **git** ve **tıkla**" dersin. RPA tam budur: gözleri **ekran görüntüsü**, elleri **fare ve klavye**dir. İnsan ne yapıyorsa onu taklit eder — bu yüzden hem güçlü hem kırılgandır.
+</Callout>
+
+## 📖 Kavram
+`pyautogui` ile masaüstü otomasyonunun parçaları:
+
+- **Fare kontrolü:** `moveTo(x, y)`, `click()`, `dragTo(...)` — imleci koordinata götürür ve tıklar/sürükler.
+- **Klavye kontrolü:** `write("metin")`, `press("enter")`, `hotkey("ctrl", "s")` — tuşlara basar.
+- **Ekran görüntüsü:** `screenshot()` ekranın o anki halini bir görüntü olarak alır.
+- **Görüntü eşleme:** `locateOnScreen("buton.png", confidence=0.9)` — bir buton resmini ekranda **arar** ve konumunu döndürür. Koordinatları sabit yazmak yerine, "şu görseli bul" demek pencere kaysa bile çalışır.
+- **Fail-safe (güvenlik freni):** İmleci ekranın sol-üst köşesine atınca pyautogui **durur** — kontrolden çıkan botu durdurmanın acil freni.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `pyautogui` gerçek bir ekran, fare ve klavye ister; tarayıcı ortamında **çalışmaz**. Kendi bilgisayarında:
+
+```bash
+uv pip install pyautogui opencv-python
+```
+
+`confidence` parametresi `opencv-python` gerektirir. Aşağıda eşleme **karar mantığını** saf Python ile deneyeceğiz.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Temel fare/klavye + güvenlik
+
+```python
+import pyautogui
+import time
+
+pyautogui.FAILSAFE = True      # imleci sol-ust kose -> acil dur
+pyautogui.PAUSE = 0.5          # her komuttan sonra yarim saniye bekle
+
+# Bir programa veri yaz, kaydet
+pyautogui.click(500, 300)              # bir alana tikla
+pyautogui.write("Aylik rapor", interval=0.05)
+pyautogui.hotkey("ctrl", "s")          # kaydet
+pyautogui.press("enter")
+```
+
+### Görüntü eşleme: butonu resimle bul
+
+```python
+# Koordinat yazmak yerine "kaydet butonu"nun resmini ekranda ara
+konum = pyautogui.locateOnScreen("kaydet_butonu.png", confidence=0.9)
+if konum is not None:
+    merkez = pyautogui.center(konum)
+    pyautogui.click(merkez)            # bulundu -> tikla
+else:
+    print("Buton ekranda bulunamadi (henuz yuklenmemis olabilir)")
+```
+
+## 🔬 Adım adım
+1. **Güvenliği aç:** `FAILSAFE = True` ve makul bir `PAUSE` ver — kontrolden çıkarsa durdurabil.
+2. **Hedefi gör:** Sabit koordinat yerine `locateOnScreen` ile butonun resmini ekranda bul; pencere kaysa da çalışır.
+3. **Eşleşmeyi doğrula:** `locateOnScreen` bulamazsa `None` döner. **Önce kontrol et**, sonra tıkla — yanlış yere tıklamak veri bozar.
+4. **Etkileş:** `click`/`write`/`hotkey` ile işi yap; her adımdan sonra programın tepki vermesini bekle.
+5. **Yavaş ve sağlam ol:** RPA kırılgandır; küçük beklemeler ve "öğe göründü mü?" kontrolleri güvenilirliği artırır.
+
+Görüntü eşlemenin **karar mantığını** saf Python ile canlandıralım. `locateOnScreen` bir **güven** skoru verir; eşik aşılırsa tıkla, değilse atla (yanlış yere tıklamamak için):
+
+<PyCell code={`# Bir ekran goruntusu eslemesinin "guven" skoruna gore karar.
+def eslesme_var_mi(guven, esik=0.8):
+    return guven >= esik
+
+# pyautogui.locateOnScreen genelde 0-1 arasi bir guven dondurur
+adaylar = [
+    {"ad": "kaydet_butonu", "guven": 0.95},
+    {"ad": "kapat_butonu",  "guven": 0.62},
+    {"ad": "giris_butonu",  "guven": 0.81},
+]
+
+for a in adaylar:
+    if eslesme_var_mi(a["guven"]):
+        print(f"TIKLA -> {a['ad']} (guven {a['guven']})")
+    else:
+        print(f"ATLA  -> {a['ad']} (guven {a['guven']} dusuk, riskli)")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sabit koordinatlara güvenmek:** `click(500, 300)` bugün çalışır, pencere kayınca veya çözünürlük değişince **yanlış yere** tıklar. Mümkünse `locateOnScreen` ile görsel eşleme kullan; koordinat son çare olsun.
+</Callout>
+
+<Callout type="uyari">
+**Eşleşmeyi kontrol etmeden tıklamak:** `locateOnScreen` `None` dönerken `center(None)` çağırmak çöker; ya da düşük güvenli bir eşleşmeye tıklamak **yanlış butona** basıp veri bozar. Her zaman `if konum is not None:` ile doğrula.
+</Callout>
+
+<Callout type="uyari">
+**Güvenlik freni olmadan çalıştırmak:** Yanlış kurulmuş bir RPA botu fareyi delicesine oynatıp zarar verebilir. `FAILSAFE = True` aç; imleci sol-üst köşeye atınca bot durur. API varsa RPA'ya hiç başvurma — RPA en kırılgan seçenektir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/masaustu-otomasyon-rpa/ex1"
+  prompt="tikla_mi fonksiyonu yaz: güven skoru eşikten büyük/eşitse True döndürsün. eşik varsayılan 0.8."
+  starterCode={`def tikla_mi(guven, esik=0.8):\n    # ...\n    pass`}
+  tests={`assert tikla_mi(0.9) == True\nassert tikla_mi(0.5) == False\nassert tikla_mi(0.8) == True`}
+  hintOnFail={`Tek satir yeter: return guven >= esik`}
+  solution={`def tikla_mi(guven, esik=0.8):\n    return guven >= esik`}
+/>
+
+## 📝 Özet
+- **RPA:** API'si olmayan masaüstü programları **insan gibi** sürmek (fare + klavye)
+- `pyautogui`: `click`/`write`/`hotkey` ile etkileşim, `screenshot` ile görme
+- **Görüntü eşleme** (`locateOnScreen` + `confidence`): sabit koordinat yerine butonu resimle bul
+- Eşleşmeyi **kontrol etmeden tıklama**; `None` veya düşük güven yanlış tıklama demek
+- **FAILSAFE** aç: imleci köşeye atınca acil dur
+- RPA en **kırılgan** otomasyon türüdür; API/web varsa önce onu kullan
+- Pro Mod: `uv pip install pyautogui opencv-python`

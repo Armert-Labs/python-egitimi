@@ -1,0 +1,165 @@
+---
+title: "PyInstaller İleri: Spec, Hidden Imports, Teşhis"
+description: "Spec dosyası, hidden imports, datas/binaries ve 'paketlendi ama çalışmıyor' teşhisi"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`pyinstaller --onefile` ile `.exe` ürettin ama açınca **hiçbir şey olmuyor** ya da "module not found" hatası veriyor. Gerçek projelerde PyInstaller'ın en çok zaman yediği nokta budur. Bu derste **spec dosyasını** (paketleme tarifi), **hidden imports** (gizli/görünmeyen bağımlılıklar), **datas/binaries** (veri ve ek dosyalar) konularını ve "paketlendi ama çalışmıyor" durumunu **adım adım teşhis etmeyi** öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Taşınma kolisi:** PyInstaller eşyanı (kodun + bağımlılıkları) bir koliye doldurur. Sorun şu: PyInstaller kolinin içine **sadece açıkça `import` ettiğin** şeyleri koyar. Ama bazı kütüphaneler eşyayı "dolaylı" çağırır (string ile, eklenti olarak) — PyInstaller bunları **göremez** ve koliye koymaz. Yeni evde o eşyayı ararsın, yoktur ("module not found"). Çözüm: PyInstaller'a "şunu da koliye ekle" demek (hidden imports). Bir de resim/veri dosyaların var — onları ayrıca **işaretlemezsen** koliye girmez (datas).
+</Callout>
+
+## 📖 Kavram
+- **`.spec` dosyası:** PyInstaller'ın **paketleme tarifi**. İlk çalıştırmada otomatik üretilir; tüm ayarları (giriş dosyası, gizli importlar, ek veriler, ikon, konsol) burada düzenleyip `pyinstaller uygulama.spec` ile tekrar çalıştırırsın. Karmaşık projeler komut bayrağı yerine spec ile yönetilir.
+- **Hidden imports:** PyInstaller statik analizle göremediği importlar. `import` satırı yerine string ile yüklenen modüller (`importlib`, eklenti sistemleri, bazı `pandas`/`scipy`/`PyQt` parçaları). `--hidden-import modul_adi` veya spec'te `hiddenimports=[...]`.
+- **`datas`:** koda dahil edilecek **veri dosyaları** (ikon, `.ui`, `.qss`, JSON, model dosyası). `--add-data "kaynak:hedef"` veya spec'te `datas=[("kaynak", "hedef")]`.
+- **`binaries`:** ek `.dll`/`.so`/`.dylib` gibi derlenmiş kütüphaneler.
+- **`--collect-all paket`:** bir paketin tüm alt modül + verisini topla (örn. `--collect-all pandas`).
+- **Yol sorunu:** Paketlenince dosya yolları değişir; veri dosyasına ulaşmak için `sys._MEIPASS` (PyInstaller'ın geçici açılma klasörü) kullanılır.
+
+<Callout type="uyari">
+PyInstaller bir **terminal/işletim sistemi** aracıdır → **tarayıcıda çalışmaz**. Komutları statik okuyacağız; "hangi modül koliye girdi mi?" teşhis mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 💻 Spec, Hidden Imports, Datas (terminal — statik)
+
+İlk paketleme bir `.spec` üretir. Onu açıp düzenlersin:
+
+```python
+# uygulama.spec (PyInstaller'in urettigi tarif — duzenlenebilir)
+a = Analysis(
+    ['uygulama.py'],
+    pathex=[],
+    binaries=[],
+    datas=[('logo.png', '.'), ('tema.qss', '.')],   # veri dosyalarini ekle
+    hiddenimports=['pandas._libs.tslibs.base'],       # gorunmeyen importu ekle
+    ...
+)
+```
+
+Komut satırından da verebilirsin (Windows'ta ayraç `;`, Mac/Linux'ta `:`):
+
+```bash
+# Hidden import ve veri dosyasi ile paketle (Mac/Linux ayraci ':')
+pyinstaller --onefile --windowed \
+  --hidden-import pandas._libs.tslibs.base \
+  --add-data "logo.png:." \
+  --add-data "tema.qss:." \
+  uygulama.py
+
+# Spec'i duzenledikten sonra tekrar paketlemek:
+pyinstaller uygulama.spec
+```
+
+Paket içindeki veri dosyasına **doğru yolla** erişmek gerekir:
+
+```python
+import sys, os
+
+def kaynak_yolu(goreli):
+    # Paketlenmisse sys._MEIPASS, degilse normal klasor
+    taban = getattr(sys, "_MEIPASS", os.path.abspath("."))
+    return os.path.join(taban, goreli)
+
+logo = kaynak_yolu("logo.png")     # hem gelistirmede hem pakette calisir
+```
+
+## 🔬 Teşhis: "Paketlendi Ama Çalışmıyor"
+
+```bash
+# 1) Once KONSOLLU paketle ki hatayi GORESIN (--windowed gizler)
+pyinstaller --onefile uygulama.py
+./dist/uygulama        # terminalden calistir, hata mesajini oku
+
+# 2) Hata "No module named X" ise: gizli import
+pyinstaller --onefile --hidden-import X uygulama.py
+
+# 3) Hata "file not found: logo.png" ise: veri dosyasi eksik
+pyinstaller --onefile --add-data "logo.png:." uygulama.py
+
+# 4) Buyuk paket (pandas/scipy/sklearn) eksik parca veriyorsa:
+pyinstaller --onefile --collect-all pandas uygulama.py
+```
+
+Anahtar kural: önce **`--windowed` olmadan** paketle ki hata mesajını terminalde okuyabilesin. `--windowed` konsolu gizler → hatayı göremezsin.
+
+## ▶️ "Koliye Ne Girdi?" Teşhis Mantığı (saf Python)
+
+PyInstaller'ın yaptığı işin özü: kodun ihtiyaç duyduğu modülleri toplamak ve eksikleri tespit etmek. Hangi modülün pakete girip girmediğini bulan minik bir teşhis yazalım:
+
+<PyCell code={`# Kodun GERCEKTE ihtiyac duydugu moduller
+gereken = {"json", "pandas", "pandas._libs.tslibs.base", "logo.png"}
+
+# PyInstaller'in OTOMATIK bulduklari (statik analizle goronenler)
+otomatik_bulunan = {"json", "pandas"}
+
+# Spec'te elle eklediklerimiz
+hidden_imports = {"pandas._libs.tslibs.base"}
+datas = {"logo.png"}
+
+pakete_giren = otomatik_bulunan | hidden_imports | datas
+
+# Eksik kalan = gereken ama pakete girmeyen -> calistirmada hata verir
+eksik = gereken - pakete_giren
+print("Pakete giren:", sorted(pakete_giren))
+print("Eksik (hata verir):", sorted(eksik))
+print("Paket calisir mi?", "EVET" if not eksik else "HAYIR")`} />
+
+`hidden_imports` ve `datas`'ı eklemeseydik `eksik` boş olmaz, paket "module/file not found" verirdi. Teşhisin özü: **gereken − pakete giren = eksik**.
+
+## 🔬 Adım adım
+1. **Konsollu paketle:** İlk denemede `--windowed` koyma → hatayı terminalde gör.
+2. **Hatayı oku:** "No module named X" → hidden import; "file not found" → datas eksik.
+3. **Ekle:** `--hidden-import X` veya `--add-data "dosya:hedef"` ekle (büyük paket için `--collect-all`).
+4. **Spec'e geç:** Çok ayar varsa `.spec` dosyasını düzenle, `pyinstaller uygulama.spec` ile çalıştır.
+5. **Yolu düzelt:** Veri dosyalarına `sys._MEIPASS` tabanlı `kaynak_yolu()` ile eriş.
+6. **Doğrula:** `dist/`'teki dosyayı **temiz** bir makinede/terminalde test et.
+
+<Callout type="ipucu">
+**Pro Mod:** `uv pip install pyinstaller`. Bir `pandas`/`PyQt5` kullanan uygulamayı paketle; ilk denemede büyük olasılıkla hidden import hatası alırsın. `--collect-all pandas` ve `--collect-all PyQt5` ile çöz. `--clean` bayrağı önceki `build/` artıklarını temizleyerek hatalı önbelleği önler.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İlk denemede `--windowed` kullanmak:** Konsolu gizlediği için hata mesajını göremezsin, "açılmıyor ama neden bilmiyorum" çıkmazına düşersin. Önce konsollu paketle, çalışınca `--windowed` ekle.
+</Callout>
+
+<Callout type="uyari">
+**Veri dosyasına normal yolla erişmek:** Paketlenince `open("logo.png")` çalışmaz; dosya `sys._MEIPASS` altındaki geçici klasördedir. Her zaman `kaynak_yolu()` gibi bir yardımcı kullan.
+</Callout>
+
+<Callout type="uyari">
+**`--add-data` ayracını karıştırmak:** Windows'ta ayraç `;`, Mac/Linux'ta `:`'tir. Yanlış ayraç sessizce yok sayılır, dosya pakete girmez. Platforma göre doğru ayracı kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+Teşhis mantığını uygula: gerekenler ile pakete girenlerden eksikleri bul.
+
+<Exercise
+  id="41-gui/pyinstaller-ileri-tesis/ex1"
+  prompt="gereken ve pakete_giren adli iki kume verildi. Eksik kalan modulleri (gereken ama pakete girmeyen) 'eksik' degiskenine (kume) ata. Paketin calisip calismayacagini ('calisir' = eksik bossa True) 'calisir' degiskenine ata."
+  starterCode={`gereken = {"json", "numpy", "scipy.special", "logo.png"}\npakete_giren = {"json", "numpy"}\n# eksik = ...\n# calisir = ...`}
+  tests={`assert eksik == {"scipy.special", "logo.png"}\nassert calisir is False`}
+  hintOnFail={`eksik = gereken - pakete_giren\ncalisir = (len(eksik) == 0)`}
+  solution={`gereken = {"json", "numpy", "scipy.special", "logo.png"}\npakete_giren = {"json", "numpy"}\neksik = gereken - pakete_giren\ncalisir = (len(eksik) == 0)`}
+/>
+
+## 📝 Özet
+- **`.spec` dosyası:** paketleme tarifi; karmaşık ayarları bayrak yerine burada yönet
+- **Hidden imports:** PyInstaller'ın göremediği (string/eklenti ile yüklenen) modüller → `--hidden-import`
+- **`datas`:** veri dosyaları (ikon, qss, json) → `--add-data "kaynak:hedef"` (Windows'ta `;`)
+- Pakette dosyaya **`sys._MEIPASS`** tabanlı yolla eriş; `open("logo.png")` çalışmaz
+- Teşhis: önce **konsollu** paketle → hatayı oku → eksiği ekle (`--hidden-import`/`--add-data`/`--collect-all`)
+- Çekirdek kural: **gereken − pakete giren = eksik**; eksik varsa paket çalışmaz

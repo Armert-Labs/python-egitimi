@@ -1,0 +1,168 @@
+---
+title: "Tkinter Yerleşim ve Durum: grid, StringVar, trace"
+description: "pack/grid/place seçimi, karıştırma tuzağı ve StringVar/trace ile arayüzü veriden türetme"
+sidebar:
+  order: 2.2
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İlk Tkinter dersinde her şeyi `pack()` ile alt alta dizdik. Gerçek arayüzlerde bu yetmez. Bu derste **üç yerleşim yöneticisini** (geometry manager) — `pack`, `grid`, `place` — ne zaman kullanacağını, neden aynı kapsayıcıda **karıştırılamayacaklarını** öğreneceksin. Ayrıca **`StringVar`/`IntVar`** ve **`trace`** ile arayüzü doğrudan veriden türetmeyi (data binding) göreceksin — yani değişkeni değiştir, etiket kendiliğinden güncellensin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üç farklı raf sistemi:** Eşyalarını dizmenin üç yolu var. `pack` bir **rafa sırayla dizmek** gibidir: üst üste/yan yana, "şuna yasla" dersin. `grid` bir **satranç tahtasıdır**: "3. satır, 2. sütun" diye tam konum verirsin — formlar için ideal. `place` ise eşyayı **çiviyle tam koordinata** asmak gibidir: "soldan 40 piksel, üstten 10". Aynı **dolaba** hem rafla hem satranç tahtasıyla dizmeye kalkarsan sistem kafayı yer (donar). Her dolapta **tek sistem** seçersin.
+</Callout>
+
+## 📖 Kavram
+- **`pack()`**: widget'ları bir kenara yaslayarak sırayla dizer. `side="top"/"left"`, `fill`, `expand` ile davranır. Basit, dikey/yatay şeritler için.
+- **`grid()`**: satır/sütun tablosu. `row=`, `column=`, `columnspan=`, `sticky=` ile hizalama. **Form ve tablolar için en iyisi.**
+- **`place()`**: kesin piksel/oran koordinatı. `x=`, `y=` veya `relx=`, `rely=`. Esnek değildir, pencere boyutu değişince bozulabilir — nadiren gerekir.
+- **Altın kural:** **Aynı kapsayıcı (parent) içinde `pack` ile `grid` karıştırılmaz** — Tkinter donar. Karmaşık düzeni `Frame` (çerçeve) kutularına bölersin; her `Frame` kendi içinde tek yönetici kullanır.
+
+**Durum bağlama (state binding):**
+- **`StringVar`/`IntVar`/`BooleanVar`**: değeri tutan özel Tkinter değişkenleri. Bir widget'a `textvariable=` ile bağlanır.
+- **`.get()` / `.set(...)`**: değeri okur/yazar.
+- **`.trace_add("write", geri_cagri)`**: değişken **her değiştiğinde** bir fonksiyon çağrılır → arayüzü veriden otomatik türetirsin.
+
+<Callout type="uyari">
+Gerçek Tkinter penceresi **tarayıcıda açılmaz**. Yerleşim kodunu statik okuyacağız; `StringVar`/`trace`'in mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 📄 grid ile Form (statik)
+
+```python
+import tkinter as tk
+
+pencere = tk.Tk()
+pencere.title("Giris Formu")
+
+# Satir 0: Kullanici adi
+tk.Label(pencere, text="Kullanici:").grid(row=0, column=0, sticky="e", padx=5, pady=5)
+tk.Entry(pencere).grid(row=0, column=1, padx=5, pady=5)
+
+# Satir 1: Sifre
+tk.Label(pencere, text="Sifre:").grid(row=1, column=0, sticky="e", padx=5, pady=5)
+tk.Entry(pencere, show="*").grid(row=1, column=1, padx=5, pady=5)
+
+# Satir 2: Buton iki sutuna yayilsin
+tk.Button(pencere, text="Giris").grid(row=2, column=0, columnspan=2, pady=10)
+
+pencere.mainloop()
+```
+
+`sticky="e"` etiketi hücrenin **sağına** (east) yaslar, böylece iki nokta üst üste hizalı durur. `columnspan=2` butonu iki sütun boyunca yayar. Bu hizalamayı `pack` ile yapmak çok zordur — formda `grid` kazanır.
+
+## 📄 StringVar + trace ile Canlı Bağlama (statik)
+
+```python
+import tkinter as tk
+
+pencere = tk.Tk()
+ad = tk.StringVar(value="")
+
+# Etiket dogrudan degiskene bagli — ad degisince kendiligindeen guncellenir
+tk.Label(pencere, textvariable=ad).pack()
+tk.Entry(pencere, textvariable=ad).pack()
+
+def ad_degisti(*_):
+    # ad her degistiginde calisir
+    pencere.title(f"Merhaba {ad.get()}" if ad.get() else "Bos")
+
+ad.trace_add("write", ad_degisti)
+pencere.mainloop()
+```
+
+`Entry` ve `Label` aynı `StringVar`'a bağlı: kullanıcı yazdıkça etiket **anında** değişir; tek satır bile yazmana gerek kalmaz. `trace_add` ise yan etki (başlığı güncelleme) ekler.
+
+## ▶️ Gözlemlenebilir Değişken Mantığı (saf Python)
+
+`StringVar` + `trace`'in özü: değeri tutan ve **her değiştiğinde dinleyenleri uyaran** bir kutu. Saf Python'la `set` çağrısında geri-çağrıları tetikleyen bir sınıf yazalım — Tkinter perde arkasında tam olarak bunu yapar:
+
+<PyCell code={`class Degisken:
+    def __init__(self, deger=""):
+        self._deger = deger
+        self._dinleyiciler = []
+
+    def get(self):
+        return self._deger
+
+    def set(self, yeni):
+        self._deger = yeni
+        for f in self._dinleyiciler:   # her degisimde dinleyiciler calisir
+            f(yeni)
+
+    def trace_add(self, fonksiyon):
+        self._dinleyiciler.append(fonksiyon)
+
+# Kullanim: etiketi degiskenden TURET
+etiket_yazisi = ""
+
+def etiketi_guncelle(yeni):
+    global etiket_yazisi
+    etiket_yazisi = f"Merhaba {yeni}" if yeni else "Bos"
+    print("[Label]", etiket_yazisi)
+
+ad = Degisken("")
+ad.trace_add(etiketi_guncelle)
+
+ad.set("Ada")     # Label otomatik guncellenir
+ad.set("Ayse")    # tekrar
+print("Son deger:", ad.get())`} />
+
+## 🔬 Adım adım
+1. **Yönetici seç:** Basit şerit → `pack`. Form/tablo → `grid`. Kesin koordinat (nadiren) → `place`.
+2. **Karıştırma:** Bir `Frame` içinde tek yönetici kullan. Karmaşık düzeni `Frame`'lere böl.
+3. **Hizala:** `grid`'de `sticky` (n/e/s/w) ile yaslama, `padx`/`pady` ile boşluk, `columnspan` ile yayma.
+4. **Veri bağla:** Değer için `StringVar`/`IntVar` oluştur, widget'a `textvariable=`/`variable=` ile bağla.
+5. **Türet:** `trace_add("write", fn)` ile değer değişince arayüzü/yan etkileri otomatik güncelle.
+
+<Callout type="ipucu">
+**Pro Mod:** Tkinter hazır gelir. Formu kaydedip çalıştır:
+
+```bash
+uv run python form.py
+```
+
+`grid` ile hizalı bir giriş formu yap, sonra `Entry`'lere bir `StringVar` bağlayıp yazdıkça başlığın değiştiğini gör.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aynı kapsayıcıda `pack` + `grid`:** Bir `Frame` içinde hem `pack()` hem `grid()` çağırırsan Tkinter çözümü bulamaz ve program **donar/yanıt vermez**. Her parent'ta tek yönetici; gerekiyorsa `Frame`'lere böl.
+</Callout>
+
+<Callout type="uyari">
+**`textvariable=` yerine elle güncelleme:** Etiketi `config(text=...)` ile elle güncelleyip bir de `StringVar` tutmak iki kaynak yaratır, senkron bozulur. Tek doğruyu seç: `StringVar`'a bağla, sadece `.set()` ile değiştir.
+</Callout>
+
+<Callout type="uyari">
+**`grid` ve `pack`'i pencere boyutuyla şişirmeyi unutmak:** Pencere büyüyünce widget'lar sabit kalır. `grid`'de `pencere.columnconfigure(1, weight=1)` ve `sticky="ew"`, `pack`'te `fill`/`expand` ile esneme kazandırırsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+Yukarıdaki `Degisken` sınıfını kullan: bir sayacı IntVar gibi tutup, her değiştiğinde "Sayac: N" metnini üreten bir dinleyici bağla.
+
+<Exercise
+  id="41-gui/tkinter-layout-state/ex1"
+  prompt="degisken sinifi verildi. 'sayac' adli bir Degisken(0) olustur. Ona bir dinleyici bagla: her set'te global 'gosterim' degiskenini f'Sayac: {yeni}' yapsin. Sonra sayac.set(3) cagir."
+  starterCode={`class Degisken:\n    def __init__(self, deger=0):\n        self._deger = deger\n        self._dinleyiciler = []\n    def get(self): return self._deger\n    def set(self, yeni):\n        self._deger = yeni\n        for f in self._dinleyiciler: f(yeni)\n    def trace_add(self, fonksiyon): self._dinleyiciler.append(fonksiyon)\n\ngosterim = ""\n# sayac = ...\n# dinleyici bagla ...\n# sayac.set(3)`}
+  tests={`assert gosterim == "Sayac: 3"\nassert sayac.get() == 3`}
+  hintOnFail={`def d(yeni):\n    global gosterim\n    gosterim = f"Sayac: {yeni}"\nsayac = Degisken(0); sayac.trace_add(d); sayac.set(3)`}
+  solution={`class Degisken:\n    def __init__(self, deger=0):\n        self._deger = deger\n        self._dinleyiciler = []\n    def get(self): return self._deger\n    def set(self, yeni):\n        self._deger = yeni\n        for f in self._dinleyiciler: f(yeni)\n    def trace_add(self, fonksiyon): self._dinleyiciler.append(fonksiyon)\n\ngosterim = ""\ndef d(yeni):\n    global gosterim\n    gosterim = f"Sayac: {yeni}"\nsayac = Degisken(0)\nsayac.trace_add(d)\nsayac.set(3)`}
+/>
+
+## 📝 Özet
+- Üç yerleşim yöneticisi: **`pack`** (şerit), **`grid`** (form/tablo), **`place`** (kesin koordinat)
+- **Aynı parent içinde `pack` + `grid` karıştırma** — Tkinter donar; `Frame`'lere böl
+- `grid`'de `sticky`, `padx/pady`, `columnspan`, `columnconfigure(weight=)` ile hizala ve esnet
+- **`StringVar`/`IntVar`** + `textvariable=` ile arayüzü **veriden türet** (data binding)
+- **`trace_add("write", fn)`** ile değer değişince yan etkileri otomatik tetikle
+- Tek doğru kaynak: değeri sadece `.set()` ile değiştir, elle `config` ile çakışma yaratma

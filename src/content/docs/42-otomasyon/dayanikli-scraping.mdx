@@ -1,0 +1,162 @@
+---
+title: "Dayanıklı İstek: Retry, Backoff ve Oturum"
+description: requests.Session, timeout, üstel backoff ile yeniden deneme ve bağlantı havuzu; gerçek dünyada ağ hataları kaçınılmazdır
+sidebar:
+  order: 1.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir istek **başarısız olabilir** — internet kopar, sunucu bir an meşgul olur, cevap gelmez. Bu derste isteği **dayanıklı** (resilient) yapmayı öğreneceksin: `timeout` ile sonsuza kadar beklememe, **yeniden deneme** (retry), **üstel backoff** (her denemede biraz daha uzun bekleme) ve `requests.Session` ile **oturum** + bağlantı havuzu. Mevcut dersler tek bir `time.sleep(1)` ile geçiştiriyordu; gerçek hayat bundan daha serttir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Meşgul birini aramak:** Bir arkadaşını arıyorsun, hat meşgul. Hemen tekrar tekrar art arda aramak hem kabadır hem işe yaramaz. Aklı başında insan **biraz bekler**, sonra tekrar dener; yine meşgulse **daha uzun** bekler. İşte **üstel backoff** budur: 1 saniye, sonra 2, sonra 4... Hat hâlâ açılmıyorsa bir noktada "şimdi olmuyor" deyip bırakırsın (max deneme). `timeout` ise "10 saniye çaldı, açan yok, kapatıyorum" demektir.
+</Callout>
+
+## 📖 Kavram
+Dayanıklı bir istek dört parçadan oluşur:
+
+1. **Timeout (zaman aşımı):** Sunucu hiç cevap vermezse, programın **sonsuza kadar donmasını** engeller. `requests.get(url, timeout=10)` → 10 saniyede cevap gelmezse hata fırlatır. **Her zaman koy.**
+2. **Retry (yeniden deneme):** Geçici bir hata (503, bağlantı kopması) olduğunda **tekrar dene**. Ama her hatayı değil: 404 (sayfa yok) tekrar denemekle düzelmez; 503/429/timeout gibi **geçici** hatalar denenir.
+3. **Backoff (geri çekilme):** Denemeler arasında **artan** süre bekle. Sabit bekleme yerine üstel: `taban * 2 ** deneme`. Üstüne küçük rastgele bir **jitter** (sallantı) eklemek, birçok botun aynı anda vurmasını dağıtır.
+4. **Session (oturum):** `requests.Session()` tek bir TCP bağlantısını **yeniden kullanır** (bağlantı havuzu). Çerezler ve başlıklar oturum boyunca taşınır. Aynı siteye yüzlerce istek atacaksan, her seferinde sıfırdan bağlanmaktan çok daha hızlıdır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `requests` gerçek ağ erişimi ister, tarayıcı ortamında çalışmaz. Kendi bilgisayarında:
+
+```bash
+uv pip install requests
+```
+
+Endüstride retry'ı elle yazmak yerine genelde `urllib3`'ün hazır `Retry` sınıfı kullanılır (aşağıda).
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Elle yazılmış dayanıklı istek
+
+```python
+import requests
+import time
+import random
+
+GECICI_KODLAR = {429, 500, 502, 503, 504}
+
+def dayanikli_get(oturum, url, max_deneme=5):
+    for deneme in range(max_deneme):
+        try:
+            yanit = oturum.get(url, timeout=10)
+            if yanit.status_code in GECICI_KODLAR:
+                raise requests.HTTPError(f"gecici hata {yanit.status_code}")
+            yanit.raise_for_status()   # 4xx (404 gibi) burada kalici hata olur
+            return yanit
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as hata:
+            if deneme == max_deneme - 1:
+                raise            # son deneme de patladi: pes et
+            bekle = min(0.5 * (2 ** deneme), 8) + random.uniform(0, 0.3)
+            print(f"deneme {deneme} basarisiz ({hata}); {bekle:.1f}s bekle")
+            time.sleep(bekle)
+```
+
+### Oturum (Session) + bağlantı havuzu
+
+```python
+oturum = requests.Session()
+oturum.headers.update({"User-Agent": "OgrenciBot/1.0"})
+
+for sayfa in range(1, 4):
+    yanit = dayanikli_get(oturum, f"https://site.com/liste?sayfa={sayfa}")
+    print(yanit.status_code)
+```
+
+### Hazır araç: urllib3 Retry (önerilen)
+
+```python
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+oturum = requests.Session()
+retry = Retry(
+    total=5,
+    backoff_factor=0.5,                       # 0.5, 1, 2, 4... saniye
+    status_forcelist=[429, 500, 502, 503, 504],
+    allowed_methods=["GET"],
+)
+oturum.mount("https://", HTTPAdapter(max_retries=retry))
+```
+
+## 🔬 Adım adım
+1. **Oturumu kur:** `requests.Session()` aç, ortak `User-Agent`'ı bir kere ayarla — tüm isteklerde taşınır.
+2. **Timeout ekle:** Her `get` çağrısına `timeout=10` ver. Bu olmadan tek bir takılı sunucu tüm botu dondurur.
+3. **Hatayı ayır:** Gelen hata **geçici mi** (503/429/timeout) yoksa **kalıcı mı** (404/403)? Sadece geçici olanları tekrar dene.
+4. **Backoff hesapla:** `taban * 2 ** deneme`, bir **tavanla** sınırla (sonsuza katlanmasın) ve küçük jitter ekle.
+5. **Sınırı koy:** `max_deneme`'ye ulaşınca pes et ve hatayı yukarı fırlat — sonsuz döngüye girme.
+
+Backoff ve retry **mantığını** saf Python ile canlı çalıştıralım. "Kararsız sunucu" bazen patlar; dayanıklı sarmalayıcı onu tekrar dener:
+
+<PyCell code={`import random
+
+random.seed(7)
+
+class GeciciHata(Exception):
+    pass
+
+def kararsiz_sunucu(istek_no):
+    # %55 ihtimalle gecici hata firlatir (gercek sunucu gibi)
+    if random.random() < 0.55:
+        raise GeciciHata("503 - sunucu mesgul")
+    return f"OK: istek {istek_no} cevabi geldi"
+
+def backoff_suresi(deneme, taban=0.5, tavan=8.0):
+    return min(taban * (2 ** deneme), tavan)   # ustel ama tavanli
+
+def dayanikli_iste(istek_no, max_deneme=6):
+    for deneme in range(max_deneme):
+        try:
+            return kararsiz_sunucu(istek_no)
+        except GeciciHata as hata:
+            bekle = backoff_suresi(deneme)
+            print(f"  deneme {deneme}: {hata} -> {bekle}s bekle (gercekte time.sleep)")
+    return "BASARISIZ: tum denemeler tukendi"
+
+print(dayanikli_iste(1))
+print("---")
+print("backoff sureleri:", [backoff_suresi(d) for d in range(6)])`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Timeout koymamak:** `timeout` vermezsen ve sunucu cevap vermezse, programın **sonsuza kadar** orada bekler. Tek bir sayfa tüm botu kilitler. Her ağ çağrısına mutlaka `timeout` ver.
+</Callout>
+
+<Callout type="uyari">
+**Her hatayı tekrar denemek:** 404 (sayfa yok) veya 403 (yasak) **kalıcı** hatalardır; 100 kez denesen de düzelmez, sadece sunucuyu yorar ve IP'ni bana yaklaştırır. Yalnızca 429/5xx ve timeout/bağlantı hatalarını tekrar dene.
+</Callout>
+
+<Callout type="uyari">
+**Sabit beklemeyle tekrar denemek:** Hemen veya sabit aralıkla tekrar denemek, zaten zorlanan sunucuyu daha da yorar. **Üstel backoff + jitter** kullan ki yük dağılsın ve sunucuya nefes aldır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/dayanikli-scraping/ex1"
+  prompt="bekleme fonksiyonu yaz: üstel backoff süresini döndürsün — taban*2**deneme, ama tavanı geçmesin. taban=1, tavan=30 varsayılan."
+  starterCode={`def bekleme(deneme, taban=1, tavan=30):\n    # ...\n    pass`}
+  tests={`assert bekleme(0) == 1\nassert bekleme(3) == 8\nassert bekleme(6) == 30`}
+  hintOnFail={`min(taban * 2 ** deneme, tavan) yeterli; 2**6=64 ama tavan 30 oldugu icin 30 doner`}
+  solution={`def bekleme(deneme, taban=1, tavan=30):\n    return min(taban * 2 ** deneme, tavan)`}
+/>
+
+## 📝 Özet
+- Gerçek dünyada ağ hataları **kaçınılmaz**; isteği dayanıklı yapmak senior işidir
+- **Timeout:** her çağrıya koy; sunucu susarsa botun donmasın
+- **Retry:** sadece **geçici** hataları (429/5xx/timeout) tekrar dene, 404/403'ü deneme
+- **Backoff:** `taban * 2 ** deneme`, bir **tavanla** sınırla, küçük **jitter** ekle
+- **Session:** `requests.Session()` bağlantıyı yeniden kullanır, çerez/başlık taşır, hızlandırır
+- Elle yazmak yerine `urllib3.util.retry.Retry` + `HTTPAdapter` hazır çözümü tercih et
+- Pro Mod: `uv pip install requests`

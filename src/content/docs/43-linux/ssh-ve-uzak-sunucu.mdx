@@ -1,0 +1,151 @@
+---
+title: SSH ve Uzak Sunucu
+description: SSH ile uzak sunucuya bağlanmak — anahtar tabanlı kimlik, ssh-keygen, ~/.ssh/config ve sudo/root mantığı
+sidebar:
+  order: 1.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Uzaktaki bir sunucuya güvenli bağlanmayı öğreneceksin: **SSH** (Secure Shell). Parola yerine neden **anahtar tabanlı kimlik** (public/private key) kullanıldığını, `ssh-keygen` ile anahtar üretmeyi, `~/.ssh/config` ile bağlantıları kısayollamayı ve **sudo/root** (yönetici yetkisi) mantığını göreceksin. Her uzak deployment ve debug oturumu SSH ile başlar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mühürlü mektup ve mum mührü:** Anahtar çiftin iki parçadır. **Private key** (özel anahtar) senin yüzüğündeki mühürdür — asla kimseye verilmez, hep sende kalır. **Public key** (açık anahtar) ise herkese dağıtabileceğin "bu mührün kalıbı"dır; sunucuya bırakırsın. Bağlanırken sunucu sana mühürlenecek bir mektup verir; sadece senin yüzüğün doğru izi bırakabildiği için sunucu "evet, bu gerçekten o" der. Parola gibi tahmin edilemez, çalınamaz.
+</Callout>
+
+## 📖 Kavram
+**SSH**, iki bilgisayar arasında **şifreli** bir terminal bağlantısı kurar. Uzak sunucuda komut çalıştırırsın, sanki klavyesinin başındaymışsın gibi.
+
+İki kimlik yöntemi:
+
+- **Parola ile:** Her bağlanışta şifre girersin. Tahmin/deneme saldırılarına açık, otomasyona uygun değil.
+- **Anahtar tabanlı (key-based):** Bir **anahtar çifti** üretirsin — **private key** (gizli, sende kalır) ve **public key** (sunucuya kopyalanır). Bağlantıda sunucu matematiksel olarak "sen gerçekten o musun?" diye doğrular, parola sorulmaz. Daha güvenli, otomasyon-dostu; üretim standardıdır.
+
+İlgili terimler:
+
+- **`ssh-keygen`** — anahtar çifti üreten komut. Önerilen tip: `ed25519`.
+- **`~/.ssh/config`** — sık bağlandığın sunucular için kısayol/ayar dosyası. `ssh prod` yazınca uzun adresi, kullanıcıyı, anahtarı buradan okur.
+- **root / sudo:** `root` sınırsız yetkili sistem yöneticisidir. Doğrudan `root` ile çalışmak risklidir; bunun yerine normal kullanıcıyla bağlanıp gereken komutta `sudo` (superuser do) ile geçici yetki alırsın.
+
+## 💻 Komut Örneği
+
+Bu komutlar gerçek bir terminalde çalışır (tarayıcıda değil):
+
+```bash
+# 1) Anahtar cifti uret (ed25519 onerilir)
+ssh-keygen -t ed25519 -C "mertcan@laptop"
+# ~/.ssh/id_ed25519 (gizli) ve id_ed25519.pub (acik) olusur
+
+# 2) Acik anahtari sunucuya kopyala (bir kerelik, parola ister)
+ssh-copy-id deploy@203.0.113.10
+
+# 3) Artik parolasiz baglan
+ssh deploy@203.0.113.10
+
+# 4) Tek komut calistir ve cik
+ssh deploy@203.0.113.10 "df -h"
+
+# 5) Yetki gereken komut: sudo ile
+ssh deploy@203.0.113.10 "sudo systemctl restart app"
+```
+
+`~/.ssh/config` ile uzun adresleri kısa isimlere bağlarsın:
+
+```text
+# ~/.ssh/config
+Host prod
+    HostName 203.0.113.10
+    User deploy
+    Port 22
+    IdentityFile ~/.ssh/id_ed25519
+
+Host db
+    HostName 203.0.113.20
+    User admin
+    Port 2222
+```
+
+Artık sadece `ssh prod` yazman yeterli — gerisini config'ten okur.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Ücretsiz bir bulut sunucu veya yerel bir sanal makine al, kendi anahtarını üret (`ssh-keygen`), açık anahtarı `ssh-copy-id` ile gönder ve parolasız bağlan. `~/.ssh/config`'e bir `Host` kısayolu ekle. Asla `id_ed25519` (private key) dosyanı bir yere yükleme; sadece `.pub` uzantılı olan paylaşılır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Anahtar üret:** `ssh-keygen -t ed25519` ile çift oluştur. Gizli olan sende kalır.
+2. **Açık anahtarı yerleştir:** `ssh-copy-id kullanici@sunucu` ile public key'i sunucuya bırak.
+3. **Bağlan:** `ssh kullanici@sunucu` — artık parola sormaz.
+4. **Kısayolla:** `~/.ssh/config`'e `Host` bloğu ekle; `ssh prod` ile bağlan.
+5. **Yetki al:** root gerektiren işlerde komutun başına `sudo` koy; doğrudan root ile bağlanma.
+
+`~/.ssh/config` dosyasını okuyup hangi isimle nereye bağlanılacağını çözmek saf Python'dur:
+
+<PyCell code={`import io
+
+# ~/.ssh/config dosyasini taklit edelim (gercek dosya yok -> StringIO)
+config_metni = """Host prod
+    HostName 203.0.113.10
+    User deploy
+    Port 22
+
+Host db
+    HostName 203.0.113.20
+    User admin
+    Port 2222
+"""
+
+dosya = io.StringIO(config_metni)
+
+sunucular = {}
+suanki = None
+for satir in dosya:
+    satir = satir.strip()
+    if not satir:
+        continue
+    anahtar, _, deger = satir.partition(" ")
+    if anahtar == "Host":
+        suanki = deger.strip()
+        sunucular[suanki] = {}
+    elif suanki is not None:
+        sunucular[suanki][anahtar] = deger.strip()
+
+# 'ssh prod' yazinca hangi adrese, hangi kullaniciyla baglanilir?
+for ad, ayar in sunucular.items():
+    print(f"ssh {ad}  ->  {ayar.get('User')}@{ayar.get('HostName')}:{ayar.get('Port')}")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Private key'i paylaşmak veya yüklemek:** `id_ed25519` (uzantısız, gizli) dosyan **asla** kimseyle paylaşılmaz, repoya konmaz, Slack'e atılmaz. Sadece `.pub` uzantılı **açık** anahtar dağıtılır. Gizli anahtar sızarsa tüm sunucu erişimin tehlikeye girer.
+</Callout>
+
+<Callout type="uyari">
+**Anahtar dosyası izinleri çok açık:** SSH, gizli anahtarın izni gevşekse (`644` gibi) güvenlik gereği bağlanmayı **reddeder**. Doğrusu `chmod 600 ~/.ssh/id_ed25519` (sadece sahip okuyup yazsın). `permission denied` benzeri SSH hataları çoğu zaman bundandır.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi root ile yapmak:** Doğrudan `root` kullanıcısıyla bağlanıp her komutu yetkiyle çalıştırmak, küçük bir hatanın (yanlış `rm`) tüm sistemi uçurmasına yol açar. Normal kullanıcıyla bağlan, sadece gerektiğinde `sudo` kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/ssh-ve-uzak-sunucu/ex1"
+  prompt="ayar sözlüğünden kullanıcı ve adresi alıp 'deploy@203.0.113.10' biçiminde 'baglanti' değişkenine ata."
+  starterCode={`ayar = {"User": "deploy", "HostName": "203.0.113.10"}\n# baglanti = ...`}
+  tests={`assert baglanti == "deploy@203.0.113.10"`}
+  hintOnFail={`baglanti = ayar["User"] + "@" + ayar["HostName"]`}
+  solution={`ayar = {"User": "deploy", "HostName": "203.0.113.10"}\nbaglanti = ayar["User"] + "@" + ayar["HostName"]`}
+/>
+
+## 📝 Özet
+- **SSH** uzak sunucuya şifreli terminal bağlantısı kurar; her deployment/debug burada başlar
+- **Anahtar tabanlı kimlik** parolaya tercih edilir: **private key** sende kalır, **public key** sunucuya gider
+- `ssh-keygen -t ed25519` ile çift üret, `ssh-copy-id` ile açık anahtarı yerleştir
+- `~/.ssh/config` ile `ssh prod` gibi kısayollar tanımlarsın
+- Gizli anahtar asla paylaşılmaz; izni `600` olmalı
+- root yerine normal kullanıcı + `sudo`; sınırsız yetki risklidir

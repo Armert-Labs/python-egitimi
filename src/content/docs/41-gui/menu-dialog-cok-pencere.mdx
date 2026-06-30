@@ -1,0 +1,184 @@
+---
+title: "Menü, Dialog ve Çok Pencereli Uygulama"
+description: "Menü çubuğu, dosya/onay/girdi dialog'ları ve sınıf-tabanlı çok pencereli mimari"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek pencerelik oyuncak örnekten **gerçek uygulama mimarisine** geçeceksin. Üç parça: (1) üstte bir **menü çubuğu** (Dosya, Düzen, Yardım); (2) **dialog** pencereleri — dosya seç, onay iste (Evet/Hayır), kullanıcıdan değer al; (3) **çok pencereli** yapıyı temiz tutmak için her pencereyi bir **sınıfa** koymak. Böylece kod büyüdükçe dağılmaz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Apartman ve daireler:** Küçük bir program tek odalı bir stüdyo gibidir — her şey aynı yerde. Uygulama büyüyünce stüdyo dağınıklaşır. Çözüm: her işlevi kendi **dairesine** (pencere = sınıf) koymak. Üstteki **menü çubuğu** apartmanın asansör paneli gibidir: hangi kata (işleve) gideceğini seçersin. **Dialog** ise kapıdaki kısa konuşmadır: "Kaydedilsin mi? (Evet/Hayır)" — kısa bir soru sorar, cevabı alır, kapanır. Ana hayat ana pencerede sürer; dialog'lar gelip geçer.
+</Callout>
+
+## 📖 Kavram
+- **Menü çubuğu (menu bar):** Tkinter'da `tk.Menu`. Ana menüye alt menüler (`Dosya`, `Yardım`) ve onların altına komutlar (`add_command`) eklenir.
+- **Dialog:** Kısa, amaca özel pencereler. Tkinter hazır olanları:
+  - `filedialog.askopenfilename()` → dosya seçtirir, yol döner.
+  - `messagebox.askyesno("Baslik", "Soru?")` → `True`/`False` döner.
+  - `simpledialog.askstring("Baslik", "Adin?")` → metin döner (veya `None`).
+- **Modal dialog:** Açıkken arkadaki pencereyi kilitler; cevap verilene kadar devam edilemez. Onay soruları genelde modaldır.
+- **Çok pencere:** İkinci pencere için `tk.Toplevel()` kullanılır (yeni `Tk()` **değil** — tek `Tk()` olur). Her pencereyi bir **sınıf** içinde toplamak kodu düzenli tutar.
+
+<Callout type="uyari">
+Menü ve dialog'lar gerçek pencere açar → **tarayıcıda çalışmaz**. Statik okuyacağız; menü/komut eşleşmesinin mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 📄 Menü + Dialog + Sınıf-Tabanlı Pencere (statik)
+
+```python
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog
+
+class AnaPencere:
+    def __init__(self, kok):
+        self.kok = kok
+        kok.title("Metin Araci")
+        self.etiket = tk.Label(kok, text="Dosya secilmedi")
+        self.etiket.pack(padx=20, pady=20)
+        self._menu_kur()
+
+    def _menu_kur(self):
+        menu = tk.Menu(self.kok)
+        dosya = tk.Menu(menu, tearoff=0)
+        dosya.add_command(label="Ac...", command=self.dosya_ac)
+        dosya.add_command(label="Ad Sor", command=self.ad_sor)
+        dosya.add_separator()
+        dosya.add_command(label="Cikis", command=self.cikis)
+        menu.add_cascade(label="Dosya", menu=dosya)
+        self.kok.config(menu=menu)
+
+    def dosya_ac(self):
+        yol = filedialog.askopenfilename()   # dosya sectirir
+        if yol:
+            self.etiket.config(text=yol)
+
+    def ad_sor(self):
+        ad = simpledialog.askstring("Soru", "Adin ne?")
+        if ad:
+            self.etiket.config(text=f"Merhaba {ad}")
+
+    def cikis(self):
+        if messagebox.askyesno("Onay", "Cikmak istiyor musun?"):
+            self.kok.destroy()
+
+kok = tk.Tk()
+uygulama = AnaPencere(kok)
+kok.mainloop()
+```
+
+Dikkat: tüm pencere bir **sınıf** (`AnaPencere`). Widget'lar `self.` ile saklanır → her metot onlara erişebilir. Menü komutları parantezsiz metotlara bağlanır (`command=self.dosya_ac`).
+
+## 📄 İkinci Pencere: Toplevel (statik)
+
+```python
+class AyarPenceresi:
+    def __init__(self, ana_kok):
+        self.pencere = tk.Toplevel(ana_kok)   # YENI Tk() DEGIL!
+        self.pencere.title("Ayarlar")
+        tk.Label(self.pencere, text="Ayar penceresi").pack(padx=20, pady=20)
+        tk.Button(self.pencere, text="Kapat",
+                  command=self.pencere.destroy).pack(pady=10)
+
+# Ana penceredeki bir butondan:
+# AyarPenceresi(self.kok)
+```
+
+İkinci pencere her zaman `Toplevel`'dir; ikinci bir `tk.Tk()` açmak iki ayrı olay döngüsü yaratır ve karışıklık çıkarır.
+
+## ▶️ Menü → Komut Eşleştirme Mantığı (saf Python)
+
+Menü çubuğunun özü: etiketleri komut fonksiyonlarına bağlayan bir tablo; kullanıcı bir etiket seçince ilgili komut çalışır. Dialog dönüşlerini de taklit edelim:
+
+<PyCell code={`# Menu: etiket -> komut tablosu
+secim_gunlugu = []
+
+def dosya_ac():
+    # Gercekte filedialog.askopenfilename() bir yol dondururdu
+    secim_gunlugu.append("Dosya acildi: notlar.txt")
+
+def ad_sor():
+    secim_gunlugu.append("Merhaba Ada")   # simpledialog donusu taklidi
+
+def cikis():
+    secim_gunlugu.append("Cikis onaylandi")
+
+menu = {
+    "Ac...": dosya_ac,
+    "Ad Sor": ad_sor,
+    "Cikis": cikis,
+}
+
+def menu_sec(etiket):
+    if etiket in menu:
+        menu[etiket]()          # secilen komutu calistir
+    else:
+        secim_gunlugu.append(f"(bilinmeyen menu: {etiket})")
+
+# Kullanici menuden secimler yapti
+menu_sec("Ac...")
+menu_sec("Ad Sor")
+menu_sec("Cikis")
+
+for satir in secim_gunlugu:
+    print(satir)`} />
+
+## 🔬 Adım adım
+1. **Menü kur:** `tk.Menu(kok)` ana menü; alt menüler `add_cascade`, komutlar `add_command(command=...)`.
+2. **Dialog seç:** Dosya → `filedialog`, onay → `messagebox.askyesno`, metin → `simpledialog.askstring`.
+3. **Dönüşü kontrol et:** Dialog `None`/`False` dönebilir (kullanıcı iptal etti) — her zaman kontrol et.
+4. **Sınıfa koy:** Her pencereyi bir sınıf yap; widget'ları `self.` ile sakla, komutları metotlara bağla.
+5. **İkinci pencere:** `tk.Toplevel(kok)` kullan, asla ikinci `tk.Tk()` açma.
+
+<Callout type="ipucu">
+**Pro Mod:** Tkinter hazır gelir. Yukarıdaki sınıf-tabanlı uygulamayı kaydedip çalıştır:
+
+```bash
+uv run python arac.py
+```
+
+Menüden "Ac..." seç, bir dosya seçtir; "Cikis" ile onay dialog'unu dene. Qt'de karşılıkları `QMenuBar`, `QFileDialog`, `QMessageBox`'tır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**İkinci `tk.Tk()` açmak:** Birden fazla `Tk()` iki ayrı olay döngüsü demektir — pencereler garip davranır. İkinci pencere her zaman `tk.Toplevel(kok)` olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Dialog iptalini kontrol etmemek:** Kullanıcı dosya seçmeden kapatırsa `askopenfilename` boş string, `askstring` `None` döner. Kontrol etmeden kullanırsan program çöker. Her dialog dönüşünü `if yol:` gibi kontrol et.
+</Callout>
+
+<Callout type="uyari">
+**Widget'ları yerel değişkende tutmak:** Sınıf metodu içinde `etiket = tk.Label(...)` yazıp `self.etiket` yapmazsan, başka metottan erişemezsin. Sonradan güncellenecek her widget `self.` ile saklanmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+Bir menü dağıtıcısı (dispatcher) yaz: etiket→fonksiyon tablosundan seçilen komutu çalıştırsın, bilinmeyen etiketi güvenle ele alsın.
+
+<Exercise
+  id="41-gui/menu-dialog-cok-pencere/ex1"
+  prompt="menu sozlugu (etiket -> fonksiyon) ve menu_sec(etiket) fonksiyonu verildi. menu_sec, etiket tabloda varsa fonksiyonu cagirip sonucunu dondursun; yoksa None dondursun. 'Kaydet' icin 'kaydedildi', olmayan etiket icin None bekleniyor."
+  starterCode={`menu = {\n    "Kaydet": lambda: "kaydedildi",\n    "Sil": lambda: "silindi",\n}\n\ndef menu_sec(etiket):\n    ...\n\nr1 = menu_sec("Kaydet")\nr2 = menu_sec("Yok")`}
+  tests={`assert r1 == "kaydedildi"\nassert r2 is None`}
+  hintOnFail={`def menu_sec(etiket):\n    if etiket in menu:\n        return menu[etiket]()\n    return None`}
+  solution={`menu = {\n    "Kaydet": lambda: "kaydedildi",\n    "Sil": lambda: "silindi",\n}\n\ndef menu_sec(etiket):\n    if etiket in menu:\n        return menu[etiket]()\n    return None\n\nr1 = menu_sec("Kaydet")\nr2 = menu_sec("Yok")`}
+/>
+
+## 📝 Özet
+- **Menü çubuğu:** `tk.Menu` + `add_cascade` (alt menü) + `add_command(command=...)`
+- **Dialog'lar:** `filedialog` (dosya), `messagebox.askyesno` (onay), `simpledialog.askstring` (metin)
+- Dialog **iptal/None dönüşünü** her zaman kontrol et, yoksa çökersin
+- İkinci pencere **`tk.Toplevel`** ile açılır — asla ikinci `tk.Tk()` değil
+- Her pencereyi bir **sınıfa** koy; widget'ları `self.` ile sakla, komutları metotlara bağla
+- Qt karşılıkları: `QMenuBar`, `QFileDialog`, `QMessageBox`

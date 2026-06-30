@@ -1,0 +1,191 @@
+---
+title: Kubernetes Gerçek Operasyon
+description: "Deployment/Service/ConfigMap/Secret manifest okuma, liveness/readiness/startup probe, HPA ve resource request/limit"
+sidebar:
+  order: 4.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Kubernetes manifest'lerini **okuyup anlamayı** öğreneceksin: **Deployment**, **Service**, **ConfigMap**, **Secret**; üç probe türü (**liveness**, **readiness**, **startup**); **HPA** ile otomatik ölçekleme ve **resource request/limit**. 2026'da bir backend mühendisinin K8s'i sıfırdan kurması beklenmez ama manifest okumayı, probe yazmayı ve "pod neden çökmüş?" sorusunu cevaplamayı **bilmesi gerekir**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane operasyonu:** Bir Deployment, **belirli sayıda yatakta** (replica) aynı tedaviyi (imaj) sunan servistir. **Service** hastanenin **danışma masasıdır** — hasta hangi doktorun (pod) boş olduğunu bilmez, masaya gider, yönlendirilir.
+
+Üç farklı kontrol var: **startup probe**, yeni gelen doktorun **göreve hazırlanmasını** bekler (ilk açılış yavaşsa acele etme). **readiness probe**, doktorun **şu an hasta kabul edebilir mi** olduğunu sorar (meşgulse sıraya alma). **liveness probe**, doktorun **bayılıp bayılmadığını** kontrol eder (bayıldıysa yerine yenisini çağır). **ConfigMap** masadaki **prosedür kitabı**, **Secret** ise **kasadaki şifreli** belgelerdir.
+</Callout>
+
+## 📖 Kavram
+
+- **Deployment:** "Kaç replica, hangi imaj, hangi kaynak limitleri?" Pod şablonunu tutar, kopyalar ölünce yeniler, rolling update yapar.
+- **Service:** Pod'ların önünde **sabit DNS adı + yük dağıtımı**. Tipleri: `ClusterIP` (küme içi), `NodePort`, `LoadBalancer`.
+- **ConfigMap:** **Gizli olmayan** yapılandırma (log seviyesi, feature flag) — env var veya dosya olarak pod'a verilir.
+- **Secret:** **Gizli** veri (DB şifresi, API anahtarı). ConfigMap'le aynı kullanılır ama base64 + erişim kontrolü ile yönetilir.
+- **Probe'lar (üç tür):**
+  - **startup:** Uygulama **açılana kadar** liveness/readiness'i erteler. Yavaş başlayan uygulamalarda liveness'in erken öldürmesini önler.
+  - **readiness:** "İstek almaya hazır mı?" Başarısızsa Service o pod'a **trafik göndermez** (öldürmez).
+  - **liveness:** "Canlı mı?" Başarısızsa pod **yeniden başlatılır**.
+- **HPA (Horizontal Pod Autoscaler):** Metriğe (genelde CPU) göre replica sayısını otomatik ayarlar. Formül: `istenen = ceil(mevcut * mevcutMetrik / hedefMetrik)`, `min`/`max` arasında.
+- **request vs limit:** request = scheduler'ın garanti ettiği minimum (pod'un hangi node'a sığacağı buna bakar); limit = tavan.
+
+## 📄 Manifest okuma: Deployment + probe + ConfigMap + Secret
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      containers:
+        - name: api
+          image: benim-api:1.4
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: { name: api-config }   # gizli olmayan ayar
+            - secretRef:    { name: api-secret }    # gizli ayar
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits:   { memory: "256Mi", cpu: "500m" }
+          startupProbe:        # YAVAS acilisi koru (en fazla 30*5=150sn)
+            httpGet: { path: /health, port: 8000 }
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:      # hazir degilse TRAFIK GONDERME
+            httpGet: { path: /ready, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:       # canli degilse YENIDEN BASLAT
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+            failureThreshold: 3
+```
+
+ConfigMap ve Secret:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: api-config }
+data:
+  LOG_LEVEL: "info"
+  FEATURE_NEW_UI: "true"
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: api-secret }
+type: Opaque
+stringData:                    # stringData: duz yaz, k8s base64'ler
+  DB_PASSWORD: "cok-gizli"
+  API_KEY: "sk-..."
+```
+
+HPA:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: api-hpa }
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 3
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek operasyon komutları (minikube/kind + kubectl):
+
+```bash
+kubectl apply -f .                       # tum manifest'leri uygula
+kubectl get pods -w                      # pod'lari canli izle
+kubectl describe pod <ad>                # Events: OOMKilled, probe failed...
+kubectl logs <pod> --previous            # COKMEDEN onceki loglar (cok onemli)
+kubectl get hpa                          # mevcut/hedef replica
+kubectl rollout status deploy/api        # rolling update durumu
+kubectl rollout undo deploy/api          # bozuk surume geri don
+```
+
+Bir pod `CrashLoopBackOff`'taysa **mutlaka** `kubectl logs --previous` ve `kubectl describe` Events'e bak.
+</Callout>
+
+## 🔬 Adım adım
+1. **Manifest oku:** `kind` ne (Deployment/Service/ConfigMap/Secret)? `replicas`, `image`, `resources` neler?
+2. **Probe'ları ayır:** startup = açılışı koru, readiness = trafik kapısı, liveness = yeniden başlat tetikleyici.
+3. **Config'i ayır:** Gizli olmayan → ConfigMap; şifre/anahtar → Secret. Koda gömme, `envFrom` ile ver.
+4. **HPA'yı oku:** min/max ve hedef metrik ne? CPU %70 hedefi varsa, yük %90'a çıkınca kaç replica olur hesapla.
+5. **Sorun gider:** Çöken pod için `kubectl describe` Events + `kubectl logs --previous`.
+
+HPA'nın replica kararını saf Python ile hesaplayalım.
+
+<PyCell code={`import math
+
+# HPA formulu: istenen = ceil(mevcut_replica * mevcut_metrik / hedef_metrik)
+# sonra min/max araligina kistirilir.
+def hpa_karar(mevcut_replica, mevcut_cpu, hedef_cpu, min_r, max_r):
+    oran = mevcut_cpu / hedef_cpu
+    istenen = math.ceil(mevcut_replica * oran)
+    return max(min_r, min(max_r, istenen))
+
+# 3 replica, ortalama CPU %90, hedef %70
+print("Yuk yuksek :", hpa_karar(3, 90, 70, 3, 12))   # -> 4 (scale up)
+
+# yuk patladi: %180
+print("Yuk patladi:", hpa_karar(3, 180, 70, 3, 12))  # -> 8
+
+# cok yuksek, max'a takilir
+print("Tavan      :", hpa_karar(6, 300, 70, 3, 12))  # ceil(25.7)=26 -> max 12
+
+# yuk dustu: %20
+print("Yuk dusuk  :", hpa_karar(6, 20, 70, 3, 12))   # ceil(1.7)=2 -> min 3`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**liveness ve readiness'i aynı sanmak:** readiness başarısız → trafik kesilir (pod yaşar, toparlanabilir). liveness başarısız → pod **öldürülüp yeniden başlatılır**. Yavaş bağımlılık beklerken liveness'i tetiklemek **gereksiz restart döngüsü** yaratır; onun yerine readiness + startup kullan.
+</Callout>
+
+<Callout type="uyari">
+**Yavaş açılışı startup probe ile korumamak:** Uygulama 60 sn'de açılıyorsa ve liveness 10 sn'de kontrole başlıyorsa, pod **daha açılmadan** öldürülür → sonsuz `CrashLoopBackOff`. `startupProbe` ile açılış süresini koru.
+</Callout>
+
+<Callout type="uyari">
+**Secret'ı ConfigMap'e koymak:** DB şifresini ConfigMap'e yazmak onu düz metin gibi açığa serer. Gizli her şey **Secret**'a; ayrıca git'e düz Secret commit etme (sealed-secrets/external-secrets kullan).
+</Callout>
+
+## 📝 Alıştırma
+
+<Exercise
+  id="44-docker/k8s-gercek-operasyon/ex1"
+  prompt="hpa_karar(mevcut_replica, mevcut_cpu, hedef_cpu, min_r, max_r) fonksiyonu yaz: HPA formulunu uygula. istenen = ceil(mevcut_replica * mevcut_cpu / hedef_cpu), sonra min_r ile max_r arasina kistir (clamp). math.ceil kullan."
+  starterCode={`import math\n\ndef hpa_karar(mevcut_replica, mevcut_cpu, hedef_cpu, min_r, max_r):\n    # ceil(replica * mevcut/hedef), sonra [min_r, max_r] araligina kistir\n    pass`}
+  tests={`assert hpa_karar(3, 90, 70, 3, 12) == 4\nassert hpa_karar(3, 180, 70, 3, 12) == 8\nassert hpa_karar(6, 300, 70, 3, 12) == 12, "tavan max_r'a takilir"\nassert hpa_karar(6, 20, 70, 3, 12) == 3, "taban min_r'a takilir"\nassert hpa_karar(4, 70, 70, 2, 10) == 4, "metrik hedefe esitse degisme"`}
+  hintOnFail={`istenen = math.ceil(mevcut_replica * mevcut_cpu / hedef_cpu). Sonra: return max(min_r, min(max_r, istenen)).`}
+  solution={`import math\n\ndef hpa_karar(mevcut_replica, mevcut_cpu, hedef_cpu, min_r, max_r):\n    istenen = math.ceil(mevcut_replica * mevcut_cpu / hedef_cpu)\n    return max(min_r, min(max_r, istenen))`}
+/>
+
+## 📝 Özet
+- **Deployment** = replica + imaj + kaynak; **Service** = sabit adres + yük dağıtımı; **ConfigMap** = açık ayar; **Secret** = gizli ayar
+- **Üç probe:** startup (açılışı koru), readiness (trafik kapısı, öldürmez), liveness (yeniden başlat tetikler)
+- **HPA:** `istenen = ceil(mevcut * mevcutMetrik / hedefMetrik)`, `min`/`max` arasına kıstırılır
+- **request** = scheduler garantisi (yerleştirme), **limit** = tavan (aşımda CPU throttle, bellek OOMKilled)
+- Gizli veriyi **Secret**'a koy, koda/ConfigMap'e gömme; git'e düz Secret commit etme
+- Sorun giderme: `kubectl describe` (Events) + `kubectl logs --previous` + `kubectl rollout undo`
+- Manifest'ler tarayıcıda çalışmaz; **Pro Mod**: minikube/kind + `kubectl apply/get/describe/logs`

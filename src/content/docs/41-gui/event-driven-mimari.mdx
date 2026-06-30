@@ -1,0 +1,142 @@
+---
+title: "Event Loop, Observer ve MVC/MVVM"
+description: "Olay döngüsü mekaniği, observer ile gevşek bağlama ve arayüz-mantık-veri ayrımı"
+sidebar:
+  order: 2.4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Widget kodunu ezberlemek yerine GUI'nin **mimarisini** anlayacaksın. Üç fikir: (1) **olay döngüsünün** (event loop) içeride nasıl çalıştığı — olay kuyruğu ve dağıtım (dispatch); (2) **observer deseni** (gözlemci) ile parçaları birbirine sıkı bağlamadan haberleştirmek; (3) **MVC/MVVM** ile arayüzü (View), mantığı (Controller/ViewModel) ve veriyi (Model) **ayırmak**. Bu ayrım, uygulaman büyüdükçe onu test edilebilir ve değiştirilebilir tutar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran mutfağı:** İyi bir restoranda **garson** (View) müşteriyle konuşur ama yemek pişirmez. **Mutfak** (Model) yemeği yapar ama müşteriyi görmez. Aradaki **şef** (Controller/ViewModel) siparişi alır, mutfağa iletir, çıkan tabağı garsona verir. Garson mutfağa girip tencereye karışırsa kaos olur. Aynı şekilde butonun (View) doğrudan veritabanına yazması kötü mimaridir. Herkes **kendi işini** yapar, aralarında **sipariş fişi** (olay/sinyal) dolaşır. Müşterinin ne istediğini önceden bilmezsin — gelen siparişe göre tepki verirsin: işte **olay güdümlülük** budur.
+</Callout>
+
+## 📖 Kavram
+**Olay döngüsü (event loop):** Pencere açıkken görünmez bir döngü döner. Her turda: bekleyen **olayları** (tıklama, tuş, zamanlayıcı) bir **kuyruktan** alır, hangi widget'a/işleyiciye ait olduğunu bulur (**dispatch**) ve o işleyiciyi çağırır. İşleyici hızlı dönerse döngü akıcı kalır; yavaş dönerse arayüz donar.
+
+**Observer deseni (gözlemci):** Bir nesne (subject) değişince, ona **abone olan** dinleyicilere (observer) haber verir — ama kime haber verdiğini bilmez. Bu **gevşek bağlama** (loose coupling) sağlar: yayıncı, dinleyicilerden habersizdir; istediğin kadar dinleyici ekleyebilirsin. Qt'nin signal/slot'u tam olarak bir observer uygulamasıdır.
+
+**MVC / MVVM (katman ayrımı):**
+- **Model:** saf veri ve iş kuralları. Arayüzü bilmez. Tek başına test edilir.
+- **View:** ekranda görünen widget'lar. Mantık tutmaz, sadece gösterir ve olay yayar.
+- **Controller (MVC)** veya **ViewModel (MVVM):** ikisi arasında köprü. MVVM'de View, ViewModel'in verisine **bağlanır** (binding) → Model değişince ekran otomatik güncellenir.
+
+## ▶️ Olay Döngüsü + Dispatch (saf Python)
+
+Olay döngüsünün özünü canlandıralım: olaylar bir kuyrukta birikir, döngü her turda birini çekip doğru işleyiciye dağıtır. Tkinter `mainloop`/Qt `exec` perde arkasında budur:
+
+<PyCell code={`from collections import deque
+
+olay_kuyrugu = deque()
+isleyiciler = {}
+
+def baglan(olay_tipi, fonksiyon):
+    isleyiciler.setdefault(olay_tipi, []).append(fonksiyon)
+
+def olay_uret(olay_tipi, veri=None):
+    olay_kuyrugu.append((olay_tipi, veri))
+
+def olay_dongusu():
+    # Her tur: kuyruktan bir olay al, dogru isleyiciye DAGIT (dispatch)
+    while olay_kuyrugu:
+        tip, veri = olay_kuyrugu.popleft()
+        for f in isleyiciler.get(tip, []):
+            f(veri)
+
+# Kurallari bagla
+baglan("tikla", lambda v: print("Buton tiklandi:", v))
+baglan("tus", lambda v: print("Tusa basildi:", v))
+
+# Kullanici olaylar uretti
+olay_uret("tikla", "Kaydet")
+olay_uret("tus", "Enter")
+olay_uret("tikla", "Sil")
+
+olay_dongusu()   # mainloop() gibi: kuyrugu isler`} />
+
+## ▶️ Observer ile MVVM (saf Python)
+
+Şimdi Model değişince View'ın **otomatik** güncellendiği küçük bir MVVM kuralım. Model gözlemlenebilir; View ona abone olur, iş mantığını hiç bilmez:
+
+<PyCell code={`class GozlenenModel:
+    def __init__(self):
+        self._sepet = []
+        self._gozlemciler = []
+
+    def abone_ol(self, f):
+        self._gozlemciler.append(f)
+
+    def _haber_ver(self):
+        for f in self._gozlemciler:
+            f(self._sepet)
+
+    def ekle(self, urun):          # is mantigi Model'de
+        self._sepet.append(urun)
+        self._haber_ver()
+
+# View: sadece gosterir, mantik tutmaz
+def view_ciz(sepet):
+    print(f"[Ekran] {len(sepet)} urun: {', '.join(sepet)}")
+
+model = GozlenenModel()
+model.abone_ol(view_ciz)          # View, Model'e abone
+
+# Controller gibi davranalim: kullanici eylemi Model'i degistirir
+model.ekle("Elma")                # View otomatik guncellenir
+model.ekle("Armut")`} />
+
+`view_ciz` fonksiyonunu hiçbir yerde elle çağırmadık — Model değiştikçe observer onu tetikledi. View ile Model birbirini **tanımıyor**; aralarındaki tek bağ "abone olma".
+
+## 🔬 Adım adım
+1. **Olayları düşün:** Kodu "yukarıdan aşağı akan" değil, "olay gelince tepki veren" parçalar olarak tasarla.
+2. **Katmanlara böl:** Veriyi (Model), görünümü (View) ve köprüyü (Controller/ViewModel) ayrı tut.
+3. **Model'i arayüzsüz yaz:** Model hiçbir widget'ı içe almasın — böylece tek başına test edilebilir.
+4. **Observer bağla:** View, Model'e abone olsun; Model değişince kendini çizsin.
+5. **View'ı aptal tut:** View mantık yürütmesin; sadece göstersin ve olay yaysın.
+
+<Callout type="ipucu">
+**Pro Mod:** Bu desen tarayıcıda saf-Python olarak çalışır. Gerçek uygulamada `view_ciz`'in yerini bir Tkinter `Label.config` veya Qt `setText` alır; `abone_ol` yerine Qt'de `model.degisti.connect(view_guncelle)` kullanırsın. Mimari aynı kalır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Mantığı butonun içine gömmek:** Tüm iş kurallarını `command`/slot fonksiyonunun içine yazarsan, mantığı test etmek için gerçek pencere açman gerekir. İş kurallarını **Model'e** taşı; işleyici sadece Model'i çağırsın.
+</Callout>
+
+<Callout type="uyari">
+**Model'in arayüzü tanıması:** Model içinde `import tkinter` veya `label.setText(...)` görürsen katmanlar karışmış demektir. Model haber verir (observer), **çizmez**. Çizme işi View'ın.
+</Callout>
+
+<Callout type="uyari">
+**Olay işleyicide ağır iş:** Dispatch edilen işleyici uzun sürerse olay döngüsü o turu bitiremez ve arayüz donar. Ağır işi ayrı thread'e al (bkz. donma dersi).
+</Callout>
+
+## ✏️ Alıştırma
+
+Basit bir observer kur: bir `Konu` nesnesine abone olan dinleyiciler, değer değişince tetiklensin.
+
+<Exercise
+  id="41-gui/event-driven-mimari/ex1"
+  prompt="Konu sinifini tamamla: abone_ol(f) dinleyiciyi ekler; set(deger) yeni degeri saklar ve TUM dinleyicileri deger ile cagirir. Sonra log listesine yazan bir dinleyici baglayip set(10), set(20) cagir; 'log' == [10, 20] olmali."
+  starterCode={`class Konu:\n    def __init__(self):\n        self._dinleyiciler = []\n    def abone_ol(self, f):\n        ...\n    def set(self, deger):\n        ...\n\nlog = []\nk = Konu()\n# k.abone_ol(...) ; k.set(10) ; k.set(20)`}
+  tests={`assert log == [10, 20]`}
+  hintOnFail={`def abone_ol(self, f): self._dinleyiciler.append(f)\ndef set(self, deger):\n    for f in self._dinleyiciler: f(deger)\nk.abone_ol(lambda v: log.append(v))`}
+  solution={`class Konu:\n    def __init__(self):\n        self._dinleyiciler = []\n    def abone_ol(self, f):\n        self._dinleyiciler.append(f)\n    def set(self, deger):\n        for f in self._dinleyiciler:\n            f(deger)\n\nlog = []\nk = Konu()\nk.abone_ol(lambda v: log.append(v))\nk.set(10)\nk.set(20)`}
+/>
+
+## 📝 Özet
+- **Olay döngüsü:** olayları kuyruktan alıp doğru işleyiciye **dağıtan** (dispatch) görünmez döngü
+- **Observer deseni:** yayıncı, dinleyicilerini tanımadan haber verir → **gevşek bağlama**
+- **MVC/MVVM:** Model (veri), View (görünüm), Controller/ViewModel (köprü) **ayrılır**
+- **Model arayüzü bilmez** → tek başına test edilir; View mantık tutmaz, sadece gösterir
+- Qt'nin signal/slot'u doğrudan bir observer uygulamasıdır
+- İş kurallarını işleyiciye değil **Model'e** koy; çizmeyi View'a bırak

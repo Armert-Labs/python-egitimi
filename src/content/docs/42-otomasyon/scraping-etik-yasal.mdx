@@ -1,0 +1,112 @@
+---
+title: Scraping'in Etik ve Yasal Sınırları
+description: robots.txt ötesinde Hizmet Şartları (ToS), telif hakkı, KVKK/GDPR kişisel veri ve sunucu yükü sorumluluğu
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+`robots.txt`'e uymak **gerekli ama yeterli değil**. Bu derste scraping'in görünmeyen sınırlarını öğreneceksin: sitenin **Hizmet Şartları** (ToS — Terms of Service), içeriğin **telif hakkı**, topladığın verinin **kişisel veri** olup olmadığı (KVKK/GDPR) ve sunucuya bindirdiğin **yük**. Senior bir geliştirici kod yazmadan **önce** yasal riski değerlendirir; "teknik olarak mümkün" ile "yapmaya hakkım var" aynı şey değildir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Açık kapı ≠ davet:** Bir dükkânın kapısı açık olması, içeri girip rafları boşaltabileceğin anlamına gelmez. `robots.txt` sadece kapıdaki "şu koridora girme" tabelasıdır. Ama dükkânın bir de **yazılı kuralları** vardır (ToS), raflardaki ürünler **başkasının malıdır** (telif), müşteri listesi **özel bilgidir** (kişisel veri) ve içeride koşturup vitrini devirirsen **zarar** verirsin (sunucu yükü). Görgülü ziyaretçi hepsini gözetir.
+</Callout>
+
+## 📖 Kavram
+`robots.txt`'in ötesinde dört sınır vardır:
+
+- **Hizmet Şartları (ToS):** Çoğu sitenin "kullanım koşulları" sayfası, otomatik erişimi/kazımayı **açıkça yasaklayabilir**. `robots.txt` izin verse bile ToS yasaklıyorsa, bu bir **sözleşme ihlali** olabilir.
+- **Telif hakkı:** Metin, görsel, veritabanının **derlenmesi** korunabilir. Veriyi toplamak bir şey, onu **yeniden yayınlamak/satmak** çok başka bir şeydir. "Kişisel kullanım" ile "ticari kullanım" arasında devasa fark var.
+- **Kişisel veri (KVKK / GDPR):** İsim, e-posta, telefon, profil... bunlar **kişisel veridir**. Toplamak için **hukuki dayanak** (açık rıza, meşru menfaat vb.) gerekir. Türkiye'de KVKK, AB'de GDPR bunu sıkı düzenler; ihlali ciddi para cezasıdır.
+- **Sunucu yükü:** Aşırı istek siteyi yavaşlatabilir, hatta **hizmet dışı** bırakabilir (DoS'a benzer). Bu yalnızca kabalık değil, bazı yargı bölgelerinde **suç** sayılabilir.
+
+<Callout type="ipucu">
+**Yasal tavsiye değildir:** Bu ders bir farkındalık rehberidir, hukuki danışmanlık değil. Ticari veya riskli bir projede mutlaka bir **avukata** danış. Kurallar ülkeye ve duruma göre değişir.
+</Callout>
+
+## 📄 Karar Çerçevesi (kod yazmadan önce sor)
+
+Kazımaya başlamadan kendine şu soruları sor:
+
+```text
+1. robots.txt izin veriyor mu?           -> Hayir ise: DUR
+2. ToS otomatik erisimi yasakliyor mu?    -> Evet ise: DUR / izin iste
+3. Kisisel veri topluyor muyum?           -> Evet ise: hukuki dayanak sart
+4. Veriyi yeniden yayinlayacak miyim?     -> Evet ise: telif kontrolu
+5. Istek hizim siteyi yorar mi?           -> Evet ise: hizi dusur
+6. Resmi bir API var mi?                  -> Varsa: once onu kullan
+```
+
+Bu altı sorudan herhangi biri "kırmızı" ise, ya yaklaşımını değiştirir ya da **izin** istersin. En temiz yol genelde siteyle **iletişime geçip** veri/erişim talep etmektir.
+
+## 🔬 Adım adım
+1. **Önce oku:** `robots.txt` + sitenin "Hizmet Şartları" / "Kullanım Koşulları" sayfasını gerçekten oku.
+2. **Veriyi sınıflandır:** Topladığın alanların içinde **kişisel veri** var mı? Varsa hukuki dayanağın ne?
+3. **Amacını netleştir:** Kişisel analiz mi, yoksa ticari/yeniden yayın mı? Telif sınırı buna göre değişir.
+4. **Yükü ölç:** Saatte kaç istek atacaksın? Site bunu kaldırır mı? Hız + zamanlama planla.
+5. **API ara:** Resmî API varsa scraping'e hiç girme; daha sağlam, daha yasal, daha kolay.
+6. **Kayıt tut:** Hangi siteyi, ne zaman, hangi izinle kazıdığını not et — sorulursa cevabın olsun.
+
+Karar çerçevesini saf Python ile bir **kontrol fonksiyonuna** çevirelim. Her bayrak bir etik/yasal kapı; biri kapalıysa "DUR" der:
+
+<PyCell code={`def kazinabilir_mi(durum):
+    gerekceler = []
+    if not durum["robots_izin"]:
+        gerekceler.append("robots.txt yasakliyor")
+    if durum["tos_yasak"]:
+        gerekceler.append("Hizmet Sartlari (ToS) kazimayi yasakliyor")
+    if durum["kisisel_veri"] and not durum["hukuki_dayanak"]:
+        gerekceler.append("kisisel veri var, hukuki dayanak yok (KVKK/GDPR)")
+    if durum["istek_hizi"] > durum["guvenli_hiz"]:
+        gerekceler.append("istek hizi siteyi yorabilir")
+
+    if gerekceler:
+        return "DUR: " + "; ".join(gerekceler)
+    return "DEVAM: kontroller temiz"
+
+iyi = {"robots_izin": True, "tos_yasak": False, "kisisel_veri": False,
+       "hukuki_dayanak": False, "istek_hizi": 1, "guvenli_hiz": 5}
+kotu = {"robots_izin": True, "tos_yasak": True, "kisisel_veri": True,
+        "hukuki_dayanak": False, "istek_hizi": 50, "guvenli_hiz": 5}
+
+print("iyi  ->", kazinabilir_mi(iyi))
+print("kotu ->", kazinabilir_mi(kotu))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"robots.txt izin veriyor, demek ki serbest" sanmak:** `robots.txt` yalnızca robot davranışı için bir **rica**dır; ToS, telif ve kişisel veri yasaları ondan **bağımsız** olarak geçerlidir. Hepsini ayrı ayrı kontrol et.
+</Callout>
+
+<Callout type="uyari">
+**Kişisel veriyi sıradan veri sanmak:** İsim/e-posta/telefon toplamak, "herkese açık" olsa bile KVKK/GDPR kapsamındadır. Hukuki dayanağın yoksa toplama; topladıysan da gereksiz tutma ve koruma sorumluluğun var.
+</Callout>
+
+<Callout type="uyari">
+**Veriyi toplamakla yeniden yayınlamayı karıştırmak:** Kişisel analiz için bir veriyi çekmek ile onu **kopyalayıp yayınlamak/satmak** farklı yasal alanlardır. Yeniden yayın düşünüyorsan önce telif/lisans durumunu netleştir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/scraping-etik-yasal/ex1"
+  prompt="karar fonksiyonu yaz: robots_izin True VE tos_yasak False ise 'devam', aksi halde 'dur' döndürsün."
+  starterCode={`def karar(robots_izin, tos_yasak):\n    # ...\n    pass`}
+  tests={`assert karar(True, False) == "devam"\nassert karar(True, True) == "dur"\nassert karar(False, False) == "dur"`}
+  hintOnFail={`if robots_izin and not tos_yasak: return "devam" — degilse return "dur"`}
+  solution={`def karar(robots_izin, tos_yasak):\n    if robots_izin and not tos_yasak:\n        return "devam"\n    return "dur"`}
+/>
+
+## 📝 Özet
+- `robots.txt`'e uymak **gerekli ama yetmez**; üstünde dört sınır daha var
+- **ToS:** site otomatik erişimi yasaklayabilir → sözleşme ihlali riski
+- **Telif:** veriyi **yeniden yayınlamak/satmak**, toplamaktan çok daha riskli
+- **Kişisel veri (KVKK/GDPR):** isim/e-posta/telefon için **hukuki dayanak** şart
+- **Sunucu yükü:** aşırı istek site için zarar; bazı yerlerde suç
+- Senior önce sorar: **resmî API var mı?** Varsa scraping'e hiç girme
+- "Teknik olarak mümkün" ≠ "yapmaya hakkım var"; ticari işte avukata danış

@@ -1,0 +1,260 @@
+---
+title: "Proje: Compose'tan Kubernetes'e"
+description: "app + Postgres + Redis Compose stack'ini Kubernetes manifest'lerine (Deployment + Service + probe + HPA) çevir"
+sidebar:
+  order: 4.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yerelde `docker compose` ile çalışan bir **app + Postgres + Redis** yığınını, üretim için **Kubernetes manifest'lerine** çevireceğiz. Bu proje, Compose'daki her parçanın (servis, port, env, depends_on, volume) Kubernetes'teki karşılığını (Deployment, Service, ConfigMap/Secret, probe, PVC) uçtan uca bağlar. Sonunda Compose'u K8s'e taşımanın **zihinsel haritasına** sahip olacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ev yemeği tarifinden restoran menüsüne:** Compose, **tek mutfakta** (senin makinen) bir yemeği pişirmenin tarifidir — pratik, hızlı. Kubernetes ise aynı yemeği **zincir restoranda** (üretim kümesi) sunmaktır: aynı malzemeler ama porsiyon standardı (resource limits), kalite kontrol (probe'lar), yoğunlukta ek aşçı (HPA) ve gizli sos formülü kasada (Secret). Tarif aynı, **ölçek ve disiplin** farklı.
+</Callout>
+
+## 🗺️ Plan
+1. **Başlangıç:** Çalışan bir `docker-compose.yml` (app + Postgres + Redis).
+2. **Eşleme tablosu:** Her Compose kavramının K8s karşılığını çıkar.
+3. **Stateless app:** Deployment + Service + ConfigMap/Secret + probe + HPA.
+4. **Stateful bağımlılıklar:** Postgres (StatefulSet + PVC) ve Redis (Deployment + Service).
+5. **Bağla:** App, DB/Redis'e **Service adıyla** bağlansın.
+6. **Doğrula:** `kubectl apply` + probe/HPA kontrolü.
+
+## 🧩 Parça 1: Başlangıç — `docker-compose.yml`
+
+```yaml
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DB_HOST: db
+      REDIS_HOST: cache
+      DB_PASSWORD: gizli
+    depends_on: [db, cache]
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: gizli
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  cache:
+    image: redis:7
+
+volumes:
+  db_data:
+```
+
+## 🧩 Parça 2: Compose → Kubernetes eşleme tablosu
+
+| Compose | Kubernetes karşılığı |
+| --- | --- |
+| `services:` (bir servis) | **Deployment** (stateless) veya **StatefulSet** (DB) |
+| `ports:` | **Service** (ClusterIP) + `containerPort` |
+| `environment:` (açık) | **ConfigMap** + `envFrom` |
+| `environment:` (gizli, şifre) | **Secret** + `envFrom` |
+| servis adıyla erişim (`db`) | **Service DNS** (`db`, `cache`) |
+| `depends_on:` | **readiness/startup probe** (sıra garantisi yok, hazırlık beklenir) |
+| `volumes:` | **PersistentVolumeClaim (PVC)** |
+| `restart:` | varsayılan; **liveness probe** + ReplicaSet |
+| (yok) | **HPA** (otomatik ölçekleme) |
+
+<Callout type="ipucu">
+**Önemli fark:** Compose'daki `depends_on` "önce db başlasın" der ama **db'nin hazır olmasını beklemez**. K8s'te de Pod başlatma sırası garanti edilmez; doğru çözüm app'in DB'ye **bağlanana kadar readiness'i `not ready`** tutması ve tekrar denemesidir.
+</Callout>
+
+## 🧩 Parça 3: Stateless app (Deployment + Service + Config + HPA)
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: app-config }
+data:
+  DB_HOST: "db"            # Service adi (Compose'daki "db")
+  REDIS_HOST: "cache"      # Service adi
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: app-secret }
+type: Opaque
+stringData:
+  DB_PASSWORD: "gizli"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: app }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: app } }
+  template:
+    metadata: { labels: { app: app } }
+    spec:
+      containers:
+        - name: app
+          image: benim-app:1.0
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: app-config }
+            - secretRef:    { name: app-secret }
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits:   { memory: "256Mi", cpu: "500m" }
+          readinessProbe:           # DB/Redis hazir degilse trafik alma
+            httpGet: { path: /ready, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata: { name: app }
+spec:
+  selector: { app: app }
+  ports: [{ port: 80, targetPort: 8000 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: app-hpa }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: app }
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+```
+
+## 🧩 Parça 4: Stateful bağımlılıklar (Postgres + Redis)
+
+Postgres **veri tutar** → StatefulSet + PVC (Compose'daki `db_data` volume'ün karşılığı):
+
+```yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: db }
+spec:
+  serviceName: db
+  replicas: 1
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          envFrom:
+            - secretRef: { name: db-secret }   # POSTGRES_PASSWORD
+          ports: [{ containerPort: 5432 }]
+          volumeMounts:
+            - { name: db-data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:                         # = Compose volume "db_data"
+    - metadata: { name: db-data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service                                    # app, "db" adiyla baglanir
+metadata: { name: db }
+spec:
+  selector: { app: db }
+  ports: [{ port: 5432, targetPort: 5432 }]
+```
+
+Redis **önbellek** (kaybı tolere edilir) → basit Deployment + Service (`cache`):
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: cache }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: cache } }
+  template:
+    metadata: { labels: { app: cache } }
+    spec:
+      containers:
+        - { name: redis, image: redis:7, ports: [{ containerPort: 6379 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: cache }
+spec:
+  selector: { app: cache }
+  ports: [{ port: 6379, targetPort: 6379 }]
+```
+
+## 🧩 Parça 5: Uygula ve doğrula
+
+```bash
+kubectl apply -f .                    # tum manifest'ler
+kubectl get pods                      # app x3, db x1, cache x1
+kubectl get svc                       # app, db, cache servisleri
+kubectl get hpa                       # otomatik olcekleme
+kubectl logs deploy/app               # DB'ye baglanabildi mi?
+kubectl exec -it deploy/app -- env | grep DB_HOST   # "db" mi?
+```
+
+<Callout type="ipucu">
+**Pro Mod:** minikube/kind kur, imajını kümeye yükle (`minikube image load benim-app:1.0`), sonra `kubectl apply -f .`. App'in DB'ye **`db` Service adıyla** ulaştığını `kubectl logs` ile doğrula — `localhost` ile değil.
+</Callout>
+
+## ✅ Kontrol Listesi: dönüşüm tamlığı
+
+<PyCell code={`# Compose parcalarinin hepsi K8s'e cevrildi mi?
+compose_parcalar = {
+    "app servisi":        "Deployment + Service",
+    "db servisi":         "StatefulSet + Service",
+    "cache servisi":      "Deployment + Service",
+    "ports":              "Service (ClusterIP)",
+    "environment (acik)": "ConfigMap",
+    "environment (gizli)":"Secret",
+    "depends_on":         "readiness probe",
+    "db_data volume":     "PVC (volumeClaimTemplates)",
+    "(yeni) olcekleme":   "HPA",
+}
+
+print("Compose -> Kubernetes donusum haritasi:")
+for parca, karsilik in compose_parcalar.items():
+    print(f"  {parca:<22} -> {karsilik}")
+
+# Sik unutulanlar
+unutulan_riskleri = ["Secret (sifre ConfigMap'te kalmasin)",
+                     "readiness (depends_on yerine)",
+                     "PVC (db_data kalici olsun)"]
+print("\\nEn cok unutulan 3 madde:")
+for u in unutulan_riskleri:
+    print("  - " + u)
+print(f"\\nToplam {len(compose_parcalar)} parca eslendi.")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Postgres'i sıradan Deployment yapmak:** Veri tutan servis Deployment + emptyDir ile çalışırsa pod yeniden başlayınca **tüm veri uçar**. Stateful veri için **StatefulSet + PVC** kullan (Compose'daki named volume'ün karşılığı).
+</Callout>
+
+<Callout type="uyari">
+**`depends_on`'a sıra garantisi gibi güvenmek:** Ne Compose ne K8s, db'nin **hazır** olmasını bekler; sadece başlatma sırasını (Compose'da) ima eder. App, DB'ye bağlanana kadar **readiness'i not-ready** tutmalı ve yeniden denemeli.
+</Callout>
+
+<Callout type="uyari">
+**Servise `localhost` ile bağlanmak:** Compose'da olduğu gibi K8s'te de app, DB'ye `localhost` ile değil **Service adıyla** (`db`, `cache`) bağlanır. ConfigMap'teki `DB_HOST: "db"` bunu sağlar.
+</Callout>
+
+## 📝 Özet
+- **Compose → K8s eşlemesi:** servis → Deployment/StatefulSet, ports → Service, env → ConfigMap/Secret, volume → PVC
+- **Stateless** (app, redis) → Deployment; **stateful** (Postgres) → StatefulSet + PVC
+- **`depends_on` ≠ hazır olma garantisi:** app, bağımlılığa bağlanana kadar **readiness probe**'u not-ready tutmalı
+- **Service DNS:** servisler birbirini adıyla bulur (`db`, `cache`), `localhost` ile değil
+- **Secret** gizli (şifre), **ConfigMap** açık ayar; HPA Compose'da olmayan **otomatik ölçekleme**yi ekler
+- Manifest'ler tarayıcıda çalışmaz; **Pro Mod**: minikube/kind + `kubectl apply` + `kubectl get/logs`

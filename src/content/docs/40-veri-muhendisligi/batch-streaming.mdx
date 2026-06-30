@@ -1,0 +1,115 @@
+---
+title: Batch vs Streaming ve Teslimat Semantiği
+description: "Batch ile streaming farkı, at-least-once / exactly-once teslimat garantileri, dead-letter ve exactly-once illüzyonu"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veriyi **ne zaman** işlediğini (**batch** mı **streaming** mi) ve mesajların **kaç kez** teslim edildiğini (**teslimat semantiği**) öğreneceksin. En kritik konu: **at-least-once** (en az bir kez), **at-most-once** (en çok bir kez) ve **exactly-once** (tam bir kez) garantileri — ve neden "exactly-once" çoğu zaman bir **illüzyondur**. Bunu bilmeden hiçbir pipeline gerçekten güvenilir değildir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo teslimatı:**
+
+- **At-most-once (en çok bir kez):** Kargo bir kez bırakılır; evde yoksan **kaybolur**. Hızlı ama bazı paketler hiç gelmez.
+- **At-least-once (en az bir kez):** Teslim alındığına dair imza gelene kadar kargo **tekrar tekrar** dener. Hiçbir paket kaybolmaz — ama bazen **aynı paket iki kez** gelir (kargocu imzayı görmeden bir daha bıraktı).
+- **Exactly-once (tam bir kez):** Her paket **tam olarak bir kez**. Kulağa ideal gelir ama gerçek dünyada saf haliyle imkânsıza yakındır; bunu **at-least-once + tekrarı eleme (idempotency)** ile **taklit** ederiz.
+
+İmza (onay) ile teslim arasındaki ağ kopması, "iki kez teslim" sorununun kaynağıdır.
+</Callout>
+
+## 📖 Kavram
+
+### Batch vs Streaming
+- **Batch** (toplu): Veriyi **biriktirip** belirli aralıklarla (her gece, her saat) toplu işlersin. Basit, ucuz, yeniden çalıştırması kolay. Gecikme yüksek (sonuç saatler sonra).
+- **Streaming** (akış): Veri **geldikçe**, anında işlenir (saniye/milisaniye). Düşük gecikme (canlı dolandırıcılık tespiti, anlık panolar) ama daha karmaşık ve hata yönetimi zor.
+
+Çoğu sistem **ikisini birden** kullanır: hızlı bir streaming katmanı + geceleyin düzelten/yeniden hesaplayan batch katmanı.
+
+### Teslimat semantiği
+Dağıtık bir sistemde "onay" mesajı ağda kaybolabilir. Bu yüzden mutlak garantiler şunlardır:
+
+| Garanti | Anlamı | Risk |
+|---------|--------|------|
+| **At-most-once** | 0 veya 1 kez | Veri **kaybı** |
+| **At-least-once** | 1 veya daha çok | **Tekrar** (duplicate) |
+| **Exactly-once** | Tam 1 kez | Saf haliyle çok zor/pahalı |
+
+Gerçek sistemlerin çoğu **at-least-once** sunar (hiç kaybetme, ama tekrar olabilir). "Exactly-once" dediğimiz şey aslında: **at-least-once teslimat + tüketici tarafında idempotency** (tekrarı eleme). Yani mesaj iki kez gelse bile, **idempotency key** (benzersiz mesaj kimliği) sayesinde **bir kez** işlenmiş etki bırakır. Buna "effectively-once" (etkide bir kez) denir — işte exactly-once'ın gerçekteki hâli.
+
+### Dead-letter queue (ölü-mektup kuyruğu)
+Bir mesaj sürekli **işlenemiyorsa** (bozuk veri, geçersiz format) onu sonsuza dek tekrar denemek tüm pipeline'ı tıkar. Çözüm: N denemeden sonra mesajı bir **dead-letter queue**'ya (DLQ) at — kenara ayrılır, sonra insan inceler. Sağlam mesajlar akmaya devam eder.
+
+## 🔬 Adım adım: at-least-once + dedup = effectively-once (çalışır)
+Streaming'de aynı mesaj iki kez gelebilir (at-least-once). Idempotency key ile tekrarı eleyip **effectively-once** elde edelim:
+
+<PyCell code={`# Gelen akis: 'a' mesaji RETRY yuzunden IKI kez geldi (at-least-once)
+gelen = [
+    {"id": "a", "tutar": 100},
+    {"id": "b", "tutar": 50},
+    {"id": "a", "tutar": 100},   # tekrar (duplicate)
+]
+
+gorulenler = set()   # idempotency: hangi id'leri zaten isledik?
+toplam = 0
+for m in gelen:
+    if m["id"] in gorulenler:
+        continue                 # tekrari ELE -> effectively-once
+    gorulenler.add(m["id"])
+    toplam += m["tutar"]
+
+print("Naif (at-least-once) toplam olurdu:", sum(m["tutar"] for m in gelen))  # 250 (YANLIS)
+print("Dedup (effectively-once) toplam   :", toplam)                          # 150 (DOGRU)`} />
+
+### Dead-letter queue (çalışır)
+İşlenemeyen mesajı sonsuza dek denemek yerine DLQ'ya ayır; sağlamlar akmaya devam etsin:
+
+<PyCell code={`def isle(mesaj):
+    if mesaj["tutar"] < 0:
+        raise ValueError("negatif tutar gecersiz")
+    return mesaj["tutar"]
+
+gelen = [{"id": 1, "tutar": 100}, {"id": 2, "tutar": -5}, {"id": 3, "tutar": 30}]
+basarili, dlq = [], []
+for m in gelen:
+    try:
+        basarili.append(isle(m))
+    except Exception as e:
+        dlq.append({"mesaj": m, "hata": str(e)})   # bozuk mesaji kenara ayir
+
+print("Islenenler:", basarili)   # [100, 30] -> pipeline tikanmadi
+print("Dead-letter:", dlq)       # bozuk mesaj incelenmek uzere ayrildi`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Sistemim exactly-once" diye tüketiciyi idempotent yapmamak:** Hiçbir dağıtık sistem ağ kopmaları yüzünden **saf** exactly-once garanti edemez. Gerçek garanti at-least-once'tır. Eğer tüketici tarafında idempotency key ile tekrarı elemezsen, bir retry anında veriyi ikilersin. Exactly-once = **at-least-once + idempotent tüketici**; ikinci yarıyı atlama.
+</Callout>
+
+<Callout type="uyari">
+**Zehirli mesajı (poison message) sonsuz tekrar denemek:** Bozuk bir mesaj her seferinde hata fırlatıyorsa ve onu sonsuza dek yeniden deniyorsan, tüm akış o mesajda **tıkanır**, arkasındaki sağlam mesajlar da işlenemez. N denemeden sonra mesajı **dead-letter queue**'ya at; pipeline akmaya devam etsin, bozuk mesaja sonra bakılsın.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/batch-streaming/ex1"
+  prompt="At-least-once akışta tekrarı eleyip effectively-once toplam veren effectively_once(mesajlar) yaz. Her mesajın 'id' ve 'tutar'ı var; aynı id'yi yalnızca BİR kez topla, toplamı döndür."
+  starterCode={`def effectively_once(mesajlar):\n    gorulen = set()\n    toplam = 0\n    # ayni id'yi bir kez say\n    ...\n    return toplam`}
+  tests={`m = [{"id": "a", "tutar": 100}, {"id": "b", "tutar": 50}, {"id": "a", "tutar": 100}]\nassert effectively_once(m) == 150\nassert effectively_once([]) == 0\nassert effectively_once([{"id": "x", "tutar": 5}, {"id": "x", "tutar": 5}]) == 5`}
+  hintOnFail={`for msj in mesajlar:\n    if msj["id"] in gorulen:\n        continue\n    gorulen.add(msj["id"])\n    toplam += msj["tutar"]`}
+  solution={`def effectively_once(mesajlar):\n    gorulen = set()\n    toplam = 0\n    for msj in mesajlar:\n        if msj["id"] in gorulen:\n            continue\n        gorulen.add(msj["id"])\n        toplam += msj["tutar"]\n    return toplam`}
+/>
+
+## 📝 Özet
+- **Batch** = biriktir-topluca işle (basit, yüksek gecikme); **Streaming** = geldikçe işle (düşük gecikme, karmaşık)
+- **At-most-once** = veri kaybı riski; **At-least-once** = tekrar riski; **Exactly-once** = saf haliyle çok zor
+- Gerçek sistemler **at-least-once** sunar; "exactly-once" = at-least-once + **idempotent tüketici**
+- **Effectively-once** = idempotency key ile tekrarı eleyerek tam bir kez **etki**
+- **Dead-letter queue** = N denemeden sonra işlenemeyen mesajı kenara ayır; pipeline tıkanmasın
+- Teslimat garantisini bilmeden pipeline güvenilir değildir; idempotency yine her şeyin merkezinde

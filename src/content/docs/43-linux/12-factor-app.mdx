@@ -1,0 +1,130 @@
+---
+title: 12-Factor App Metodolojisi
+description: Üretime taşınabilir uygulamanın anayasası — config'i koddan ayırma, stateless process, dev/prod paritesi
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bulutta sorunsuz çalışan uygulamaların ortak "anayasası" olan **12-Factor App** metodolojisini öğreneceksin. 12 faktörün ne olduğunu özetleyeceğiz; en kritik üçüne — **config'i koddan ayırma**, **stateless (durumsuz) process** ve **dev/prod paritesi** — derinlemesine bakacağız. Mevcut "ortam değişkenleri" ve "secret" dersleri bunu uyguluyordu; bu ders ona **isim ve çerçeve** veriyor.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Zincir lokanta standardı:** Bir hamburger zincirinin her şubesi (sunucusu) aynı tarifle, aynı kalitede üretir — çünkü ortak bir **işletme el kitabı** vardır: malzemeyi nereden al, masayı her müşteriden sonra temizle (durum tutma), test mutfağıyla gerçek mutfak birebir aynı olsun. **12-Factor**, yazılım için bu el kitabıdır: hangi takım, hangi bulut, hangi dil olursa olsun aynı kurallar uygulamayı "taşınabilir" ve "öngörülebilir" yapar.
+</Callout>
+
+## 📖 Kavram
+**12-Factor App**, bulut çağında (SaaS) dayanıklı uygulama yazmak için 12 maddelik bir rehberdir. Hepsinin özeti:
+
+1. **Codebase** — tek kod tabanı, çok ortam (tek repo).
+2. **Dependencies** — bağımlılıkları açıkça bildir ve izole et (lock dosyası).
+3. **Config** — **ayarı koddan ayır**, ortam değişkenlerinde tut.
+4. **Backing services** — veritabanı/cache gibi servisleri **takılıp çıkarılabilir** kaynaklar say.
+5. **Build, release, run** — derleme, sürüm ve çalıştırmayı ayır.
+6. **Processes** — uygulamayı **stateless** (durumsuz) süreçler olarak çalıştır.
+7. **Port binding** — uygulama kendi portunu dışa açar (kendi kendine yeter).
+8. **Concurrency** — yatay ölçekle (daha çok süreç ekle).
+9. **Disposability** — hızlı başla, zarifçe kapan (atılabilir).
+10. **Dev/prod parity** — geliştirme ile canlıyı **birbirine benzet**.
+11. **Logs** — log'u dosyaya değil, **olay akışı** olarak stdout'a yaz.
+12. **Admin processes** — tek seferlik bakım işlerini aynı ortamda çalıştır.
+
+Senior'ın en çok dokunduğu üçü:
+
+- **III. Config:** Veritabanı adresi, port, anahtar koda gömülmez; **ortamdan** okunur. Aynı kod her ortamda değişmeden çalışır.
+- **VI. Stateless process:** Süreç hafızasında kalıcı veri **tutmaz**. Sayaç, oturum, dosya gibi durum dışarıda (veritabanı/cache) durur. Böylece süreci öldürüp yeniden başlatabilir, kopyalarını çoğaltabilirsin.
+- **X. Dev/prod parity:** Geliştirme makinen ile canlı sunucu aynı sürümleri, aynı servisleri kullanır. "Bende çalışıyordu" cümlesinin ilacı budur.
+
+## 💻 Örnek
+
+İki yaklaşımı yan yana koyalım — **stateful** (kötü) ve **12-factor** (iyi):
+
+```python
+import os
+
+# ❌ KÖTÜ: config gomulu + durum process hafizasinda
+veritabani = "postgres://localhost:5432/test"   # her ortamda elle degisir
+ziyaret_sayisi = 0                               # process olunce kaybolur,
+                                                 # 2. kopya farkli sayar
+
+# ✅ İYİ (12-factor): config ortamdan, durum disarida
+veritabani = os.environ["VERITABANI_URL"]        # III. config ortamda
+def istek_isle(istek, dis_depo):                 # VI. stateless
+    dis_depo["sayac"] = dis_depo.get("sayac", 0) + 1   # durum disarida (DB/cache)
+    return dis_depo["sayac"]
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Dev/prod paritesini somutla. Geliştirmede de canlıdaki ile **aynı** veritabanını (örn. Postgres) ve **aynı** Python sürümünü kullan; SQLite ile geliştirip Postgres'e deploy etme. Bağımlılıkları kilitle (`uv.lock`) ki her ortam birebir aynı sürümleri kursun. Log'u dosyaya değil stdout'a yaz; systemd/Docker onu toplar (XI. faktör).
+</Callout>
+
+## 🔬 Adım adım
+1. **Config'i çıkar (III):** Koddaki tüm adres/port/anahtarları `os.environ` okumalarına çevir.
+2. **Durumu dışarı al (VI):** Süreç içinde tutulan sayaç/oturum/önbelleği veritabanı veya cache'e taşı.
+3. **Ortamları eşitle (X):** Aynı Python sürümü, aynı kilitli bağımlılıklar, aynı tip servisler.
+4. **Log'u akıt (XI):** Dosyaya yazma; stdout'a yaz, toplayıcı toplasın.
+5. **Atılabilir yap (IX):** Süreç hızlı başlasın, kapanırken işini zarifçe bitirsin.
+
+Stateless tasarımın özü saf Python'la görülebilir: durum süreçte değil, **dışarıda** tutulunca süreç çoğaltılabilir olur:
+
+<PyCell code={`import os
+
+# III. Config ortamdan gelir (koda gomulmez)
+os.environ["APP_ADI"] = "magaza"
+os.environ["PORT"] = "8080"
+
+def config_yukle(ortam):
+    return {
+        "app": ortam.get("APP_ADI", "app"),
+        "port": int(ortam.get("PORT", "8000")),
+    }
+
+print("Ortamdan config:", config_yukle(os.environ))
+
+# VI. Stateless: durum process'te DEGIL, disarida (DB/cache taklit)
+def istek_isle(istek, dis_depo):
+    dis_depo["sayac"] = dis_depo.get("sayac", 0) + 1
+    return dis_depo["sayac"]
+
+# Iki ayri 'process kopyasi' ayni dis depoyu paylasinca sayim tutarli kalir
+ortak_depo = {}
+print("Kopya A isledi, toplam:", istek_isle("GET /", ortak_depo))
+print("Kopya B isledi, toplam:", istek_isle("GET /x", ortak_depo))
+print("Kopya A tekrar, toplam:", istek_isle("GET /y", ortak_depo))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Durumu process hafızasında tutmak:** Oturumu, sayacı veya yüklenen dosyayı uygulamanın değişkeninde saklamak; tek kopyada çalışır gibi görünür ama süreç çökünce kaybolur ve **ikinci kopya** açıldığında veriler tutmaz. Durum daima dışarıda (DB/Redis/object storage) olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Dev/prod sapması:** Geliştirmede SQLite + en son kütüphane, canlıda Postgres + eski sürüm... Bu fark "bende çalışıyordu" hatalarının kaynağıdır. Sürümleri kilitle ve ortamları birbirine benzet.
+</Callout>
+
+<Callout type="uyari">
+**Log'u dosyaya yazmak:** 12-factor'da uygulama log dosyası yönetmez; olayları **stdout**'a akıtır, toplayıcı (systemd journal, Docker, bulut) yakalar. Dosyaya yazmak ölçeklemeyi ve merkezi log toplamayı zorlaştırır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/12-factor-app/ex1"
+  prompt="ortam sözlüğünden uygulama adını ('APP_ADI', yoksa 'app') okuyup 'ad' değişkenine ata — config'i ortamdan alma (III. faktör)."
+  starterCode={`ortam = {"PORT": "8080"}\n# ad = ...`}
+  tests={`assert ad == "app"`}
+  hintOnFail={`ad = ortam.get("APP_ADI", "app")`}
+  solution={`ortam = {"PORT": "8080"}\nad = ortam.get("APP_ADI", "app")`}
+/>
+
+## 📝 Özet
+- **12-Factor App**: bulutta taşınabilir, öngörülebilir uygulama yazmanın 12 maddelik anayasası
+- **III. Config**: adres/port/anahtar koda gömülmez, ortamdan okunur — aynı kod her ortamda çalışır
+- **VI. Stateless**: süreç durum tutmaz; sayaç/oturum dışarıda (DB/cache) durur → çoğaltılabilir, atılabilir
+- **X. Dev/prod parity**: aynı sürüm + aynı servisler → "bende çalışıyordu" biter
+- **XI. Logs**: dosyaya değil stdout'a akıt, toplayıcı toplasın
+- Bu çerçeve, env/secret derslerinde yaptıklarına bir isim ve bütünlük verir

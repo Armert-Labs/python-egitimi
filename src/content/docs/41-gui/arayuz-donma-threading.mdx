@@ -1,0 +1,182 @@
+---
+title: "Uzun İş ve Arayüz Donması: after()/QThread"
+description: "Uzun iş main thread'i bloklayınca arayüz donar; Tkinter after()/queue ve Qt QThread ile çözüm"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir masaüstü uygulamasının **neden donduğunu** ve bunu nasıl çözeceğini öğreneceksin. Uzun süren bir iş (dosya indirme, büyük hesap, veritabanı sorgusu) doğrudan butonun işleyicisinde çalışırsa **tüm arayüz kilitlenir** — pencere tıklamaya cevap vermez, "Yanıt vermiyor" yazısı çıkar. Çözüm: ağır işi **ayrı bir iş parçacığında** (thread) çalıştırıp sonucu arayüze güvenle taşımak. Tkinter'da `after()` + `queue`, Qt'de `QThread` + sinyal ile.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek kasiyer:** Arayüzünün **tek bir kasiyeri** vardır (main thread — ana iş parçacığı). Bu kasiyer hem müşterileri karşılar (tıklama, çizim) hem de iş yapar. Eğer bir müşteri gelip "şu 1000 ürünü tek tek say" derse, kasiyer sayarken **kuyruktaki herkes bekler** — dükkân kilitlenir. Çözüm: ağır işi **arka odadaki bir görevliye** (worker thread) verirsin. Kasiyer müşterilere bakmaya devam eder; görevli işi bitirince kasiyere bir **not** (sinyal/kuyruk mesajı) bırakır. Kasiyer notu görünce ekranı günceller. Kural: **kasaya (arayüze) sadece kasiyer dokunur.**
+</Callout>
+
+## 📖 Kavram
+- **Main thread** (ana iş parçacığı): olay döngüsünü çeviren tek iş parçacığı. Çizim ve olay işleme **sadece** burada olur.
+- **Bloklama** (blocking): bir fonksiyon uzun sürerse olay döngüsü o sürede dönemez → arayüz donar.
+- **Worker thread** (işçi iş parçacığı): ağır işi paralel yapan ayrı bir akış. Arayüze **dokunamaz**.
+- **Sonucu taşıma:** worker, sonucu doğrudan widget'a yazamaz. Tkinter'da bir **`queue.Queue`** içine bırakır, main thread `after()` ile periyodik okur. Qt'de bir **sinyal** `emit` eder, slot main thread'de çalışır.
+
+Altın kural: **Arayüze yalnızca main thread dokunur.** Worker thread bir widget'ın `config`/`setText` metodunu doğrudan çağırırsa program kararsızlaşır (Tkinter'da rastgele hata, Qt'de çökme).
+
+<Callout type="uyari">
+Aşağıdaki gerçek thread'li GUI kodu **tarayıcıda çalışmaz**. Statik okuyacağız; saf-Python benzetmesini PyCell ile canlandırıp, gerçeğini Pro Mod'da deneyeceksin.
+</Callout>
+
+## 📄 Tkinter Çözümü: after() + queue (statik)
+
+```python
+import tkinter as tk
+import threading, queue, time
+
+def uzun_is(kuyruk):
+    # AYRI thread'de calisir — arayuze DOKUNMAZ, sadece kuyruga yazar
+    for i in range(1, 6):
+        time.sleep(1)              # agir is: indirme, hesap, sorgu...
+        kuyruk.put(i)              # sonucu kuyruga birak
+    kuyruk.put("bitti")
+
+def kuyrugu_dinle():
+    # MAIN thread'de calisir — burada widget'a dokunmak GUVENLI
+    try:
+        while True:
+            mesaj = kuyruk.get_nowait()
+            if mesaj == "bitti":
+                etiket.config(text="Islem tamam!")
+                return
+            etiket.config(text=f"Ilerleme: {mesaj}/5")
+    except queue.Empty:
+        pass
+    pencere.after(100, kuyrugu_dinle)   # 100 ms sonra tekrar bak
+
+def basla():
+    t = threading.Thread(target=uzun_is, args=(kuyruk,), daemon=True)
+    t.start()
+    pencere.after(100, kuyrugu_dinle)   # dinlemeyi baslat
+
+pencere = tk.Tk()
+kuyruk = queue.Queue()
+etiket = tk.Label(pencere, text="Hazir")
+etiket.pack()
+tk.Button(pencere, text="Basla", command=basla).pack()
+pencere.mainloop()
+```
+
+`after(100, fonksiyon)`: "100 milisaniye sonra bu fonksiyonu main thread'de çalıştır" demektir. Worker kuyruğa yazar, main thread kuyruğu boşaltıp ekranı çizer. İkisi hiç çakışmaz.
+
+## 📄 Qt Çözümü: QThread + sinyal (statik)
+
+```python
+from PyQt5.QtCore import QThread, pyqtSignal
+
+class Isci(QThread):
+    ilerleme = pyqtSignal(int)        # main thread'e veri tasiyan sinyal
+    bitti = pyqtSignal()
+
+    def run(self):
+        # AYRI thread'de calisir — GUI'ye DOGRUDAN dokunmaz
+        for i in range(1, 6):
+            self.msleep(1000)
+            self.ilerleme.emit(i)     # widget yerine SINYAL yolluyoruz
+        self.bitti.emit()
+
+# Pencere kurulumunda:
+isci = Isci()
+isci.ilerleme.connect(lambda v: etiket.setText(f"Ilerleme: {v}/5"))
+isci.bitti.connect(lambda: etiket.setText("Islem tamam!"))
+isci.start()
+```
+
+Qt, sinyali otomatik olarak main thread'e taşır (slot main thread'de çalışır). Bu yüzden `etiket.setText` güvenlidir. Worker, `etiket`'e asla doğrudan dokunmaz.
+
+## ▶️ Donmama Mantığı (saf Python)
+
+Gerçek thread tarayıcıda çalışmaz; ama "ağır işi parçalara böl, her parça sonrası arayüzü çiz" fikrinin **özünü** canlandırabiliriz. Worker'ın kuyruğa bıraktığı sonuçları, main thread'in adım adım okuyup ekranı tepkili tutmasını taklit edelim:
+
+<PyCell code={`import queue
+
+kuyruk = queue.Queue()
+
+# "Worker" agir isin sonuclarini kuyruga birakti diyelim
+for i in range(1, 6):
+    kuyruk.put(i)
+kuyruk.put("bitti")
+
+# "Main thread" olay dongusu: her turda KUCUK is + arayuz cizimi
+ui_durum = "Hazir"
+calisiyor = True
+while calisiyor:
+    try:
+        mesaj = kuyruk.get_nowait()
+    except queue.Empty:
+        break
+    if mesaj == "bitti":
+        ui_durum = "Islem tamam!"
+        calisiyor = False
+    else:
+        ui_durum = f"Ilerleme: {mesaj}/5"
+    print("[UI cizildi]", ui_durum)   # her adimda arayuz tepkili kalir
+
+print("Son durum:", ui_durum)`} />
+
+Her tur arayüz yeniden çizilir; kullanıcı bu arada tıklayabilir. Eğer bütün işi tek seferde yapsaydık, sadece en sondaki "Islem tamam!" görünür, arada arayüz **donardı**.
+
+## 🔬 Adım adım
+1. **Ağır işi tanı:** `time.sleep`, büyük döngü, ağ/dosya/DB çağrısı → bunları **butonun içinde** çalıştırma.
+2. **Worker'a taşı:** Tkinter'da `threading.Thread(target=...)`, Qt'de `QThread` alt sınıfı.
+3. **Sonuç kanalı kur:** Tkinter'da `queue.Queue`, Qt'de `pyqtSignal`.
+4. **Main thread'de güncelle:** Tkinter'da `after()` ile kuyruğu dinle; Qt'de sinyali slota `connect` et.
+5. **Asla doğrudan dokunma:** Worker içinden `widget.config`/`setText` **çağırma**; daima kanal üzerinden geç.
+
+<Callout type="ipucu">
+**Pro Mod:** Tkinter çözümü ekstra kurulum istemez. Qt için `uv pip install pyqt5`. Kodu kaydedip çalıştır:
+
+```bash
+uv run python donmayan_uygulama.py
+```
+
+`Basla`'ya basınca sayaç ilerlerken pencereyi sürükleyebildiğini gör — donma yok demektir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ağır işi butonun içinde çalıştırmak:** `command=uzun_is` deyip içinde `time.sleep(10)` çalıştırırsan olay döngüsü 10 saniye dönemez — pencere tamamen donar. Ağır iş **her zaman** ayrı thread'e gider.
+</Callout>
+
+<Callout type="uyari">
+**Worker'dan arayüze dokunmak:** Thread içinden `etiket.config(...)` (Tkinter) veya `etiket.setText(...)` (Qt) çağırmak en yaygın hatadır. Tkinter'da rastgele hatalar, Qt'de **çökme** (segfault) verir. Sonucu kuyruğa/sinyale bırak, güncellemeyi main thread yapsın.
+</Callout>
+
+<Callout type="uyari">
+**`after()` döngüsünü yeniden başlatmamak:** `kuyrugu_dinle` sonunda yeni bir `after(100, ...)` koymazsan dinleme bir kez olur, sonra durur. Kendini tekrar planlaması gerekir.
+</Callout>
+
+## ✏️ Alıştırma
+
+Worker'ın kuyruğa bıraktığı ham ilerleme sayılarını, arayüzde gösterilecek metinlere çeviren mantığı yaz.
+
+<Exercise
+  id="41-gui/arayuz-donma-threading/ex1"
+  prompt="toplam adim sayisi 5. 1'den 5'e kadar her adim icin 'Ilerleme: k/5' metnini uret ve 'durumlar' listesine koy. Beklenen: ['Ilerleme: 1/5', ..., 'Ilerleme: 5/5']."
+  starterCode={`toplam = 5\n# durumlar = ...`}
+  tests={`assert durumlar == [f"Ilerleme: {i}/5" for i in range(1, 6)]`}
+  hintOnFail={`durumlar = [f"Ilerleme: {i}/{toplam}" for i in range(1, toplam + 1)]`}
+  solution={`toplam = 5\ndurumlar = [f"Ilerleme: {i}/{toplam}" for i in range(1, toplam + 1)]`}
+/>
+
+## 📝 Özet
+- Arayüz **tek bir main thread**'de çizilir; uzun iş orada çalışırsa pencere **donar**
+- Ağır işi **worker thread**'e taşı; arayüze **yalnızca main thread dokunsun**
+- Tkinter: worker `queue.Queue`'ya yazar, main thread `after()` ile okur
+- Qt: worker `QThread` içinde `pyqtSignal.emit` eder, slot main thread'de çalışır
+- Worker'dan widget'a **doğrudan dokunmak** Tkinter'da hata, Qt'de **çökme** verir
+- Tarayıcıda çalışmaz; Pro Mod: `uv pip install pyqt5`

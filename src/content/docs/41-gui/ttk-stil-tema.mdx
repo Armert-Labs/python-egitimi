@@ -1,0 +1,156 @@
+---
+title: "ttk, Tema ve Modern Görünüm (QSS)"
+description: "ttk widget/stil ile klasik Tk'den modern görünüme geçiş ve Qt'de QSS ile stil"
+sidebar:
+  order: 3.4
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Neden benim uygulamam 1995'ten kalma görünüyor?" sorusunun cevabını öğreneceksin. Klasik `tk` widget'ları gri ve köşelidir; **`ttk`** (themed Tk) ise işletim sisteminin **temasını** kullanan modern widget'lar sunar. Qt tarafında da görünümü **QSS** (Qt Style Sheets — CSS'e benzer stil dili) ile baştan değiştirebilirsin. Üretim kalitesindeki bir uygulamayla oyuncak arasındaki görsel fark çoğu zaman buradadır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı ev, farklı dekorasyon:** Klasik `tk` widget'ları, boyasız beton bir oda gibidir — işlevsel ama çıplak. `ttk` aynı odaya **hazır bir dekorasyon paketi** (tema) uygular: düğmeler, kutular işletim sisteminin tarzına bürünür. QSS ise duvar kağıdını kendin seçmek gibidir: rengi, kenarı, boşluğu tek tek yazarsın (tıpkı web'deki CSS gibi). Ev (mantık) hep aynı; değişen sadece **görünüş**.
+</Callout>
+
+## 📖 Kavram
+**Tkinter tarafı — `ttk`:**
+- **`tkinter.ttk`**: temalı widget seti. `ttk.Button`, `ttk.Entry`, `ttk.Combobox`, `ttk.Treeview` gibi. Klasik `tk.Button` yerine `ttk.Button` kullanırsın.
+- **`ttk.Style()`**: stil/tema yöneticisi. `style.theme_use("clam")` ile hazır temayı değiştirir, `style.configure("TButton", padding=6)` ile widget tipinin görünümünü ayarlar.
+- Mantık değişmez — sadece `tk.` yerine `ttk.` yazarsın ve görünüm modernleşir.
+
+**Qt tarafı — QSS:**
+- **QSS (Qt Style Sheets):** CSS'e çok benzeyen stil dili. `widget.setStyleSheet("...")` ile uygulanır.
+- Seçici (selector) + özellik: `QPushButton { background: #2d7; color: white; border-radius: 6px; }`.
+- Tek bir widget'a, bir pencereye veya **tüm uygulamaya** (`app.setStyleSheet(...)`) uygulanabilir.
+
+<Callout type="uyari">
+`ttk` ve Qt stilleri gerçek pencerede görünür → **tarayıcıda çalışmaz**. Stil kodunu statik okuyacağız; "stil kuralı eşleştirme" mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 📄 ttk ile Modern Görünüm (statik)
+
+```python
+import tkinter as tk
+from tkinter import ttk
+
+pencere = tk.Tk()
+
+stil = ttk.Style()
+stil.theme_use("clam")                       # hazir tema: clam, alt, default...
+stil.configure("TButton", padding=8, font=("Segoe UI", 11))
+stil.configure("Vurgu.TButton", foreground="white", background="#2d7d46")
+
+# Klasik tk.Button yerine ttk.Button — tema uygulanir
+ttk.Label(pencere, text="Modern arayuz").pack(pady=10)
+ttk.Entry(pencere).pack(pady=5)
+ttk.Button(pencere, text="Normal").pack(pady=5)
+ttk.Button(pencere, text="Vurgulu", style="Vurgu.TButton").pack(pady=5)
+
+pencere.mainloop()
+```
+
+`stil.configure("TButton", ...)` **tüm** `ttk.Button`'ları etkiler. `"Vurgu.TButton"` gibi adlandırılmış bir stil ise sadece o stile sahip butona uygulanır — CSS sınıfı gibi.
+
+## 📄 Qt'de QSS ile Stil (statik)
+
+```python
+from PyQt5.QtWidgets import QApplication, QPushButton
+
+app = QApplication([])
+
+# Tum uygulamaya stil (CSS'e cok benzer)
+app.setStyleSheet("""
+    QPushButton {
+        background-color: #2d7d46;
+        color: white;
+        border: none;
+        border-radius: 6px;
+        padding: 8px 16px;
+    }
+    QPushButton:hover {
+        background-color: #25683a;
+    }
+""")
+
+buton = QPushButton("Modern Buton")
+buton.show()
+app.exec()
+```
+
+`QPushButton:hover` web'deki CSS gibi fare üzerine gelince devreye girer. Stili tek bir widget'a vermek istersen `buton.setStyleSheet(...)` kullanırsın.
+
+## ▶️ Stil Kuralı Eşleştirme Mantığı (saf Python)
+
+Hem `ttk.Style` hem QSS aynı fikre dayanır: bir **seçiciye** karşılık gelen stil özelliklerini saklayan bir tablo; widget çizilirken kendi tipine uyan kuralları toplar. Bunu saf Python'la canlandıralım:
+
+<PyCell code={`# Stil tablosu: secici -> ozellikler (QSS/ttk mantigi)
+stiller = {
+    "TButton": {"padding": 8, "renk": "siyah"},
+    "Vurgu.TButton": {"renk": "beyaz", "arka": "yesil"},
+}
+
+def stil_coz(secici):
+    # Once temel tip, sonra ozel stil (sonraki oncekini ezer) — CSS gibi
+    sonuc = {}
+    sonuc.update(stiller.get("TButton", {}))      # temel
+    if secici in stiller and secici != "TButton":
+        sonuc.update(stiller[secici])             # ozel ezer
+    return sonuc
+
+print("Normal buton:", stil_coz("TButton"))
+print("Vurgulu buton:", stil_coz("Vurgu.TButton"))`} />
+
+Görüldüğü gibi özel stil (`Vurgu.TButton`), temel stilin (`TButton`) üzerine yazılır — tıpkı CSS'te daha özgül seçicinin kazanması gibi.
+
+## 🔬 Adım adım
+1. **`ttk`'ya geç:** `from tkinter import ttk`; `tk.Button` → `ttk.Button`, `tk.Entry` → `ttk.Entry`.
+2. **Tema seç:** `ttk.Style().theme_use("clam")` — platforma göre `clam`, `alt`, `vista` gibi.
+3. **Stili ayarla:** `style.configure("TButton", padding=..., font=...)`; özel görünüm için adlandırılmış stil (`"Vurgu.TButton"`).
+4. **Qt'de QSS yaz:** Seçici + özellik blokları; `app.setStyleSheet(...)` tümüne, `widget.setStyleSheet(...)` tekine.
+5. **Durumları stille:** Qt'de `:hover`, `:pressed`, `:disabled` ile etkileşim görünümünü ayarla.
+
+<Callout type="ipucu">
+**Pro Mod:** `ttk` Tkinter ile gelir; Qt için `uv pip install pyqt5`. Aynı uygulamayı önce `tk.Button` ile, sonra `ttk.Button` + tema ile yapıp ekran görüntülerini karşılaştır. QSS için bir `.qss` dosyası yazıp `app.setStyleSheet(open("tema.qss").read())` ile yükleyebilirsin — temayı koddan ayırmak temiz bir alışkanlıktır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`tk` ve `ttk` widget'larını karıştırmak:** Aynı pencerede `tk.Button` ile `ttk.Button` yan yana koyarsan biri eski, biri modern görünür — tutarsız. Tek tip seç (genelde `ttk`).
+</Callout>
+
+<Callout type="uyari">
+**`ttk` widget'ını `bg=`/`fg=` ile renklemeye çalışmak:** Klasik `tk` seçenekleri (`bg`, `fg`) `ttk` widget'larında çoğu zaman **çalışmaz**. `ttk`'da renk/stil `ttk.Style().configure(...)` ile verilir.
+</Callout>
+
+<Callout type="uyari">
+**QSS'i her widget'a tek tek yapıştırmak:** Aynı stili yüzlerce widget'a `setStyleSheet` ile kopyalamak yavaş ve dağınıktır. Stili **bir kez** `app.setStyleSheet(...)` ile tüm tiplere uygula.
+</Callout>
+
+## ✏️ Alıştırma
+
+CSS/QSS'in "özel kural temeli ezer" mantığını uygula: temel ve özel stili birleştirip son görünümü bul.
+
+<Exercise
+  id="41-gui/ttk-stil-tema/ex1"
+  prompt="temel ve ozel adli iki sozluk verildi (stil ozellikleri). Once temel'i, sonra ozel'i uygulayarak (ozel ortak anahtarlari ezsin) 'sonuc' sozlugunu olustur. Beklenen: renk 'beyaz' (ozel ezdi), padding 8 (temelden), arka 'yesil' (ozelden)."
+  starterCode={`temel = {"renk": "siyah", "padding": 8}\nozel = {"renk": "beyaz", "arka": "yesil"}\n# sonuc = ...`}
+  tests={`assert sonuc == {"renk": "beyaz", "padding": 8, "arka": "yesil"}`}
+  hintOnFail={`sonuc = {**temel, **ozel}`}
+  solution={`temel = {"renk": "siyah", "padding": 8}\nozel = {"renk": "beyaz", "arka": "yesil"}\nsonuc = {**temel, **ozel}`}
+/>
+
+## 📝 Özet
+- Klasik `tk` widget'ları eski görünür; **`ttk`** işletim sistemi temasıyla modern görünüm verir
+- `tk.Button` → `ttk.Button`; renk/stil `ttk.Style().configure(...)` ile ayarlanır
+- `theme_use("clam")` hazır tema seçer; adlandırılmış stil (`"Vurgu.TButton"`) CSS sınıfı gibidir
+- Qt'de görünüm **QSS** ile değişir: CSS'e benzer seçici + özellik, `setStyleSheet(...)`
+- QSS'i **tüm uygulamaya** bir kez uygula (`app.setStyleSheet`); `:hover`/`:pressed` ile durum stili
+- `ttk` widget'ında `bg=`/`fg=` çalışmaz; `tk` ile `ttk`'yı karıştırma

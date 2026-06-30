@@ -1,0 +1,136 @@
+---
+title: "Kazınan Veriyi Kaydetme: CSV, JSON, SQLite"
+description: Toplanan veriyi yapılandırılmış kaydetme, idempotent yazma ile çift kayıt önleme ve artımlı (incremental) kazıma
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veriyi kazımak işin **yarısıdır**; diğer yarısı onu **doğru kaydetmek**. Şimdiye kadar dersler "yazdır" ile bitiyordu. Burada toplanan veriyi yapılandırılmış biçimde **CSV**, **JSON** ve **SQLite**'a kaydetmeyi; botu tekrar çalıştırınca **çift kayıt yapmamayı** (idempotency — aynı işlemi tekrarlasan da sonuç değişmesin) ve sadece **yeni** verileri eklemeyi (**artımlı kazıma**) öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pul koleksiyonu:** Her gün pul topluyorsun ve bir albüme yapıştırıyorsun. Eğer her seferinde elindeki **tüm** pulları yeniden yapıştırırsan, albümde aynı puldan onlarca olur — karmakarışık. Akıllı koleksiyoncu önce **"bu pul albümde var mı?"** diye bakar; yoksa ekler, varsa atlar. İşte **idempotent yazma** budur: botu 100 kez çalıştırsan da albümde her puldan **tek tane** olur.
+</Callout>
+
+## 📖 Kavram
+Üç yaygın kayıt biçimi, üç farklı iş için:
+
+- **CSV:** Satır-sütun tablosu. Excel/pandas ile açılır, **düz ve basit** veriler için harika (`csv` modülü Python ile gelir).
+- **JSON:** İç içe, yapılandırılmış veri. Bir kaydın listeleri/alt nesneleri varsa CSV'den iyidir (`json` modülü Python ile gelir).
+- **SQLite:** Tek dosyalık gerçek bir **veritabanı** (`sqlite3` Python ile gelir). Sorgulama, **UNIQUE** kısıtı, güncelleme ister misin? SQLite tam bunun için.
+
+İki kritik kavram:
+
+- **Idempotency:** Aynı veriyi iki kez yazmaya çalışsan da sonuç **bir** kayıt. SQLite'ta `PRIMARY KEY`/`UNIQUE` + `INSERT OR IGNORE` (veya `ON CONFLICT`) ile sağlanır.
+- **Artımlı (incremental) kazıma:** Her seferinde her şeyi baştan çekmek yerine, **en son nereye kaldığını** hatırlayıp sadece **yeni** olanı al. Hem hızlı hem siteye saygılı.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `csv`, `json`, `sqlite3` üçü de Python ile **birlikte gelir** — ekstra kurulum gerekmez. Gerçek dosyaya yazmak yerine bu derste bellek-içi (`:memory:`) veritabanı ve `io.StringIO` kullanacağız; mantık birebir aynı.
+</Callout>
+
+## 📄 Statik Kod Örneği (dosyaya yazma)
+
+### CSV ve JSON dosyasına yazma
+
+```python
+import csv
+import json
+
+kayitlar = [
+    {"url": "/u/1", "ad": "Kalem", "fiyat": 10.0},
+    {"url": "/u/2", "ad": "Defter", "fiyat": 25.0},
+]
+
+# CSV
+with open("urunler.csv", "w", newline="", encoding="utf-8") as f:
+    yazici = csv.DictWriter(f, fieldnames=["url", "ad", "fiyat"])
+    yazici.writeheader()
+    yazici.writerows(kayitlar)
+
+# JSON
+with open("urunler.json", "w", encoding="utf-8") as f:
+    json.dump(kayitlar, f, ensure_ascii=False, indent=2)
+```
+
+`ensure_ascii=False` Türkçe karakterlerin (`ş`, `ı`, `ç`) bozulmadan yazılmasını sağlar.
+
+## 🔬 Adım adım
+1. **Şemayı belirle:** Hangi alanları kaydedeceksin? (`url`, `ad`, `fiyat`...) Bir **kimlik** alanı seç (genelde `url` veya `id`) — idempotency'nin anahtarı odur.
+2. **Tabloyu kur:** SQLite'ta kimlik alanını `PRIMARY KEY` (veya `UNIQUE`) yap; böylece veritabanı çift kaydı **kendiliğinden** reddeder.
+3. **Idempotent yaz:** `INSERT OR IGNORE` kullan — kayıt varsa sessizce atlar, yoksa ekler.
+4. **Tekrar çalıştır:** Botu yeniden çalıştırınca eski kayıtlar atlanır, sadece **yeniler** girer.
+5. **Artımlı ilerle:** "En son ne zaman/hangi id'ye kadar kazıdım?" bilgisini sakla; sonraki sefer oradan devam et.
+
+SQLite ile **idempotent yazmayı** canlı görelim. Aynı ürünü iki kez yazmaya çalışıyoruz; veritabanı çift kaydı reddediyor:
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")   # bellek-ici veritabani
+imlec = baglanti.cursor()
+
+# url PRIMARY KEY -> ayni url iki kez giremez
+imlec.execute("""
+    CREATE TABLE urun (
+        url   TEXT PRIMARY KEY,
+        ad    TEXT,
+        fiyat REAL
+    )
+""")
+
+def kaydet(kayitlar):
+    # INSERT OR IGNORE: url zaten varsa sessizce atlar (idempotent)
+    imlec.executemany(
+        "INSERT OR IGNORE INTO urun (url, ad, fiyat) VALUES (?, ?, ?)",
+        kayitlar,
+    )
+    baglanti.commit()
+
+# Ilk kazima
+kaydet([("/u/1", "Kalem", 10.0), ("/u/2", "Defter", 25.0)])
+
+# Botu TEKRAR calistirdik: 1 eski + 1 yeni (cift kayit OLMAMALI)
+kaydet([("/u/2", "Defter", 25.0), ("/u/3", "Silgi", 5.0)])
+
+imlec.execute("SELECT COUNT(*) FROM urun")
+print("Toplam satir:", imlec.fetchone()[0], "(4 degil, 3 olmali)")
+
+for satir in imlec.execute("SELECT url, ad, fiyat FROM urun ORDER BY url"):
+    print(satir)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her çalıştırmada baştan ekleme (çift kayıt):** Kimlik kısıtı olmadan `INSERT` kullanırsan, bot her çalıştığında aynı ürünleri yeniden ekler ve veritabanı şişer. Kimlik alanını `PRIMARY KEY`/`UNIQUE` yap ve `INSERT OR IGNORE` (veya `ON CONFLICT`) kullan.
+</Callout>
+
+<Callout type="uyari">
+**`commit` unutmak:** SQLite'ta `execute` tek başına kalıcı yazmaz; `connection.commit()` çağırmazsan değişiklikler kaybolur. Yazdıktan sonra `commit` et (veya `with baglanti:` bloğu kullan).
+</Callout>
+
+<Callout type="uyari">
+**Türkçe karakterleri bozmak:** Dosya açarken `encoding="utf-8"` ve JSON'da `ensure_ascii=False` vermezsen `ş/ı/ç` bozulur veya okunmaz hale gelir. Her zaman UTF-8 ile yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/veri-kalicilastirma/ex1"
+  prompt="tekil_ekle fonksiyonu yaz: kayıt listesine yeni kaydı sadece aynı 'url' yoksa ekle, güncel listeyi döndür (idempotent ekleme)."
+  starterCode={`def tekil_ekle(kayitlar, yeni):\n    # ...\n    pass`}
+  tests={`m = [{"url": "/a", "ad": "A"}]\nm = tekil_ekle(m, {"url": "/a", "ad": "A2"})\nassert len(m) == 1\nm = tekil_ekle(m, {"url": "/b", "ad": "B"})\nassert len(m) == 2`}
+  hintOnFail={`Mevcut url'leri bir kume topla: {k["url"] for k in kayitlar}; yeni["url"] icinde yoksa append et`}
+  solution={`def tekil_ekle(kayitlar, yeni):\n    mevcut = {k["url"] for k in kayitlar}\n    if yeni["url"] not in mevcut:\n        kayitlar.append(yeni)\n    return kayitlar`}
+/>
+
+## 📝 Özet
+- Veri toplamanın **yarısı** kaydetmek; "yazdır"la bitmez
+- **CSV** düz tablolar, **JSON** iç içe veri, **SQLite** sorgulama/kısıt için — üçü de Python ile gelir
+- **Idempotency:** kimlik alanını `PRIMARY KEY`/`UNIQUE` yap + `INSERT OR IGNORE` → çift kayıt olmaz
+- **Artımlı kazıma:** her şeyi baştan çekme; en son kaldığın yeri sakla, yeniyi al
+- SQLite'ta `commit` etmeyi unutma; dosyalarda `encoding="utf-8"` + `ensure_ascii=False`
+- Pro Mod: ekstra kurulum yok — `csv`, `json`, `sqlite3` standart kütüphanede

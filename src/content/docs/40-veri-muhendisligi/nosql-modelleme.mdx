@@ -1,0 +1,154 @@
+---
+title: NoSQL Modelleme Derinliği
+description: "MongoDB embed vs reference kararı, aggregation pipeline, Redis pattern'leri ve CAP / eventual consistency"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+NoSQL'i **nasıl modelleyeceğini** öğreneceksin. NoSQL'i "kullanmak" kolay; asıl iş onu **doğru kurmaktır**. Üç soruyu yanıtlayacağız: MongoDB'de veriyi içe **gömerim mi (embed)** yoksa **referansla mı (reference)** bağlarım? Aggregation pipeline (toplama hattı) nedir? Bir de **CAP** ve **eventual consistency** (sonunda tutarlılık) — NoSQL'in en çok yanlış anlaşılan tarafı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pasaport vs. doğum belgesi:**
+
+- **Embed (gömme)** = bilgiyi **pasaportun içine** basmak. Adın, fotoğrafın, doğum tarihin hepsi tek belgede. Tek bakışta her şey orada — ama bir şey değişirse pasaportu yeniden basman gerekir.
+- **Reference (referans)** = pasaportta sadece bir **T.C. kimlik numarası** yazmak; ayrıntı ayrı bir kütükte durur. Numara hiç değişmez; ayrıntıyı tek yerden güncellersin. Ama her sorguda kütüğe ayrıca bakman gerekir.
+
+Birlikte ve sık okunan, az değişen şeyleri **göm**; bağımsız büyüyen, paylaşılan, sık değişen şeyleri **referansla**.
+</Callout>
+
+## 📖 Kavram
+
+MongoDB bir **doküman** veritabanıdır: kayıtlar JSON benzeri belgelerdir. En kritik tasarım kararı, ilişkili veriyi belgenin **içine gömmek** mi yoksa **ayrı belgeye referans** vermek mi olduğudur.
+
+| Soru | **Embed (göm)** | **Reference (referansla)** |
+|------|-----------------|----------------------------|
+| Birlikte mi okunuyor? | Evet, hep beraber | Hayır, ayrı ayrı |
+| Ne kadar büyür? | Sınırlı (örn. bir adres) | Sınırsız (örn. milyon yorum) |
+| Paylaşılıyor mu? | Hayır, tek sahibi var | Evet, çok yerden kullanılır |
+| Ne sıklıkla değişir? | Nadiren | Sık |
+
+- **Embed** örneği: kullanıcının **adresi** — kullanıcıyla birlikte okunur, sınırlı, ona özel. Belgenin içine göm.
+- **Reference** örneği: bir ürünün **yorumları** — sınırsız büyür, ayrı listelenir. Yorumları ayrı koleksiyona koy, `urun_id` ile bağla.
+
+### Aggregation Pipeline (toplama hattı)
+MongoDB'de toplu analiz, veriyi **aşama aşama** süzen bir hatla yapılır. SQL'deki `WHERE` + `GROUP BY` karşılığıdır:
+
+- `$match` — filtrele (SQL `WHERE`)
+- `$group` — grupla ve topla (SQL `GROUP BY` + `SUM`)
+- `$sort` — sırala
+
+Veri bir aşamadan çıkıp diğerine girer; tıpkı bir montaj bandı gibi.
+
+### CAP ve Eventual Consistency
+**CAP teoremi**: Dağıtık bir veritabanı aynı anda şu üçünden **ikisini** verebilir, üçünü birden değil:
+
+- **C — Consistency** (tutarlılık): Herkes en son yazılan değeri görür.
+- **A — Availability** (erişilebilirlik): Sistem her zaman yanıt verir.
+- **P — Partition tolerance** (bölünmeye dayanıklılık): Makineler arası iletişim koparsa bile çalışır.
+
+Ağ kopması (P) gerçek dünyada kaçınılmazdır, yani pratikte seçim **C ile A arasındadır**. Birçok NoSQL sistemi A'yı seçip **eventual consistency** (sonunda tutarlılık) sunar: yazdığın değer hemen her yere yayılmaz, ama **bir süre sonra** tüm kopyalar aynı değere yakınsar. "Yorumu attım ama arkadaşım 2 saniye sonra gördü" — işte bu.
+
+**Polyglot persistence** (çok-dilli kalıcılık): Tek veritabanı her işe uymaz. Gerçek sistemlerde **birden çok** veritabanı birlikte kullanılır — sipariş PostgreSQL'de, oturum Redis'te, ürün kataloğu MongoDB'de.
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+**Embed vs. reference — aynı veri, iki tasarım** (gerçek bir MongoDB sürücüsü ister):
+
+```python
+# EMBED: adres kullaniciyla birlikte okunur, sinirli -> icine gom
+db.kullanicilar.insert_one({
+    "_id": 1, "ad": "Ayşe",
+    "adres": {"sehir": "Istanbul", "posta": "34000"},  # gomulu belge
+})
+
+# REFERENCE: yorumlar sinirsiz buyur -> ayri koleksiyon, urun_id ile bagla
+db.urunler.insert_one({"_id": 10, "ad": "Kahve"})
+db.yorumlar.insert_one({"urun_id": 10, "puan": 5, "metin": "harika"})
+```
+
+**Aggregation pipeline — şehir bazında ciro** (MongoDB toplama hattı):
+
+```python
+db.siparisler.aggregate([
+    {"$match": {"durum": "tamam"}},                       # once filtrele
+    {"$group": {"_id": "$sehir", "ciro": {"$sum": "$tutar"}}},  # sonra grupla+topla
+    {"$sort": {"ciro": -1}},                              # buyukten kucuge
+])
+```
+
+**Redis pattern'leri** (anahtar-değer; her birinin tipik kullanımı):
+
+```python
+r.setex("oturum:abc", 1800, "kullanici:42")   # TTL: 30 dk sonra otomatik silinir (session)
+r.incr("sayfa:anasayfa:ziyaret")              # atomik sayac (rate-limit, sayim)
+r.lpush("kuyruk:mail", "mesaj1")              # liste = is kuyrugu
+r.sadd("online", "kullanici:42")              # set = benzersiz uyelik (kim online)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu kodu denemek için sürücüleri ve bir sunucuyu kur:
+
+```bash
+uv pip install pymongo redis
+docker run -p 27017:27017 mongo
+docker run -p 6379:6379 redis
+```
+</Callout>
+
+## 🔬 Adım adım: aggregation pipeline mantığı (çalışır)
+Gerçek MongoDB tarayıcıda yok, ama aggregation pipeline'ın **montaj bandı mantığını** saf Python'la canlandırabiliriz — `$match` ile filtrele, `$group` ile topla:
+
+<PyCell code={`siparisler = [
+    {"sehir": "Istanbul", "tutar": 100, "durum": "tamam"},
+    {"sehir": "Ankara",   "tutar": 50,  "durum": "tamam"},
+    {"sehir": "Istanbul", "tutar": 80,  "durum": "iptal"},
+    {"sehir": "Istanbul", "tutar": 20,  "durum": "tamam"},
+]
+
+# 1. asama -> $match: sadece 'tamam' siparisler banda girsin
+asama1 = [s for s in siparisler if s["durum"] == "tamam"]
+
+# 2. asama -> $group: sehir bazinda tutari topla
+asama2 = {}
+for s in asama1:
+    asama2[s["sehir"]] = asama2.get(s["sehir"], 0) + s["tutar"]
+
+# 3. asama -> $sort: ciroya gore buyukten kucuge
+for sehir, ciro in sorted(asama2.items(), key=lambda kv: -kv[1]):
+    print(sehir, "->", ciro)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sınırsız büyüyen veriyi gömmek:** Bir ürünün yorumlarını ürün belgesinin içine gömmek başta kolay görünür. Ama yorumlar milyonu bulunca her ürün okumada **devasa** bir belge çekersin ve MongoDB'nin 16 MB belge sınırına toslarsın. **Sınırsız büyüyen** koleksiyonları (yorum, log, işlem geçmişi) **referansla** ayır.
+</Callout>
+
+<Callout type="uyari">
+**Eventual consistency'yi "tutarsızlık hatası" sanmak:** "Yazdım ama hemen göremedim" bir bug değil, A (erişilebilirlik) seçilmiş bir sistemin **tasarımıdır**. Para/stok gibi anında tutarlılık şartsa orası NoSQL'in eventual consistency moduna değil, güçlü tutarlılık veren bir tasarıma (çoğu zaman ilişkisel DB) aittir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="40-veri-muhendisligi/nosql-modelleme/ex1"
+  prompt="MongoDB embed mi reference mı kararı veren modelle(birlikte_okunur, sinirsiz_buyur, paylasilir) yaz. Kural: sınırsız büyüyen VEYA paylaşılan -> 'reference'; değilse birlikte okunuyorsa -> 'embed'; aksi 'reference'."
+  starterCode={`def modelle(birlikte_okunur, sinirsiz_buyur, paylasilir):\n    # once dishlayici kosullar: sinirsiz_buyur veya paylasilir -> reference\n    ...`}
+  tests={`assert modelle(True, False, False) == "embed"\nassert modelle(True, True, False) == "reference"\nassert modelle(False, False, True) == "reference"\nassert modelle(False, False, False) == "reference"`}
+  hintOnFail={`if sinirsiz_buyur or paylasilir:\n    return "reference"\nif birlikte_okunur:\n    return "embed"\nreturn "reference"`}
+  solution={`def modelle(birlikte_okunur, sinirsiz_buyur, paylasilir):\n    if sinirsiz_buyur or paylasilir:\n        return "reference"\n    if birlikte_okunur:\n        return "embed"\n    return "reference"`}
+/>
+
+## 📝 Özet
+- **Embed (göm)** = birlikte okunan, sınırlı, paylaşılmayan, az değişen veri (örn. adres)
+- **Reference (referansla)** = sınırsız büyüyen, paylaşılan, sık değişen veri (örn. yorumlar)
+- **Aggregation pipeline** = `$match` → `$group` → `$sort` ile aşama aşama toplama hattı
+- **Redis pattern'leri** = TTL'li oturum, atomik sayaç, liste-kuyruk, set-üyelik
+- **CAP** = C, A, P'den ikisi; ağ kopması kaçınılmaz olduğundan pratikte C ile A arasında seçim
+- **Eventual consistency** = değer sonunda her yere yayılır; bug değil, tasarım tercihidir
+- **Polyglot persistence** = tek DB her işe uymaz; sipariş SQL, oturum Redis, katalog MongoDB

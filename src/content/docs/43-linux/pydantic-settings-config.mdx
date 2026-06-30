@@ -1,0 +1,152 @@
+---
+title: pydantic-settings ile Tipli Config
+description: BaseSettings ile tipli ve doğrulanan config, .env.example deseni, zorunlu ve varsayılan değerler
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Ham `os.environ` okumalarını bir üst seviyeye taşımayı öğreneceksin: **pydantic-settings** ile **tipli** (typed) ve **doğrulanan** (validated) config. Değerlerin otomatik doğru tipe çevrilmesini, **zorunlu** ve **varsayılan** alanları, eksik/yanlış config'te uygulamanın **başlarken** (sınırda) hata vermesini ve `.env.example` desenini göreceksin. Senior, dağınık `os.environ["X"]` çağrıları yerine tek bir doğrulanmış ayar nesnesi kullanır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçuş öncesi kontrol listesi:** Pilot motoru çalıştırmadan önce her göstergeyi tek tek kontrol eder; bir şey eksikse uçak **havalanmadan** sorun anlaşılır. `os.environ["PORT"]`'u ihtiyaç anında okumak ise göstergeye ancak bulutların arasında bakmaktır — hata çok geç patlar. **pydantic-settings** uçuş öncesi kontrol listesidir: uygulama daha başlarken tüm ayarları okur, tiplerini çevirir, eksikleri yakalar; her şey tamamsa "kalkışa hazır" der.
+</Callout>
+
+## 📖 Kavram
+**pydantic-settings**, ayarlarını bir **sınıf** olarak tanımlamanı sağlar. Her alan bir **tip** taşır (`int`, `bool`, `str`) ve nesne oluşturulurken pydantic:
+
+- Ortam değişkenlerini ve `.env` dosyasını **okur**,
+- Değerleri ilan ettiğin **tipe çevirir** (`"8080"` → `8080`),
+- **Zorunlu** alan eksikse veya tip uymazsa **hata fırlatır** — hem de uygulama başlarken, kötü bir config'le çalışmaya başlamadan önce.
+
+Temel kavramlar:
+
+- **`BaseSettings`** — config sınıfının kalıtım alacağı taban sınıf.
+- **Tipli alan:** `port: int = 8000` — hem tip (`int`) hem varsayılan (`8000`).
+- **Zorunlu alan:** `veritabani_url: str` (varsayılan yok) → ortamda yoksa başlatma **çöker**.
+- **`.env.example`** — gerçek `.env`'in **boş şablonudur**; hangi anahtarların gerektiğini takıma gösterir, repoya **girer** (içinde gerçek değer yok). Gerçek `.env` ise `.gitignore`'dadır.
+
+Faydası: config tek yerde, tipli ve doğrulanmış. Kodun her yerinde `int(os.environ.get(...))` tekrarı ve "acaba tanımlı mı?" endişesi biter.
+
+## 💻 Örnek (gerçek pydantic-settings)
+
+Bu, üretimde kullandığın gerçek kalıptır (Pro Mod'da `uv add pydantic-settings`):
+
+```python
+# settings.py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env")
+
+    app_adi: str = "magaza"
+    port: int = 8000                 # otomatik int'e cevrilir
+    debug: bool = False              # "true"/"1" -> True
+    veritabani_url: str = Field(...) # ... = ZORUNLU; yoksa baslatma cokerr
+
+settings = Settings()
+print(settings.port, type(settings.port))   # 8080 <class 'int'>
+```
+
+Yanına repoya **giren** bir şablon koyarsın:
+
+```bash
+# .env.example  (repoya GIRER, gercek deger YOK)
+APP_ADI=magaza
+PORT=8000
+DEBUG=false
+VERITABANI_URL=    # zorunlu: gercek degeri .env'e yaz
+```
+
+Takım arkadaşın bunu `cp .env.example .env` ile kopyalar, gerçek değerleri kendi `.env`'ine doldurur.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv add pydantic-settings` ile kur. Bir `settings.py` yaz, `.env.example`'ı kopyalayıp `.env` oluştur. `VERITABANI_URL`'i bilerek boş bırak ve uygulamayı başlat — pydantic'in **başlangıçta** anlaşılır bir doğrulama hatası verdiğini, kötü config'le hiç çalışmadığını gözlemle.
+</Callout>
+
+## 🔬 Adım adım
+1. **Sınıf tanımla:** `Settings(BaseSettings)` içine her ayarı **tipiyle** yaz.
+2. **Varsayılan ver:** Zorunlu olmayanlara varsayılan koy (`port: int = 8000`).
+3. **Zorunluyu işaretle:** Varsayılansız bırak (`Field(...)`) → eksikse başlatma çöker.
+4. **`.env` bağla:** `env_file=".env"` ile yerelde dosyadan da okusun.
+5. **Şablon yaz:** `.env.example`'ı repoya koy; gerçek `.env` `.gitignore`'da kalsın.
+6. **Tek kez yükle:** Uygulama başında `settings = Settings()` — her yerde bu nesneyi kullan.
+
+pydantic-settings tarayıcıda yok; ama **tipe çevir + sınırda doğrula** fikrini saf Python'la birebir canlandırabiliriz. Eksik zorunlu alanda **başlamayı reddeder**:
+
+<PyCell code={`# pydantic-settings'in MANTIGINI saf Python ile gosterelim:
+# degerleri ortamdan al, TIPE cevir ve SINIRDA dogrula.
+
+ortam = {"PORT": "8080", "DEBUG": "true"}
+# VERITABANI_URL bilerek YOK -> zorunlu alan hatasi gorelim
+
+def ayar_yukle(ortam):
+    hatalar = []
+
+    # int'e cevir (pydantic otomatik yapardi)
+    try:
+        port = int(ortam.get("PORT", "8000"))
+    except ValueError:
+        hatalar.append("PORT bir sayi olmali")
+        port = None
+
+    # bool'a cevir: "true"/"1"/"yes" -> True
+    debug = ortam.get("DEBUG", "false").lower() in ("1", "true", "yes")
+
+    # zorunlu alan: yoksa hata (Field(...) gibi)
+    db = ortam.get("VERITABANI_URL")
+    if db is None:
+        hatalar.append("VERITABANI_URL zorunlu ama tanimsiz")
+
+    if hatalar:
+        raise ValueError("Config gecersiz -> " + "; ".join(hatalar))
+    return {"port": port, "debug": debug, "db": db}
+
+try:
+    ayar = ayar_yukle(ortam)
+    print("Ayar hazir:", ayar)
+except ValueError as e:
+    print("BASLATMA DURDU:", e)
+
+# Simdi zorunlu alani da verelim -> basariyla yuklenir
+ortam["VERITABANI_URL"] = "postgres://db:5432/magaza"
+print("Tekrar:", ayar_yukle(ortam))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Gerçek `.env`'i repoya koymak:** Repoya sadece **`.env.example`** (boş şablon) girer. İçinde gerçek değer/secret olan `.env` mutlaka `.gitignore`'dadır. İkisini karıştırmak secret sızdırır.
+</Callout>
+
+<Callout type="uyari">
+**Tipi unutup metinle işlem yapmak:** Ham `os.environ["PORT"]` her zaman metindir; `+ 1` yapınca patlar. pydantic-settings'in en büyük faydası tam burada: `port: int` deyince değer otomatik `int` olur, çevirmeyi sen unutamazsın.
+</Callout>
+
+<Callout type="uyari">
+**Config'i geç doğrulamak:** Ayarı ihtiyaç anında okuyup orada patlatmak, hatayı uygulamanın derinliklerine erteler. Tüm config'i **başlangıçta** tek nesnede doğrula; eksikse uygulama hiç başlamasın (fail fast).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/pydantic-settings-config/ex1"
+  prompt="ortam sözlüğündeki 'DEBUG' değeri (büyük/küçük fark etmez) 'true' ise True, değilse False olacak şekilde 'debug' değişkenine ata."
+  starterCode={`ortam = {"DEBUG": "True"}\n# debug = ...`}
+  tests={`assert debug is True`}
+  hintOnFail={`debug = ortam.get("DEBUG", "false").lower() == "true"`}
+  solution={`ortam = {"DEBUG": "True"}\ndebug = ortam.get("DEBUG", "false").lower() == "true"`}
+/>
+
+## 📝 Özet
+- **pydantic-settings**: config'i tipli bir **sınıf** olarak tanımlar, ortam/`.env`'ten okur
+- Değerleri **otomatik tipe çevirir** (`"8080"` → `8080`); çevirmeyi sen unutamazsın
+- **Zorunlu** alan (varsayılansız) eksikse uygulama **başlarken** çöker (fail fast)
+- **`.env.example`** repoya girer (boş şablon); gerçek `.env` `.gitignore`'dadır
+- Dağınık `os.environ` çağrıları yerine tek doğrulanmış ayar nesnesi kullanılır
+- Hatayı sınırda yakala: kötü config'le hiç çalışmaya başlama

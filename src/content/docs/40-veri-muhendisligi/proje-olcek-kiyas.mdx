@@ -1,0 +1,180 @@
+---
+title: "Proje: Aynı Analitik İşi pandas / DuckDB / Spark ile Çözüp Kıyaslama"
+description: "Aynı group-by analizini farklı ölçek araçlarıyla çözmek, sonucu doğrulamak ve shuffle / partition tuning ile doğru aracı seçmek"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Aynı analitik işi (**şehir bazında toplam ciro**) farklı ölçek araçlarıyla çözüp **kıyaslayacaksın**: pandas, SQL motoru (DuckDB sezgisi), PySpark. Üçü de **aynı cevabı** vermeli — araç değişir, sonuç değişmez. Sonra **idempotent** yükleme ve **shuffle/partition tuning** ile doğru aracı doğru ayarla seçmeyi pekiştireceksin. Bu proje üç dersi birleştirir: ölçek kararı + columnar/PySpark derinliği + idempotent pipeline.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı yemeği üç farklı ocakta pişirmek:** Aynı tarif (group-by toplam) — kamp ocağı (pandas), ev fırını (DuckDB), endüstriyel mutfak (Spark). Yemeğin **tadı aynı** olmalı; fark sadece **ne kadar porsiyona** ölçeklendiğinde. Marketten bir poşet için endüstriyel mutfak açmazsın; porsiyon kadar ocak seçersin.
+</Callout>
+
+## 🗺️ Proje Planı
+1. **Görev:** Aynı veri, aynı soru — şehir bazında toplam ciro.
+2. **pandas** ile çöz (bellekte, çalışır).
+3. **SQL motoru** ile çöz (sqlite3 `:memory:`, DuckDB'nin sezgisi, çalışır).
+4. **DuckDB & PySpark** karşılığı (statik kod + Pro Mod).
+5. **Idempotent** yükleme: partition-overwrite ile rerun-güvenli (çalışır).
+6. **Tuning:** araç seçimi + shuffle/partition kararı (çalışır).
+
+Aynı sonucu iki farklı motorda üretip **eşit olduğunu** doğrulayacağız — "doğru cevap araçtan bağımsızdır" kanıtı.
+
+## 🧩 Parça 1 — pandas ile (bellekte, çalışır)
+Veriyi üretip pandas ile grupla. Veri RAM'e sığıyorsa pandas en hızlı yoldur.
+
+<PyCell packages={['pandas', 'numpy']} code={`import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(0)
+sehirler = np.array(["Istanbul", "Ankara", "Izmir"])
+n = 1000
+df = pd.DataFrame({
+    "sehir": rng.choice(sehirler, n),
+    "tutar": rng.integers(10, 100, n),
+})
+
+pandas_sonuc = df.groupby("sehir")["tutar"].sum().sort_index()
+print("pandas:")
+print(pandas_sonuc)`} />
+
+## 🧩 Parça 2 — SQL motoru ile (sqlite3, çalışır)
+Aynı işi SQL ile yapalım. Tarayıcıda DuckDB yok ama `sqlite3` (builtin) aynı **SQL group-by** mantığını gösterir — bu, DuckDB'nin out-of-core gücünün zihinsel modelidir.
+
+<PyCell code={`import sqlite3
+
+con = sqlite3.connect(":memory:")
+con.execute("CREATE TABLE satis (sehir TEXT, tutar INTEGER)")
+veri = [
+    ("Istanbul", 100), ("Ankara", 50), ("Izmir", 30),
+    ("Istanbul", 20), ("Ankara", 70), ("Istanbul", 10),
+]
+con.executemany("INSERT INTO satis VALUES (?, ?)", veri)
+
+# OLAP sorgusu: sehir bazinda toplam (DuckDB'de de ayni SQL calisir)
+for satir in con.execute(
+    "SELECT sehir, SUM(tutar) AS ciro FROM satis GROUP BY sehir ORDER BY sehir"
+):
+    print(satir)
+con.close()`} />
+
+## 🧩 Parça 3 — İki motorun aynı cevabı verdiğini doğrula (çalışır)
+"Araç değişir, sonuç değişmez" ilkesini kanıtla: pandas ve SQL motoru **aynı** sonucu vermeli.
+
+<PyCell packages={['pandas']} code={`import sqlite3
+import pandas as pd
+
+veri = [
+    ("Istanbul", 100), ("Ankara", 50), ("Izmir", 30),
+    ("Istanbul", 20), ("Ankara", 70), ("Istanbul", 10),
+]
+
+# pandas yolu
+df = pd.DataFrame(veri, columns=["sehir", "tutar"])
+pandas_d = df.groupby("sehir")["tutar"].sum().to_dict()
+
+# SQL yolu
+con = sqlite3.connect(":memory:")
+con.execute("CREATE TABLE satis (sehir TEXT, tutar INTEGER)")
+con.executemany("INSERT INTO satis VALUES (?, ?)", veri)
+sql_d = {s: t for s, t in con.execute("SELECT sehir, SUM(tutar) FROM satis GROUP BY sehir")}
+con.close()
+
+print("pandas:", pandas_d)
+print("sql   :", sql_d)
+print("Ayni sonuc mu?", pandas_d == sql_d)   # True -> arac degisir, cevap degismez`} />
+
+## 🧩 Parça 4 — DuckDB ve PySpark karşılığı (statik kod)
+Aynı sorgu, daha büyük ölçekte iki araçta. Tarayıcıda çalışmaz.
+
+```python
+# DuckDB: tek makine, RAM'e sigmasa da Parquet'i out-of-core sorgular
+import duckdb
+duckdb.sql("""
+    SELECT sehir, SUM(tutar) AS ciro
+    FROM 'satis.parquet'      -- columnar: sadece sehir+tutar sutunlari okunur
+    GROUP BY sehir
+""").show()
+
+# PySpark: dagitik kume; groupBy bir SHUFFLE tetikler
+from pyspark.sql import SparkSession
+spark = SparkSession.builder.getOrCreate()
+df = spark.read.parquet("satis.parquet").select("sehir", "tutar")
+df.groupBy("sehir").sum("tutar").show()   # action -> plan tetiklenir
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install pandas duckdb        # cogu is icin yeterli (tek makine)
+uv pip install pyspark              # gercekten devasa veri (Java da gerekir)
+```
+
+Önce küçük araçları tüket: birkaç GB için pandas, RAM'e sığmıyorsa DuckDB. PySpark'ı ancak tek makine yetmediğinde (TB+) aç.
+</Callout>
+
+## 🧩 Parça 5 — Idempotent yükleme (çalışır)
+Sonucu ambara yazarken partition-overwrite kullan; rerun veriyi ikilememeli.
+
+<PyCell code={`ambar = {}   # gun -> {sehir: ciro}
+
+def ciro_yaz(gun, sonuc):
+    ambar[gun] = dict(sonuc)   # PARTITION-OVERWRITE: o gunu sil, sonra yaz
+
+gunluk = {"Istanbul": 130, "Ankara": 120, "Izmir": 30}
+ciro_yaz("2026-06-01", gunluk)
+ilk = dict(ambar["2026-06-01"])
+ciro_yaz("2026-06-01", gunluk)   # rerun / backfill
+print("Rerun sonrasi ayni mi (ikilenme yok)?", ambar["2026-06-01"] == ilk)   # True`} />
+
+## 🧩 Parça 6 — Tuning: araç + shuffle/partition kararı (çalışır)
+Doğru aracı seç, sonra Spark'a geçtiysen shuffle/partition'ı ayarla.
+
+<PyCell code={`import math
+
+def arac_sec(veri_gb, ram_gb, makineler):
+    if veri_gb <= ram_gb:
+        return "pandas"          # RAM'e sigiyor
+    if makineler == 1:
+        return "DuckDB"          # tek makine, out-of-core
+    return "PySpark"             # dagitik
+
+def join_stratejisi(kucuk_mb, esik_mb=10):
+    # kucuk tablo esikten kucukse broadcast -> SHUFFLE YOK
+    return "broadcast" if kucuk_mb <= esik_mb else "shuffle (sort-merge)"
+
+def partition_sayisi(veri_mb, hedef_mb=128):
+    return max(1, math.ceil(veri_mb / hedef_mb))
+
+print("2 GB / 16 RAM / 1 makine ->", arac_sec(2, 16, 1))      # pandas
+print("200 GB / 16 RAM / 1     ->", arac_sec(200, 16, 1))     # DuckDB
+print("5 TB / 64 RAM / 40      ->", arac_sec(5000, 64, 40))   # PySpark
+print("boyut tablosu 4 MB join ->", join_stratejisi(4))       # broadcast
+print("10 GB cikti partition   ->", partition_sayisi(10240))  # ~80`} />
+
+## ✅ Kontrol Listesi
+Doğru ölçek aracını seçip ayarlarken işaretle:
+
+- [ ] **Veri RAM'e sığıyor mu** diye sordun mu? (evetse pandas, bitti)
+- [ ] Sığmıyor ama tek makine yetiyor mu? → **DuckDB** (out-of-core, SQL)
+- [ ] Gerçekten TB+ ve tek makine yetmiyor mu? → ancak o zaman **PySpark**
+- [ ] Aynı analizi iki motorda çözüp sonucu **doğruladın** mı? (araç ≠ cevap)
+- [ ] Spark'ta gereksiz **shuffle** üretmedin mi? (küçük tabloyu broadcast)
+- [ ] Çıktı partition boyutu **~128 MB** mı? (ne dev ne small-files)
+- [ ] Yazma **idempotent** mi? (partition-overwrite, rerun ikilenmiyor)
+- [ ] Aracı **veriye göre** mi seçtin, modaya göre değil mi? (erken PySpark israf)
+
+## 📝 Özet
+- Aynı analitik iş (group-by) pandas, DuckDB, PySpark'ta **aynı cevabı** verir — araç değişir, sonuç değişmez
+- **pandas** = RAM'e sığan veri; **DuckDB** = tek makine out-of-core; **PySpark** = dağıtık TB+
+- İki motorun sonucunu **eşitlikle doğrula** → ölçek aracı doğruluğu değiştirmemeli
+- Yazmayı **partition-overwrite** ile idempotent yap → rerun/backfill güvenli
+- Spark'ta **shuffle azalt** (broadcast join) ve partition'ı **~128 MB**'a ayarla
+- En küçük araçla başla, **veriye göre** büyüt; erken PySpark israftır

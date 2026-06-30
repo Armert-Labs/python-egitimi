@@ -1,0 +1,139 @@
+---
+title: venv ve uv Derinlemesine
+description: Sanal ortam, pip sınırları, uv workflow (init/add/sync), uv.lock, hash ve --frozen ile tekrar-üretilebilir ortam
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Bende çalışıyordu" cümlesini tarihe gömen **tekrar-üretilebilir** (reproducible) ortamı öğreneceksin. **Sanal ortam** (venv) nedir, klasik `pip`'in sınırları nelerdir, ve 2026'nın fiili standardı **uv** ile akış (`init`/`add`/`sync`) nasıl işler. **`uv.lock`**, **hash** (özet) ile bütünlük doğrulaması ve **`--frozen`/`--locked`** bayraklarının ne işe yaradığını göreceksin. Reproducible ortam senior'ın temel sorumluluğudur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifinde "1 su bardağı un" vs damga:** `pip install` ile "en son sürümü kur" demek, tarifte "biraz un at" demektir — her aşçıda farklı çıkar. **`uv.lock`** ise her malzemenin **gramını ve lot numarasını** (hash) yazan resmi reçetedir: "tam olarak şu sürüm, şu özetli paket". Aynı reçeteyle her mutfak (her sunucu, her takım arkadaşı) **birebir aynı** yemeği üretir. Bir malzeme değiştirilmiş/bozuksa hash tutmaz ve reçete reddedilir.
+</Callout>
+
+## 📖 Kavram
+**Sanal ortam** (virtual environment / venv), bir projenin paketlerini sistemden ve diğer projelerden **ayrı** tutan izole bir klasördür. Böylece A projesi `pandas 1.x`, B projesi `pandas 2.x` kullanabilir; çakışmazlar.
+
+Klasik akış `pip` + `venv`'tir ama sınırları vardır:
+
+- **Yavaş** kurulum,
+- `requirements.txt` çoğu zaman **kesin sürümleri ve hash'leri** içermez → ortamlar sapar,
+- Bağımlılık çözümü (hangi sürüm hangiyle uyumlu?) zayıf ve yavaştır.
+
+**uv**, bunları çözen modern, çok hızlı bir araçtır. Anahtar kavramlar:
+
+- **`uv init`** — yeni proje iskeleti (`pyproject.toml`) oluşturur.
+- **`uv add paket`** — bağımlılık ekler, `pyproject.toml`'a yazar ve **`uv.lock`**'u günceller.
+- **`uv sync`** — `uv.lock`'a göre ortamı **birebir** kurar.
+- **`uv.lock`** — tam çözülmüş bağımlılık ağacı: her paketin **kesin sürümü** ve **hash**'i. Bu dosya repoya **girer**.
+- **hash** (özet): Bir dosyanın parmak izi. İndirilen paketin hash'i kilittekiyle eşleşmezse paket bozuk/değiştirilmiş demektir → kurulum reddedilir.
+- **`--locked`** — `uv.lock` güncel mi diye kontrol eder; değilse hata verir (CI'da kullanılır).
+- **`--frozen`** — kilidi **hiç güncellemeden**, olduğu gibi kurar (üretim/CI'da tekrar-üretilebilirlik için).
+
+## 💻 Komut Örneği
+
+Tipik bir uv akışı (gerçek terminalde, tarayıcıda değil):
+
+```bash
+# 1) Yeni proje olustur
+uv init magaza
+cd magaza
+
+# 2) Bagimlilik ekle -> pyproject.toml + uv.lock guncellenir
+uv add requests
+uv add "pydantic-settings>=2"
+
+# 3) Ortami kilitten birebir kur (yeni makinede/CI'da)
+uv sync
+
+# 4) Uretimde/CI'da: kilidi degistirmeden, tikis tikis ayni kur
+uv sync --frozen
+
+# 5) CI dogrulamasi: uv.lock guncel degilse hata ver
+uv lock --locked
+```
+
+`uv.lock` dosyasında her paket şuna benzer bir kayıt taşır (basitleştirilmiş):
+
+```text
+name = "requests"
+version = "2.32.0"
+hash = "sha256:abc123..."   # indirilen dosya bununla eslesmeli
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv init demo && cd demo`, sonra `uv add requests`. `uv.lock` dosyasını aç ve `requests` için kesin sürüm + hash satırlarını gör. Sonra `uv sync` ile ortamı kur. Aynı `pyproject.toml` + `uv.lock`'u başka bir makinede `uv sync --frozen` ile kur; iki ortamın **birebir** aynı çıktığını gözlemle. Pip'ten geliyorsan: `uv pip install` de çalışır ama asıl güç `uv add` + `uv.lock` akışındadır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Başlat:** `uv init` ile `pyproject.toml` oluştur.
+2. **Ekle:** İhtiyacın olan paketi `uv add` ile ekle; uv hem `pyproject.toml`'a yazar hem `uv.lock`'u günceller.
+3. **Kilidi commit'le:** `uv.lock`'u repoya ekle — tekrar-üretilebilirliğin kalbi budur.
+4. **Kur:** Yeni ortamda `uv sync` ile kilitten birebir kur.
+5. **Dondur:** CI/üretimde `uv sync --frozen` ve `uv lock --locked` ile kilidi değiştirmeden, doğrulayarak kur.
+
+Kilit dosyasının kalbindeki **hash doğrulaması** mantığı saf Python'dur (`hashlib` yerleşiktir) ve **gerçekten çalışır**:
+
+<PyCell code={`import hashlib
+
+# uv.lock her paket icin bir HASH tutar. Kurulumda indirilen
+# dosyanin hash'i kilittekiyle ESLESMELI -> 'bende calisiyordu' biter.
+
+def dosya_hash(icerik_baytlari):
+    return "sha256:" + hashlib.sha256(icerik_baytlari).hexdigest()[:16]
+
+# Kilit dosyasindaki beklenen hash (uv lock zamani hesaplanmis)
+kilit = {
+    "requests": dosya_hash(b"requests-2.32.0-saglam-paket"),
+}
+print("uv.lock beklenen:", kilit["requests"])
+
+# Senaryo 1: dogru paket indirildi -> --frozen gecer
+indirilen = b"requests-2.32.0-saglam-paket"
+print("Indirilen hash :", dosya_hash(indirilen))
+print("Eslesti mi? (kurulum gecer):", dosya_hash(indirilen) == kilit["requests"])
+print("---")
+
+# Senaryo 2: paket degismis/kurcalanmis -> uv reddeder
+bozuk = b"requests-2.32.0-KURCALANMIS"
+print("Bozuk hash     :", dosya_hash(bozuk))
+print("Eslesti mi? (uv reddeder):", dosya_hash(bozuk) == kilit["requests"])`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`uv.lock`'u repoya koymamak:** Kilit dosyası olmadan herkes "en uygun" sürümü kurar ve ortamlar sapar — tekrar-üretilebilirlik biter. `uv.lock` mutlaka commit edilir; `requirements.txt`'in aksine kesin sürüm + hash içerir.
+</Callout>
+
+<Callout type="uyari">
+**Üretimde kilidi sessizce güncellemek:** Düz `uv sync` gerekirse kilidi günceller; üretim deploy'unda bu, "tam test ettiğin sürüm" yerine yeni bir sürümün kurulması demektir. Üretim/CI'da `--frozen` (veya `--locked`) kullan ki kilit aynen uygulansın.
+</Callout>
+
+<Callout type="uyari">
+**Sanal ortamı atlamak:** Sistem Python'una doğrudan `pip install` yapmak projeleri birbirine bulaştırır ve sistemi bozabilir. Her projede izole ortam kullan; uv bunu otomatik (`.venv`) yönetir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/venv-ve-uv-derinlemesine/ex1"
+  prompt="verili 'veri' baytlarının sha256 onaltılık özetinin, 'beklenen' özetle aynı olup olmadığını 'gecerli' değişkenine (True/False) ata."
+  starterCode={`import hashlib\nveri = b"paket"\nbeklenen = hashlib.sha256(b"paket").hexdigest()\n# gecerli = ...`}
+  tests={`assert gecerli is True`}
+  hintOnFail={`gecerli = hashlib.sha256(veri).hexdigest() == beklenen`}
+  solution={`import hashlib\nveri = b"paket"\nbeklenen = hashlib.sha256(b"paket").hexdigest()\ngecerli = hashlib.sha256(veri).hexdigest() == beklenen`}
+/>
+
+## 📝 Özet
+- **Sanal ortam (venv)**: proje paketlerini sistemden ve diğer projelerden izole eder
+- Klasik `pip` yavaştır ve çoğu zaman kesin sürüm/hash tutmaz → ortamlar sapar
+- **uv** akışı: `uv init` → `uv add` → `uv sync`; çok hızlı ve tekrar-üretilebilir
+- **`uv.lock`** kesin sürüm + **hash** içerir; repoya **girer**, reproducible ortamın kalbidir
+- **hash** doğrulaması paket bütünlüğünü garanti eder; tutmazsa kurulum reddedilir
+- Üretim/CI'da **`--frozen`/`--locked`** ile kilidi değiştirmeden, doğrulayarak kur

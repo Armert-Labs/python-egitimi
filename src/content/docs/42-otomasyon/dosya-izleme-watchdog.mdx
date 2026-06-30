@@ -1,0 +1,144 @@
+---
+title: "Dosya Olaylarına Tepki: watchdog ile Tetiklenen Otomasyon"
+description: Klasör değişikliklerini izleyip otomatik tepki (watchdog), schedule'a alternatif olay-tabanlı tetikleme
+sidebar:
+  order: 4.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+CLI dersinde `schedule` ile **zamanlı** görev kurmuştun — "her saat şunu yap". Ama bazı işler zamana değil, bir **olaya** bağlıdır: "klasöre yeni bir dosya **gelince** işle". Bu derste `watchdog` ile bir klasörü izleyip **dosya olaylarına** (oluşturuldu, değişti, silindi) otomatik tepki vermeyi öğreneceksin. Bu **olay-tabanlı** (event-driven) tetikleme, sürekli "geldi mi?" diye sormaktan (polling) hem hızlı hem verimlidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kapı zili ile kapıyı sürekli açmak:** Misafir bekliyorsun. İki yöntem var. Birincisi: her 10 saniyede bir kapıyı açıp dışarı bakmak (polling) — yorucu ve çoğu sefer boşuna. İkincisi: bir **kapı zili** takmak ve içeride işine bakmak; biri gelince **zil çalar**, sen de açarsın (olay-tabanlı). `watchdog` o kapı zilidir: klasörde bir şey değişince **seni haberdar eder**, sen de sadece o an tepki verirsin.
+</Callout>
+
+## 📖 Kavram
+`watchdog`'un üç parçası:
+
+- **Observer (gözlemci):** Bir klasörü (ve istersen alt klasörlerini) arka planda izleyen nesne. İşletim sisteminin dosya bildirimlerini dinler.
+- **Event handler (olay işleyici):** Bir olay olunca **çağrılan** sınıf. `on_created` (yeni dosya), `on_modified` (değişti), `on_deleted` (silindi), `on_moved` (taşındı) metodlarını yazarsın.
+- **Event (olay):** Ne olduğunu (`event.event_type`) ve hangi dosyada (`event.src_path`) olduğunu taşıyan nesne.
+
+**Polling vs olay-tabanlı:** Polling sürekli "değişti mi?" diye sorar — CPU yer ve gecikmelidir. Olay-tabanlı yaklaşım sadece **gerçekten** bir şey olunca tetiklenir — anında ve verimli.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `watchdog` gerçek bir dosya sistemi ve arka plan iş parçacığı (thread) ister; tarayıcı ortamında çalışmaz. Kendi bilgisayarında:
+
+```bash
+uv pip install watchdog
+```
+
+Komut satırı aracı `watchmedo` ile kod yazmadan bile "dosya değişince şu komutu çalıştır" kurabilirsin.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Klasörü izleyip yeni CSV'leri işleme
+
+```python
+import time
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
+
+class GelenKutusu(FileSystemEventHandler):
+    def on_created(self, event):
+        if event.is_directory:
+            return
+        if event.src_path.endswith(".csv"):
+            print(f"Yeni CSV geldi, isleniyor: {event.src_path}")
+            # ... burada dosyayi oku/isle/tasi ...
+
+    def on_deleted(self, event):
+        print(f"Silindi: {event.src_path}")
+
+izleyici = Observer()
+izleyici.schedule(GelenKutusu(), path="gelen", recursive=False)
+izleyici.start()
+
+try:
+    while True:
+        time.sleep(1)          # ana is parcacigi yasasin; olaylar arka planda gelir
+except KeyboardInterrupt:
+    izleyici.stop()
+izleyici.join()
+```
+
+## 🔬 Adım adım
+1. **İşleyiciyi yaz:** `FileSystemEventHandler`'dan türeyen bir sınıf; ilgilendiğin olaylar için `on_created`/`on_modified` vb. metodları doldur.
+2. **Filtrele:** Her olayda dosya türünü/uzantısını kontrol et — sadece `.csv` ilgilendiriyorsa diğerlerini atla.
+3. **Gözlemciyi kur:** `Observer()` oluştur, `schedule(handler, path, recursive)` ile hangi klasörü izleyeceğini söyle.
+4. **Başlat ve yaşat:** `start()` arka planda dinlemeye başlar; ana program `while True: sleep(1)` ile ayakta kalmalı.
+5. **Temiz kapat:** `Ctrl+C` gelince `stop()` + `join()` ile gözlemciyi düzgün durdur.
+
+Olayların **yönlendirme mantığını** saf Python ile canlandıralım. Gelen her olayı türüne ve uzantısına göre doğru işe yönlendiren bir dağıtıcı:
+
+<PyCell code={`# watchdog bir klasoru izler ve degisiklikte bir olay uretir.
+# Mantik: gelen olayi turune ve uzantisina gore dogru ise yonlendir.
+islenenler = []
+
+def isle_csv(yol):
+    islenenler.append(f"CSV islendi: {yol}")
+
+def yedekle(yol):
+    islenenler.append(f"Yedeklendi: {yol}")
+
+def yonlendir(olay):
+    tur, yol = olay["tur"], olay["yol"]
+    if tur in ("created", "modified") and yol.endswith(".csv"):
+        isle_csv(yol)
+    elif tur == "deleted":
+        yedekle(yol)
+    # diger her sey: yoksay
+
+olaylar = [
+    {"tur": "created",  "yol": "gelen/veri.csv"},
+    {"tur": "created",  "yol": "gelen/not.txt"},   # csv degil -> yoksay
+    {"tur": "modified", "yol": "gelen/veri.csv"},
+    {"tur": "deleted",  "yol": "gelen/eski.csv"},
+]
+
+for o in olaylar:
+    yonlendir(o)
+
+for s in islenenler:
+    print(s)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Ana programın ölmesi:** `Observer` arka planda çalışır; ana program biterse gözlemci de ölür ve hiçbir olay yakalanmaz. `while True: sleep(1)` (veya `observer.join()`) ile programı **ayakta tut**.
+</Callout>
+
+<Callout type="uyari">
+**Dosya yazılırken işlemeye kalkmak:** `on_created` dosya **oluşturulduğu** anda tetiklenir, ama büyük bir dosya hâlâ **yazılıyor** olabilir. Yarım dosyayı okumamak için kısa bir bekleme veya "boyut değişmiyor mu?" kontrolü ekle.
+</Callout>
+
+<Callout type="uyari">
+**Çift/ardışık olaylara hazırlıksız olmak:** Bazı sistemler tek bir kaydetmede birden çok `modified` olayı üretir. Aynı dosyayı arka arkaya işlememek için basit bir **debounce** (kısa süre içindeki tekrarları yut) mantığı koy.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/dosya-izleme-watchdog/ex1"
+  prompt="tepki fonksiyonu yaz: tür 'created' ve dosya '.csv' ile bitiyorsa 'isle', tür 'deleted' ise 'yedekle', diğer her durumda 'yoksay' döndür."
+  starterCode={`def tepki(tur, yol):\n    # ...\n    pass`}
+  tests={`assert tepki("created", "a.csv") == "isle"\nassert tepki("deleted", "a.csv") == "yedekle"\nassert tepki("modified", "a.txt") == "yoksay"`}
+  hintOnFail={`Once created+.csv kontrolu, sonra deleted; ikisi de degilse "yoksay" don. yol.endswith(".csv") kullan`}
+  solution={`def tepki(tur, yol):\n    if tur == "created" and yol.endswith(".csv"):\n        return "isle"\n    if tur == "deleted":\n        return "yedekle"\n    return "yoksay"`}
+/>
+
+## 📝 Özet
+- Bazı işler zamana değil **olaya** bağlıdır: "dosya gelince işle"
+- `watchdog`: **Observer** klasörü izler, **event handler** olay olunca tetiklenir
+- Olaylar: `on_created`, `on_modified`, `on_deleted`, `on_moved`
+- **Olay-tabanlı** tetikleme, sürekli soran **polling**'den hızlı ve verimli
+- Ana programı `while True: sleep(1)` ile **ayakta tut**; yoksa gözlemci ölür
+- Dosya hâlâ **yazılıyor** olabilir; debounce ile çift olayları yut
+- `schedule` zamanlı, `watchdog` olay-tabanlı — ikisi birbirini tamamlar
+- Pro Mod: `uv pip install watchdog`

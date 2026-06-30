@@ -1,0 +1,138 @@
+---
+title: Bash Script Yazma
+description: shebang, değişkenler, if, for, exit code ile basit otomasyon ve container entrypoint okumak
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tekrar eden terminal işlerini bir dosyaya yazıp tek komutla çalıştırmayı öğreneceksin: **bash script**. **Shebang** satırını, değişkenleri, `if`/`for` ile karar ve döngüyü, ve en önemlisi **exit code** (çıkış kodu) kavramını göreceksin. Deployment ve bakım adımlarını otomatikleştirmek, CI hattını ve container (Docker) **entrypoint**'lerini okumak için şart.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemek tarifi kartı:** Her seferinde malzemeleri ve adımları akıldan saymak yerine bir tarif kartına yazarsın; sonra sadece "şu tarifi yap" dersin. **Bash script** de böyledir: terminale tek tek girdiğin komutları bir kağıda (`.sh` dosyası) sırayla yazarsın. **Exit code** ise aşçının sonunda "yemek tamam (0)" mı yoksa "tuz bitti, yapamadım (1)" mı dediğidir — bir sonraki adım bu cevaba göre devam eder.
+</Callout>
+
+## 📖 Kavram
+Bir **bash script**, sırayla çalıştırılacak komutların bir metin dosyasıdır (genelde `.sh` uzantılı). Temel parçalar:
+
+- **Shebang** (`#!/usr/bin/env bash`): Dosyanın ilk satırı. "Bu dosyayı bash ile çalıştır" der. Çalıştırılabilir yapmak için `chmod +x`.
+- **Değişken:** `AD="Mertcan"` (atarken eşittir etrafında **boşluk yok**), kullanırken `$AD` veya `${AD}`.
+- **`if`:** Koşula göre dallan. `[ "$X" = "evet" ]` biçiminde test.
+- **`for`:** Liste üzerinde döngü. `for f in *.log; do ... done`.
+- **Exit code:** Her komut bittiğinde 0–255 arası bir sayı döndürür. **0 = başarı**, **0 dışı = hata**. Bir önceki komutun kodu `$?` ile okunur.
+
+Exit code neden kritik? Çünkü zincirler ona bakar:
+
+- **`&&`** — bir öncekini **başarıyla** (exit 0) bitirdiyse devam et.
+- **`||`** — bir öncekini **başarısız** bittiyse çalış.
+- CI/CD ve container'lar exit code'a bakar: 0 ise "adım geçti", değilse "build kırıldı / container çöktü" sayar.
+
+## 💻 Komut Örneği
+
+Basit bir yedekleme/bakım script'i (`baslat.sh`):
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail   # hata olursa dur, tanimsiz degiskende dur
+
+# Degisken (= etrafinda BOSLUK YOK)
+KLASOR="/var/log"
+ESIK=90
+
+# Kontrol: klasor var mi?
+if [ ! -d "$KLASOR" ]; then
+    echo "HATA: $KLASOR yok"
+    exit 1          # 0 disi = hata
+fi
+
+# Dongu: klasordeki her .log dosyasini say
+for dosya in "$KLASOR"/*.log; do
+    echo "Bulundu: $dosya"
+done
+
+echo "Bakim tamam"
+exit 0              # 0 = basari
+```
+
+Çalıştırmak ve exit code'u okumak:
+
+```bash
+chmod +x baslat.sh   # calistirilabilir yap (bir kerelik)
+./baslat.sh
+echo $?              # son komutun exit code'u (0 ise basari)
+
+# Zincir: sadece basarili olursa bir sonraki calissin
+./baslat.sh && echo "Devam ediliyor..."
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Yukarıdaki script'i bir dosyaya kaydet, `chmod +x baslat.sh` ile çalıştırılabilir yap ve `./baslat.sh` ile çalıştır. Sonra `echo $?` ile exit code'u gör. `KLASOR`'u olmayan bir yola değiştir ve script'in `exit 1` ile durduğunu, `$?`'nin 1 olduğunu gözlemle. Bu, Docker entrypoint ve CI adımlarının tam olarak baktığı sinyaldir.
+</Callout>
+
+## 🔬 Adım adım
+1. **Shebang yaz:** Dosyanın ilk satırı `#!/usr/bin/env bash` olsun.
+2. **Çalıştırılabilir yap:** `chmod +x script.sh` (bir kerelik).
+3. **Değişken tanımla:** `AD="deger"` — eşittir etrafında boşluk yok; kullanırken `"$AD"` (tırnakla).
+4. **Karar/döngü kur:** `if [ ... ]; then ... fi` ve `for x in ...; do ... done`.
+5. **Exit code ver:** Başarıda `exit 0`, hatada `exit 1` (veya farklı sayılarla farklı hatalar).
+6. **Zincirle:** `komut1 && komut2` ile sadece başarılıysa devam et; `$?` ile son kodu oku.
+
+Bir script'in **exit code** mantığını Python'da modelleyebiliriz — bir fonksiyon 0 (başarı) veya 0 dışı (hata) "döndürsün", `&&` davranışını canlandıralım:
+
+<PyCell code={`# Bir bash script'in exit code mantigini Python'da modelleyelim
+# Kural: 0 = basari, 0 disi = hata
+
+def yedek_al(dosya_var_mi, disk_bos_mu):
+    if not dosya_var_mi:
+        print("HATA: yedeklenecek dosya yok")
+        return 1          # exit 1
+    if not disk_bos_mu:
+        print("HATA: diskte yer yok")
+        return 2          # exit 2
+    print("Yedek alindi")
+    return 0              # exit 0
+
+# Senaryolari dene; '&&' bir sonrakini SADECE exit 0 ise calistirir
+senaryolar = [(True, True), (False, True), (True, False)]
+for dosya_var, disk_bos in senaryolar:
+    kod = yedek_al(dosya_var, disk_bos)
+    print("exit code:", kod, "-> zincir (&&) devam eder mi?", kod == 0)
+    print("---")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Eşittirin etrafına boşluk koymak:** `AD = "x"` bash'te **hatadır**; `AD="x"` olmalı (boşluksuz). Boşluk koyunca bash `AD`'yi bir komut sanır ve "command not found" der. Bu yeni başlayanın bir numaralı hatasıdır.
+</Callout>
+
+<Callout type="uyari">
+**Değişkeni tırnaksız kullanmak:** `$DOSYA` içinde boşluk varsa (örn. "yeni rapor.txt"), tırnaksız kullanınca bash onu iki ayrı argüman sanar ve script kırılır. Her zaman `"$DOSYA"` biçiminde **çift tırnakla** kullan.
+</Callout>
+
+<Callout type="uyari">
+**Exit code'u önemsememek:** Script hata alsa bile `exit 0` ile bitirirse, CI "her şey yolunda" sanır ve bozuk kodu canlıya gönderir. Hata durumunda mutlaka **0 dışı** bir kod döndür. Başta `set -euo pipefail` koymak, ilk hatada otomatik durdurur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/bash-scripting/ex1"
+  prompt="sayi 0'dan büyükse 0 (başarı), değilse 1 (hata) olacak şekilde exit code'u 'kod' değişkenine ata."
+  starterCode={`sayi = -5\n# kod = ...`}
+  tests={`assert kod == 1`}
+  hintOnFail={`kod = 0 if sayi > 0 else 1`}
+  solution={`sayi = -5\nkod = 0 if sayi > 0 else 1`}
+/>
+
+## 📝 Özet
+- **Bash script**: tekrar eden komutları bir `.sh` dosyasına yazıp tek komutla çalıştırma
+- İlk satır **shebang** (`#!/usr/bin/env bash`); `chmod +x` ile çalıştırılabilir yap
+- Değişken: `AD="deger"` (boşluksuz), kullanım `"$AD"` (tırnaklı)
+- `if [ ... ]; then ... fi` ile karar, `for x in ...; do ... done` ile döngü
+- **Exit code**: 0=başarı, 0 dışı=hata; `$?` ile okunur, `&&`/`||` ve CI buna bakar
+- Başta `set -euo pipefail` ilk hatada güvenle durdurur; container entrypoint'leri de aynı mantığı kullanır

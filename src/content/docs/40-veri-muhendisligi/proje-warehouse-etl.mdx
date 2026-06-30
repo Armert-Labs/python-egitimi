@@ -1,0 +1,180 @@
+---
+title: "Proje: SCD2'li Veri Ambarı + Idempotent ETL"
+description: "Geçmişi koruyan SCD2 boyutu, MERGE upsert, partition-overwrite ve orkestrasyonu uçtan uca rerun-güvenli bir pipeline'da birleştirme"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu track'te öğrendiğin parçaları **tek bir uçtan uca pipeline'da** birleştireceksin: **SCD Type 2** ile geçmişi koruyan müşteri boyutu, **idempotent** yükleme (MERGE upsert + partition-overwrite) ve **orkestrasyon** (Airflow/dbt). Amaç tek tek kavramları değil; **rerun-güvenli, geçmişi koruyan** bir ambarın nasıl kurulduğunu görmek. Pipeline'ı iki kez çalıştıracağız ve sonucun **değişmediğini** kanıtlayacağız.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir kütüphanenin ödünç defteri:** Boyut (SCD2) = üyelerin **adres geçmişi** defteri; üye taşınınca eski satırı kapatıp yeni satır açarsın, geçmiş silinmez. Fact = her **ödünç işlemi**; işlem anındaki adresin hangi versiyon olduğunu surrogate key ile işaret edersin. Idempotency = defteri yanlışlıkla iki kez yazsan da kayıtların ikilenmemesi. Bu proje bu üç disiplini **tek deftere** oturtmak.
+</Callout>
+
+## 🗺️ Proje Planı
+Mini bir satış ambarı kuracağız, beş aşamada:
+
+1. **Bronze (staging):** Ham siparişleri partition-overwrite ile idempotent al.
+2. **Silver — boyut:** Müşteri boyutunu **SCD2** ile kur (bölge değişince yeni versiyon).
+3. **Gold — fact:** Her satışı, satış anındaki boyut versiyonunun **surrogate key**'ine bağla (point-in-time).
+4. **Orkestrasyon:** Airflow DAG + dbt ile sırayı/kaliteyi yönet (statik + Pro Mod).
+5. **Rerun testi:** Tüm pipeline'ı iki kez çalıştır, ambarın **bozulmadığını** doğrula.
+
+Çalıştırılabilir parçaları tarayıcıda koşacağız; Airflow/dbt sunucusu çalışmaz → statik kod + Pro Mod.
+
+## 🧩 Parça 1 — Bronze: idempotent staging (çalışır)
+Ham veriyi partition (gün) bazında al; bir günü yazmadan önce o günü **temizle**, sonra yaz. Aynı gün iki kez gelse de ikilenmesin.
+
+<PyCell code={`bronze = {}   # gun -> ham siparis listesi (partition'lar)
+
+def staging_yukle(gun, siparisler):
+    bronze[gun] = list(siparisler)   # PARTITION-OVERWRITE: once sil, sonra yaz
+
+ham = [
+    {"siparis_id": 1, "musteri_id": "M1", "tutar": 100, "gun": "2024-06-01"},
+    {"siparis_id": 2, "musteri_id": "M1", "tutar": 40,  "gun": "2025-06-01"},
+]
+staging_yukle("2024-06-01", [s for s in ham if s["gun"] == "2024-06-01"])
+staging_yukle("2025-06-01", [s for s in ham if s["gun"] == "2025-06-01"])
+# Geç gelen / rerun: 2024-06-01 partition'i tekrar yazilsa da ikilenmez
+staging_yukle("2024-06-01", [s for s in ham if s["gun"] == "2024-06-01"])
+
+print("Partition sayisi:", len(bronze))
+print("2024-06-01 satir:", len(bronze["2024-06-01"]))   # 1 -> ikilenme yok`} />
+
+## 🧩 Parça 2 — Silver: SCD2 müşteri boyutu (çalışır)
+Müşteri M1 zamanla Ege'den Marmara'ya taşındı. Boyutta geçmişi **versiyonlayarak** koru.
+
+<PyCell code={`from datetime import date
+
+dim_musteri = []
+sk_sayac = 0
+
+def scd2_upsert(musteri_id, bolge, gecerli_bas):
+    global sk_sayac
+    acik = next((r for r in dim_musteri
+                 if r["musteri_id"] == musteri_id and r["gecerli_son"] is None), None)
+    if acik and acik["bolge"] == bolge:
+        return                                   # degisiklik yok
+    if acik:
+        acik["gecerli_son"] = gecerli_bas        # eski versiyonu kapat
+    sk_sayac += 1
+    dim_musteri.append({
+        "sk": sk_sayac, "musteri_id": musteri_id, "bolge": bolge,
+        "gecerli_bas": gecerli_bas, "gecerli_son": None,
+    })
+
+scd2_upsert("M1", "Ege", date(2024, 1, 1))
+scd2_upsert("M1", "Marmara", date(2025, 3, 1))   # tasindi -> v2
+
+for r in dim_musteri:
+    print(r["sk"], r["musteri_id"], r["bolge"], r["gecerli_bas"], "->", r["gecerli_son"])`} />
+
+## 🧩 Parça 3 — Gold: point-in-time fact (çalışır)
+Her satışı, **satış anındaki** boyut versiyonunun surrogate key'ine bağla. Böylece "satış anındaki bölge" doğru çıkar.
+
+<PyCell code={`from datetime import date
+
+dim_musteri = [
+    {"sk": 1, "musteri_id": "M1", "bolge": "Ege",     "gecerli_bas": date(2024,1,1), "gecerli_son": date(2025,3,1)},
+    {"sk": 2, "musteri_id": "M1", "bolge": "Marmara", "gecerli_bas": date(2025,3,1), "gecerli_son": None},
+]
+
+def sk_bul(musteri_id, t):
+    for r in dim_musteri:
+        bas, son = r["gecerli_bas"], r["gecerli_son"]
+        if r["musteri_id"] == musteri_id and bas <= t and (son is None or t < son):
+            return r["sk"], r["bolge"]
+    return None, None
+
+satislar = [
+    {"siparis_id": 1, "musteri_id": "M1", "tutar": 100, "tarih": date(2024,6,1)},
+    {"siparis_id": 2, "musteri_id": "M1", "tutar": 40,  "tarih": date(2025,6,1)},
+]
+fact = []
+for s in satislar:
+    sk, bolge = sk_bul(s["musteri_id"], s["tarih"])
+    fact.append({"siparis_id": s["siparis_id"], "musteri_sk": sk, "tutar": s["tutar"], "bolge_o_an": bolge})
+
+for f in fact:
+    print(f"siparis={f['siparis_id']} sk={f['musteri_sk']} bolge={f['bolge_o_an']} tutar={f['tutar']}")`} />
+
+İki satış da aynı müşteriye ait ama **farklı surrogate key** ve **farklı bölge** — SCD2 sayesinde geçmiş doğru.
+
+## 🧩 Parça 4 — Orkestrasyon (Airflow + dbt, statik kod)
+Yukarıdaki aşamaları sıraya koymak ve kaliteyi test etmek için:
+
+```python
+# Airflow DAG: bronze -> silver(dim) -> gold(fact); her task idempotent
+with DAG("satis_ambari", start_date=datetime(2026, 1, 1),
+         schedule="@daily", catchup=True) as dag:   # catchup=True -> backfill
+    t_bronze = PythonOperator(task_id="bronze", python_callable=staging_yukle)
+    t_dim    = PythonOperator(task_id="silver_dim_scd2", python_callable=scd2_build)
+    t_fact   = PythonOperator(task_id="gold_fact", python_callable=fact_build)
+    t_bronze >> t_dim >> t_fact
+```
+
+```sql
+-- dbt: fact modelinde kalite testi (schema.yml)
+-- tests: musteri_sk not_null  (her fact bir boyut versiyonuna baglanmali)
+SELECT f.siparis_id, f.musteri_sk, f.tutar
+FROM {{ ref('gold_fact') }} f
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install apache-airflow dbt-core dbt-duckdb
+```
+
+DAG'ı `airflow standalone` ile çalıştır; dbt tarafında `dbt build` modelleri kurar ve testleri koşar. `catchup=True` ile geçmiş günleri backfill edersin — task'lar idempotent olduğu için güvenli.
+</Callout>
+
+## 🧩 Parça 5 — Rerun testi: idempotency kanıtı (çalışır)
+Tüm pipeline'ı **iki kez** çalıştır; ambar (fact tablosu) ikilenmemeli. Anahtar = `siparis_id`, MERGE upsert ile yazıyoruz.
+
+<PyCell code={`gold_fact = {}   # siparis_id -> fact satiri
+
+def fact_yukle(satirlar):
+    for s in satirlar:
+        gold_fact[s["siparis_id"]] = s   # MERGE upsert -> rerun guvenli
+
+batch = [
+    {"siparis_id": 1, "musteri_sk": 1, "tutar": 100},
+    {"siparis_id": 2, "musteri_sk": 2, "tutar": 40},
+]
+
+fact_yukle(batch)
+ilk = len(gold_fact)
+fact_yukle(batch)   # AYNI pipeline tekrar (rerun / backfill)
+ikinci = len(gold_fact)
+
+print("1. calistirma satir:", ilk)
+print("2. calistirma satir:", ikinci)
+print("Idempotent mi?", ilk == ikinci == 2)`} />
+
+## ✅ Kontrol Listesi
+Rerun-güvenli, geçmişi koruyan bir ambar kurarken işaretle:
+
+- [ ] Staging **partition-overwrite** mı? (gün bazında, rerun'da ikilenmiyor)
+- [ ] Boyut **SCD2** mi? (bölge değişince yeni versiyon, geçmiş korunuyor)
+- [ ] Eski versiyon **kapatılıyor** mu? (`gecerli_son` doluyor, tek açık versiyon)
+- [ ] Fact, **surrogate key**'e mi bağlı? (natural key'e değil → point-in-time doğru)
+- [ ] Fact yüklemesi **MERGE upsert** mi? (`siparis_id` anahtar, rerun'da ikilenmiyor)
+- [ ] Orkestrasyon her task'ı **idempotent** mi varsayıyor? (Airflow retry güvenli)
+- [ ] Veri kalite **testi** var mı? (örn. `musteri_sk not_null`)
+- [ ] Pipeline'ı iki kez çalıştırınca sonuç **aynı** mı? (kanıtladın mı?)
+
+## 📝 Özet
+- Uçtan uca ambar = **Bronze (idempotent staging)** → **Silver (SCD2 boyut)** → **Gold (point-in-time fact)**
+- **SCD2** boyutta geçmişi versiyonlar; fact **surrogate key** ile o anki versiyona bağlanır
+- **Partition-overwrite** ve **MERGE upsert** her aşamayı rerun-güvenli yapar
+- **Airflow** sırayı/backfill'i, **dbt** kalite testlerini yönetir (Pro Mod)
+- Bitirme kanıtı: pipeline'ı **iki kez** çalıştır, sonuç **değişmiyorsa** idempotency tamam
+- Parçaları ayrı ayrı değil, **rerun-güvenli bir bütün** olarak düşün

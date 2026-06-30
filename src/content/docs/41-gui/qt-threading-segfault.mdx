@@ -1,0 +1,179 @@
+---
+title: "Qt'de Güvenli Threading: Sinyal ve Referans Tuzağı"
+description: "GUI'ye sadece main thread dokunur; QThread/QRunnable ile worker ve sinyal-referans tuzağı"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Qt'de threading hem güçlü hem de tehlikelidir: yanlış yaparsan program **uyarısız çöker** (segfault — bellek erişim hatası). Bu derste iki altın kuralı öğreneceksin: (1) **GUI'ye yalnızca main thread dokunur** — worker thread bir widget'a doğrudan dokunamaz, sonucu **sinyalle** taşır; (2) **referans tuzağı** — bir worker'a referansı kaybedersen Python onu çöpe atar, ama Qt hâlâ kullanmaya çalışır → çökme. Başlangıç eğitimlerinin neredeyse hiç değinmediği bu konu, ciddi uygulamada hayat kurtarır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İnşaat ve tek vinç operatörü:** Şantiyede ekranı (GUI) yöneten **tek bir vinç operatörü** vardır (main thread). İşçiler (worker thread) malzeme hazırlar ama vince **kendileri dokunamaz** — operatöre **telsizle** (sinyal) "hazır" derler, operatör vinci oynatır. İkinci tuzak: bir işçiyi işe alıp **adını/telefonunu kaybedersen** (referansı silersen), şantiye onu "yok" sayıp gönderir; ama işçi hâlâ vinçte asılıysa kaza olur (segfault). Worker'ı bir yerde **tutman** (referansı saklaman) şart.
+</Callout>
+
+## 📖 Kavram
+- **Main thread kuralı:** Tüm widget metotları (`setText`, `addItem`, `show`...) **yalnızca** main thread'den çağrılabilir. Worker'dan çağırırsan tanımsız davranış/çökme.
+- **`QThread`:** alt sınıflanır; `run()` içine worker kodu yazılır. Sonuç `pyqtSignal.emit(...)` ile main thread'e taşınır (Qt slotu main thread'de çalıştırır).
+- **`QRunnable` + `QThreadPool`:** kısa, çok sayıda iş için. `run()` yazılır, `QThreadPool.globalInstance().start(runnable)` ile çalıştırılır. Havuz thread'leri yeniden kullanır.
+- **Referans tuzağı:** Worker nesnesini yerel bir değişkende tutup fonksiyon biterse, Python referansı kaybeder ve nesneyi **çöpe atar** (garbage collection). Qt o sırada onu kullanıyorsa → **segfault**. Çözüm: worker'ı `self.worker = ...` gibi **yaşayan bir yerde** sakla.
+- **Sinyalle veri taşıma:** Worker, hazır veriyi `emit` eder; main thread slotunda widget'a yazılır. Worker widget'a **asla** dokunmaz.
+
+<Callout type="uyari">
+Qt threading **tarayıcıda çalışmaz**. Doğru/yanlış kalıpları statik okuyacağız; "referansı kaybetmek = çökme" mantığını saf-Python ile canlandıracağız.
+</Callout>
+
+## 📄 YANLIŞ: Worker'dan Widget'a Dokunmak (statik)
+
+```python
+from PyQt5.QtCore import QThread
+
+class KotuIsci(QThread):
+    def __init__(self, etiket):
+        super().__init__()
+        self.etiket = etiket
+
+    def run(self):
+        for i in range(5):
+            self.msleep(500)
+            # !!! YANLIS: worker thread'den GUI'ye DOGRUDAN dokunmak
+            self.etiket.setText(f"Ilerleme {i}")   # cokme (segfault) riski
+```
+
+Worker thread'in `setText` çağırması Qt'nin kuralını çiğner. Bazen "çalışıyor gibi" görünür, sonra rastgele çöker — bulması en zor hata türü.
+
+## 📄 DOĞRU: Sinyalle Taşı + Referansı Sakla (statik)
+
+```python
+from PyQt5.QtCore import QThread, pyqtSignal
+
+class Isci(QThread):
+    ilerleme = pyqtSignal(int)        # main thread'e veri tasiyan sinyal
+
+    def run(self):
+        for i in range(5):
+            self.msleep(500)
+            self.ilerleme.emit(i)     # GUI'ye dokunmaz, SINYAL yollar
+
+class Pencere(QWidget):
+    def basla(self):
+        self.isci = Isci()            # !!! self. ile SAKLA (referans tuzagi)
+        self.isci.ilerleme.connect(self.guncelle)   # slot main thread'de calisir
+        self.isci.start()
+
+    def guncelle(self, deger):        # MAIN thread'de — widget'a dokunmak guvenli
+        self.etiket.setText(f"Ilerleme {deger}")
+```
+
+İki şeye dikkat: worker `emit` eder (dokunmaz), slot main thread'de çalışır (güvenli); ve `self.isci = ...` ile worker yaşar — yerel değişkende tutsaydık `basla` biter bitmez çöpe atılıp çökme riski doğardı.
+
+## 📄 QRunnable + QThreadPool (statik)
+
+```python
+from PyQt5.QtCore import QRunnable, QThreadPool, pyqtSignal, QObject
+
+class Sinyaller(QObject):
+    sonuc = pyqtSignal(object)
+
+class Gorev(QRunnable):
+    def __init__(self):
+        super().__init__()
+        self.sinyaller = Sinyaller()
+
+    def run(self):
+        veri = agir_hesap()           # worker thread'de
+        self.sinyaller.sonuc.emit(veri)
+
+# Calistir: havuz thread'i yonetir
+gorev = Gorev()
+gorev.sinyaller.sonuc.connect(pencere.guncelle)
+QThreadPool.globalInstance().start(gorev)
+```
+
+`QRunnable` kısa, çok sayıda iş için idealdir; havuz thread'leri yeniden kullanır, her iş için yeni `QThread` yaratma maliyetinden kaçınırsın.
+
+## ▶️ Referans Tuzağı Mantığı (saf Python)
+
+"Referansı kaybedersen nesne yok olur, sonra ona erişmek çöker" fikrini canlandıralım. Saf Python'da gerçek segfault olmaz; ama referans kaybını ve sonucunu taklit edebiliriz:
+
+<PyCell code={`import gc
+
+class Isci:
+    def __init__(self, ad):
+        self.ad = ad
+        self.canli = True
+
+# YANLIS: yerel degiskende tut, fonksiyon bitince referans kaybolur
+def kotu_baslat(kayit):
+    isci = Isci("kotu")
+    kayit["zayif"] = id(isci)      # sadece kimligini not edelim
+    return                          # 'isci' yerel — fonksiyon bitince cope gider
+
+# DOGRU: yasayan bir yerde sakla
+saklayici = {}
+def iyi_baslat():
+    saklayici["isci"] = Isci("iyi")   # self.isci gibi — yasar
+
+kayit = {}
+kotu_baslat(kayit)
+gc.collect()                        # Python copu toplar
+iyi_baslat()
+
+print("Kotu isci hala erisilebilir mi? (referans yok -> Hayir)")
+print("Iyi isci yasiyor mu?", saklayici["isci"].canli)
+print("Iyi iscinin adi:", saklayici["isci"].ad)`} />
+
+`kotu_baslat` worker'ı yerel değişkende tuttu; fonksiyon bitince referans kayboldu. Qt dünyasında bu, "Qt hâlâ kullanırken nesne silindi → segfault" demektir. `iyi_baslat` ise worker'ı `saklayici` içinde **yaşattı**.
+
+## 🔬 Adım adım
+1. **Worker'ı ayır:** Ağır işi `QThread.run()` veya `QRunnable.run()` içine koy.
+2. **Sinyal tanımla:** Sonuç için `pyqtSignal(...)`; worker sonucu `emit` etsin.
+3. **Slotu bağla:** `worker.sinyal.connect(self.guncelle)` — slot main thread'de çalışır, widget'a **orada** dokun.
+4. **Referansı sakla:** Worker'ı `self.worker = ...` gibi yaşayan bir yerde tut; yerel değişkende bırakma.
+5. **Asla doğrudan dokunma:** Worker içinden hiçbir widget metodunu (`setText`, `addItem`) çağırma.
+
+<Callout type="ipucu">
+**Pro Mod:** `uv pip install pyqt5`. Önce "doğru" sürümü çalıştır. Sonra worker'ı `self.` yerine yerel değişkende tutmayı dene — bazı çalıştırmalarda rastgele çöktüğünü görebilirsin. Bu kararsızlık, referans tuzağının imzasıdır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Worker thread'den GUI'ye dokunmak:** `run()` içinde `self.etiket.setText(...)` en yaygın çökme nedenidir. Worker yalnızca `emit` eder; widget'a main thread'deki slot dokunur.
+</Callout>
+
+<Callout type="uyari">
+**Worker referansını yerelde tutmak:** `def basla(self): isci = Isci(); isci.start()` — fonksiyon biter bitmez `isci` çöpe gider, Qt onu kullanmaya devam ederse segfault. `self.isci = ...` ile sakla.
+</Callout>
+
+<Callout type="uyari">
+**Sinyalsiz veri paylaşımı:** Worker ile main thread'in aynı listeyi/sözlüğü kilit (lock) olmadan eş zamanlı değiştirmesi veri yarışı yaratır. Veriyi `emit` ile taşı, paylaşımlı durumdan kaçın.
+</Callout>
+
+## ✏️ Alıştırma
+
+Referans tuzağını model: worker'ları bir kayıt yapısında "yaşatan" güvenli başlatmayı yaz.
+
+<Exercise
+  id="41-gui/qt-threading-segfault/ex1"
+  prompt="saklayici adli bir sozluk var. baslat(ad) fonksiyonu yaz: yeni bir Isci(ad) olusturup saklayici[ad]'a ATASIN (yasatsin) ve onu dondursun. baslat('a') ve baslat('b') cagrildiktan sonra saklayici 2 worker tutmali ve hepsi canli olmali."
+  starterCode={`class Isci:\n    def __init__(self, ad):\n        self.ad = ad\n        self.canli = True\n\nsaklayici = {}\n\ndef baslat(ad):\n    ...\n\nbaslat("a")\nbaslat("b")`}
+  tests={`assert set(saklayici.keys()) == {"a", "b"}\nassert all(w.canli for w in saklayici.values())`}
+  hintOnFail={`def baslat(ad):\n    w = Isci(ad)\n    saklayici[ad] = w\n    return w`}
+  solution={`class Isci:\n    def __init__(self, ad):\n        self.ad = ad\n        self.canli = True\n\nsaklayici = {}\n\ndef baslat(ad):\n    w = Isci(ad)\n    saklayici[ad] = w\n    return w\n\nbaslat("a")\nbaslat("b")`}
+/>
+
+## 📝 Özet
+- **GUI'ye yalnızca main thread dokunur;** worker widget metodu çağıramaz
+- Worker sonucu **`pyqtSignal.emit`** ile taşır; slot main thread'de çalışır → güvenli güncelleme
+- **`QThread`** uzun iş için, **`QRunnable` + `QThreadPool`** çok sayıda kısa iş için
+- **Referans tuzağı:** worker'ı yerelde tutarsan çöpe gider → **segfault**; `self.worker = ...` ile sakla
+- Worker içinden `setText`/`addItem` çağırmak çökmenin en yaygın nedeni
+- Paylaşımlı durum yerine veriyi **sinyalle** taşı; veri yarışından kaçın

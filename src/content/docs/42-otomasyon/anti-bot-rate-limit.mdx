@@ -1,0 +1,148 @@
+---
+title: Anti-Bot Savunmaları ve Saygılı Rate Limiting
+description: User-Agent rotasyonu, header/cookie yönetimi, proxy ve rate limit ile IP banından kaçınma; siteyi yormama sorumluluğu
+sidebar:
+  order: 1.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Neden bloklandım?" sorusunun cevabını öğreneceksin. Siteler, botları tanımak için **anti-bot** savunmaları kullanır: eksik başlıklar, hep aynı `User-Agent`, çok hızlı istekler... Bu derste **User-Agent rotasyonu**, **header/cookie** yönetimi, **proxy** ve en önemlisi **saygılı rate limiting** (istek hızını sınırlama) konularını göreceksin. Hedef sadece "yakalanmamak" değil; **siteyi yormamak** asıl sorumluluğun.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kütüphanede davranış:** Bir kütüphaneye girip saniyede 50 kitap istersen görevli seni fark eder ve dışarı atar. Ama sakince girer, kibarca selam verir (doğru başlıklar), kitapları **makul aralıklarla** ister, kütüphane kartını (cookie) gösterirsen kimse rahatsız olmaz. Anti-bot savunması o görevlidir: kaba ve makineli davranan herkesi kapı dışarı eder. Senin işin "kötü niyetli olmak" değil, **medeni bir ziyaretçi gibi** davranmaktır.
+</Callout>
+
+## 📖 Kavram
+Siteler botu birkaç sinyalle tanır; her birine saygılı bir cevabın var:
+
+- **User-Agent (UA):** Tarayıcının kimliğidir. Python `requests` varsayılanı `python-requests/2.x` — bu açıkça "ben botum" demektir. Gerçek bir tarayıcı UA'sı koy; çok sayıda istekte **birkaç UA arasında dön** (rotasyon).
+- **Header'lar:** Gerçek tarayıcılar `Accept`, `Accept-Language`, `Referer` gibi başlıklar gönderir. Bunların eksikliği botu ele verir.
+- **Cookie / oturum:** Bazı siteler önce bir cookie verir, sonraki isteklerde onu bekler. `requests.Session` cookie'leri otomatik taşır.
+- **Rate limit (hız sınırı):** En kritik konu. Saniyede çok istek = sunucu yükü + IP banı. İstekler arasına **bekleme** koy, sitenin `Crawl-delay` ve `429 Too Many Requests` sinyallerine uy.
+- **Proxy:** İstekleri farklı IP'ler üzerinden gönderir. Tek IP'den ban yeme riskini azaltır ama **kötüye kullanım aracı değildir** — yasal/etik sınır hâlâ geçerli.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu derste gerçek istek/proxy kodu tarayıcıda çalışmaz. Kendi bilgisayarında:
+
+```bash
+uv pip install requests
+```
+
+429 cevabında `Retry-After` başlığı gelir; "kaç saniye bekle" der — ona **uy**.
+</Callout>
+
+## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+
+### Gerçekçi başlıklar + UA rotasyonu
+
+```python
+import requests
+import itertools
+
+KIMLIKLER = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/17.0",
+    "Mozilla/5.0 (X11; Linux x86_64) Firefox/121.0",
+]
+ua_dongu = itertools.cycle(KIMLIKLER)
+
+oturum = requests.Session()
+oturum.headers.update({
+    "Accept": "text/html,application/xhtml+xml",
+    "Accept-Language": "tr-TR,tr;q=0.9",
+})
+
+def istek_at(url):
+    oturum.headers["User-Agent"] = next(ua_dongu)   # her istekte sirada
+    return oturum.get(url, timeout=10)
+```
+
+### 429'a saygı + proxy
+
+```python
+import time
+
+def saygili_get(oturum, url, proxyler=None):
+    yanit = oturum.get(url, timeout=10, proxies=proxyler)
+    if yanit.status_code == 429:
+        bekle = int(yanit.headers.get("Retry-After", "5"))
+        time.sleep(bekle)                  # sunucu "bekle" dedi, bekliyoruz
+        yanit = oturum.get(url, timeout=10, proxies=proxyler)
+    return yanit
+
+proxyler = {"https": "http://kullanici:sifre@proxy.example.com:8080"}
+```
+
+## 🔬 Adım adım
+1. **Kimliğini düzelt:** Varsayılan `python-requests` UA'sını gerçek bir tarayıcı UA'sıyla değiştir.
+2. **Başlıkları zenginleştir:** `Accept`, `Accept-Language` gibi başlıkları ekle — gerçek tarayıcı izlenimi ver.
+3. **Oturum kullan:** `Session` ile cookie'leri taşı; sitenin verdiği oturumu koru.
+4. **Hızı sınırla:** İstekler arasına bekleme koy. Bu botu yavaşlatmaz, **sürdürülebilir** kılar; ban yersen hız sıfırlanır.
+5. **Sinyalleri dinle:** `429` ve `Retry-After`'a uy; ban riskinde proxy/IP havuzu düşün ama önce **hızı düşür**.
+
+İki temel mekanizmayı saf Python ile canlandıralım: **UA rotasyonu** ve **rate limit** (sıraya alıp aralıklama). Aşağıda hız sınırlayıcı, art arda gelen isteklere ne kadar bekleyeceğini söyler:
+
+<PyCell code={`import itertools
+
+# 1) USER-AGENT ROTASYONU
+kimlikler = ["UA-Chrome", "UA-Safari", "UA-Firefox"]
+dongu = itertools.cycle(kimlikler)
+for istek in range(5):
+    print(f"istek {istek} -> {next(dongu)}")
+
+print("---")
+
+# 2) RATE LIMIT: ayni siteye en az 2 saniyede bir istek
+min_aralik = 2.0
+sonraki_izin = [0.0]   # liste: fonksiyon icinden degistirebilmek icin
+
+def ne_kadar_bekle(simdi):
+    if simdi >= sonraki_izin[0]:
+        sonraki_izin[0] = simdi + min_aralik
+        return 0.0
+    bekle = sonraki_izin[0] - simdi
+    sonraki_izin[0] += min_aralik
+    return bekle
+
+# Patir patir gelen istekler sirayla yayiliyor (zaman cizgisi saniye):
+for t in [0.0, 0.5, 1.0, 5.0]:
+    print(f"t={t}s geldi -> {ne_kadar_bekle(t)}s beklemeli")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hızı artırarak bana çözüm aramak:** Bloklanınca daha çok proxy alıp daha hızlı vurmak yanlış yöndür. Asıl sorun genelde **hız**tır. Önce isteğini yavaşlat; çoğu ban kendiliğinden çözülür ve site sağlıklı kalır.
+</Callout>
+
+<Callout type="uyari">
+**`Retry-After`'ı yok saymak:** `429` cevabıyla sunucu sana açıkça "şu kadar bekle" der. Bunu yok sayıp tekrar vurmak, geçici sınırı **kalıcı bana** çevirir. Her zaman uy.
+</Callout>
+
+<Callout type="uyari">
+**Proxy'i sorumsuzluk lisansı sanmak:** Farklı IP, yasal ve etik sınırları kaldırmaz. `robots.txt`, ToS ve kişisel veri kuralları proxy arkasında da geçerlidir. Proxy bir **dağıtım** aracıdır, kural ihlali bahanesi değil.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="42-otomasyon/anti-bot-rate-limit/ex1"
+  prompt="itertools.cycle ile kimlikler listesinden 4 istek için sırayla User-Agent seç ve 'secimler' listesine koy."
+  starterCode={`import itertools\nkimlikler = ["a", "b"]\n# secimler = ...`}
+  tests={`assert secimler == ["a", "b", "a", "b"]`}
+  hintOnFail={`dongu = itertools.cycle(kimlikler); sonra secimler = [next(dongu) for _ in range(4)]`}
+  solution={`import itertools\nkimlikler = ["a", "b"]\ndongu = itertools.cycle(kimlikler)\nsecimler = [next(dongu) for _ in range(4)]`}
+/>
+
+## 📝 Özet
+- Siteler botu **eksik başlık**, **sabit UA** ve **aşırı hız** ile tanır
+- Gerçek tarayıcı **User-Agent**'ı koy, çok istekte **rotasyon** yap
+- `Accept` / `Accept-Language` gibi **header'ları** ekle, **cookie'leri** `Session` ile taşı
+- En kritik kural: **rate limit** — istekler arasına bekleme koy, `429` ve `Retry-After`'a uy
+- **Proxy** IP riskini dağıtır ama yasal/etik sınırı kaldırmaz
+- Amaç "yakalanmamak" değil, **siteyi yormamak**; sorumlu davranış asıl çözümdür
+- Pro Mod: `uv pip install requests`

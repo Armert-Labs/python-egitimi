@@ -1,0 +1,147 @@
+---
+title: Metin İşleme ve Log Analizi
+description: grep, sed, awk, cut, sort, uniq, wc ve pipe/redirection ile log analizi; tail -f ile canlı izleme
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Terminalin "metin işleme" araçlarını öğreneceksin: `grep` (ara), `sed` (değiştir), `awk` (sütun işle), `cut` (sütun kes), `sort` (sırala), `uniq` (tekille/say), `wc` (say). Bunları **pipe** (`|`) ile zincirleyip, **redirection** (`>`, `2>&1`) ile çıktıyı yönlendirip log dosyalarını analiz edeceksin. `tail -f` ile bir log'u **canlı** izlemeyi göreceksin. Log aggregator (toplayıcı) yokken üretim hatası tam olarak böyle bulunur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir montaj bandı:** Her araç bandın üzerinde tek bir basit iş yapan bir istasyondur. `grep` istenmeyenleri eler, `cut`/`awk` sadece gereken parçayı keser, `sort` sıraya dizer, `uniq -c` aynıları sayar. **Pipe** (`|`) bu istasyonları birbirine bağlayan banttır: ham log bir uçtan girer, öbür uçtan "en çok hangi hata, kaç kez" cevabı çıkar. Hiçbir istasyon tek başına akıllı değildir; güç **zincirden** gelir.
+</Callout>
+
+## 📖 Kavram
+Unix felsefesi: "küçük araçlar, tek iş, iyi yapsın; sonra **pipe** ile birleştir." Log analizinde en sık kullanılanlar:
+
+- **`grep "desen"`** — içinde deseni geçen satırları süzer. `grep -v` tersini (geçmeyenleri) verir.
+- **`cut -d' ' -f4`** — satırı ayraçla böler, belli sütunu keser.
+- **`awk '{print $4}'`** — sütunlara göre işler; `$4` dördüncü sütun. `cut`'tan daha güçlüdür.
+- **`sed 's/eski/yeni/'`** — metinde değiştirme yapar (stream editor).
+- **`sort`** — satırları sıralar; `sort -rn` sayısal ve tersten.
+- **`uniq -c`** — **bitişik** tekrarları sayar (önce `sort` gerekir).
+- **`wc -l`** — satır sayar.
+
+İki yönlendirme (**redirection**) kavramı:
+
+- **`>`** — komutun çıktısını ekran yerine bir dosyaya yazar (`... > rapor.txt`). `>>` ekler (üzerine yazmaz).
+- **`2>&1`** — **hata akışını** (stderr) **normal çıkışa** (stdout) yönlendirir; "hatalar da aynı yere gitsin" demektir.
+
+Ve canlı izleme:
+
+- **`tail -f log`** — dosyanın sonunu gösterir ve **yeni satır geldikçe** akıtır (follow). Sorun anında olup biteni görmek için.
+
+## 💻 Komut Örneği
+
+Gerçek bir terminalde, bir web sunucu log'unu analiz eden klasik zincirler:
+
+```bash
+# Log'u canli izle (yeni satirlar geldikce akar; Ctrl+C ile cik)
+tail -f /var/log/nginx/access.log
+
+# En cok istek atan 5 IP: 1. sutunu al -> sirala -> say -> tersten sirala -> ilk 5
+awk '{print $1}' access.log | sort | uniq -c | sort -rn | head -5
+
+# Sadece 500 hatasi olan satirlari say
+grep " 500 " access.log | wc -l
+
+# Sonucu bir dosyaya yaz (ekrana degil) ve hatalari da ayni yere yonlendir
+./analiz.sh > rapor.txt 2>&1
+```
+
+Bu zincirin kalbi şu fikirdir: **süz → sütun al → sırala → say → sırala**. Aynı kalıp neredeyse her log analizinde işe yarar.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kendi log dosyanı oluşturup dene. `printf` ile birkaç satır yaz, sonra zincirleri çalıştır:
+
+```bash
+printf "1.1.1.1 GET / 200\n2.2.2.2 GET /x 404\n1.1.1.1 GET / 200\n" > test.log
+awk '{print $1}' test.log | sort | uniq -c | sort -rn
+```
+</Callout>
+
+## 🔬 Adım adım
+1. **Önce bak:** `tail -f` ile log'u canlı izle; hata anında hangi satırların aktığını gör.
+2. **Süz:** `grep` ile sadece ilgilendiğin satırları (örn. `ERROR`, `500`) ayıkla.
+3. **Sütun al:** `awk '{print $N}'` veya `cut` ile sadece gereken alanı (IP, durum kodu, URL) çıkar.
+4. **Say:** `sort | uniq -c` ile hangi değerin kaç kez geçtiğini bul.
+5. **Sırala:** `sort -rn` ile en sık geçeni en üste al; `head` ile ilk N taneyi gör.
+6. **Sakla:** `> rapor.txt` ile sonucu dosyaya yaz.
+
+Bu pipe zincirinin iç mantığı saf Python'dur ve **gerçekten çalışır** (gerçek dosya yerine `io.StringIO`):
+
+<PyCell code={`import io
+from collections import Counter
+
+# Bir web sunucu log'unu taklit edelim (gercek dosya yok -> StringIO)
+log_metni = """127.0.0.1 GET /        200
+127.0.0.1 GET /about   200
+10.0.0.5 GET /admin    403
+127.0.0.1 POST /login  500
+10.0.0.5 GET /         200
+203.0.0.9 GET /x       404
+10.0.0.5 POST /login   500
+"""
+
+dosya = io.StringIO(log_metni)
+
+# awk '{print $4}' | sort | uniq -c  mantigi:
+# her satirin son sutunu = HTTP durum kodu; say
+sayac = Counter()
+for satir in dosya:
+    parcalar = satir.split()
+    if len(parcalar) >= 4:
+        durum = parcalar[-1]
+        sayac[durum] += 1
+
+# sort -rn benzeri: en cok gorulen kod ustte
+print("Durum kodu dagilimi:")
+for durum, adet in sayac.most_common():
+    print(" ", durum, "->", adet, "kez")
+
+# grep ' 500' mantigi: sadece 500 hatasi olan satirlar
+dosya.seek(0)
+print()
+print("500 iceren satirlar:")
+for satir in dosya:
+    if " 500" in satir:
+        print(" ", satir.strip())`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`sort` yapmadan `uniq` kullanmak:** `uniq` sadece **bitişik** (yan yana) tekrarları teker. Dağınık duran aynı satırları saymaz. Doğrusu önce `sort`, sonra `uniq -c`. Sıra ters olursa sayım yanlış çıkar.
+</Callout>
+
+<Callout type="uyari">
+**`>` ile var olan dosyayı silmek:** `komut > dosya.txt` dosyanın **eski içeriğini siler** ve baştan yazar. Mevcut log'a ekleme yapmak istiyorsan `>>` kullan. Yanlış yöne `>` çekmek değerli bir dosyayı bir anda boşaltır.
+</Callout>
+
+<Callout type="uyari">
+**Hata akışını (stderr) unutmak:** Bir script'i `> rapor.txt` ile dosyaya yazdırırsan **sadece normal çıktı** gider; hatalar yine ekrana düşer (veya kaybolur). Hataları da yakalamak için `2>&1` ekle: `./script.sh > rapor.txt 2>&1`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/metin-isleme-ve-log-analizi/ex1"
+  prompt="satirlar listesindeki her satırın son sütunu (durum kodu) '500' olan satırların sayısını 'adet' değişkenine ata."
+  starterCode={`satirlar = ["a GET / 200", "b POST /x 500", "c GET / 500"]\n# adet = ...`}
+  tests={`assert adet == 2`}
+  hintOnFail={`adet = sum(1 for s in satirlar if s.split()[-1] == "500")`}
+  solution={`satirlar = ["a GET / 200", "b POST /x 500", "c GET / 500"]\nadet = sum(1 for s in satirlar if s.split()[-1] == "500")`}
+/>
+
+## 📝 Özet
+- Küçük araçlar tek iş yapar: `grep` (süz), `awk`/`cut` (sütun al), `sort`, `uniq -c` (say), `wc -l`
+- **Pipe** (`|`) bunları zincirler: süz → sütun al → sırala → say → sırala
+- **Redirection**: `>` çıktıyı dosyaya yazar (siler), `>>` ekler, `2>&1` hataları da aynı yere yönlendirir
+- `tail -f` ile log'u **canlı** izlersin; sorun anını yakalamak için ideal
+- `uniq`'ten önce mutlaka `sort` yap, yoksa sayım bozulur
+- Aggregator yokken üretim hatası bu zincirlerle bulunur

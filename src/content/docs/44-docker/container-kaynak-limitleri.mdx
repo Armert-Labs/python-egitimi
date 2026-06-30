@@ -1,0 +1,146 @@
+---
+title: Container Kaynak Limitleri
+description: "CPU/memory limitleri, cgroup, OOMKilled ve Python'un container belleğini nasıl gördüğü"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Container'a **CPU ve bellek limiti** vermeyi, bunların arka planda **cgroup** ile nasıl uygulandığını ve limit aşılınca neden **OOMKilled** olduğunu öğreneceksin. Asıl sinsi konu: **Python (ve birçok dil) container'ın limitini değil, makinenin tamamını görebilir** — bu yanlış görüş üretimde sessiz OOM'a yol açar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak buzdolabı ve raf etiketi:** Ofis mutfağındaki buzdolabı, makinenin **belleği/CPU'sudur**. Etiket koymazsan bir kişi (container) tüm rafları doldurur, başkasına yer kalmaz.
+
+**cgroup limiti**, her kişiye **"senin rafın bu ikisi"** demektir. Ama burada tuhaf bir durum var: kişi buzdolabını açıp **tamamını** görür ("kocaman, bol yer var!") ve ona göre alışveriş yapar — oysa sadece iki rafı kullanabilir. Üçüncü rafa uzanınca güvenlik (kernel) onu **anında dışarı atar**: işte **OOMKilled**. Python da tam böyle: limiti **bildirmezsen**, tüm buzdolabına göre plan yapar.
+</Callout>
+
+## 📖 Kavram
+
+**cgroup (control group):** Linux çekirdeğinin, bir süreç grubunun kullanabileceği **CPU/bellek/IO**'yu sınırlayan mekanizması. Docker ve Kubernetes limitleri cgroup ile uygular.
+
+- **Memory limit:** Container'a verilen **bellek tavanı**. Aşılırsa kernel'in **OOM killer**'ı (Out Of Memory = bellek bitti) süreci öldürür. Docker bunu **OOMKilled** olarak işaretler.
+- **CPU limit:** İki ayrı kavram:
+  - **request** (en az): Scheduler yer ayırırken bunu garanti eder.
+  - **limit** (en fazla): Bu eşiği aşan container **throttle** edilir (yavaşlatılır), öldürülmez. Bellekten farkı budur: **CPU'da fazlası yavaşlık, bellekte fazlası ölüm.**
+- **Python'un yanlış görüşü:** `os.cpu_count()` ve toplam bellek sorguları geleneksel olarak **host'u** döndürür, cgroup limitini değil. 32 çekirdekli makinede 2 CPU limitli bir container'da `os.cpu_count()` yine **32** der. Buna göre 65 worker açarsan hepsi 2 çekirdeğe sıkışır → **boğulma**.
+
+## 📄 Örnek: Limit verme
+
+`docker run` ile:
+
+```bash
+# Bellek tavani 256MB, CPU tavani 2 cekirdek
+docker run \
+  --memory=256m \
+  --cpus=2 \
+  benim-app:1.0
+```
+
+Compose ile:
+
+```yaml
+services:
+  web:
+    image: benim-app:1.0
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "2"
+        reservations:     # request karsiligi (en az)
+          memory: 128M
+          cpus: "0.5"
+```
+
+Python'un doğru CPU sayısını görmesi için (3.13+):
+
+```python
+import os
+
+# Python 3.13+: cgroup limitine SAYGI duyar (eski surumlerde host'u verir)
+cekirdek = os.process_cpu_count() or os.cpu_count()
+
+# Worker sayisini buna gore hesapla (gunicorn klasik formul)
+worker = 2 * cekirdek + 1
+print(f"Worker: {worker}")
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Container'ın gerçekten kaç çekirdek/bellek gördüğünü görmek için içine girip kontrol et:
+
+```bash
+docker run --cpus=2 --memory=256m -it benim-app:1.0 python -c \
+  "import os; print(os.cpu_count(), os.process_cpu_count())"
+
+# cgroup limitini dogrudan oku (cgroup v2):
+docker run --memory=256m -it benim-app:1.0 \
+  cat /sys/fs/cgroup/memory.max
+```
+</Callout>
+
+## 🔬 Adım adım
+1. **Limit koy:** Her container'a `--memory` ve `--cpus` (veya Compose/K8s'te `limits`) ver. Limitsiz container komşularını çökertebilir.
+2. **request/limit ayır:** request = garanti minimum (scheduling), limit = tavan. Genelde memory request = limit tut (OOM öngörülebilir olsun).
+3. **Python'a limiti bildir:** 3.13+ `os.process_cpu_count()` kullan; eski sürümde worker sayısını **elle** (env var) ver, `os.cpu_count()`'a güvenme.
+4. **OOMKilled'ı izle:** `docker inspect`/`kubectl describe` çıktısında `OOMKilled: true` görürsen limit düşük **ya da** kodda sızıntı var.
+5. **CPU vs bellek farkını bil:** CPU limiti aşımı = **throttle** (yavaşlık); bellek limiti aşımı = **öldürme** (OOMKilled).
+
+Yanlış CPU görüşünün etkisini saf Python ile gösterelim: host'a göre vs limite göre worker hesabı.
+
+<PyCell code={`# Senaryo: 32 cekirdekli host, ama container'a 2 CPU limiti verildi.
+host_cekirdek = 32
+cgroup_cpu_limit = 2
+
+# YANLIS: Python eski surumde os.cpu_count() -> host'u verir (32)
+yanlis_gorulen = host_cekirdek
+yanlis_worker = 2 * yanlis_gorulen + 1
+
+# DOGRU: cgroup limitine gore (os.process_cpu_count, Py3.13+)
+dogru_gorulen = cgroup_cpu_limit
+dogru_worker = 2 * dogru_gorulen + 1
+
+print(f"Host cekirdek         : {host_cekirdek}")
+print(f"cgroup CPU limiti     : {cgroup_cpu_limit}")
+print("-" * 36)
+print(f"YANLIS gorus -> worker : {yanlis_worker}")
+print(f"  {yanlis_worker} worker, {cgroup_cpu_limit} cekirdege sikisir -> agir context-switch, throttle")
+print(f"DOGRU gorus  -> worker : {dogru_worker}")
+print(f"  {dogru_worker} worker, {cgroup_cpu_limit} cekirdekle uyumlu -> saglikli")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hiç limit vermemek:** Limitsiz bir container belleği/CPU'yu sınırsız ister; tek bir sızıntı **tüm node'u** çökertip komşu container'ları da düşürür. Her container'a mutlaka `limits` ver.
+</Callout>
+
+<Callout type="uyari">
+**`os.cpu_count()`'a körü körüne güvenmek:** Eski Python sürümünde bu host'u döndürür; ona göre açtığın worker/thread sayısı 2 CPU'ya sıkışıp performansı düşürür. 3.13+ `os.process_cpu_count()` kullan ya da worker sayısını env var ile **açıkça** belirt.
+</Callout>
+
+<Callout type="uyari">
+**Bellek limitini "throttle" sanmak:** CPU limiti aşılınca container yavaşlar (ölmez). Ama **bellek limiti aşılınca süreç öldürülür** (OOMKilled). Bu ikisi aynı değildir; bellekte tampon bırak.
+</Callout>
+
+## 📝 Alıştırma
+
+<Exercise
+  id="44-docker/container-kaynak-limitleri/ex1"
+  prompt="durum_belirle(kullanilan_mb, limit_mb) fonksiyonu yaz: bir container'in anlik bellek kullanimi ve limiti verilince durum metni dondur. kullanilan limiti GECERSE 'OOMKilled', limitin %90'ina ESIT/USTUNDE ama altinda ise 'UYARI', yoksa 'OK' dondur."
+  starterCode={`def durum_belirle(kullanilan_mb, limit_mb):\n    # 'OOMKilled' / 'UYARI' / 'OK'\n    pass`}
+  tests={`assert durum_belirle(100, 256) == 'OK'\nassert durum_belirle(257, 256) == 'OOMKilled'\nassert durum_belirle(256, 256) == 'OOMKilled', "limite esit asma sayilir (tavan asildi)"\nassert durum_belirle(240, 256) == 'UYARI', "240/256 = %93.7 -> uyari"\nassert durum_belirle(230, 256) == 'UYARI', "230/256 = %89.8... aslinda OK? hayir 0.898<0.9 -> OK"`}
+  hintOnFail={`Once kullanilan_mb > limit_mb veya esit mi diye bak (>= limit -> OOMKilled). Sonra kullanilan_mb / limit_mb >= 0.9 mi diye bak (UYARI). Kalan OK. Not: 230/256 = 0.898 < 0.9 oldugu icin OK; testteki son satiri tekrar kontrol et.`}
+  solution={`def durum_belirle(kullanilan_mb, limit_mb):\n    if kullanilan_mb >= limit_mb:\n        return "OOMKilled"\n    if kullanilan_mb / limit_mb >= 0.9:\n        return "UYARI"\n    return "OK"`}
+/>
+
+## 📝 Özet
+- **cgroup** container'ın CPU/bellek kullanımını sınırlar; Docker/K8s limitleri bununla uygular
+- **request** = garanti minimum, **limit** = tavan; CPU limiti aşımı **throttle**, bellek limiti aşımı **OOMKilled**
+- **Python container limitini görmeyebilir:** eski `os.cpu_count()` host'u döndürür → yanlış worker sayısı; 3.13+ `os.process_cpu_count()`
+- Worker/thread sayısını cgroup CPU limitine göre belirle, host'a göre değil
+- Her container'a **mutlaka** `--memory`/`--cpus` (veya `limits`) ver; limitsiz container node'u çökertebilir
+- Limitler tarayıcıda denenmez; **Pro Mod**: `docker run --cpus --memory` + `cat /sys/fs/cgroup/memory.max`

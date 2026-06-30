@@ -1,0 +1,147 @@
+---
+title: "Proje: Güvenli Deploy Akışı"
+description: "Canary/blue-green deploy + zero-downtime Alembic migration + otomatik rollback senaryosunu tek release'te bağlama"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede **deployment stratejileri**, **zero-downtime migration** ve **rollback** parçalarını gerçek bir **release simülasyonunda** birleştireceksin. Hedef: yeni sürümü **expand-contract** migration ile hazırlamak, **canary** olarak kademeli açmak, sağlık metriklerini izlemek ve bozulursa **otomatik rollback** yapmak. Amaç tek tek kavramları değil, bir sürümün doğumdan canlıya (ya da geri dönüşe) kadar olan **akışını** görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yeni köprüyü trafiğe kademeli açmak:** Yeni bir köprü yaptın. Hemen tüm trafiği üstüne salmazsın. Önce **birkaç aracı** (canary %5) gönderir, köprünün sallanıp sallanmadığına (hata oranı/gecikme) bakarsın. Sağlamsa daha çok araç alırsın (%25, %50, %100). Çatlak görürsen **anında** bariyeri indirip trafiği eski köprüye dönersin (rollback). Bu arada köprünün altyapısını (veritabanı şeması) da trafiği kesmeden, şerit şerit yenilemişsindir (expand-contract).
+</Callout>
+
+## 🗺️ Proje Planı
+Release akışını beş aşamada kuracağız:
+
+1. **Migration (expand):** Şemayı geriye uyumlu biçimde genişlet (Alembic).
+2. **Yeni sürümü hazırla:** Kod hem eski hem yeni şemayı tanır.
+3. **Canary aç:** Trafiği %5'ten başlatıp kademeli büyüt.
+4. **İzle + karar:** Hata oranı/gecikme eşik içindeyse büyüt, değilse **rollback**.
+5. **Contract:** Sürüm sağlam oturduktan sonra eski sütunu sil.
+
+Çalıştırılabilir parçalarda (canary kademe motoru, sağlık kontrolü, rollback kararı) Python koşacağız. Alembic ve gerçek deploy aracı tarayıcıda çalışmaz → statik kod + Pro Mod.
+
+## 🧩 Parça 1 — Expand migration (statik Alembic)
+
+Release'in **release aşamasında**, yeni kod çalışmadan önce şemayı genişletiriz. Yalnızca **ekleyen** (geriye uyumlu) adım:
+
+```python
+# alembic: tam_ad sutununu EKLE (eskiyi silmeden)
+def upgrade():
+    op.add_column("kullanici", sa.Column("tam_ad", sa.String(), nullable=True))
+
+def downgrade():
+    op.drop_column("kullanici", "tam_ad")   # geri alinabilir
+```
+
+Bu adım eski kodu bozmaz (eski kod `tam_ad`'ı görmezden gelir), yeni kod ise hem `ad` hem `tam_ad`'a yazabilir. Eski sütun **bu release'te silinmez**.
+
+## 🧩 Parça 2 — Canary kademe motoru (çalışır)
+
+Trafiği kademeli açan ve her adımda sağlığa bakıp **büyüt/rollback** kararı veren motoru yazalım. Gerçek deploy aracının kalbi budur.
+
+<PyCell code={`KADEMELER = [5, 25, 50, 100]
+
+def saglik_iyi(metrik, hata_esik=0.02, gecikme_esik=300):
+    return metrik["hata"] <= hata_esik and metrik["gecikme"] <= gecikme_esik
+
+def canary_release(metrik_akisi):
+    # metrik_akisi: her kademe icin gozlemlenen {"hata":..,"gecikme":..}
+    for i, yuzde in enumerate(KADEMELER):
+        metrik = metrik_akisi[i]
+        if not saglik_iyi(metrik):
+            return f"ROLLBACK @ %{yuzde} -> hata={metrik['hata']} gecikme={metrik['gecikme']}"
+        print(f"OK %{yuzde} (hata={metrik['hata']}, gecikme={metrik['gecikme']}) -> ilerle")
+    return "TAMAMLANDI -> %100 yeni surum canli"
+
+# Saglikli release: tum kademeler iyi
+saglikli = [
+    {"hata": 0.004, "gecikme": 120},
+    {"hata": 0.006, "gecikme": 140},
+    {"hata": 0.005, "gecikme": 150},
+    {"hata": 0.007, "gecikme": 160},
+]
+print(canary_release(saglikli))`} />
+
+Tüm kademelerde sağlık iyi → sürüm kademe kademe %100'e ulaşır ve tamamlanır.
+
+## 🧩 Parça 3 — Bozulma ve otomatik rollback (çalışır)
+
+Şimdi ikinci kademede sağlığın bozulduğu senaryoyu çalıştıralım — motor otomatik geri döner:
+
+<PyCell code={`KADEMELER = [5, 25, 50, 100]
+
+def saglik_iyi(metrik, hata_esik=0.02, gecikme_esik=300):
+    return metrik["hata"] <= hata_esik and metrik["gecikme"] <= gecikme_esik
+
+def canary_release(metrik_akisi):
+    for i, yuzde in enumerate(KADEMELER):
+        metrik = metrik_akisi[i]
+        if not saglik_iyi(metrik):
+            return f"ROLLBACK @ %{yuzde} -> eski surume don, contract YAPMA"
+        print(f"OK %{yuzde} -> ilerle")
+    return "TAMAMLANDI -> %100 canli"
+
+# %25'te hata orani patliyor -> otomatik rollback
+bozuk = [
+    {"hata": 0.005, "gecikme": 130},
+    {"hata": 0.090, "gecikme": 480},   # BOZULMA
+    {"hata": 0.005, "gecikme": 140},
+    {"hata": 0.005, "gecikme": 140},
+]
+print(canary_release(bozuk))`} />
+
+%25 kademesinde hata oranı eşiği aştı → motor **anında rollback** kararı verir. Sadece trafiğin %25'i etkilenmişken geri dönülür; kimse felaketle karşılaşmaz. Rollback olduğu için **contract (eski sütunu silme) adımı çalıştırılmaz** — şema hâlâ eski kodla uyumludur.
+
+## 🧩 Parça 4 — Contract (yalnızca başarılı release sonrası)
+
+Canary %100'e ulaşıp bir süre stabil kaldıysa, **ayrı bir sonraki release'te** eski sütunu güvenle sileriz:
+
+```python
+# alembic: artik kullanilmayan 'ad' sutununu SIL (contract)
+def upgrade():
+    op.drop_column("kullanici", "ad")
+
+def downgrade():
+    op.add_column("kullanici", sa.Column("ad", sa.String(), nullable=True))
+```
+
+Contract'ın **ayrı** deploy olması kritiktir: ancak hiçbir kod eski sütunu kullanmadığından emin olunca silinir.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek araçlar):** Bu akışı üretimde managed araçlar yürütür. Canary için Kubernetes'te **Argo Rollouts**, bulutta **Cloud Run / AWS CodeDeploy**; migration için **Alembic**. Sağlık metriklerini (hata oranı, gecikme) bir **observability** sisteminden (Prometheus/Grafana) okur, eşik aşılınca otomatik rollback tetiklenir.
+
+```bash
+uv pip install alembic sqlalchemy
+alembic upgrade head        # expand (release oncesi)
+# ... canary izleme ...
+alembic upgrade head        # contract (ayri, sonraki release)
+```
+</Callout>
+
+## ✅ Kontrol Listesi
+Güvenli bir deploy akışı kurarken şunları işaretle:
+
+- [ ] Migration **expand-contract**'a bölündü mü? (önce ekle, en son sil)
+- [ ] Expand adımı **geriye uyumlu** mu? (eski kod bozulmuyor)
+- [ ] Migration **release** aşamasında, kod çalışmadan önce mi uygulanıyor?
+- [ ] Canary **küçük dilimden** mi başlıyor (%5) ve kademeli mi büyüyor?
+- [ ] Her kademede **sağlık metriği** (hata oranı/gecikme) izleniyor mu?
+- [ ] Eşik aşılınca **otomatik rollback** var mı?
+- [ ] Her migration'ın **downgrade**'i yazılı ve test edilmiş mi?
+- [ ] **Contract** yalnızca başarılı, stabil release sonrası mı çalışıyor?
+
+## 📝 Özet
+- Güvenli deploy akışı = **expand migration → canary → izle → (büyüt veya rollback) → contract**
+- **Expand-contract:** şemayı önce genişlet, en son daralt; her adım geriye uyumlu, kesinti yok
+- **Canary:** trafiği %5'ten kademeli aç; her adımda **hata oranı/gecikme**ye bak
+- Sağlık bozulursa **otomatik rollback**; sadece küçük dilim etkilenmişken geri dönülür
+- Rollback olduğunda **contract çalıştırılmaz** — şema eski kodla uyumlu kalır
+- Her migration **geri alınabilir** (downgrade) olmalı; contract ayrı/sonraki release'te
+- Pro Mod: Argo Rollouts/Cloud Run + Alembic + observability ile bu akış otomatikleşir

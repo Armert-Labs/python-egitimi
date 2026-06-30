@@ -1,0 +1,119 @@
+---
+title: "Deployment Stratejileri"
+description: "Rolling, blue-green, canary deploy; rollback mantığı, environment'lar ve manuel onay (approval) adımları"
+sidebar:
+  order: 2.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yeni sürümü kullanıcılara **kesintisiz** (zero-downtime) ve **güvenli geri dönüşle** dağıtmayı öğreneceksin. Çoğu basit derste deploy "tek seferde her şeyi değiştir" gibi anlatılır; ama bu riskli sürümde herkes aynı anda bozuk koda çarpar. Bir senior; **rolling**, **blue-green** ve **canary** stratejilerini, ne zaman **rollback** yapacağını, **environment** kademelerini ve **manuel onay** adımını bilir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoranda yeni yemeği menüye koymak:** Yeni bir yemeği menüye koymanın üç yolu var. **Rolling:** garsonlara tek tek yeni tarifi öğretirsin, biri öğrenirken diğerleri eskisiyle devam eder. **Blue-green:** yan tarafta ikinci bir mutfak kurarsın, tamamen hazır olunca salonu oraya yönlendirirsin, sorun olursa tek hamlede eski mutfağa dönersin. **Canary:** yeni yemeği önce **sadece 5 masaya** verirsin; beğenirlerse herkese açarsın, zehirlenme olursa sadece 5 kişi etkilenir.
+
+Yazılım deploy'u da aynı: amaç, yeni sürümü ortaya sürerken kimseyi aç bırakmamak (downtime yok) ve bir terslik olursa **hızla geri dönmek** (rollback).
+</Callout>
+
+## 📖 Kavram
+**Deployment stratejisi**, yeni sürümü çalışan sisteme nasıl koyacağının planıdır. Üç temel desen:
+
+### Rolling (kademeli)
+Sunucuları/kopyaları **birer birer** yeni sürüme geçirirsin. Bir kopya güncellenirken diğerleri eski sürümle hizmet vermeye devam eder. Kesinti olmaz, ama bir süre eski ve yeni sürüm **aynı anda** çalışır.
+
+### Blue-green
+İki tam ortam tutarsın: **blue** (şu an canlı) ve **green** (yeni sürüm). Green tamamen hazır ve test edilince, trafiği **tek hamlede** blue'dan green'e çevirirsin. Sorun olursa anında blue'ya geri dönersin. Hızlı rollback'in bedeli: iki ortamı aynı anda çalıştırmak (maliyet).
+
+### Canary (kanarya)
+Yeni sürüme önce trafiğin **küçük bir dilimini** (örn. %5) yönlendirirsin. Hata oranı/gecikme normal kalırsa dilimi kademeli büyütürsün (%5 → %25 → %100). Bozulursa, sadece o küçük dilim etkilenmişken hemen geri alırsın.
+
+> İsim nereden? Madenciler zehirli gazı erken sezmek için kafese kanarya kuşu koyardı. Canary deploy de "küçük bir kısım önce etkilensin, felaketi erken görelim" fikridir.
+
+### Rollback (geri alma)
+Yeni sürüm bozuksa, hızla **bir önceki sağlam sürüme** dönmek. İyi bir deploy stratejisinin temel taşı budur: ileri gitmek kadar **güvenle geri dönebilmek** de plan dahilindedir.
+
+### Environment'lar ve manuel onay
+Kod genelde kademeli ortamlardan geçer: **dev → staging → production**. Her kademe bir öncekinden gerçeğe daha yakındır. **Production**'a geçişte sıkça bir **manuel onay** (approval) kapısı olur: bir insan "evet, yayına alabilirsin" demeden deploy ilerlemez.
+
+```
+dev  --->  staging  --->  [ ONAY ]  --->  production
+(deney)    (gercege       bir insan       (gercek
+            yakin test)    onaylar          kullanicilar)
+```
+
+## 📊 Üç stratejinin karşılaştırması
+
+| Strateji | Downtime | Rollback hızı | Maliyet | Risk dağılımı |
+|---|---|---|---|---|
+| Rolling | Yok | Orta (geri sar) | Düşük | Kademeli |
+| Blue-green | Yok | Çok hızlı (tek hamle) | Yüksek (2 ortam) | Hepsi aynı anda geçer |
+| Canary | Yok | Hızlı (küçük dilim) | Orta | En küçük (önce %5) |
+
+## 🔬 Adım adım (canary deploy akışı)
+1. **Yeni sürümü hazırla:** Artefaktı build et, staging'de test et.
+2. **Küçük dilim aç:** Trafiğin %5'ini yeni sürüme yönlendir.
+3. **İzle:** Hata oranı ve gecikme (latency) normalin içinde mi? **Metriklere** bak.
+4. **Büyüt veya geri al:** İyiyse dilimi büyüt (%25, %50, %100). Kötüyse **hemen %0'a** çek (rollback).
+5. **Tamamla:** %100 yeni sürüme geçince eski sürümü kapat.
+
+Canary'nin karar **mantığını** saf Python ile canlandıralım — gerçek deploy aracı tam olarak bu eşik kontrolünü yapar:
+
+<PyCell code={`def canary_adim(yuzde, hata_orani, gecikme_ms, hata_esik=0.02, gecikme_esik=300):
+    # Saglik kotuyse: rollback (%0). Iyiyse bir sonraki dilime gec.
+    if hata_orani > hata_esik or gecikme_ms > gecikme_esik:
+        return 0, "ROLLBACK -> saglik bozuk, eski surume don"
+    plan = {5: 25, 25: 50, 50: 100, 100: 100}
+    yeni = plan.get(yuzde, 100)
+    durum = "TAMAMLANDI" if yeni == 100 and yuzde == 100 else "ILERLE"
+    return yeni, f"{durum} -> trafik %{yeni}"
+
+# Saglikli ilerleme
+print(canary_adim(5,  hata_orani=0.005, gecikme_ms=120))   # -> %25
+print(canary_adim(25, hata_orani=0.010, gecikme_ms=200))   # -> %50
+# Bozulma: hata esigi asildi -> rollback
+print(canary_adim(50, hata_orani=0.080, gecikme_ms=210))   # -> %0`} />
+
+İlk iki adımda sağlık iyi → dilim büyür. Üçüncüde hata oranı eşiği aştı → strateji **otomatik rollback** kararı verir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Rollback planı olmadan deploy etmek:** "Nasıl geri döneceğim?" sorusunun cevabı yoksa, deploy yarım kalmıştır. Yeni sürüm gece yarısı patlarsa, bir önceki sağlam sürüme **dakikalar içinde** dönebilmen gerekir. İleri yol kadar geri yolu da önceden planla ve **prova et**.
+</Callout>
+
+<Callout type="uyari">
+**Canary'yi izlemeden büyütmek:** %5'e açıp **metriklere bakmadan** hemen %100'e geçmek, canary'nin tüm amacını yok eder. Canary'nin değeri, küçük dilimdeyken **hata oranı/gecikmeyi gözlemleyip** karar vermendir. Sağlık sinyaline bakmadan ilerleme, sadece felaketi yavaşlatmaktır.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (managed platformlar):** Kubernetes'te **Argo Rollouts** ya da bulutta **AWS CodeDeploy / Cloud Run** canary'yi yerleşik sunar; sen sadece "önce %10, 5 dk izle, iyiyse büyüt" diye tarif edersin. Bunları kendi makinende denemek için minikube + Argo Rollouts kurabilirsin:
+
+```bash
+# kavramsal — gercek kume gerektirir
+kubectl argo rollouts get rollout benim-servis --watch
+```
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/deployment-stratejileri/ex1"
+  prompt="canary_karar(hata_orani, gecikme_ms) yaz. hata_orani 0.02'den buyukse VEYA gecikme_ms 300'den buyukse 'rollback' dondur. Aksi halde 'ilerle' dondur."
+  starterCode={`def canary_karar(hata_orani, gecikme_ms):\n    # hata > 0.02 veya gecikme > 300 -> 'rollback', aksi 'ilerle'\n    pass`}
+  tests={`assert canary_karar(0.01, 150) == "ilerle"\nassert canary_karar(0.05, 150) == "rollback"\nassert canary_karar(0.01, 400) == "rollback"\nassert canary_karar(0.02, 300) == "ilerle"`}
+  hintOnFail={`if hata_orani > 0.02 or gecikme_ms > 300: return "rollback" — sonra else dalinda "ilerle"`}
+  solution={`def canary_karar(hata_orani, gecikme_ms):\n    if hata_orani > 0.02 or gecikme_ms > 300:\n        return "rollback"\n    return "ilerle"`}
+/>
+
+## 📝 Özet
+- **Deployment stratejisi:** yeni sürümü canlı sisteme **kesintisiz** ve güvenle koyma planı
+- **Rolling:** kopyaları birer birer güncelle; eski+yeni bir süre birlikte çalışır
+- **Blue-green:** iki tam ortam; trafiği tek hamlede çevir, sorun olursa anında geri dön (maliyet: 2 ortam)
+- **Canary:** önce %5'e aç, **metrikleri izle**, iyiyse büyüt, kötüyse geri al — en küçük risk dağılımı
+- **Rollback:** her stratejinin temel taşı; ileri yol kadar geri yolu da planla ve prova et
+- **Environment'lar** (dev→staging→production) ve production öncesi **manuel onay** kapısı
+- Pro Mod: Argo Rollouts / Cloud Run gibi managed araçlar canary'yi yerleşik sunar

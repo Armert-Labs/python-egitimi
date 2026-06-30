@@ -1,0 +1,186 @@
+---
+title: "Proje: Default-Secure FastAPI Servisi"
+description: "Input validation, parametreli sorgu, argon2 hash, PII-maskeli log ve pip-audit/Bandit taraması geçen güvenli bir servis"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede güvenliğin **varsayılan olarak açık** (default-secure) olduğu küçük bir **FastAPI** servisi tasarlayacaksın. Tek bir kullanıcı-kayıt servisinde şu savunmaları birleştireceğiz: **girdi doğrulama**, **parametreli sorgu** (SQLi savunması), **argon2 ile şifre hashleme**, **PII-maskeli log** ve **`pip-audit` + `Bandit`** güvenlik taramasından geçme.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Güvenli ev inşaatı:** Güvenli bir ev tek bir önlemle olmaz: sağlam **kapı kilidi** (input validation), kasaya konan **değerliler** (hashlenmiş şifre), pencere **alarmı** (loglar), ve **sağlam malzeme** (taranmış bağımlılıklar) birlikte gerekir. Biri eksikse ev güvenli sayılmaz. Bu projede tüm katmanları aynı binada kuruyoruz — "default-secure" budur: güvenlik sonradan eklenen değil, baştan örülen bir özelliktir.
+</Callout>
+
+## 📦 Proje Planı
+Servis tek bir uç sunar: `POST /kayit` — yeni kullanıcı oluşturur. Akış:
+
+```text
+istek (e-posta + sifre)
+   -> 1) GIRDI DOGRULAMA  (Pydantic: e-posta bicimi, sifre uzunlugu)
+   -> 2) SIFRE HASHLEME   (argon2; plaintext asla saklanmaz)
+   -> 3) DB'YE YAZ        (parametreli sorgu; SQLi kapali)
+   -> 4) LOGLA            (PII maskeli; sifre/token asla loglanmaz)
+   -> yanit (201 Created)
+
+CI hatti:
+   -> 5) pip-audit (bagimlilik aciklari) + bandit (kod taramasi) -> gecmezse build kirilir
+```
+
+Aşağıda her parçayı tek tek kuruyoruz. FastAPI/argon2 tarayıcıda çalışmaz (statik kod); ama **parametreli sorgu** ve **PII maskeleme** parçalarını gerçekten çalıştırabiliriz.
+
+## 🧩 Parça 1 — Girdi doğrulama (Pydantic, statik)
+
+FastAPI, **Pydantic** modeliyle gelen veriyi kapıda doğrular: biçim tutmuyorsa istek daha route'a girmeden 422 ile reddedilir.
+
+```python
+from fastapi import FastAPI
+from pydantic import BaseModel, EmailStr, field_validator
+
+app = FastAPI()
+
+class KayitIstegi(BaseModel):
+    eposta: EmailStr                 # gecersiz e-posta otomatik reddedilir
+    sifre: str
+
+    @field_validator("sifre")
+    @classmethod
+    def sifre_guclu(cls, v):
+        if len(v) < 12:
+            raise ValueError("Sifre en az 12 karakter olmali")
+        return v
+```
+
+## 🧩 Parça 2 — Parametreli sorgu (çalıştırılabilir, SQLi savunması)
+
+SQLi'nin neden kapandığını **gerçekten** görelim. `sqlite3` yerleşiktir; `:memory:` veritabanı kullanıyoruz.
+
+<PyCell code={`import sqlite3
+
+con = sqlite3.connect(":memory:")
+cur = con.cursor()
+cur.execute("CREATE TABLE kullanicilar (id INTEGER PRIMARY KEY, eposta TEXT, rol TEXT)")
+cur.executemany(
+    "INSERT INTO kullanicilar (eposta, rol) VALUES (?, ?)",
+    [("ali@x.io", "user"), ("veli@x.io", "user"), ("admin@x.io", "admin")],
+)
+con.commit()
+
+def kullanici_bul(eposta):
+    # GUVENLI: ? yer tutucu -> gelen metin VERI olarak gider, komut olarak degil
+    cur.execute("SELECT id, eposta, rol FROM kullanicilar WHERE eposta = ?", (eposta,))
+    return cur.fetchall()
+
+print("Normal arama    :", kullanici_bul("ali@x.io"))
+# Klasik SQL injection denemesi:  ' OR '1'='1
+print("Injection deneme:", kullanici_bul("' OR '1'='1"))
+print("-> bos liste! Metin tek bir VERI; sorgunun anlamini bozamadi.")`} />
+
+Injection denemesi **boş liste** döner: parametreli sorguda kullanıcı metni asla sorgunun mantığına karışamaz.
+
+## 🧩 Parça 3 — Şifre hashleme (argon2 statik + çalıştırılabilir ilke)
+
+Üretimde **argon2** kullanırsın:
+
+```python
+from argon2 import PasswordHasher
+ph = PasswordHasher()
+
+ozet = ph.hash(istek.sifre)     # tuz + parametreler ozetin icinde; plaintext yok
+# Girişte:
+ph.verify(ozet, gelen_sifre)    # dogruysa True, degilse exception
+```
+
+İlkeyi (tuz + yavaş hash + sabit-zamanlı doğrulama) tarayıcıda `hashlib` ile çalıştıralım:
+
+<PyCell code={`import hashlib, os, hmac
+
+def hashle(sifre, tuz=None):
+    if tuz is None:
+        tuz = os.urandom(16)
+    ozet = hashlib.pbkdf2_hmac("sha256", sifre.encode(), tuz, 200_000)
+    return tuz, ozet
+
+def dogrula(sifre, tuz, beklenen):
+    _, ozet = hashle(sifre, tuz)
+    return hmac.compare_digest(ozet, beklenen)   # sabit-zamanli kiyas
+
+tuz, ozet = hashle("CokGucluSifre123")
+print("Saklanan ozet (ilk 16 hex):", ozet.hex()[:16], "...")
+print("Dogru sifre :", dogrula("CokGucluSifre123", tuz, ozet))
+print("Yanlis sifre:", dogrula("deneme", tuz, ozet))`} />
+
+## 🧩 Parça 4 — PII-maskeli log (çalıştırılabilir)
+
+Log üretirken e-postayı maskeliyor, şifre/token gibi alanları **hiç** yazmıyoruz.
+
+<PyCell code={`import json
+
+HASSAS = {"sifre", "token", "parola", "secret"}
+
+def maskele_eposta(e):
+    ad, _, alan = e.partition("@")
+    if len(ad) <= 1:
+        return e
+    return ad[0] + "*" * (len(ad) - 1) + "@" + alan
+
+def guvenli_log(olay, **alanlar):
+    temiz = {}
+    for k, v in alanlar.items():
+        if k in HASSAS:
+            temiz[k] = "***"                       # hassas alan tamamen gizlenir
+        elif k == "eposta" and isinstance(v, str):
+            temiz[k] = maskele_eposta(v)            # PII maskelenir
+        else:
+            temiz[k] = v
+    print(json.dumps({"olay": olay, **temiz}, ensure_ascii=False))
+
+guvenli_log("kayit", eposta="mehmet@example.com", sifre="CokGucluSifre123", durum="ok")`} />
+
+Çıktıda e-posta maskelenir ve şifre `***` olur — log merkezi bir yere gitse bile sızıntı yok.
+
+## 🧩 Parça 5 — Güvenlik taraması (statik komutlar)
+
+CI hattında her commit'te şunlar çalışır; biri açık bulursa build kırılır:
+
+```bash
+# Bagimlilik aciklari (SCA)
+uv pip install pip-audit
+pip-audit
+
+# Kendi kodundaki guvensiz kaliplar (SAST)
+uv pip install bandit
+bandit -r .
+```
+
+<Callout type="ipucu">
+**Pro Mod (servisi yerelde çalıştır):**
+
+```bash
+uv pip install "fastapi[standard]" argon2-cffi pydantic[email]
+uv run uvicorn uygulama:app --reload
+```
+
+Sonra `pip-audit` ve `bandit -r .` komutlarını CI öncesi yerelde koştur; ikisi de temiz dönmeden commit'leme.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Gelen veri **Pydantic** ile doğrulanıyor (e-posta biçimi, şifre uzunluğu) — geçersiz istek 422
+- [ ] Tüm DB erişimi **parametreli sorgu** (`?` yer tutucu) — string birleştirme yok
+- [ ] Şifre **argon2** ile hashleniyor; plaintext **hiç** saklanmıyor
+- [ ] Doğrulama **sabit-zamanlı** (`verify` / `compare_digest`)
+- [ ] Loglarda e-posta **maskeli**; şifre/token **hiç** loglanmıyor
+- [ ] `pip-audit` ve `bandit` CI'da çalışıyor, açık varsa build kırılıyor
+- [ ] Secret'lar koddan değil **çevre değişkeninden** okunuyor; `.env` gitignore'da
+
+## 📝 Özet
+- **Default-secure:** güvenlik sonradan eklenen değil, baştan örülen katmanlardır
+- **Girdi doğrulama** (Pydantic) + **parametreli sorgu** ile injection kapatıldı
+- **argon2** ile şifre hashlendi; plaintext yok, doğrulama sabit-zamanlı
+- **PII-maskeli log** ile e-posta maskelendi, şifre/token loglara hiç düşmedi
+- **`pip-audit` + `bandit`** CI'da; açık bulunursa build kırılır — savunma kalıcı

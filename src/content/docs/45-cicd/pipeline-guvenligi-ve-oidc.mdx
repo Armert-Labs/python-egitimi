@@ -1,0 +1,152 @@
+---
+title: "Pipeline Güvenliği ve OIDC"
+description: "OWASP CI/CD riskleri: action sha pinleme, en az yetki GITHUB_TOKEN, fork PR riski, OIDC ile keysiz bulut erişimi"
+sidebar:
+  order: 2.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Pipeline'ın kendisinin bir **saldırı yüzeyi** olduğunu ve nasıl sertleştirileceğini öğreneceksin. CI/CD ortamı; tüm gizli anahtarlara, üretim erişimine ve kod imzalama yetkisine dokunduğu için saldırganların en sevdiği yerdir. Bu derste staff seviye dört pratiği göreceksin: **action'ları sha ile pinleme**, **en az yetkili token**, **fork PR riskini yönetme** ve **OIDC ile keysiz bulut erişimi**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otelin ana anahtarı (master key):** Resepsiyondaki ana anahtar **tüm** odaları açar. Bu yüzden onu herkese vermezsin, kasada tutarsın, gerekince **tek odanın** anahtarını verirsin. Birisi ana anahtarı çalarsa otelin tamamı düşer.
+
+CI/CD pipeline'ı otelin ana anahtarıdır: üretim sunucularına, veritabanına, bulut hesabına erişimi vardır. Eğer pipeline'a kötü bir kod sızarsa, o her yere girer. Bu yüzden pipeline'a **mümkün olan en az anahtarı**, **mümkün olan en kısa süreyle** veririz — ve mümkünse hiç **kalıcı anahtar saklamayız** (işte OIDC).
+</Callout>
+
+## 📖 Kavram
+**OWASP CI/CD Top 10**, pipeline'a özgü en yaygın güvenlik risklerini listeler. Bu dersin dört temel taşı:
+
+### 1. Action'ları sha ile pinleme
+Bir workflow `uses: actions/checkout@v4` der. Ama `v4` bir **etikettir** ve sahibi o etiketi değiştirip içine kötü kod koyabilir (supply-chain saldırısı). Çözüm: etiket yerine **değişmez commit sha'sı** kullan.
+
+```yaml
+# RISKLI: etiket sonradan degisebilir
+- uses: actions/checkout@v4
+# GUVENLI: tam commit sha (degismez) — yorumla surumu not et
+- uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+```
+
+### 2. En az yetkili GITHUB_TOKEN
+GitHub Actions her çalışmada otomatik bir `GITHUB_TOKEN` verir. Varsayılanı geniş olabilir. **En az yetki** (least privilege) ilkesiyle, sadece gereken izni ver:
+
+```yaml
+permissions:
+  contents: read        # sadece kodu okuyabilsin
+  # baska hicbir yetki yok
+```
+
+İhtiyaç oldukça (örneğin paket yayınlamak için `packages: write`) tek tek aç. Hiçbir job, işini yapmak için gerekenden fazla yetki almamalı.
+
+### 3. Fork PR riski
+Açık kaynak bir projeye yabancı biri **fork** (kopya) üzerinden PR açar. Eğer pipeline o PR'ın kodunu **gizli anahtarlara erişerek** çalıştırırsa, saldırgan PR'a koyduğu kötü kodla anahtarlarını **çalabilir**. Kural: fork'tan gelen PR'larda **secret verme** ve `pull_request_target` tetikleyicisini dikkatli kullan. Güvenmediğin kodu, sırlara erişimi olan bir ortamda çalıştırma.
+
+### 4. OIDC ile keysiz bulut erişimi
+**OIDC** — *OpenID Connect*: pipeline'ın buluta erişmek için **kalıcı bir anahtar saklamadan**, anlık ve kısa ömürlü bir kimlik kanıtı (token) üretmesini sağlar. Eskiden buluta erişmek için uzun ömürlü bir `AWS_SECRET_KEY`'i GitHub Secrets'a koyardın — çalınırsa felaket. OIDC ile GitHub, "bu gerçekten benim workflow'um" diyen, **dakikalar içinde geçersizleşen** bir token üretir; bulut buna güvenir. Saklanan kalıcı sır **yoktur**.
+
+```
+ESKI YONTEM (keyli)              OIDC (keysiz)
+------------------              -------------
+GitHub Secrets'ta               GitHub anlik kimlik
+kalici AWS_SECRET_KEY           kaniti (token) uretir
+   |                                  |
+Calinirsa SUREKLI gecerli       Token DAKIKALAR icinde
+   |                            gecersiz olur
+Rotasyon = elle, zahmetli       Saklanan sir YOK
+```
+
+## 📄 OIDC ile keysiz erişim (statik YAML, sadece okuma)
+
+Aşağıdaki workflow **tarayıcıda çalışmaz**. `id-token: write` izni, GitHub'ın OIDC token üretmesine izin verir; bulut bu token'ı doğrulayıp **geçici** erişim verir — hiçbir kalıcı anahtar yoktur.
+
+```yaml
+# .github/workflows/deploy.yml
+permissions:
+  id-token: write     # OIDC token uretebilsin
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+      - name: AWS'ye keysiz baglan (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789:role/github-deploy
+          aws-region: eu-central-1
+      # Buradan sonra gecici, kisa omurlu kimlikle is yaparsin
+```
+
+## 🔬 Adım adım (pipeline'ı sertleştirme)
+1. **Sha'ya pinle:** Tüm `uses:` satırlarındaki etiketleri tam commit sha'sına çevir; yanına yorumla sürümü yaz.
+2. **Yetkiyi kıs:** En üste `permissions: contents: read` koy; her job'a sadece gereken izni ekle.
+3. **Fork'a sır verme:** Yabancı fork PR'larında secret'a erişen adımları çalıştırma; ayrı, izole bir job kullan.
+4. **OIDC kur:** Bulut tarafında "bu repo/branch için güven" diyen bir rol tanımla; GitHub'da `id-token: write` ver. Kalıcı anahtarı sil.
+5. **Sırları döndür:** Kalan zorunlu sırları düzenli **rotasyon**la (yenile) ve loglarda maskelendiğinden emin ol.
+
+Bir pipeline'ın güvenlik **duruşunu** saf Python ile puanlayan mini bir denetçi yazalım:
+
+<PyCell code={`def pipeline_denetle(cfg):
+    # cfg: pipeline guvenlik ayarlarini ozetleyen sozluk
+    bulgular = []
+    if not cfg.get("sha_pinned"):
+        bulgular.append("Action'lar sha ile pinlenmemis (supply-chain riski)")
+    if cfg.get("token_yetkisi") != "read":
+        bulgular.append("GITHUB_TOKEN gereginden genis (en az yetki ihlali)")
+    if cfg.get("fork_pr_secret"):
+        bulgular.append("Fork PR'a secret veriliyor (sir calinabilir)")
+    if not cfg.get("oidc"):
+        bulgular.append("Kalici bulut anahtari saklaniyor (OIDC kullan)")
+    return bulgular
+
+guvenli = {"sha_pinned": True, "token_yetkisi": "read",
+           "fork_pr_secret": False, "oidc": True}
+riskli = {"sha_pinned": False, "token_yetkisi": "write",
+          "fork_pr_secret": True, "oidc": False}
+
+print("Guvenli pipeline bulgulari:", pipeline_denetle(guvenli) or "temiz")
+print("Riskli pipeline bulgulari:")
+for b in pipeline_denetle(riskli):
+    print(" -", b)`} />
+
+Güvenli yapılandırma hiç bulgu üretmez; riskli olan dört ayrı zafiyeti sıralar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Üçüncü taraf action'a körü körüne güvenmek:** Marketplace'teki rastgele bir action, çalışırken **tüm secret'larına** erişebilir. Kötü niyetli bir action anahtarlarını dışarı sızdırabilir. Yalnızca tanınmış/denetlenmiş action kullan, **sha'ya pinle** ve mümkünse kodunu bir kez incele.
+</Callout>
+
+<Callout type="uyari">
+**Sırrı log'a yazdırmak:** `echo $API_KEY` ya da hata ayıklama için bir token'ı yazdırmak, onu kalıcı CI loglarına gömer. GitHub bilinen secret'ları maskeler ama log'a sızan her şey **sır değildir**. Asla hassas değeri `print`/`echo` etme; gerekiyorsa maskelenmiş olduğunu doğrula.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (keysize geçiş):** Yeni bir projede en baştan OIDC kur — hiç kalıcı bulut anahtarı oluşturma. AWS/GCP/Azure'da "GitHub Actions OIDC trust" rolü tanımlarsın; GitHub tarafında tek satırla bağlanırsın. Mevcut bir projede ise: önce OIDC'yi kur, çalıştığını doğrula, **sonra** eski kalıcı anahtarı iptal et. Böylece saklanan sır sayısı sıfıra iner.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/pipeline-guvenligi-ve-oidc/ex1"
+  prompt="guvenli_mi(cfg) yaz. cfg sozlugunde sha_pinned True, token_yetkisi 'read', oidc True ve fork_pr_secret False ise pipeline guvenlidir -> True dondur. Aksi halde False."
+  starterCode={`def guvenli_mi(cfg):\n    # sha_pinned True, token_yetkisi 'read', oidc True, fork_pr_secret False\n    pass`}
+  tests={`assert guvenli_mi({"sha_pinned": True, "token_yetkisi": "read", "oidc": True, "fork_pr_secret": False}) is True\nassert guvenli_mi({"sha_pinned": False, "token_yetkisi": "read", "oidc": True, "fork_pr_secret": False}) is False\nassert guvenli_mi({"sha_pinned": True, "token_yetkisi": "write", "oidc": True, "fork_pr_secret": False}) is False\nassert guvenli_mi({"sha_pinned": True, "token_yetkisi": "read", "oidc": True, "fork_pr_secret": True}) is False`}
+  hintOnFail={`Dort kosulu and ile birlestir: cfg["sha_pinned"] and cfg["token_yetkisi"] == "read" and cfg["oidc"] and not cfg["fork_pr_secret"]`}
+  solution={`def guvenli_mi(cfg):\n    return (cfg["sha_pinned"] and cfg["token_yetkisi"] == "read"\n            and cfg["oidc"] and not cfg["fork_pr_secret"])`}
+/>
+
+## 📝 Özet
+- Pipeline tüm sırlara ve üretime dokunur → **ana anahtar** gibidir, en sevilen saldırı yüzeyidir
+- **Sha pinleme:** `uses:` etiket yerine değişmez commit sha'sı; supply-chain saldırısını engeller
+- **En az yetki:** `permissions: contents: read`; her job sadece gerekeni alır
+- **Fork PR riski:** yabancı koda secret verme; `pull_request_target`'ı dikkatli kullan
+- **OIDC:** kalıcı bulut anahtarı saklamadan, **kısa ömürlü** kimlik token'ı üret; saklanan sır sıfır
+- Üçüncü taraf action'a körü körüne güvenme; sırrı asla log'a yazma
+- Pro Mod: yeni projede baştan keysiz (OIDC) başla, eski anahtarı sonra iptal et

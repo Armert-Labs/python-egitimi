@@ -1,0 +1,149 @@
+---
+title: Metrics ve Golden Signals
+description: counter/gauge/histogram, Prometheus modeli, /metrics endpoint, golden signals ve RED/USE yöntemleri
+sidebar:
+  order: 2.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Metrics** (ölçümler) ile sistemin sağlığını sayılarla izlemeyi öğreneceksin: üç temel metric tipi (**counter**, **gauge**, **histogram**), **Prometheus** modeli ve `/metrics` ucu, **golden signals** (altın sinyaller) ile **RED/USE** yöntemleri. Loglar "ne oldu" der; metrics "**ne kadar / kaç tane**" der ve SLO'nun ön koşuludur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Arabanın gösterge paneli:** Kilometre sayacı **sadece artar** (toplam yol) — bu bir **counter**. Hız göstergesi anlık değerdir, iner-çıkar — bu bir **gauge**. Bir de motorun ısınma süreleri, fren mesafeleri gibi **dağılımlar** vardır — bunlar **histogram**. İyi sürücü tek tek vidalara değil, panodaki birkaç kritik göstergeye bakar. Sistemini izlerken de "hangi birkaç gösterge sağlığı söyler?" sorusunun cevabı **golden signals**'tır.
+</Callout>
+
+## 📖 Kavram
+**Üç metric tipi:**
+
+**Counter (sayaç):** Yalnızca **artan** toplam. Örnek: toplam istek sayısı, toplam hata sayısı. Asla geri gitmez (yeniden başlatma hariç). "Saniyede kaç istek?" sorusu bunun türevinden (artış hızı) gelir.
+
+**Gauge (gösterge):** **Anlık** değer; iner ve çıkar. Örnek: o an aktif bağlantı, bellek kullanımı, kuyruktaki iş sayısı.
+
+**Histogram:** Değerlerin **dağılımını** kovalara (bucket) ayırır. Yanıt sürelerini histogram'a koyarsan **yüzdelik dilimleri** (p50, p95, p99) hesaplayabilirsin — "isteklerin %99'u kaç ms altında?" sorusunun cevabı budur.
+
+**Prometheus modeli:** Prometheus, uygulamandan ölçümleri **kendisi çeker** (pull-based). Uygulaman bir `/metrics` ucunda metrics'i basit metin formatında yayınlar; Prometheus belirli aralıkla bu ucu **scrape** eder (kazır).
+
+**Golden signals (Google SRE — 4 altın sinyal):**
+- **Latency** (gecikme): istek ne kadar sürdü
+- **Traffic** (trafik): ne kadar yük geliyor (istek/sn)
+- **Errors** (hatalar): kaçı başarısız
+- **Saturation** (doygunluk): kaynak ne kadar dolu (CPU, bellek, kuyruk)
+
+**RED ve USE — iki pratik çerçeve:**
+- **RED** (Rate, Errors, Duration): **istek-odaklı** servisler için (bir API'nin sağlığı)
+- **USE** (Utilization, Saturation, Errors): **kaynak-odaklı** izleme için (CPU, disk, ağ)
+
+## ▶️ Canlı Örnek: Minik metrics kayıt defteri + golden signals
+
+Üç metric tipini saf Python ile kurup 1000 isteği simüle ediyor, sonra golden signals'ı hesaplıyoruz.
+
+<PyCell code={`import math, random
+
+class Counter:
+    def __init__(self): self.deger = 0
+    def arttir(self, n=1): self.deger += n      # sadece artar
+
+class Gauge:
+    def __init__(self): self.deger = 0
+    def ayarla(self, v): self.deger = v          # iner/cikar
+
+class Histogram:
+    def __init__(self): self.ornekler = []
+    def gozle(self, v): self.ornekler.append(v)
+    def yuzdelik(self, p):
+        if not self.ornekler: return 0
+        s = sorted(self.ornekler)
+        rank = max(1, math.ceil(p / 100 * len(s)))
+        return s[rank - 1]
+
+istek = Counter(); hata = Counter()
+aktif_baglanti = Gauge(); gecikme = Histogram()
+
+random.seed(0)
+for _ in range(1000):
+    istek.arttir()
+    gecikme.gozle(random.choice([20, 25, 30, 40, 200]))  # cogu hizli, bazi yavas
+    if random.random() < 0.02:        # %2 hata
+        hata.arttir()
+aktif_baglanti.ayarla(7)
+
+print("traffic   (toplam istek)  :", istek.deger)
+print("errors    (hata orani)    :", f"{hata.deger / istek.deger:.1%}")
+print("latency   p50/p95/p99 ms  :", gecikme.yuzdelik(50), gecikme.yuzdelik(95), gecikme.yuzdelik(99))
+print("saturation(aktif baglanti):", aktif_baglanti.deger)`} />
+
+Dikkat: **ortalama** gecikme yanıltır; p95/p99 "en kötü deneyimi yaşayan kullanıcılar"ı gösterir. Asıl izlenmesi gereken kuyruğun ucudur.
+
+## 📄 Gerçek araç: prometheus_client + /metrics (statik kod)
+
+```python
+from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
+
+ISTEK = Counter("istek_toplam", "Toplam istek", ["yol", "durum"])
+GECIKME = Histogram("istek_saniye", "Istek suresi (s)")
+AKTIF = Gauge("aktif_baglanti", "Anlik aktif baglanti")
+
+@GECIKME.time()                       # sureyi otomatik olcer
+def istek_isle(yol):
+    ISTEK.labels(yol=yol, durum="200").inc()
+    ...
+
+# /metrics ucunu yayinla (Prometheus buradan scrape eder)
+metrics_app = make_asgi_app()
+```
+
+Prometheus bu uca uğrayıp metrics'i metin olarak okur; Grafana ile grafiğe döker.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install prometheus-client
+```
+
+Metrics'i toplamak için **Prometheus**, panolar için **Grafana** standarttır. SLO ve alerting dersinde kuracağın hata bütçesi alarmları, işte bu metrics altyapısının üzerine oturur.
+</Callout>
+
+## 🔬 Adım adım (hangi metric tipini seçerim?)
+1. **Bir şey hep artıyorsa → counter:** toplam istek, toplam hata, işlenen mesaj sayısı.
+2. **Anlık bir seviye ölçüyorsan → gauge:** aktif bağlantı, kuyruk boyu, sıcaklık, bellek.
+3. **Bir dağılım/süre ölçüyorsan → histogram:** yanıt süresi, yük boyutu — sonra p95/p99 al.
+4. **Önce golden signals:** latency, traffic, errors, saturation — bu dördü çoğu sorunu yakalar.
+5. **Servis mi kaynak mı?** API izliyorsan **RED**, donanım/kaynak izliyorsan **USE** çerçevesini uygula.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece ortalamaya bakmak:** Ortalama gecikme düşük görünse de, kullanıcıların %1'i 5 saniye bekliyor olabilir. Mutlaka **p95/p99** gibi yüzdelik dilimleri izle.
+</Callout>
+
+<Callout type="uyari">
+**Yüksek kardinaliteli label:** Metric'e `user_id` ya da `request_id` gibi sonsuz farklı değer alan bir etiket eklersen, Prometheus'ta seri sayısı patlar ve sistem çöker. Label'lar **az sayıda** ve sınırlı değerli olmalı (örn. `durum=200/500`).
+</Callout>
+
+<Callout type="uyari">
+**Counter ile gauge'u karıştırmak:** Counter geri gitmez; "anlık" bir şeyi counter'a koyarsan grafik anlamsızlaşır. Anlık değer için gauge, biriken toplam için counter kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/metrics-ve-golden-signals/ex1"
+  prompt="yuzdelik(degerler, p) yaz: degerler sayi listesi, p 0-100. Listeyi sirala, nearest-rank yontemiyle p. yuzdeligi dondur: rank = ceil(p/100 * n) (en az 1), sonuc s[rank-1]. Bos liste icin None. math.ceil kullanabilirsin."
+  starterCode={`import math\n\ndef yuzdelik(degerler, p):\n    # sirala, nearest-rank ile p. yuzdeligi bul\n    pass`}
+  tests={`assert yuzdelik([10, 20, 30, 40, 50], 50) == 30\nassert yuzdelik([10, 20, 30, 40, 50], 100) == 50\nassert yuzdelik([10, 20, 30, 40, 50], 20) == 10\nassert yuzdelik([], 90) is None`}
+  hintOnFail={`import math\n\ndef yuzdelik(degerler, p):\n    if not degerler:\n        return None\n    s = sorted(degerler)\n    rank = max(1, math.ceil(p / 100 * len(s)))\n    return s[rank - 1]`}
+  solution={`import math\n\ndef yuzdelik(degerler, p):\n    if not degerler:\n        return None\n    s = sorted(degerler)\n    rank = max(1, math.ceil(p / 100 * len(s)))\n    return s[rank - 1]`}
+/>
+
+## 📝 Özet
+- Üç metric tipi: **counter** (artan toplam), **gauge** (anlık değer), **histogram** (dağılım → p95/p99)
+- **Prometheus** pull-based çalışır; uygulaman `/metrics` ucunda yayınlar, Prometheus scrape eder
+- **Golden signals:** latency, traffic, errors, saturation — sağlığı söyleyen dört gösterge
+- **RED** istek-odaklı servisler, **USE** kaynak-odaklı izleme için
+- Ortalamaya değil **yüzdeliklere** bak; **yüksek kardinaliteli label**'dan kaçın

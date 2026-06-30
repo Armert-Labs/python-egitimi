@@ -1,0 +1,109 @@
+---
+title: Dağıtık Rate Limiting
+description: "Dağıtık rate limiting: token bucket/sliding window'un Redis + atomic (Lua) ile uygulanması, distributed lock (Redlock) tuzakları"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Dağıtık rate limiting**'i (çok sunuculu hız sınırlama) öğreneceksin: tek makinede kolayca çalışan **token bucket**/**sliding window** algoritmalarının, birden çok uygulama kopyası (instance) varken neden bozulduğunu ve bunu **Redis + atomic (Lua)** ile yarış-durumsuz (race-free) nasıl uygulayacağını. Ayrıca **distributed lock** (Redlock) tuzaklarını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak jeton kutusu:** Bir lunaparkta kullanıcı dakikada en fazla 10 binişe izinli. Tek gişe varsa gişe görevlisi sayar, sorun yok. Ama 5 ayrı gişe (5 uygulama kopyası) açtın ve her gişe **kendi defterini** tutuyorsa, kullanıcı 5 gişeye gidip 50 biniş yapar — sınır çöker. Çözüm: tek bir **ortak jeton kutusu** (Redis) koymak ve jeton alma işini **bölünemez** (atomik) yapmak: iki gişe aynı anda son jetonu alamasın. İşte dağıtık rate limiting budur.
+</Callout>
+
+## 📖 Kavram
+**Rate limiting**, bir kullanıcının/IP'nin belirli sürede kaç istek yapabileceğini sınırlar (kötüye kullanımı, DDoS'u, maliyeti engeller). İki yaygın algoritma:
+
+- **Token bucket (jeton kovası):** Kovada `kapasite` kadar jeton var; her istek bir jeton harcar. Kova sabit hızla dolar. Boşsa istek reddedilir. Ani **patlamalara** (burst) izin verir.
+- **Sliding window (kayan pencere):** Son N saniyedeki istek sayısını sayar; pencere zamanla kayar. Daha düzgün, sınır ihlali kenarlarında daha adil.
+
+### Tek makinenin tuzağı
+Sayaç uygulama belleğinde (bir Python dict) tutulursa, her kopya kendi sayacını tutar. 5 kopya → sınır 5 katına çıkar. Yatay ölçekte rate limit **paylaşılan bir durumla** tutulmalı.
+
+### Redis + atomic (Lua)
+Sayaç **Redis**'te (tüm kopyaların eriştiği tek yer) tutulur. Ama "oku → kontrol et → yaz" üç ayrı adımsa, iki kopya aynı anda okuyup ikisi de "yer var" görebilir (race condition). Çözüm: bu üç adımı **tek atomik işlem** yapmak. Redis'te `INCR` tek başına atomiktir; daha karmaşık mantık için **Lua script** kullanılır: Redis, Lua script'i **bölünmeden** (tek seferde, başka komut araya girmeden) çalıştırır. Böylece "jeton var mı, varsa azalt" tek atomik adım olur.
+
+### Distributed lock (Redlock) tuzakları
+Bazen "aynı anda tek bir işlem" gerekir; bunun için **distributed lock** (dağıtık kilit) kullanılır. Redis tabanlı **Redlock** popülerdir ama tuzaklıdır:
+- **Clock drift / GC duraklaması:** Kilidi tutan süreç durursa (uzun GC), kilit süresi dolar, başkası alır; ikisi birden "kilit bende" sanır.
+- **Kilit fencing token'sız güvensizdir:** Her kilide artan bir **fence token** verip korunan kaynağın eski token'lı yazmayı reddetmesi gerekir.
+- Genel kural: Mümkünse kilitten kaçın; atomik tek-adım (INCR/Lua/DB unique) çoğu zaman daha güvenlidir.
+
+## 📄 Canlı Örnek (token bucket — tek süreç sezgisi)
+
+Token bucket mantığını saf Python ile görelim (gerçek Redis yok; algoritmanın sezgisi). Zaman dışarıdan veriliyor.
+
+<PyCell code={`class TokenKovasi:
+    def __init__(self, kapasite, doldurma_hizi):
+        self.kapasite = kapasite            # max jeton (burst tavani)
+        self.doldurma_hizi = doldurma_hizi  # saniyede eklenen jeton
+        self.jeton = kapasite
+        self.son_zaman = 0.0
+
+    def izin_var_mi(self, simdi):
+        gecen = simdi - self.son_zaman
+        self.jeton = min(self.kapasite, self.jeton + gecen * self.doldurma_hizi)
+        self.son_zaman = simdi
+        if self.jeton >= 1:
+            self.jeton -= 1
+            return True
+        return False
+
+kova = TokenKovasi(kapasite=5, doldurma_hizi=1.0)   # 5 burst, saniyede 1 jeton
+zamanlar = [0, 0, 0, 0, 0, 0, 1, 2]                  # ilk 6 istek ayni an
+for t in zamanlar:
+    sonuc = "KABUL" if kova.izin_var_mi(t) else "RED (limit)"
+    print(f"t={t}s -> {sonuc}")`} />
+
+İlk 5 istek jetonu tüketir, 6.'sı reddedilir; zaman ilerleyince kova dolar ve tekrar kabul başlar.
+
+## 🔬 Adım adım
+1. **Algoritma seç:** Burst'e izin → token bucket; düzgün/adil sınır → sliding window.
+2. **Durumu paylaş:** Sayaç uygulama belleğinde değil, tüm kopyaların eriştiği **Redis**'te olmalı.
+3. **Atomik yap:** "oku-kontrol-yaz"ı tek adıma indir: `INCR`+TTL veya **Lua script** ile bölünmez işlem.
+4. **Anahtarı tanımla:** `rate:{kullanici_id}` veya `rate:{ip}:{dakika}` gibi; pencereyi anahtara/TTL'e göm.
+5. **Aşımı düzgün reddet:** `429 Too Many Requests` dön ve `Retry-After` başlığı ver.
+6. **Kilitten kaçın:** Mümkünse Redlock yerine atomik sayaç kullan; kilit şartsa **fence token** ekle.
+
+<Callout type="ipucu">
+**Pro Mod:** Üretimde `uv pip install redis` ile bağlanıp sliding-window'u tek atomik Lua script'le uygularsın: script `redis.call('INCR', key)` yapar, ilk kez ise `EXPIRE` koyar, sayaç limiti aşarsa 0 döner. Tek round-trip + tam atomiklik. Gateway seviyesinde (nginx `limit_req`, Envoy ratelimit servisi) de yapılabilir; uygulama içi ile birlikte katmanlı savunma kurulur.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sayaç'ı uygulama belleğinde tutmak:** Bellekteki dict ile rate limit tek kopyada çalışır ama ölçeklenince her kopya kendi sayacını tutar ve gerçek sınır **kopya sayısı kadar** katlanır. Dağıtık ortamda sayaç **paylaşılan** (Redis) olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Atomik olmayan "oku-kontrol-yaz":** Redis'te `GET` → karşılaştır → `SET` üç ayrı komutsa, iki istek arada sıkışıp ikisi de geçer (race). Sınırlama mantığını **tek atomik adımda** (INCR veya Lua) yap; aksi halde sınır eşiğinde sızar.
+</Callout>
+
+<Callout type="uyari">
+**Redlock'a körü körüne güvenmek:** GC duraklaması veya saat kayması kilidi tutan süreci "ölü" sanıp kilidi başkasına verebilir; iki süreç aynı anda "kilit bende" sanır. Kritik kaynakta **fence token** kullan veya mümkünse kilit yerine atomik koşullu yazma (DB unique / compare-and-set) tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/dagitik-rate-limiting/ex1"
+  prompt="Basit jeton kovası adımı yaz: 'iste(jeton)' fonksiyonu mevcut jeton sayısı 1 veya fazlaysa (jeton-1, True) ikilisini, 0 ise (0, False) ikilisini döndürsün. Yani (yeni_jeton, izin) döner."
+  starterCode={`def iste(jeton):\n    # jeton >= 1 ise (jeton-1, True); degilse (0, False)\n    ...`}
+  tests={`assert iste(3) == (2, True)\nassert iste(1) == (0, True)\nassert iste(0) == (0, False)\nassert iste(5) == (4, True)`}
+  hintOnFail={`if jeton >= 1: return (jeton - 1, True); return (0, False)`}
+  solution={`def iste(jeton):\n    if jeton >= 1:\n        return (jeton - 1, True)\n    return (0, False)`}
+/>
+
+## 📝 Özet
+- **Rate limiting:** kullanıcı/IP başına süre içinde istek sınırı; kötüye kullanım, DDoS, maliyet kontrolü
+- **Token bucket** (burst'e izin) vs **sliding window** (düzgün, adil)
+- Tek makinede bellek sayacı çalışır; **çok kopyada** her kopya kendi sayacını tutar → sınır katlanır
+- Çözüm: sayacı **Redis**'te paylaş + işlemi **atomik** yap (`INCR`/Lua script tek bölünmez adım)
+- Aşımda `429` + `Retry-After` dön; sınırı gateway + uygulama katmanlı kur
+- **Redlock tuzakları:** GC/clock drift kilidi çift verebilir → **fence token** veya atomik koşullu yazma tercih et

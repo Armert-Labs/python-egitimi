@@ -1,0 +1,109 @@
+---
+title: Bağlantı Havuzu ve Kaynak Sınırları
+description: "Connection pool tükenmesi, pool sizing matematiği (pool x worker x replica), kaynak sınırı ve OOM"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Bağlantı havuzunu** (connection pool) ve **kaynak sınırlarını** öğreneceksin: bir servisin veritabanına açtığı bağlantı sayısının nasıl hesaplandığını, neden tükendiğini ve bunun production'da nasıl çökme (outage) ürettiğini. Async bloklama kadar yaygın bir gerçek-dünya kazasıdır; **pool sizing** (havuz boyutlama) matematiğini somut yapmadan servis ayakta kalmaz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bankodaki sınırlı sayıda kalem:** Bankada müşterilerin form doldurması için 10 zincirli kalem var (bağlantı havuzu). Bir müşteri kalemi alır, formu doldurur (sorgu), bırakır; sıradaki alır. Her seferinde yeni kalem üretmek (yeni bağlantı açmak) pahalıdır, o yüzden kalemler **havuzda** tutulup paylaşılır. Ama bir müşteri kalemi alıp **uzun uzun** beklerse (yavaş sorgu) ve 10 kalem de tükenirse, kapıda kuyruk birikir. Yeni gelenler "kalem yok" diye geri çevrilir — işte **pool exhaustion** (havuz tükenmesi) budur.
+</Callout>
+
+## 📖 Kavram
+Her veritabanı sorgusu bir **bağlantı** (connection) gerektirir. Bağlantı açmak pahalıdır (TCP el sıkışma, kimlik doğrulama), bu yüzden uygulama önceden bir **havuz** açar ve sorgular bu havuzdan ödünç alır, işi bitince iade eder.
+
+### Tükenme nasıl olur
+Havuzda `pool_size` kadar bağlantı vardır. Hepsi meşgulse, yeni sorgu **bekler** (timeout'a kadar) veya hata alır. Yavaş bir sorgu veya artan trafik havuzu doldurur; uygulama "QueuePool limit reached" hatasıyla durur. Sonuç: servis çalışıyor görünür ama hiçbir istek tamamlanamaz.
+
+### Pool sizing matematiği
+Asıl tuzak: veritabanının da bir **maksimum bağlantı sınırı** (`max_connections`, PostgreSQL'de varsayılan ~100) vardır. Toplam açılan bağlantı şudur:
+
+```
+toplam_baglanti = pool_size × worker_sayisi × replica_sayisi
+```
+
+Örnek: `pool_size=10`, her replica'da `4 worker`, `5 replica` →
+`10 × 4 × 5 = 200` bağlantı. DB sınırı 100 ise, replica'ların yarısı bağlanamaz ve çöker. Kural:
+
+```
+pool_size × worker × replica  ≤  DB max_connections  (pay bırakarak)
+```
+
+### OOM ve diğer kaynak sınırları
+Bağlantı tek sınır değil. **Bellek** (memory) de sınırlıdır: her bağlantı/istek bellek tutar; sınırsız eşzamanlılık bellek doldurup **OOM** (Out Of Memory, bellek bitti) ile süreci öldürtür. Aynı mantık dosya tanıtıcıları (file descriptor), iş parçacığı (thread) ve CPU için de geçerli. Her kaynağın bir **tavanı** vardır ve tavanı önceden hesaplamak gerekir.
+
+## 📄 Canlı Örnek (pool sizing hesabı)
+
+Toplam bağlantıyı hesaplayıp DB sınırıyla karşılaştıralım. Bu, dağıtıma çıkmadan önce yapılması gereken hesaptır.
+
+<PyCell code={`def toplam_baglanti(pool_size, worker, replica):
+    return pool_size * worker * replica
+
+def guvenli_mi(pool_size, worker, replica, db_limit, pay_orani=0.2):
+    toplam = toplam_baglanti(pool_size, worker, replica)
+    # DB limitinin tamamini doldurma; %20 pay birak (yonetim/migration baglantilari)
+    guvenli_tavan = db_limit * (1 - pay_orani)
+    return toplam, guvenli_tavan, toplam <= guvenli_tavan
+
+senaryolar = [
+    (10, 4, 5, 100),   # 200 baglanti, 100 limit -> tehlike
+    (5, 2, 4, 100),    # 40 baglanti -> guvenli
+    (20, 8, 6, 500),   # 960 baglanti, 500 limit -> tehlike
+]
+for pool_size, worker, replica, limit in senaryolar:
+    toplam, tavan, ok = guvenli_mi(pool_size, worker, replica, limit)
+    durum = "GUVENLI" if ok else "TEHLIKE (DB tukenir)"
+    print(f"pool={pool_size} x worker={worker} x replica={replica} = {toplam:>4} | tavan={tavan:.0f} | {durum}")`} />
+
+## 🔬 Adım adım
+1. **Bağlantının pahalı olduğunu kabul et:** Her sorgu için yeni bağlantı açma; bir havuzdan ödünç al, iade et.
+2. **DB sınırını öğren:** Veritabanının `max_connections` değerini bul (PostgreSQL ~100 varsayılan).
+3. **Toplamı hesapla:** `pool_size × worker × replica` çarpımını çıkar.
+4. **Paya göre kıyasla:** Bu toplam, DB sınırının **%80'ini** geçmemeli (kalan pay: migration, yönetim, yedek bağlantılar).
+5. **Yavaş sorguya timeout koy:** Bir sorgu havuzdan bağlantıyı sonsuza kadar tutamamalı; sorgu ve havuz bekleme timeout'u koy.
+6. **Belleği de sınırla:** Eşzamanlı istek/işçi sayısını bellekle birlikte boyutla; sınırsız eşzamanlılık OOM üretir.
+
+<Callout type="ipucu">
+**Pro Mod:** SQLAlchemy'de `create_engine(url, pool_size=5, max_overflow=10, pool_timeout=30)` ile havuzu ayarlarsın. `max_overflow` ani tepelerde geçici fazladan bağlantıdır ama **o da toplama dahildir**. Gunicorn/uvicorn worker sayısını artırırken pool sizing'i yeniden hesapla — yoksa replica eklemek DB'yi çökertir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Worker ve replica'yı çarpmayı unutmak:** "pool_size 10, sorun yok" demek yanılgıdır. 4 worker x 5 replica ile bu **200 bağlantıdır**. Replica eklemek (yatay ölçek) DB bağlantısını çarpan etkisiyle patlatır; her ölçekte toplamı yeniden hesapla.
+</Callout>
+
+<Callout type="uyari">
+**Havuzu büyüterek "çözmek":** Pool tükeniyor diye `pool_size`'ı 100'e çıkarmak çoğu zaman DB'yi daha hızlı çökertir. Asıl sorun genelde **yavaş sorgu** veya iade edilmeyen bağlantıdır. Önce yavaş sorguyu/sızıntıyı bul; havuzu körlemesine büyütme.
+</Callout>
+
+<Callout type="uyari">
+**Bellek sınırını saymamak:** "Eşzamanlılığı artırırsam daha hızlı olur" diye worker/connection sayısını yükseltmek, her birinin bellek tuttuğunu unutursa **OOMKilled** ile sonuçlanır. Eşzamanlılığı her zaman mevcut bellekle birlikte boyutla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/baglanti-havuzu-ve-kaynak-sinirlari/ex1"
+  prompt="Pool güvenlik kontrolü yaz: 'guvenli(pool_size, worker, replica, db_limit)' toplam bağlantı (pool*worker*replica) DB limitinin %80'ini AŞMIYORSA True, aşıyorsa False döndürsün."
+  starterCode={`def guvenli(pool_size, worker, replica, db_limit):\n    # toplam = pool_size*worker*replica; tavan = db_limit*0.8\n    ...`}
+  tests={`assert guvenli(5, 2, 4, 100) == True\nassert guvenli(10, 4, 5, 100) == False\nassert guvenli(10, 2, 4, 100) == True\nassert guvenli(11, 2, 4, 100) == False`}
+  hintOnFail={`toplam = pool_size * worker * replica; return toplam <= db_limit * 0.8`}
+  solution={`def guvenli(pool_size, worker, replica, db_limit):\n    toplam = pool_size * worker * replica\n    return toplam <= db_limit * 0.8`}
+/>
+
+## 📝 Özet
+- **Bağlantı havuzu:** önceden açılıp paylaşılan DB bağlantıları; her sorgu için yeni bağlantı açmak pahalıdır
+- **Pool exhaustion:** havuz dolunca yeni sorgular bekler/hata alır; servis "ayakta ama cevap veremez" hale gelir
+- **Pool sizing:** `toplam = pool_size × worker × replica` ve bu `≤ DB max_connections × 0.8` olmalı
+- Replica/worker eklemek bağlantıyı **çarpan etkisiyle** artırır; her ölçekte toplamı yeniden hesapla
+- Tükenme genelde yavaş sorgu/sızıntıdandır; havuzu körlemesine büyütmek DB'yi daha hızlı çökertir
+- Bellek de sınırlıdır: sınırsız eşzamanlılık **OOM** üretir; eşzamanlılığı bellekle boyutla

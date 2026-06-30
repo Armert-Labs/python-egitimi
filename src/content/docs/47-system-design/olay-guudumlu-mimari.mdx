@@ -1,0 +1,111 @@
+---
+title: Olay Güdümlü Mimari
+description: "Event-driven mimari, mesaj kuyrukları (Kafka/RabbitMQ/SQS), pub/sub, event sourcing/CQRS ve dead-letter queue"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Olay güdümlü mimariyi** (event-driven architecture) öğreneceksin: servislerin birbirini doğrudan çağırmak yerine **olaylar** (events) yayınlayıp dinleyerek **gevşek bağlı** (decoupled) çalışması. Mesaj kuyruklarını (Kafka/RabbitMQ/SQS), **pub/sub**'ı, **event sourcing** ve **CQRS** fikrini, ve hatalı mesajların gittiği **dead-letter queue**'yu (ölü-mektup kuyruğu) tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Gazete aboneliği:** Gazete (yayıncı/producer) bir haber basar; kimin okuduğunu bilmez, umursamaz. Aboneler (consumer'lar) gazeteyi alıp kendi işine yarayanı okur. Spor sayfasını biri, ekonomiyi başkası takip eder. Gazete yeni abone gelince değişmez; abone, gazeteyi durdurmaz. İşte **pub/sub** budur: yayıncı olayı "yayınlar", aboneler bağımsızca tüketir. Kimse kimseyi beklemez, kimse kimseyi tanımak zorunda değildir.
+</Callout>
+
+## 📖 Kavram
+Klasik (senkron) mimaride Servis A, Servis B'yi **doğrudan çağırır** ve cevabını bekler. B yavaşsa A da yavaşlar; B çökerse A da etkilenir — sıkı bağlılık (tight coupling). **Olay güdümlü** mimaride A bir **olay yayınlar** ("siparis_olustu") ve devam eder; ilgilenen servisler bu olayı **asenkron** tüketir.
+
+### Mesaj kuyrukları ve pub/sub
+Araya bir **mesaj aracısı** (message broker) girer:
+- **Queue (kuyruk):** Bir mesajı **tek** tüketici işler (iş dağıtımı). Örn: RabbitMQ, SQS.
+- **Pub/Sub (yayınla/abone ol):** Bir olayı **birden çok** abone alır (yayın). Örn: Kafka topic, SNS.
+
+Popüler araçlar: **Kafka** (yüksek hacim, kalıcı log, yeniden okunabilir), **RabbitMQ** (esnek yönlendirme), **SQS** (yönetilen, basit).
+
+### Event sourcing ve CQRS
+- **Event sourcing:** Mevcut durumu değil, **olayların tarihçesini** sakla. "Bakiye 70" yerine "+100, -30" olaylarını tut; durumu olayları tekrar oynatarak (replay) kur. Tam denetim izi (audit) ve geçmişe gitme avantajı.
+- **CQRS** (Command Query Responsibility Segregation): **Yazma** modeli (komutlar) ile **okuma** modeli (sorgular) ayrılır. Yazma normalize, okuma için ayrı optimize edilmiş görünümler (materialized view) tutulur.
+
+### Dead-letter queue (DLQ)
+Bir mesaj defalarca işlenip **hep başarısız** olursa (bozuk veri, kalıcı hata), sonsuza dek tekrar denemek kuyruğu tıkar. Bu mesajlar **DLQ**'ya taşınır: ana akışı bloke etmeden ayrı bir yerde incelenir/elle düzeltilir.
+
+## 📄 Canlı Örnek (event sourcing + pub/sub)
+
+Durumu olaylardan yeniden kuralım ve bir olaya çoklu aboneyi gösterelim.
+
+<PyCell code={`# Event sourcing: durumu olaylardan yeniden kur (replay)
+olaylar = [
+    ("para_yatir", 100),
+    ("para_cek", 30),
+    ("para_yatir", 50),
+    ("para_cek", 20),
+]
+
+def bakiye_kur(olaylar):
+    bakiye = 0
+    for tur, miktar in olaylar:
+        if tur == "para_yatir":
+            bakiye += miktar
+        elif tur == "para_cek":
+            bakiye -= miktar
+    return bakiye
+
+print(f"Olay sayisi: {len(olaylar)}")
+print(f"Yeniden kurulan bakiye: {bakiye_kur(olaylar)}")
+print("---")
+
+# Pub/sub: tek olaya birden cok abone, hepsi bagimsiz tepki verir
+aboneler = {"siparis_olustu": ["fatura_servisi", "kargo_servisi", "analitik"]}
+for olay, dinleyenler in aboneler.items():
+    for d in dinleyenler:
+        print(f"{olay} -> {d} bilgilendirildi")`} />
+
+## 🔬 Adım adım
+1. **Doğrudan çağrıyı sorgula:** Servis B'yi çağırırken cevabı **gerçekten** beklemek zorunda mısın? Değilsen olay yayınla.
+2. **Olayı tanımla:** Geçmiş zamanlı, olgusal isim ver ("siparis_olustu"), komut değil ("siparis_olustur").
+3. **Broker seç:** Tek tüketici/iş dağıtımı → queue (SQS/RabbitMQ); çoklu abone/yayın → pub/sub (Kafka/SNS).
+4. **Tüketiciyi idempotent yap:** Teslimat at-least-once; aynı olay tekrar gelebilir, çift işleme karşı koru.
+5. **DLQ kur:** N denemeden sonra başarısız mesajı ölü-mektup kuyruğuna taşı; ana akışı tıkatma.
+6. **Gerekiyorsa event sourcing/CQRS:** Tam tarihçe/audit gerekiyorsa olayları sakla; okuma yükü ağırsa okuma modelini ayır.
+
+<Callout type="ipucu">
+**Pro Mod:** Yerelde denemek için: `uv pip install kafka-python` veya `pika` (RabbitMQ). Kafka'yı `docker run` ile ayağa kaldırıp bir **producer** ile olay yayınlar, **consumer group** ile tüketirsin. Kafka'da olaylar **kalıcı log**'tur; tüketici offset'i geri alıp olayları **yeniden oynatabilir** — bu, event sourcing ve hata kurtarmanın temelidir.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Olayı senkron çağrı gibi kullanmak:** Olay yayınlayıp hemen cevabını beklemek (yayınla-sonra-bekle), olay güdümlü mimarinin gevşek bağlılık kazancını yok eder ve gizli bir senkron bağ kurar. Olay "ateşle-ve-unut"tur; cevap gerekiyorsa ayrı bir yanıt olayı tasarla.
+</Callout>
+
+<Callout type="uyari">
+**DLQ'suz sonsuz retry:** Kalıcı bozuk bir mesajı sonsuza dek tekrar denemek, kuyruğu tıkar ve sağlıklı mesajları bekletir (head-of-line blocking). N denemeden sonra mesajı **DLQ'ya** taşı; başarısızlığı ayrı incele, akışı durdurma.
+</Callout>
+
+<Callout type="uyari">
+**Olay sırasına körü körüne güvenmek:** Çoğu broker yalnızca aynı partition/anahtar içinde sıra garanti eder; farklı partition'lar arası sıra **garanti değildir**. Sıra önemliyse ilgili olayları **aynı anahtara** (örn. aynı `siparis_id`) yönlendir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/olay-guudumlu-mimari/ex1"
+  prompt="Event sourcing toplayıcısı yaz: 'net_bakiye(olaylar)' her elemanı ('yatir'/'cek', miktar) olan listeden net bakiyeyi hesaplasın. 'yatir' ekler, 'cek' çıkarır. Başlangıç 0."
+  starterCode={`def net_bakiye(olaylar):\n    # 'yatir' ekle, 'cek' cikar; baslangic 0\n    ...`}
+  tests={`assert net_bakiye([("yatir", 100), ("cek", 40)]) == 60\nassert net_bakiye([]) == 0\nassert net_bakiye([("yatir", 10), ("yatir", 5), ("cek", 3)]) == 12\nassert net_bakiye([("cek", 50)]) == -50`}
+  hintOnFail={`bakiye=0; dongude: bakiye += miktar if tur=="yatir" else -miktar`}
+  solution={`def net_bakiye(olaylar):\n    bakiye = 0\n    for tur, miktar in olaylar:\n        bakiye += miktar if tur == "yatir" else -miktar\n    return bakiye`}
+/>
+
+## 📝 Özet
+- **Olay güdümlü mimari:** servisler doğrudan çağrı yerine **olay yayınlar/dinler** → gevşek bağlılık, asenkron
+- **Queue** (tek tüketici, iş dağıtımı) vs **pub/sub** (çok abone, yayın); araçlar: Kafka, RabbitMQ, SQS/SNS
+- **Event sourcing:** durumu değil olay tarihçesini sakla; durumu **replay** ile kur (tam audit)
+- **CQRS:** yazma modeli ile okuma modeli ayrı; okuma için optimize görünümler
+- **Dead-letter queue:** N denemeden sonra başarısız mesajı ayır; ana akışı tıkatma
+- Tüketici **idempotent** olmalı; sıra yalnızca **aynı partition/anahtar** içinde garanti edilir

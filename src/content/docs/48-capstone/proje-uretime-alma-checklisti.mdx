@@ -1,0 +1,156 @@
+---
+title: "Bitirme Projesi: Üretime Alma Kontrol Listesi"
+description: Production-readiness checklist — config/secret yönetimi, health check, yapılandırılmış log/metrics, graceful shutdown, OWASP güvenlik ve yük testi
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Bende çalışıyor" ile "üretimde güvenle çalışıyor" arasındaki uçurumu **somut bir kontrol listesine** çevireceksin. Projen ayağa kalkıyor olabilir; ama yapılandırması güvenli mi, sağlığını bildiriyor mu, logları okunabilir mi, kapanırken işleri yarıda bırakıyor mu? Bu ders 47. fazın (system design, güvenlik, gözlemlenebilirlik) konularını projeni **üretime hazır** hale getiren tek bir kapı listesinde toplar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pilotun kalkış öncesi kontrol listesi:** En tecrübeli pilot bile uçağı kaldırmadan önce **basılı listeyi tek tek okur** — kapılar kilitli mi, yakıt yeterli mi, kanat buzlanması var mı? Çünkü "herhalde tamamdır" ile insan hayatı riske atılmaz. Üretime alma da böyledir: aklında tutmaya çalıştığın değil, **yazılı** ve her seferinde işaretlenen bir liste. Kontrol listesi, tecrübeyi unutkanlığa karşı korur.
+</Callout>
+
+## 📖 Kavram
+Üretime hazırlığın temel başlıkları:
+
+- **Config & secret (yapılandırma ve sır):** Ayarlar (port, veritabanı adresi) ve sırlar (parola, API anahtarı) **koda gömülmez**; ortam değişkeninden (environment variable) okunur. Sır asla Git'e girmez.
+- **Health check (sağlık kontrolü):** Servisin "ayakta mıyım?" (**liveness**) ve "istek alabilir miyim?" (**readiness**) sorularına yanıt veren uçları. Yük dengeleyici (load balancer) buna bakarak trafik yönlendirir.
+- **Structured logging (yapılandırılmış log):** Düz metin değil, **JSON** gibi makinece okunabilen log. Her satırda zaman, seviye, **trace id** olur; arama ve süzme kolaylaşır.
+- **Metrics (metrikler):** Sayısal nabız. Yaygın çerçeve **RED**: **R**ate (istek/sn), **E**rrors (hata oranı), **D**uration (gecikme — p95/p99).
+- **Graceful shutdown (zarif kapanış):** Kapanma sinyali (SIGTERM) gelince yeni istek almayı durdurup **eldeki işleri bitirmek**, sonra çıkmak. Veri ortada kalmaz.
+- **Güvenlik (OWASP gözden geçirme):** Yaygın açıkları (enjeksiyon, kırık kimlik doğrulama, açıkta kalan sır) **OWASP Top 10** listesiyle hızlıca taramak.
+- **Yük testi kapısı:** Beklenen trafiği taşıyabildiğini **ölçerek** kanıtlamak (sonraki proje dersi).
+
+## 📄 Üretime Alma Kontrol Listesi (statik — projende işaretle)
+
+```text
+[ ] CONFIG  Tum ayarlar ortam degiskeninden okunuyor (kodda sabit yok)
+[ ] SECRET  Parola/anahtar .env'de; .env .gitignore'da; depoda sir YOK
+[ ] HEALTH  /healthz (liveness) ve /readyz (readiness) uclari var
+[ ] LOG     Yapilandirilmis (JSON) log; her istekte trace id; print YOK
+[ ] METRIC  Rate / Errors / Duration (p95) toplaniyor
+[ ] ERRORS  Beklenmeyen hata 500 doner ama IC DETAY sizdirmaz
+[ ] SHUTDOWN SIGTERM'de yeni istek durur, eldeki is biter, sonra cikar
+[ ] TIMEOUT Dis cagrilarda timeout + retry (backoff) var
+[ ] SECURITY OWASP Top 10 gozden gecirildi; girdiler dogrulaniyor
+[ ] BACKUP  Veritabani yedegi + geri yukleme denendi
+[ ] LOAD    Yuk testi yapildi; SLO (orn. p95 < 300ms) karsilandi
+[ ] DOCS    README + calistirma + geri alma (rollback) adimlari yazili
+```
+
+## ▶️ Canlı Örnek — config'i ortamdan oku + doğrula (gerçekten çalışır)
+Gerçek ortam değişkenleri yerine bir sözlük kullanıyoruz; mantık aynı. Zorunlu ayar eksikse uygulama **açılırken** (geç değil, erken) patlamalı:
+
+<PyCell code={`def config_yukle(ortam):
+    eksik = [a for a in ("DB_URL", "SECRET_KEY") if not ortam.get(a)]
+    if eksik:
+        raise RuntimeError(f"Eksik zorunlu ayar: {eksik}")
+    return {
+        "db_url": ortam["DB_URL"],
+        "secret_key": ortam["SECRET_KEY"],
+        "port": int(ortam.get("PORT", "8000")),     # varsayilanli
+        "debug": ortam.get("DEBUG", "false") == "true",
+    }
+
+iyi_ortam = {"DB_URL": "postgres://...", "SECRET_KEY": "s3cr3t", "PORT": "9000"}
+cfg = config_yukle(iyi_ortam)
+print("Yuklendi:", cfg)
+
+try:
+    config_yukle({"DB_URL": "x"})        # SECRET_KEY eksik
+except RuntimeError as e:
+    print("Acilis HATASI (dogru davranis):", e)`} />
+
+## ▶️ Canlı Örnek — yapılandırılmış (JSON) log satırı (gerçekten çalışır)
+`print` yerine her olayı **makinece okunabilir** bir kayda çevir. Gerçek sistemde bunu log toplayıcı (Loki, ELK) süzebilir:
+
+<PyCell code={`import json, time
+
+def log_satiri(seviye, mesaj, **alanlar):
+    kayit = {"ts": "2026-06-29T10:00:00Z", "level": seviye, "msg": mesaj}
+    kayit.update(alanlar)            # trace_id, kullanici vb.
+    return json.dumps(kayit, ensure_ascii=False)
+
+print(log_satiri("INFO", "istek alindi", trace_id="abc123", yol="/siparis"))
+print(log_satiri("ERROR", "db baglanti hatasi", trace_id="abc123", deneme=3))`} />
+
+## 📄 Graceful Shutdown (statik — sunucu tarayıcıda çalışmaz)
+Kapanma sinyali gelince eldeki işi bitirip çık. Bu kod gerçek bir süreç/sinyal ister:
+
+```python
+import signal, sys
+
+kapaniyor = False
+
+def kapat(signum, frame):
+    global kapaniyor
+    kapaniyor = True
+    print("SIGTERM alindi: yeni istek alinmiyor, eldeki is bitiriliyor...")
+
+signal.signal(signal.SIGTERM, kapat)
+signal.signal(signal.SIGINT, kapat)
+
+# Ana dongu: kapaniyor=True olunca yeni is alma, mevcut is bitince cik
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Üretime hazırlık araçlarını kurmak için:
+
+```bash
+uv pip install fastapi uvicorn pydantic-settings structlog prometheus-client
+```
+
+Config için `pydantic-settings` ile `.env`'den tip güvenli okuma yap. Log için `structlog`, metrik için `prometheus-client` ekle. FastAPI'de `@app.on_event("shutdown")` ya da lifespan ile zarif kapanışı bağla. Konteynerde `STOPSIGNAL SIGTERM` ve uygun `grace period` ayarla.
+</Callout>
+
+## 🔬 Adım adım
+1. **Config'i dışarı al:** Koddaki tüm sabit ayar/sırrı ortam değişkenine taşı; açılışta zorunluları doğrula.
+2. **Sırrı temizle:** Depo geçmişini tara (`git log -p`, `gitleaks`); sızmış sır varsa **döndür** (rotate) ve `.env`'i `.gitignore`'a ekle.
+3. **Health uçları:** `/healthz` ve `/readyz` ekle; readiness DB/Redis bağlantısını da kontrol etsin.
+4. **Logları yapılandır:** `print`'leri JSON loglara çevir; her isteğe **trace id** ekle. (→ Gözlemlenebilirlik dersi)
+5. **Metrik tak:** Rate/Errors/Duration topla; p95 gecikmeyi bir gösterge panosunda gör.
+6. **Zarif kapanış:** SIGTERM'i yakala, yeni istek almayı durdur, eldeki işi bitir.
+7. **Güvenlik taraması:** OWASP Top 10'u maddе madde gözden geçir; girdi doğrulama ve yetki kontrolünü teyit et. (→ Güvenlik track'i)
+8. **Yük testi:** Beklenen trafikte SLO'nun karşılandığını ölç (sonraki proje dersi).
+9. **Listeyi işaretle:** Yukarıdaki kontrol listesini projende tek tek `[x]` yap; eksik kalan üretime çıkmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sırrı koda/depoya yazmak:** `SECRET_KEY = "abc123"` satırını Git'e göndermek en yaygın ve en pahalı hatadır — depo herkese açıksa anahtar saniyeler içinde taranıp ele geçirilir. Sır **ortam değişkeninde** durur, `.env` **asla** commit edilmez.
+</Callout>
+
+<Callout type="uyari">
+**Health check'i atlamak:** Readiness ucu yoksa, yük dengeleyici uygulamanın DB'ye bağlanamadığı anda bile trafik gönderir — kullanıcılar hata alır. Liveness/readiness ayrımı, "ayakta ama hazır değil" durumunu yönetir.
+</Callout>
+
+<Callout type="uyari">
+**Hata detayını sızdırmak:** Beklenmeyen hatada kullanıcıya **stack trace** ya da SQL hatası göstermek hem çirkin hem güvenlik açığıdır (iç yapıyı ele verir). Kullanıcıya genel bir mesaj + **trace id** dön; ayrıntıyı sadece **log'a** yaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="48-capstone/proje-uretime-alma-checklisti/ex1"
+  prompt="Bir config dogrulayici yaz. dogrula(ortam) — DB_URL ve SECRET_KEY zorunlu; ikisi de doluysa eksiksiz config sozlugu dondur (port varsayilan 8000, int'e cevrilir), eksik varsa ValueError firlat."
+  starterCode={`def dogrula(ortam):\n    # zorunlular: DB_URL, SECRET_KEY\n    # port varsayilan '8000', int'e cevrilir\n    ...`}
+  tests={`c = dogrula({'DB_URL': 'x', 'SECRET_KEY': 'k'})\nassert c == {'db_url': 'x', 'secret_key': 'k', 'port': 8000}\nc2 = dogrula({'DB_URL': 'x', 'SECRET_KEY': 'k', 'PORT': '9090'})\nassert c2['port'] == 9090\ntry:\n    dogrula({'DB_URL': 'x'})\n    assert False\nexcept ValueError:\n    pass`}
+  hintOnFail={`for a in ('DB_URL', 'SECRET_KEY'):\n    if not ortam.get(a):\n        raise ValueError(a)\nreturn {'db_url': ortam['DB_URL'], 'secret_key': ortam['SECRET_KEY'], 'port': int(ortam.get('PORT', '8000'))}`}
+  solution={`def dogrula(ortam):\n    for a in ('DB_URL', 'SECRET_KEY'):\n        if not ortam.get(a):\n            raise ValueError(a)\n    return {\n        'db_url': ortam['DB_URL'],\n        'secret_key': ortam['SECRET_KEY'],\n        'port': int(ortam.get('PORT', '8000')),\n    }`}
+/>
+
+## 📝 Özet
+- "Localde çalışıyor" ile "üretime hazır" farkı = **yazılı kontrol listesi**
+- **Config/secret** koda gömülmez, ortam değişkeninden okunur; sır Git'e girmez
+- **Health check** (liveness + readiness) yük dengeleyiciye trafik kararı verdirir
+- **Yapılandırılmış log** (JSON + trace id) + **metrik** (RED: Rate/Errors/Duration)
+- **Graceful shutdown:** SIGTERM'de yeni istek dur, eldeki iş bit, sonra çık
+- Hata kullanıcıya **iç detay sızdırmaz** (trace id ver, ayrıntı log'a)
+- **OWASP** taraması + **yük testi** kapısı geçilmeden üretime çıkılmaz

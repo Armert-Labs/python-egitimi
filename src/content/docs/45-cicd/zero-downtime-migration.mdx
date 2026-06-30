@@ -1,0 +1,132 @@
+---
+title: "Zero-Downtime Migration"
+description: "Kesintisiz DB şema değişikliği: expand-contract deseni, Alembic, build/release/run ayrımı ve CI/CD'ye bağlama"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Veritabanı şemasını (tablo yapısını) **sistem çalışırken**, kimseyi kesintiye uğratmadan ve geri alınabilir şekilde değiştirmeyi öğreneceksin. Şema değişikliği bir deploy'un **en riskli** adımıdır: yanlış yapılırsa eski kod yeni tabloya çarpar, uygulama çöker. Çözüm: **expand-contract** (genişlet-daralt) deseni, **Alembic** ile sürümlü migration ve **build/release/run** ayrımı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Köprüyü trafiği kesmeden yenilemek:** Çok kullanılan bir köprünün şeritlerini yenilemen gerekiyor ama trafiği durduramazsın. Ne yaparsın? Önce **yeni şeritleri eskinin yanına** eklersin (genişletme), araçları yavaşça yeni şeritlere alırsın, herkes geçtikten sonra **eski şeritleri sökersin** (daraltma). Hiçbir an köprü kapanmaz.
+
+Veritabanı şeması değişikliği de böyledir. Eski sütunu **birden silmezsin** (eski kod ona çarpardı). Önce yeni sütunu **eklersin**, kod ikisini de tanır hale gelir, sonra eski sütunu **güvenle sökersin**. Adımları ayırarak hiçbir an sistemi kapatmazsın.
+</Callout>
+
+## 📖 Kavram
+**Migration** (göç), veritabanı şemasının versiyonlu bir değişikliğidir — örneğin yeni sütun ekleme, sütun adı değiştirme. **Zero-downtime** (sıfır kesinti), bunu sistem ayaktayken yapmaktır.
+
+### Neden tehlikeli?
+Deploy sırasında bir an **eski kod** ile **yeni kod** aynı anda çalışır (rolling deploy). Eğer migration eski kodun ihtiyaç duyduğu bir sütunu silerse, eski kod çöker. Tersine, yeni kod henüz olmayan bir sütunu beklerse o da çöker. İkisini de mutlu etmek gerekir.
+
+### Expand-contract (genişlet-daralt) deseni
+Riskli bir değişikliği (örn. `ad` sütununu `tam_ad` yapmak) **birkaç güvenli adıma** böler:
+
+1. **Expand (genişlet):** Yeni sütunu **ekle**, eskiyi tut. İkisi bir süre yan yana yaşar. (Geriye uyumlu.)
+2. **Çift yazma (migrate):** Kod hem eski hem yeni sütuna yazar; eski veriyi yeniye **kopyala** (backfill).
+3. **Okumayı çevir:** Kod artık yeni sütundan okur; eski sütun kullanılmaz hale gelir.
+4. **Contract (daralt):** Hiç kullanılmadığından emin olunca **eski sütunu sil**.
+
+Her adım **tek başına geriye uyumludur** — bu yüzden her birini ayrı, güvenli deploy olarak yaparsın.
+
+```
+ADIM 1 EXPAND     ADIM 2 BACKFILL   ADIM 3 OKU(yeni)   ADIM 4 CONTRACT
+[ad][tam_ad]      [ad][tam_ad]      [ad][tam_ad]      [tam_ad]
+ yeni sutun ek    eski->yeniye      kod yeniden       eski sutunu
+                  kopyala           okur               sil
+```
+
+### Build / release / run ayrımı
+**Twelve-Factor** ilkesinden gelen kural: bir deploy üç ayrı aşamadır.
+- **Build:** kaynaktan artefakt (imaj) üret. Bir kez yapılır.
+- **Release:** artefakt + o ortama ait yapılandırma + **migration** birleştirilir, sürümlenir.
+- **Run:** release çalıştırılır.
+
+Migration'lar **release** aşamasında, uygulama yeni kodu çalıştırmadan **önce** uygulanır. Böylece kod ayağa kalktığında şema hazırdır. Migration kodun içinde "ilk istekte çalış" gibi yapılmaz.
+
+### Alembic
+**Alembic**, Python'da (SQLAlchemy ile) migration'ları **sürümlü** yönetir. Her değişiklik bir dosyadır; `upgrade()` ileri, `downgrade()` geri alır. Sürüm geçmişi tutulduğu için "şu an hangi şemadayız" her zaman bellidir ve geri dönülebilir.
+
+```python
+# Alembic migration ornegi (statik) — expand adimi
+def upgrade():
+    op.add_column("kullanici", sa.Column("tam_ad", sa.String(), nullable=True))
+
+def downgrade():
+    op.drop_column("kullanici", "tam_ad")   # geri alinabilir
+```
+
+## 🔬 Adım adım (CI/CD'ye bağlama)
+1. **Migration yaz:** Alembic ile `upgrade`/`downgrade` içeren sürüm dosyası oluştur. Yalnızca **geriye uyumlu** (expand) adım.
+2. **Release'te uygula:** Pipeline, yeni kodu çalıştırmadan **önce** `alembic upgrade head` koşar.
+3. **Yeni kodu deploy et:** Kod artık hem eski hem yeni sütunu tanır (çift yazma).
+4. **Backfill:** Eski veriyi yeni sütuna kopyalayan bir görev çalıştır.
+5. **Okumayı çevir + bekle:** Yeni sütundan oku; bir süre izle.
+6. **Contract:** Ayrı bir sonraki deploy'da eski sütunu silen migration'ı uygula.
+
+Bir şema değişikliğinin **geriye uyumlu olup olmadığını** saf Python ile kontrol eden mini bir denetçi yazalım — pipeline böyle bir kontrolle riskli migration'ı durdurur:
+
+<PyCell code={`def migration_guvenli_mi(islem):
+    # Geriye uyumlu (expand) islemler downtime'siz uygulanabilir.
+    # Yikici (contract) islemler eski kodu bozabilir -> ayri adim ister.
+    yikici = {"drop_column", "rename_column", "not_null_ekle", "drop_table"}
+    if islem in yikici:
+        return False, f"'{islem}' YIKICI -> once expand+backfill, sonra ayri deploy"
+    return True, f"'{islem}' geriye uyumlu -> tek deploy'da guvenli"
+
+for islem in ["add_column", "add_index", "drop_column", "rename_column"]:
+    ok, mesaj = migration_guvenli_mi(islem)
+    isaret = "OK " if ok else "XX "
+    print(isaret + mesaj)`} />
+
+`add_column`/`add_index` gibi ekleyen işlemler güvenli; `drop_column`/`rename_column` gibi yıkıcı olanlar expand-contract'a bölünmeden uygulanmamalı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sütunu tek adımda silmek/yeniden adlandırmak:** `rename_column` ya da `drop_column`'u doğrudan yapmak, deploy sırasında çalışan **eski kodu** anında bozar. Yeniden adlandırma aslında "yeni ekle + kopyala + eskiyi sil" zincirinin kısaltmasıdır; onu **expand-contract** olarak böl, asla tek hamlede yapma.
+</Callout>
+
+<Callout type="uyari">
+**downgrade yazmamak:** Sadece `upgrade()` yazıp `downgrade()`'i boş bırakmak, migration patladığında geri dönüş yolunu kapatır. Her migration'ın **geri alınabilir** olması gerekir. Geri dönüşü baştan yaz ve staging'de **test et** — gece yarısı rollback gerektiğinde denenmemiş bir downgrade işe yaramaz.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (yerelde Alembic):** Migration akışını kendi makinende, gerçek bir Postgres'e dokunmadan dene:
+
+```bash
+uv pip install alembic sqlalchemy
+alembic init migrations
+alembic revision -m "tam_ad sutunu ekle"   # bos dosya uretir
+alembic upgrade head                         # ileri
+alembic downgrade -1                         # bir adim geri
+```
+
+Önce `sqlite` ile prova et, sonra staging'de Postgres'e uygula. `alembic history` ile sürüm geçmişini görürsün.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/zero-downtime-migration/ex1"
+  prompt="zero_downtime_mi(islem) yaz. Yikici islemler kumesi: 'drop_column', 'rename_column', 'drop_table'. Bunlardan biriyse False (ayri adim gerekir), degilse True (kesintisiz uygulanabilir) dondur."
+  starterCode={`def zero_downtime_mi(islem):\n    # yikici islemler kesintisiz uygulanamaz\n    pass`}
+  tests={`assert zero_downtime_mi("add_column") is True\nassert zero_downtime_mi("add_index") is True\nassert zero_downtime_mi("drop_column") is False\nassert zero_downtime_mi("rename_column") is False\nassert zero_downtime_mi("drop_table") is False`}
+  hintOnFail={`yikici = {"drop_column", "rename_column", "drop_table"}; return islem not in yikici`}
+  solution={`def zero_downtime_mi(islem):\n    yikici = {"drop_column", "rename_column", "drop_table"}\n    return islem not in yikici`}
+/>
+
+## 📝 Özet
+- **Zero-downtime migration:** şemayı sistem çalışırken, kesintisiz ve geri alınabilir değiştirmek
+- Tehlike: deploy sırasında **eski ve yeni kod** aynı anda çalışır; ikisini de bozmamak gerekir
+- **Expand-contract:** önce ekle (expand) → backfill → okumayı çevir → en son eskiyi sil (contract); her adım geriye uyumlu
+- Yıkıcı işlemler (`drop_column`, `rename_column`) asla tek hamlede yapılmaz, adımlara bölünür
+- **Build/release/run** ayrımı: migration **release** aşamasında, kod çalışmadan önce uygulanır
+- **Alembic:** sürümlü, `upgrade`/`downgrade` ile **geri alınabilir** migration; downgrade'i de yaz ve test et
+- Pro Mod: yerelde sqlite ile prova, staging'de Postgres'te doğrula

@@ -1,0 +1,107 @@
+---
+title: "Bulut Compute Seçim Çerçevesi"
+description: "VM vs managed container vs serverless karşılaştırma; managed DB/storage/queue, IAM, VPC ve maliyet farkındalığı"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Kodum bulutta **nerede** koşsun?" sorusuna trafik, ölçek ve bütçe üzerinden karar vermeyi öğreneceksin. Bir önceki bulut dersi haritayı tanıttı; bu ders **seçim çerçevesini** verir: **VM** mi, **managed container** (Cloud Run/ECS) mı, yoksa **serverless** mı? Ayrıca managed **DB/object storage/queue**, **IAM** (izin), **VPC/subnet** (ağ) ve **maliyet** farkındalığını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ulaşım aracı seçmek:** Bir yere gitmenin birçok yolu var. **Kendi araban** (VM): her şeyi kontrol edersin ama benzin, bakım, sigorta hep senin derdin. **Taksi** (managed container): sürücü ve bakım sağlayıcının, sen sadece nereye gideceğini söylersin. **Otobüs/metro** (serverless): binince ödersin, inince bitersin, araç senin değil, kalabalıkta otomatik sefer eklenir.
+
+Hiçbiri "en iyi" değildir — **mesafeye, bütçeye, aciliyete** göre seçersin. Bulut compute de böyle: iş yüküne göre VM, container ya da serverless arasından seçim yaparsın.
+</Callout>
+
+## 📖 Kavram
+Bulutta kod çalıştırmanın üç temel **compute** (hesaplama) seçeneği vardır; soyutlama arttıkça sen daha az, bulut daha çok yönetir.
+
+### 1. VM (sanal makine)
+Komple bir sanal bilgisayar kiralarsın (AWS EC2, GCP Compute Engine). İşletim sistemi, yamalar, ölçekleme — **hepsi senin sorumluluğunda**. En esnek ama en çok bakım isteyen seçenek. 7/24 açık durur, boşta bile ödersin.
+
+### 2. Managed container (yönetilen konteyner)
+Docker imajını verirsin, platform onu çalıştırır ve ölçekler (AWS **ECS**/Fargate, GCP **Cloud Run**). İşletim sistemiyle uğraşmazsın; container'ına odaklanırsın. Trafiğe göre otomatik ölçeklenir, çoğu zaman sıfıra kadar inip maliyeti düşürebilir.
+
+### 3. Serverless (fonksiyon)
+Sadece bir fonksiyon yazarsın (AWS Lambda, GCP Cloud Functions). Sunucu kavramı tamamen kaybolur. Olay başına çalışır, kullanmadığında ödeme yok. En az bakım, ama uzun süren/ağır işler ve "cold start" (ilk çağrı gecikmesi) için sınırları var.
+
+| Seçenek | Sen yönetirsin | Ölçekleme | Boşta maliyet | İyi olduğu yer |
+|---|---|---|---|---|
+| VM | OS + her şey | Elle/manuel | Var (hep açık) | Tam kontrol, özel ortam |
+| Managed container | Sadece imaj | Otomatik | Az/yok | Çoğu web servisi |
+| Serverless | Sadece fonksiyon | Otomatik | Yok | Olay-tetikli, ani yük |
+
+### Yanındaki managed servisler
+Compute tek başına yetmez; çevresinde **yönetilen** (managed) servisler kullanırsın:
+- **Managed DB:** veritabanını sen değil bulut işletir (yedek, yama, ölçek) — AWS RDS, GCP Cloud SQL.
+- **Object storage:** dosya/resim/yedek deposu — S3, Cloud Storage.
+- **Queue (kuyruk):** servisler arası mesaj tamponu — SQS, Pub/Sub. İşi sıraya alıp arkadan işlemeye yarar.
+
+### IAM ve ağ
+- **IAM** — *Identity and Access Management* (kimlik ve erişim yönetimi): "kim, neye, ne kadar erişebilir" kurallarıdır. **En az yetki** ilkesiyle her servise yalnızca gerekeni ver.
+- **VPC/subnet** — *Virtual Private Cloud* (özel sanal ağ): kaynaklarını dış dünyadan izole eden özel bir ağ; **subnet** onun alt bölmeleridir. Veritabanını çoğu zaman **özel** (internete kapalı) subnet'te tutarsın.
+
+## 🔬 Adım adım (compute seçim çerçevesi)
+1. **İş yükünü tanı:** Sürekli mi çalışıyor, yoksa olay-tetikli/ani mi? Uzun süren ağır iş mi?
+2. **Trafiği tahmin et:** Sabit/düşük mü, ani zirveli mi, sıfıra inip çıkıyor mu?
+3. **Bakım iştahını belirle:** OS yönetmek ister misin (VM), yoksa sadece koda mı odaklanmak istersin (container/serverless)?
+4. **Bütçeyi koy:** Boşta ödeme kabul edilebilir mi (VM), yoksa "kullandıkça öde" mi (serverless)?
+5. **Çevre servisleri seç:** Managed DB, object storage, queue; IAM ile **en az yetki**, DB'yi özel subnet'e al.
+
+Basit bir **seçim çerçevesini** saf Python ile kodlayalım — iş yükünün özelliklerine bakıp öneri üretsin:
+
+<PyCell code={`def compute_oner(surekli, ani_zirve, uzun_is, tam_kontrol):
+    # surekli: 7/24 sabit yuk mu? ani_zirve: ani trafik patlamasi var mi?
+    # uzun_is: dakikalarca suren agir is mi? tam_kontrol: OS-duzeyi kontrol sart mi?
+    if tam_kontrol:
+        return "VM -> ozel ortam/tam kontrol gerekiyor"
+    if not surekli and not uzun_is:
+        return "Serverless -> olay-tetikli, kisa is, bosta odeme yok"
+    if ani_zirve or not surekli:
+        return "Managed container (Cloud Run/ECS) -> otomatik olceklenir"
+    return "Managed container -> cogu web servisi icin dengeli secim"
+
+print(compute_oner(surekli=False, ani_zirve=False, uzun_is=False, tam_kontrol=False))
+print(compute_oner(surekli=True,  ani_zirve=True,  uzun_is=False, tam_kontrol=False))
+print(compute_oner(surekli=True,  ani_zirve=False, uzun_is=True,  tam_kontrol=True))`} />
+
+Çerçeve mekanik değil rehberdir: kısa olay-tetikli iş → serverless; ani zirveli web → managed container; özel ortam/tam kontrol → VM.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her şeyi VM'e kurmak:** "Sunucu kiralarım, içine her şeyi koyarım" en pahalı ve en bakımlı yoldur. Boşta bile öder, OS yamalarıyla uğraşırsın, ölçeklemeyi elle yaparsın. Çoğu modern web servisi için **managed container** daha ucuz, daha az dertlidir. VM'i ancak gerçekten OS-düzeyi kontrol gerektiğinde seç.
+</Callout>
+
+<Callout type="uyari">
+**IAM'i "hepsine izin ver" yapmak:** Hızlı çalışsın diye bir servise tüm yetkileri (admin) vermek, o servis ele geçirilince **tüm hesabını** açar. Daima **en az yetki**: her servis yalnızca işine yarayan kaynağa, yalnızca gereken eylemle erişsin. Veritabanını da internete açık bırakma — **özel subnet**'e al.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (maliyet farkındalığı):** Karar verirken her zaman **bütçe uyarısı** (budget alert) kur ve fiyat hesaplayıcılarla kabaca maliyeti tahmin et. Genel sezgi: sürekli sabit yük → managed container çoğu zaman dengeli; ani/aralıklı yük → serverless boşta ödeme yapmadığı için ucuz; çok özel ihtiyaç → VM. Kullanmadığın kaynakları kapat; açık unutulan bir VM ay sonunda sürpriz fatura demektir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/bulut-compute-secim-cercevesi/ex1"
+  prompt="compute_sec(surekli, uzun_is) yaz. Eger is surekli DEGIL ve uzun_is DEGIL ise 'serverless' dondur (kisa, olay-tetikli is). Diger tum durumlarda 'container' dondur."
+  starterCode={`def compute_sec(surekli, uzun_is):\n    # surekli degil ve uzun degil -> 'serverless', aksi -> 'container'\n    pass`}
+  tests={`assert compute_sec(False, False) == "serverless"\nassert compute_sec(True, False) == "container"\nassert compute_sec(False, True) == "container"\nassert compute_sec(True, True) == "container"`}
+  hintOnFail={`if not surekli and not uzun_is: return "serverless" — sonra return "container"`}
+  solution={`def compute_sec(surekli, uzun_is):\n    if not surekli and not uzun_is:\n        return "serverless"\n    return "container"`}
+/>
+
+## 📝 Özet
+- Üç compute seçeneği: **VM** (tam kontrol, çok bakım), **managed container** (sadece imaj, otomatik ölçek), **serverless** (sadece fonksiyon, boşta ödeme yok)
+- Soyutlama arttıkça sen daha az, bulut daha çok yönetir; "en iyi" yoktur, **iş yüküne göre** seçilir
+- Seçim çerçevesi: süreklilik, ani zirve, uzun iş, bakım iştahı ve **bütçe**
+- Çevre servisleri: managed **DB**, **object storage**, **queue** (kuyruk) — bunları da bulut işletsin
+- **IAM:** en az yetki; **VPC/subnet:** kaynakları izole et, DB'yi özel subnet'te tut
+- Her şeyi VM'e kurma; IAM'i "hepsine izin"e açma. Pro Mod: **bütçe uyarısı** kur, kullanılmayanı kapat

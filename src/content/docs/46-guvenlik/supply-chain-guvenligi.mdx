@@ -1,0 +1,130 @@
+---
+title: Supply-Chain Güvenliği
+description: Typosquatting, dependency confusion, lock+hash doğrulama, SCA/SAST, SBOM ve otomatik bağımlılık güncelleme
+sidebar:
+  order: 1.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Supply-chain** (tedarik zinciri) güvenliğini öğreneceksin: kullandığın hazır paketlerin (bağımlılık) zincirinden gelen saldırılar ve onlara karşı katmanlı savunma. Typosquatting, dependency confusion, lock+hash doğrulama, SCA, SAST, SBOM ve otomatik güncelleme araçlarını tek tek tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Yemeğin tedarik zinciri:** Mükemmel bir tarifin olabilir; ama un değirmenden, tuz tedarikçiden, yağ başka bir firmadan gelir. Tedarikçilerden biri tuzun yerine zehir koyarsa, tarifin kusursuz olsa bile **yemeğin zehirlidir**. Yazılımda da senin kodun temiz olabilir; ama `pip install` ettiğin onlarca paket ve onların da bağımlılıkları, kendi tedarikçilerindir. Supply-chain güvenliği, "kapıdan giren her malzemeye güvenmeden önce kontrol etmektir."
+</Callout>
+
+## 📖 Kavram
+Saldırgan senin koduna değil, **güvendiğin tedarikçilere** sızar.
+
+**1. Typosquatting (yazım hatası tuzağı):** Saldırgan, popüler bir pakete benzeyen isimle (`reqeusts`, `python-requests`, `numpyy`) zararlı paket yayınlar. Yanlış yazan kişi zararlıyı kurar.
+
+**2. Dependency confusion (bağımlılık karışıklığı):** Şirketin iç paketi `sirket-utils` ise, saldırgan aynı isimle **herkese açık** PyPI'ye sürüm yükler; kurulum aracı kafası karışıp yüksek sürümlü (saldırganın) paketini çeker.
+
+**3. Lock + hash doğrulama:** **Lock dosyası** (`uv.lock`, `poetry.lock`) tam sürümleri sabitler; **hash** ile her paketin parmak izini saklarsın. Kurulum, indirilen paketin hash'i tutmuyorsa **reddeder** — paket sessizce değiştirilemez.
+
+**4. SCA (Software Composition Analysis — bileşen analizi):** Kullandığın paketlerde **bilinen açıkları** (CVE) tarar. Araçlar: `pip-audit`, `Safety`.
+
+**5. SAST (Static Application Security Testing — statik güvenlik analizi):** **Senin** kodundaki güvensiz kalıpları tarar. Araç: `Bandit`.
+
+**6. SBOM (Software Bill of Materials — yazılım malzeme listesi):** Uygulamanın içindeki tüm bileşenlerin ve sürümlerin resmi listesi (CycloneDX/SPDX formatı). Yeni bir açık çıkınca "etkilendim mi?" sorusunu saniyede cevaplar.
+
+**7. Dependabot / Renovate:** Bağımlılıkların için güncelleme PR'larını **otomatik** açan botlar; güvenlik yamalarını geride bırakmazsın.
+
+## ▶️ Canlı Örnek: Typosquatting yakalayan basit dedektör
+
+Bilinen-iyi paket adlarına çok benzeyen (ama birebir aynı olmayan) bir ismi şüpheli sayalım. Düzenleme uzaklığını (edit distance) saf Python ile hesaplıyoruz.
+
+<PyCell code={`def duzenleme_uzakligi(a, b):
+    # Levenshtein: a'yi b'ye cevirmek icin gereken minimum ekle/sil/degistir sayisi
+    onceki = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        simdiki = [i]
+        for j, cb in enumerate(b, 1):
+            ekle = simdiki[j - 1] + 1
+            sil = onceki[j] + 1
+            degistir = onceki[j - 1] + (ca != cb)
+            simdiki.append(min(ekle, sil, degistir))
+        onceki = simdiki
+    return onceki[-1]
+
+GUVENILIR = {"requests", "numpy", "pandas", "flask", "django"}
+
+def supheli_mi(ad):
+    if ad in GUVENILIR:
+        return (False, "bilinen guvenilir paket")
+    for iyi in GUVENILIR:
+        if duzenleme_uzakligi(ad, iyi) == 1:
+            return (True, f"'{iyi}' paketine cok benziyor (typosquatting?)")
+    return (False, "benzer bilinen paket yok")
+
+for ad in ["requests", "reqeusts", "numpyy", "panda", "kendi-paketim"]:
+    print(f"{ad:<15} ->", supheli_mi(ad))`} />
+
+`reqeusts` ve `numpyy` gibi tek harf farkı olanlar yakalanır. Gerçek araçlar bunu PyPI listesiyle ve indirme sayısıyla birleştirir.
+
+## 📄 Komutlar (statik, yerel kurulum)
+
+```bash
+# 1) SCA: kurulu paketlerde bilinen acik tara
+uv pip install pip-audit
+pip-audit
+
+# 2) SAST: kendi kodundaki guvensiz kaliplari tara
+uv pip install bandit
+bandit -r .
+
+# 3) Hash-dogrulamali kurulum: paketler degistirilmisse REDDEDER
+pip install --require-hashes -r requirements.lock
+
+# 4) SBOM uret (CycloneDX formatinda)
+uv pip install cyclonedx-bom
+cyclonedx-py environment -o sbom.json
+```
+
+<Callout type="ipucu">
+**Pro Mod (otomasyon):** Tek seferlik tarama yeterli değildir — bağımlılıklar her gün güncellenir. GitHub deposunda **Dependabot** (`.github/dependabot.yml`) veya **Renovate** kurarsan, açık çıkan her bağımlılık için otomatik güncelleme PR'ı açılır. Bu taramaları CI hattına (örneğin GitHub Actions) bağlayıp "açık varsa build kırılsın" yaparsan, savunma kalıcı olur.
+</Callout>
+
+## 🔬 Adım adım (katmanlı savunma)
+1. **Adı doğru yaz, kaynağı sabitle:** Paket adını iki kez kontrol et; iç paketler için özel/yetkili dizini önceliklendir (dependency confusion'a karşı).
+2. **Sürümü kilitle:** Lock dosyası kullan; "en son" yerine **belirli** sürüm kur.
+3. **Hash doğrula:** `--require-hashes` ile indirileni parmak iziyle eşleştir.
+4. **Tara:** `pip-audit` (bağımlılık açıkları) + `bandit` (kendi kodun) CI'da her commit'te çalışsın.
+5. **Envanter tut:** SBOM üret; yeni bir CVE çıktığında etkilenip etkilenmediğini hızla gör.
+6. **Otomatik güncelle:** Dependabot/Renovate ile güvenlik yamalarını geciktirme.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sürümü sabitlememek:** `requests` (sürümsüz) yazmak, bir sonraki kurulumda bambaşka — belki ele geçirilmiş — bir sürüm çekebilir. Lock dosyası + sabit sürüm kullan.
+</Callout>
+
+<Callout type="uyari">
+**Sadece kendi kodunu güvenli sanmak:** Açıkların çoğu senin yazdığın kodda değil, **bağımlılıklarında** saklıdır. SAST (kendi kodun) tek başına yetmez; SCA (bağımlılıklar) şart.
+</Callout>
+
+<Callout type="uyari">
+**Taramayı tek seferlik yapmak:** Bugün temiz olan bağımlılık yarın açık ilan edilebilir. Tarama ve güncelleme **sürekli** (CI + Dependabot/Renovate) olmalı, bir kerelik değil.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/supply-chain-guvenligi/ex1"
+  prompt="guvenli_pin(satir) yaz: bir requirements satiri guvenli sabitlenmis mi? '==' iceriyorsa VE araliga acan '>' veya '<' icermiyorsa True; aksi halde False dondur. Ornek: 'flask==3.0.0' -> True, 'flask' -> False, 'flask>=3.0' -> False."
+  starterCode={`def guvenli_pin(satir):\n    # '==' var mi ve aralik isareti yok mu?\n    pass`}
+  tests={`assert guvenli_pin("requests==2.31.0") == True\nassert guvenli_pin("flask==3.0.0") == True\nassert guvenli_pin("requests") == False\nassert guvenli_pin("requests>=2.0") == False\nassert guvenli_pin("numpy<2.0") == False`}
+  hintOnFail={`def guvenli_pin(satir):\n    return "==" in satir and ">" not in satir and "<" not in satir`}
+  solution={`def guvenli_pin(satir):\n    return "==" in satir and ">" not in satir and "<" not in satir`}
+/>
+
+## 📝 Özet
+- Saldırgan senin koduna değil, **güvendiğin tedarikçilere** sızar (supply-chain)
+- **Typosquatting** (benzer isim) ve **dependency confusion** (aynı isimli açık paket) en yaygın tuzaklar
+- **Lock + hash** ile sürümü sabitle ve doğrula; paket sessizce değiştirilemesin
+- **SCA** (`pip-audit`) bağımlılık açıklarını, **SAST** (`bandit`) kendi kodunu tarar — ikisi de gerekli
+- **SBOM** envanter tutar; **Dependabot/Renovate** güncellemeyi otomatikleştirir — tarama sürekli olmalı

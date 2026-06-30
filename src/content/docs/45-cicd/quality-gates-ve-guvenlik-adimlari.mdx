@@ -1,0 +1,169 @@
+---
+title: "Quality Gates ve Güvenlik Adımları"
+description: "Pipeline'da kalite kapıları: ruff/mypy/coverage eşiği + güvenlik taramaları Bandit, pip-audit, gitleaks, Trivy"
+sidebar:
+  order: 2.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir CI/CD hattını sadece "test çalıştıran" bir şeyden, **kalite kapısı** (quality gate) olan bir bekçiye dönüştürmeyi öğreneceksin. Senior bir mühendis için pipeline şu kuralı uygular: **test + lint + tip kontrolü + güvenlik taramaları** hepsi geçmezse, kod yayına (deploy) **çıkmaz**. Bu derste hangi kapıların kurulduğunu ve her birinin neyi koruduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Havalimanı güvenlik kontrolü:** Uçağa binmeden önce birkaç kapıdan geçersin: bilet kontrolü, kimlik kontrolü, çanta X-ray, metal dedektör. **Bir tanesinden bile geçemezsen uçağa alınmazsın.** Hepsi ayrı şeyi kontrol eder — biri kimliğine, biri çantana, biri üstüne bakar.
+
+CI/CD'deki **quality gate** de böyledir. Kodun yayına "uçmadan" önce birkaç kapıdan geçer: testler, kod stili (lint), tip kontrolü, güvenlik taramaları. Bir kapı bile kırmızı yanarsa kod yayına alınmaz. Tek bir "test geçti" yetmez — her kapı farklı bir riski yakalar.
+</Callout>
+
+## 📖 Kavram
+Mevcut bir CI hattı çoğu zaman sadece `pytest` çalıştırır. Ama testler geçse bile kod; çirkin yazılmış, tip hatası taşıyan, güvenlik açığı olan ya da sızdırılmış bir parola içeren bir kod olabilir. **Quality gate**, deploy'dan önce çalışan ve **hepsi yeşil olmadıkça** hattı durduran bir kontrol kümesidir.
+
+İki grup kapı vardır:
+
+### Kalite kapıları
+- **Test** (`pytest`): Kod beklendiği gibi çalışıyor mu?
+- **Lint** (`ruff`): Kod stili kurallara uygun mu, kullanılmayan import/değişken var mı? (lint = tüy ayıklama)
+- **Tip kontrolü** (`mypy`): Tip ipuçları tutarlı mı? Bir `int` beklenen yere `str` mi gidiyor?
+- **Coverage eşiği** (`pytest --cov`): Testler kodun **en az** belli bir yüzdesini (örneğin %80) çalıştırıyor mu? Altındaysa kapı kapanır.
+
+### Güvenlik kapıları
+- **SAST** — *Static Application Security Testing* (statik uygulama güvenlik testi): **Bandit** senin yazdığın Python kaynağını tarar, riskli kalıpları bulur (örneğin `eval`, sabit parola, zayıf hash).
+- **SCA** — *Software Composition Analysis* (yazılım bileşeni analizi): **pip-audit** kullandığın **paketlerde** bilinen güvenlik açıklarını (CVE) arar. Senin kodun temiz olsa da bağımlılığın delik olabilir.
+- **Secret scanning** (sır taraması): **gitleaks** koda/git geçmişine sızmış **gizli anahtarları** (API key, parola, token) yakalar.
+- **Image scanning** (imaj taraması): **Trivy** ürettiğin **Docker imajındaki** işletim sistemi paketlerinde bilinen açıkları tarar.
+
+| Kapı | Araç | Neyi yakalar |
+|---|---|---|
+| Test | pytest | Yanlış davranış |
+| Lint | ruff | Kötü stil, ölü kod |
+| Tip | mypy | Tip uyumsuzluğu |
+| Coverage | pytest-cov | Test edilmemiş kod |
+| SAST | Bandit | Kodundaki riskli kalıp |
+| SCA | pip-audit | Açıklı bağımlılık |
+| Secret | gitleaks | Sızmış parola/anahtar |
+| Image | Trivy | Açıklı imaj paketi |
+
+## 📄 Pipeline'da kapılar (statik YAML, sadece okuma)
+
+Aşağıdaki workflow **tarayıcıda çalışmaz** ama bir quality gate'in iskeleti budur. Her adım bir kapıdır; biri patlarsa GitHub Actions hattı durdurur ve deploy job'ı hiç çalışmaz.
+
+```yaml
+# .github/workflows/quality-gate.yml
+name: Quality Gate
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+jobs:
+  kapilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Tip kontrolu (mypy)
+        run: mypy src/
+
+      - name: Test + coverage esigi
+        run: pytest --cov=src --cov-fail-under=80   # %80 altinda PATLAR
+
+      - name: SAST (Bandit)
+        run: bandit -r src/
+
+      - name: SCA (pip-audit)
+        run: pip-audit
+
+      - name: Secret tarama (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+```
+
+Dikkat: `--cov-fail-under=80` ifadesi, kapsam %80'in **altındaysa** komutu hata koduyla bitirir; GitHub bunu "kapı kırmızı" sayar ve hat durur.
+
+## 🔬 Adım adım (gate nasıl karar verir)
+1. **Hepsi paralel/sıralı çalışır:** Her kapı kendi kontrolünü yapar ve "geçti/kaldı" üretir.
+2. **VE mantığı:** Deploy için **tüm** kapılar geçmelidir. Tek bir kırmızı, hattı durdurur (mantıksal `and`).
+3. **Erken dur:** Bir kapı patlayınca sonraki pahalı adımlar (imaj build, deploy) hiç çalışmaz — zaman ve para tasarrufu.
+4. **Geri bildirim:** Hangi kapının neden patladığı PR'da görünür; geliştirici düzeltip tekrar push eder.
+5. **Yeşilse deploy:** Ancak her şey yeşilse `deploy` job'ı çalışır.
+
+Bir quality gate'in **karar mantığını** saf Python ile canlandıralım. Gerçek pipeline tam olarak bunun gibi "hepsi geçti mi?" diye sorar:
+
+<PyCell code={`def quality_gate(sonuclar, kapsam, kapsam_esik=80):
+    # sonuclar: {"test": True, "lint": True, ...}  her kapinin gectigi
+    # kapsam: testlerin kapsadigi kod yuzdesi
+    rapor = dict(sonuclar)
+    rapor["coverage"] = kapsam >= kapsam_esik   # esik kapisi
+
+    kapali = [ad for ad, gecti in rapor.items() if not gecti]
+    if kapali:
+        return f"DEPLOY YOK -> kirmizi kapilar: {', '.join(kapali)}"
+    return "TUM KAPILAR YESIL -> deploy edilebilir"
+
+# Senaryo 1: her sey yolunda
+print(quality_gate(
+    {"test": True, "lint": True, "mypy": True,
+     "bandit": True, "pip_audit": True, "gitleaks": True},
+    kapsam=87))
+
+# Senaryo 2: bagimlilikta acik var (SCA kirmizi) + dusuk kapsam
+print(quality_gate(
+    {"test": True, "lint": True, "mypy": True,
+     "bandit": True, "pip_audit": False, "gitleaks": True},
+    kapsam=72))`} />
+
+İlk senaryoda her kapı yeşil → deploy serbest. İkincide hem `pip_audit` kırmızı hem kapsam %80 altında → hat durur, kod yayına çıkmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Testler geçti, yeter" yanılgısı:** Testlerin yeşil olması kodun **güvenli** ya da **temiz** olduğunu göstermez. Bandit kodundaki riskli kalıbı, pip-audit açıklı bağımlılığı, gitleaks sızmış parolayı yakalar — bunların hiçbiri normal testte görünmez. Güvenlik kapılarını "test geçti" diye atlamak en yaygın senior-altı hatadır.
+</Callout>
+
+<Callout type="uyari">
+**Kapıyı uyarıya çevirmek:** Bir kapı sürekli patlıyor diye onu "sadece uyarı" (warning) yapıp hattı yeşil geçirmek, kapıyı **yok etmek** demektir. Gate'in tüm değeri **hattı durdurabilmesinden** gelir. Açığı düzelt; kapıyı zayıflatma. Geçici muafiyet gerekiyorsa açıkça belgele ve son tarih koy.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (yerelde çalıştır):** Aynı kapıları robot çalıştırmadan önce kendi makinende çalıştır:
+
+```bash
+uv pip install ruff mypy pytest pytest-cov bandit pip-audit
+ruff check .
+mypy src/
+pytest --cov=src --cov-fail-under=80
+bandit -r src/
+pip-audit
+```
+
+Yerelde geçiyorsa pipeline'da da büyük ihtimalle geçer — robotu beklemeden hatayı erken görürsün. `pre-commit` ile bu kapıları her commit'te otomatik tetikleyebilirsin.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/quality-gates-ve-guvenlik-adimlari/ex1"
+  prompt="deploy_edilebilir(sonuclar, kapsam) yaz. sonuclar bir sozluk: kapi adi -> True/False. Kapsam ayri verilir; en az 80 olmali. TUM kapilar gecmis VE kapsam >= 80 ise True, aksi halde False dondur."
+  starterCode={`def deploy_edilebilir(sonuclar, kapsam):\n    # tum kapilar True VE kapsam >= 80 ise True\n    pass`}
+  tests={`assert deploy_edilebilir({"test": True, "lint": True}, 85) is True\nassert deploy_edilebilir({"test": True, "lint": False}, 85) is False\nassert deploy_edilebilir({"test": True, "lint": True}, 70) is False\nassert deploy_edilebilir({}, 90) is True`}
+  hintOnFail={`all(sonuclar.values()) tum kapilarin gecip gecmedigini verir; ayrica kapsam >= 80 kosulunu and ile birlestir`}
+  solution={`def deploy_edilebilir(sonuclar, kapsam):\n    return all(sonuclar.values()) and kapsam >= 80`}
+/>
+
+## 📝 Özet
+- **Quality gate:** deploy öncesi çalışan, **hepsi yeşil olmadıkça** hattı durduran kontrol kümesi
+- Kalite kapıları: **ruff** (lint), **mypy** (tip), **pytest** (test) ve **coverage eşiği** (`--cov-fail-under`)
+- Güvenlik kapıları: **Bandit** (SAST, kendi kodun), **pip-audit** (SCA, bağımlılıklar), **gitleaks** (sızmış sır), **Trivy** (imaj)
+- Karar mantığı **VE**: tek bir kırmızı kapı deploy'u iptal eder
+- "Testler geçti" güvenli/temiz demek değildir; güvenlik kapıları farklı riskleri yakalar
+- Kapıyı zayıflatma; açığı düzelt. Pro Mod: aynı kapıları `pre-commit` ile yerelde çalıştır

@@ -1,0 +1,137 @@
+---
+title: "Infrastructure as Code (Terraform)"
+description: "Altyapıyı kod olarak yönetmek: Terraform/Pulumi, state, plan/apply ve neden manuel tıklamadan kaçınılır"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Sunucu, veritabanı, ağ gibi **altyapıyı** bulut panelinde elle tıklayarak değil, **kod yazarak** yönetmeyi öğreneceksin. Buna **IaC** (Infrastructure as Code / kod olarak altyapı) denir. **Terraform/Pulumi** ile altyapın versiyonlanır, tekrar üretilebilir ve gözden geçirilebilir hale gelir. **State**, **plan/apply** kavramlarını ve manuel tıklamanın neden tehlikeli olduğunu göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hafızadan yemek vs. yazılı tarif:** Bir aşçı en sevdiğin yemeği hafızasından yapıyor. Harika — ta ki aşçı işten ayrılana kadar. Kimse yemeği aynı yapamaz, çünkü tarif **hiçbir yerde yazılı değil**. Eğer tarif bir **kart**a yazılı olsaydı, herhangi biri aynı yemeği birebir çıkarırdı.
+
+Bulutta elle tıklayarak kurduğun altyapı, "hafızadaki yemek" gibidir: nasıl kurulduğu kimsenin kafasında, bir gün biri tıklamayı unutur ya da farklı yapar. **IaC**, altyapıyı bir **tarife (kod)** çevirir: aynı kodu çalıştıran herkes **birebir aynı** altyapıyı kurar.
+</Callout>
+
+## 📖 Kavram
+**Infrastructure as Code (IaC)**: altyapı bileşenlerini (sunucu, veritabanı, ağ, izin) **bildirimsel** (declarative) bir kodla tanımlamak. "Ne istediğini" yazarsın, araç "nasıl yapılacağını" halleder.
+
+### Bildirimsel mi, emirsel mi?
+- **Emirsel (imperative):** "Şu adımları sırayla yap." (elle tıklamak ya da betik)
+- **Bildirimsel (declarative):** "Sonuç şu olsun." Terraform mevcut durumu bu hedefe getirir. Bir sunucu zaten varsa tekrar oluşturmaz; eksikse ekler.
+
+### Terraform ve Pulumi
+- **Terraform:** **HCL** adında kendine has bir yapılandırma diliyle altyapı tanımlar. En yaygın IaC aracı.
+- **Pulumi:** Aynı işi **Python/TypeScript** gibi gerçek programlama dilleriyle yapar.
+
+### State (durum dosyası)
+Terraform, gerçekte ne kurduğunu bir **state** (durum) dosyasında tutar — "şu an benim yönetimimde şu kaynaklar var" haritası. Kodu çalıştırdığında, **state** ile **kod** arasındaki **farkı** hesaplar ve sadece o farkı uygular. State paylaşımlı bir yerde (örn. S3) saklanır ki ekip aynı haritayı görsün.
+
+### plan ve apply
+- **`terraform plan`:** "Eğer çalıştırırsam **ne değişecek**?" Hiçbir şeyi değiştirmeden, eklenecek/değişecek/silinecek kaynakları **önizler**. Deploy öncesi güvenlik kontrolü.
+- **`terraform apply`:** Planı **uygular**, altyapıyı hedefe getirir.
+
+```
+KOD (istenen)        STATE (mevcut)
+   |                     |
+   +----- plan -----> FARK (ne degisecek?)
+                          |
+                       apply --> bulutta gercek degisiklik
+```
+
+## 📄 Terraform örneği (statik HCL, sadece okuma)
+
+Aşağıdaki kod **tarayıcıda çalışmaz**; bir IaC tanımının iskeleti budur. Dikkat: "şu sunucu **var olsun**" diyoruz, "şu adımları yap" demiyoruz (bildirimsel).
+
+```hcl
+# main.tf — bir sanal sunucu tanimla
+resource "aws_instance" "web" {
+  ami           = "ami-0abc123"
+  instance_type = "t3.micro"
+  tags = {
+    Name = "web-sunucu"
+    Env  = "production"
+  }
+}
+```
+
+```bash
+terraform init      # eklentileri kur
+terraform plan      # NE degisecegini onizle (uygulamaz)
+terraform apply     # degisikligi uygula
+terraform destroy   # her seyi temizle (test ortaminda)
+```
+
+## 🔬 Adım adım (IaC iş akışı)
+1. **Yaz:** Altyapıyı kodla tanımla (`main.tf`), git'e koy — artık versiyonlu.
+2. **Plan:** `terraform plan` ile değişikliği önizle; gözden geçir (PR review gibi).
+3. **Onayla:** Ekip planı inceler; tıpkı kod review gibi.
+4. **Apply:** `terraform apply` ile uygula; state güncellenir.
+5. **Tekrarla:** Aynı kodla dev/staging/production ortamlarını **birebir** kurabilirsin.
+
+Terraform'un **plan mantığını** saf Python ile canlandıralım: istenen durumla mevcut durumu karşılaştırıp **farkı** üreten mini bir motor:
+
+<PyCell code={`def plan(istenen, mevcut):
+    # istenen / mevcut: {kaynak_adi: ozellik} sozlukleri
+    eklenecek = [k for k in istenen if k not in mevcut]
+    silinecek = [k for k in mevcut if k not in istenen]
+    degisecek = [k for k in istenen
+                 if k in mevcut and istenen[k] != mevcut[k]]
+    return {"+ ekle": eklenecek, "~ degistir": degisecek, "- sil": silinecek}
+
+istenen = {"web": "t3.micro", "db": "db.t3.small", "cache": "redis"}
+mevcut  = {"web": "t3.nano",  "db": "db.t3.small"}   # cache yok, web farkli
+
+for eylem, kaynaklar in plan(istenen, mevcut).items():
+    print(eylem, "->", kaynaklar or "(yok)")`} />
+
+Çıktı tam Terraform mantığıdır: `cache` eklenecek, `web` değişecek (nano→micro), `db` aynı kaldığı için dokunulmaz. Hiçbir şey gereksiz yere yeniden kurulmaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Konsoldan elle değiştirip kodu güncellememek (drift):** Terraform ile kurduğun bir kaynağı bulut panelinden elle değiştirirsen, **state ile gerçek** birbirinden ayrışır — buna **drift** (kayma) denir. Bir sonraki `apply` senin elle yaptığın değişikliği **geri alabilir**. Kural: altyapıyı **yalnızca kod üzerinden** değiştir, panelden elle dokunma.
+</Callout>
+
+<Callout type="uyari">
+**State dosyasını yanlış yönetmek:** State, altyapının haritasıdır ve **sırlar** (parolalar) içerebilir. Onu git'e düz metin koymak hem güvenlik açığı hem de ekip çakışması yaratır. State'i **uzak ve kilitli** bir yerde (S3 + DynamoDB lock gibi) sakla; asla repoya commit'leme.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (yerelde dene):** Gerçek bulut hesabı açmadan Terraform'u öğrenmek için **localstack** (AWS'yi taklit eder) kullanabilirsin:
+
+```bash
+# kavramsal — Docker gerektirir
+brew install terraform
+terraform init
+terraform plan       # her zaman once plan, sonra apply
+```
+
+Altın kural: **asla** `plan`'a bakmadan `apply` etme. Plan, üretimde neyin değişeceğini sana önceden gösteren güvenlik ağıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/iac-terraform-tanitim/ex1"
+  prompt="degisiklik_var_mi(istenen, mevcut) yaz. Iki sozluk verilir (kaynak -> ozellik). Eklenecek, silinecek veya ozelligi degisecek en az bir kaynak varsa True dondur (apply gerekli). Hicbir fark yoksa False (altyapi guncel)."
+  starterCode={`def degisiklik_var_mi(istenen, mevcut):\n    # iki sozluk farkliysa True, ayniysa False\n    pass`}
+  tests={`assert degisiklik_var_mi({"web": "micro"}, {"web": "micro"}) is False\nassert degisiklik_var_mi({"web": "micro"}, {"web": "nano"}) is True\nassert degisiklik_var_mi({"web": "micro", "db": "small"}, {"web": "micro"}) is True\nassert degisiklik_var_mi({}, {}) is False`}
+  hintOnFail={`Sozlukler esitse fark yok. En basit: return istenen != mevcut`}
+  solution={`def degisiklik_var_mi(istenen, mevcut):\n    return istenen != mevcut`}
+/>
+
+## 📝 Özet
+- **IaC:** altyapıyı (sunucu/DB/ağ) elle tıklamak yerine **kodla** tanımlamak → versiyonlu, tekrar üretilebilir
+- **Bildirimsel:** "ne istediğini" yazarsın; araç mevcut durumu hedefe getirir
+- **Terraform** (HCL) ve **Pulumi** (Python/TS) en yaygın araçlar
+- **State:** aracın yönettiği kaynakların haritası; kod ile state arasındaki **farkı** uygular
+- **plan:** ne değişeceğini önizle (uygulamaz); **apply:** değişikliği uygula
+- **Drift'ten kaçın:** altyapıyı yalnızca kod üzerinden değiştir, panelden elle dokunma
+- State'i uzak/kilitli sakla, repoya koyma. Pro Mod: önce daima `plan`, sonra `apply`

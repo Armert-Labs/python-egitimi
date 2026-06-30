@@ -1,0 +1,125 @@
+---
+title: Şifre Hashleme ve PII Maskeleme
+description: bcrypt/argon2 ile şifre hashleme, neden asla plaintext, ve log'a PII/secret/token maskeleme
+sidebar:
+  order: 1.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şifreleri **neden asla düz metin (plaintext) saklamadığını** ve doğru yolun **hashleme** (bcrypt/argon2) olduğunu öğreneceksin. Ayrıca loglara sızabilecek **PII** (kişisel veri), secret ve token'ları nasıl **maskeleyeceğini** göreceksin. İkisi de "şirket bitiren" ihlallerin klasik kaynağıdır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek yönlü kıyma makinesi:** Eti kıymaya çevirebilirsin ama kıymadan eti geri yapamazsın. **Hash** de böyledir: şifreyi tek yönlü bir özete çevirir; özet çalınsa bile şifre geri üretilemez. **Tuz** (salt) ise her kullanıcıya özgü bir baharattır: aynı şifreyi yazan iki kişi bile **farklı** kıyma üretir, böylece hazır "gökkuşağı tablosu" (rainbow table) işe yaramaz. Plaintext saklamak ise eti olduğu gibi vitrine koymaktır — vitrin kırılınca herkes alır.
+</Callout>
+
+## 📖 Kavram
+**Neden plaintext asla?** Veritabanı bir gün çalınırsa (sızar), düz metin şifreler **doğrudan** ele geçer; üstelik insanlar aynı şifreyi başka sitelerde de kullandığı için zincirleme felaket olur.
+
+**Hash nedir?** Şifreyi geri-çevrilemez bir özete dönüştüren tek yönlü fonksiyon. Ama hızlı hash'ler (`md5`, `sha256`) saniyede milyarlarca deneme yapan saldırganlara açıktır.
+
+**Tuz (salt):** Her kullanıcı için rastgele, benzersiz değer. Aynı şifreler farklı özet üretir; önceden hesaplanmış tablolar bozulur.
+
+**Yavaş/maliyetli hash:** **bcrypt** ve **argon2** kasıtlı olarak yavaştır; bir "iş faktörü" (work factor) ile hesabı pahalılaştırır. Saldırgan için her deneme yavaşlar, kullanıcı için tek giriş fark etmez.
+
+**PII (Personally Identifiable Information — kişisel veri):** Kişiyi tanımlayan veri: e-posta, telefon, TC kimlik no, kart numarası. Bunlar loglara **maskelenmeden** yazılmamalıdır.
+
+**Maskeleme:** Loglarda hassas değerin yalnızca tanınabilir bir kısmını bırakıp gerisini gizlemek (`a***@example.com`, kart için yalnızca son 4 hane).
+
+## ▶️ Canlı Örnek: Tuzlu, yavaş hash (PBKDF2) + doğrulama
+
+`hashlib.pbkdf2_hmac` standart kütüphanededir ve tarayıcıda çalışır. Üretimde **argon2/bcrypt** tercih edilir, ama buradaki ilke (tuz + çok döngü + sabit-zamanlı kıyas) birebir aynıdır.
+
+<PyCell code={`import hashlib, os, hmac
+
+def sifre_hashle(sifre, tuz=None, donguler=200_000):
+    if tuz is None:
+        tuz = os.urandom(16)  # her kullaniciya OZGU rastgele tuz
+    ozet = hashlib.pbkdf2_hmac("sha256", sifre.encode(), tuz, donguler)
+    return tuz, ozet
+
+def sifre_dogrula(sifre, tuz, beklenen_ozet, donguler=200_000):
+    _, ozet = sifre_hashle(sifre, tuz, donguler)
+    # sabit-zamanli kiyas: timing (zamanlama) saldirisina kapali
+    return hmac.compare_digest(ozet, beklenen_ozet)
+
+tuz, ozet = sifre_hashle("KediKopek123")
+print("Tuz (hex)   :", tuz.hex()[:16], "...")
+print("Ozet (hex)  :", ozet.hex()[:16], "...")
+print("Dogru sifre :", sifre_dogrula("KediKopek123", tuz, ozet))
+print("Yanlis sifre:", sifre_dogrula("yanlis", tuz, ozet))
+
+# Ayni sifre, FARKLI tuz -> FARKLI ozet (rainbow table ise yaramaz)
+t2, o2 = sifre_hashle("KediKopek123")
+print("Ayni sifre farkli ozet mi?:", ozet != o2)`} />
+
+Aynı şifre iki kez hashlendiğinde **farklı** özet çıkar — çünkü tuz farklıdır. Saklarken tuzu da özetle birlikte tutarsın; doğrularken aynı tuzla yeniden hashleyip karşılaştırırsın.
+
+## 📄 Üretimde: argon2 / bcrypt (statik kod)
+
+```python
+# Onerilen: argon2-cffi
+from argon2 import PasswordHasher
+
+ph = PasswordHasher()
+ozet = ph.hash("KediKopek123")     # tuz + parametreler ozetin icindedir
+ph.verify(ozet, "KediKopek123")    # dogruysa True, degilse exception
+
+# Alternatif: passlib + bcrypt
+from passlib.hash import bcrypt
+ozet = bcrypt.hash("KediKopek123")
+bcrypt.verify("KediKopek123", ozet)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install argon2-cffi
+```
+
+`argon2`, 2015 Password Hashing Competition kazananıdır; varsayılan parametreleri günümüz donanımına göre ayarlıdır. Yeni projede ilk tercih budur.
+</Callout>
+
+## 🔬 Adım adım (doğru saklama akışı)
+1. **Kayıt:** Kullanıcı şifresini alır almaz hashle (tuzlu, yavaş hash); **özeti** sakla, şifreyi **hiç** saklama.
+2. **Giriş:** Gelen şifreyi aynı yöntemle hashle, saklı özetle **sabit-zamanlı** kıyasla (`compare_digest` / kütüphanenin `verify`'ı).
+3. **Asla geri-çevirme:** Şifreyi "hatırlatma" e-postasıyla geri gönderemezsin — elinde zaten yoktur; yalnızca sıfırlama linki verirsin.
+4. **Logla ama maskele:** "giriş denendi" logla; şifreyi/token'ı **asla** logla.
+5. **PII'yi maskele:** E-posta, kart, telefon loglara yazılacaksa kısmen gizle.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Şifreyi plaintext veya hızlı hash ile saklamak:** Düz metin felakettir; tuzsuz `md5`/`sha256` de neredeyse o kadar kötüdür (hızlı kırılır). Tuzlu, yavaş hash (argon2/bcrypt) kullan.
+</Callout>
+
+<Callout type="uyari">
+**Şifreyi/token'ı loglamak:** `logger.info(f"giris: {sifre}")` ile şifre loglara düşer; loglar merkezi ve çok kişinin gördüğü yerdir. Hassas alanı asla logla — gerekirse maskele.
+</Callout>
+
+<Callout type="uyari">
+**`==` ile özet karşılaştırmak:** Normal `==` erken çıkış yapar ve zamanlama (timing) saldırısına ipucu verir. `hmac.compare_digest` veya kütüphanenin `verify` fonksiyonu gibi **sabit-zamanlı** kıyas kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/sifre-hashleme-ve-pii/ex1"
+  prompt="maskele_eposta(e) yaz: '@' isaretinden onceki kismin sadece ILK harfini birak, gizlenen her harf icin bir '*' koy; '@' ve sonrasi aynen kalsin. Tek harfli yerel kisimda gizlenecek bir sey yoksa olduğu gibi dondur. Ornek: 'ali@example.com' -> 'a**@example.com'."
+  starterCode={`def maskele_eposta(e):\n    # '@' oncesini al, ilk harfi birak gerisini yildizla\n    pass`}
+  tests={`assert maskele_eposta("ali@example.com") == "a**@example.com"\nassert maskele_eposta("mehmet@x.io") == "m*****@x.io"\nassert maskele_eposta("a@b.com") == "a@b.com"`}
+  hintOnFail={`def maskele_eposta(e):\n    ad, _, alan = e.partition("@")\n    if len(ad) <= 1:\n        return e\n    return ad[0] + "*" * (len(ad) - 1) + "@" + alan`}
+  solution={`def maskele_eposta(e):\n    ad, _, alan = e.partition("@")\n    if len(ad) <= 1:\n        return e\n    return ad[0] + "*" * (len(ad) - 1) + "@" + alan`}
+/>
+
+## 📝 Özet
+- Şifre **asla** plaintext saklanmaz; veritabanı sızarsa hepsi açığa çıkar
+- Doğru yol: **tuzlu (salt) + yavaş hash** — üretimde **argon2** ya da **bcrypt**
+- **Tuz** her kullanıcıda farklıdır; aynı şifre bile farklı özet üretir, rainbow table'ı bozar
+- Şifre geri-çevrilemez; doğrulama **sabit-zamanlı kıyas** (`compare_digest` / `verify`) ile yapılır
+- Loglara **şifre/token/PII yazma**; gerekiyorsa maskele (`a***@...`, kartın son 4 hanesi)

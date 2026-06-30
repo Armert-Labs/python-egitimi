@@ -1,0 +1,184 @@
+---
+title: "Bitirme Projesi: Veri Pipeline"
+description: "Veri mühendisliği capstone'u: idempotent ETL/ELT, partitioning, incremental load, backfill, orkestrasyon ve veri kalitesi testleri"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir **veri pipeline'ı** (veri boru hattı) kuracaksın: kaynaktan veriyi alıp temizleyen, dönüştüren ve hedefe yazan **tekrar çalıştırılabilir** bir akış. Veri-ML projesi model odaklıydı; bu proje **mühendislik** odaklı: aynı pipeline'ı iki kez çalıştırsan bile sonuç bozulmamalı (**idempotent**), sadece yeni veriyi işlemeli (**incremental**) ve eski veriyi geri doldurabilmeli (**backfill**). Bu, gerçek veri ekiplerinin günlük işidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su arıtma tesisi:** Ham su (kaynak veri) borudan girer; kum filtresi, klorlama, dinlendirme aşamalarından (dönüşümler) geçer; temiz su depoya (hedef tablo) akar. Tesis **her gün** çalışır ama dünün suyunu tekrar arıtmaz — sadece **yeni gelen** suyu işler (incremental). Bir gün filtre bozulup eksik arıtırsa, o güne dönüp **yeniden arıtırsın** (backfill) — ve aynı suyu iki kez depoya basmazsın (idempotent). Pipeline tam da böyle bir tesistir.
+</Callout>
+
+## 📖 Kavram
+Bir veri pipeline'ının temel kavramları:
+
+- **ETL / ELT:** **E**xtract (al), **T**ransform (dönüştür), **L**oad (yükle). ETL'de dönüşüm yüklemeden önce; ELT'de veri önce hedefe yüklenir, dönüşüm orada yapılır (modern ambarlarda yaygın).
+- **Idempotency (idempotentlik):** Aynı işi **kaç kez** çalıştırırsan çalıştır, sonuç **aynı** kalır. Çökme sonrası güvenle tekrar çalıştırmanı sağlar. Anahtarı: `append` (ekle) değil, **upsert** (varsa güncelle, yoksa ekle).
+- **Partitioning (bölümleme):** Veriyi mantıklı dilimlere (genelde **tarih**) ayırmak. "2026-06-29 günü" tek başına işlenir/silinir/yeniden yazılır — tüm tabloya dokunmadan.
+- **Incremental load (artımlı yükleme):** Her seferinde **tüm** veriyi değil, son çalıştırmadan beri **değişen/yeni** kayıtları işlemek. Sınırı bir **watermark** (su seviyesi — örneğin son işlenen zaman damgası) belirler.
+- **Backfill (geriye dönük doldurma):** Geçmiş bir döneme dönüp o partition'ı **yeniden** işlemek (mantık değişti ya da eksik veri geldi).
+- **Orchestration (orkestrasyon):** Adımların **sırasını**, **bağımlılığını** ve **zamanlamasını** yöneten katman (Airflow, Prefect, Dagster). "Önce çıkar, sonra dönüştür, başarısızsa tekrar dene."
+- **Veri kalitesi testi:** Yüklenen veride beklenen kuralların (boş olmayan anahtar, negatif olmayan tutar, benzersiz id) **otomatik** doğrulanması.
+
+Örnek proje: **Günlük satış özeti** — ham satış kayıtlarını alıp gün/ürün bazında toplayan, idempotent ve incremental çalışan bir pipeline.
+
+## 📄 Proje Yapısı (statik ağaç)
+
+```text
+satis-pipeline/
+├── pipeline/
+│   ├── extract.py      # kaynaktan ham satislari cek
+│   ├── transform.py    # temizle + gun/urun bazinda topla
+│   ├── load.py         # hedefe UPSERT (idempotent)
+│   └── quality.py      # veri kalitesi testleri
+├── dags/
+│   └── satis_dag.py    # Airflow orkestrasyonu (zamanlama)
+├── tests/
+│   └── test_transform.py
+└── README.md
+```
+
+## ▶️ Canlı Örnek — idempotent incremental load (pandas + sqlite3, gerçekten çalışır)
+Pipeline'ı iki kez çalıştırıyoruz. İkinci çalıştırmada **mükerrer satır oluşmuyor** (idempotent) ve sadece watermark'tan **yeni** kayıtlar işleniyor (incremental):
+
+<PyCell code={`import pandas as pd, sqlite3, io
+
+ham_csv = """tarih,urun,tutar
+2026-06-28,kalem,10
+2026-06-28,defter,20
+2026-06-29,kalem,15
+2026-06-29,defter,25"""
+
+def transform(df):
+    # gun + urun bazinda topla (deterministik donusum)
+    return (df.groupby(["tarih", "urun"], as_index=False)["tutar"]
+              .sum().sort_values(["tarih", "urun"]).reset_index(drop=True))
+
+def load_upsert(db, ozet):
+    # idempotent: ayni (tarih,urun) varsa UZERINE yaz, yoksa ekle
+    for _, r in ozet.iterrows():
+        db.execute("INSERT INTO ozet(tarih,urun,tutar) VALUES(?,?,?) "
+                   "ON CONFLICT(tarih,urun) DO UPDATE SET tutar=excluded.tutar",
+                   (r["tarih"], r["urun"], float(r["tutar"])))
+    db.commit()
+
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE ozet(tarih TEXT, urun TEXT, tutar REAL, "
+           "PRIMARY KEY(tarih, urun))")
+
+ham = pd.read_csv(io.StringIO(ham_csv))
+
+# 1. calistirma: tum gunler
+load_upsert(db, transform(ham))
+# 2. calistirma: AYNI veri tekrar (cokme sonrasi yeniden deneme gibi)
+load_upsert(db, transform(ham))
+
+sonuc = pd.read_sql("SELECT * FROM ozet ORDER BY tarih, urun", db)
+print(sonuc)
+print("Satir sayisi:", len(sonuc), "(mukerrer YOK -> idempotent)")`} packages={["pandas"]} />
+
+<Callout type="ipucu">
+İdempotentliğin sırrı **`INSERT ... ON CONFLICT DO UPDATE`** (upsert): birincil anahtar çakışırsa satır **eklenmez, güncellenir**. Saf `INSERT` (append) olsaydı ikinci çalıştırma satırları **ikiye katlardı**. Aynı mantığı Postgres `ON CONFLICT`, MySQL `ON DUPLICATE KEY`, ambar tarafında `MERGE` sağlar.
+</Callout>
+
+## ▶️ Canlı Örnek — veri kalitesi testi (gerçekten çalışır)
+Yüklemeden önce/sonra veriyi **doğrula**. Kural ihlali pipeline'ı durdurmalı:
+
+<PyCell code={`import pandas as pd, io
+
+veri = pd.read_csv(io.StringIO("""id,tutar,musteri
+1,100,A
+2,50,B
+3,75,C"""))
+
+def kalite_testi(df):
+    # 1) id benzersiz olmali
+    assert df["id"].is_unique, "id mukerrer!"
+    # 2) tutar negatif olamaz
+    assert (df["tutar"] >= 0).all(), "negatif tutar!"
+    # 3) musteri bos olamaz
+    assert df["musteri"].notna().all(), "eksik musteri!"
+    return True
+
+print("Kalite testleri gecti:", kalite_testi(veri))`} packages={["pandas"]} />
+
+## 📄 Orkestrasyon (statik — Airflow DAG)
+Adımların sırası ve zamanlaması bir **orchestrator** ile yönetilir. Bu kod gerçek bir Airflow kurulumu ister, tarayıcıda çalışmaz:
+
+```python
+# dags/satis_dag.py
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from datetime import datetime
+
+with DAG("satis_pipeline", schedule="@daily",
+         start_date=datetime(2026, 1, 1), catchup=True) as dag:
+    cikar = PythonOperator(task_id="extract", python_callable=extract)
+    donustur = PythonOperator(task_id="transform", python_callable=transform)
+    yukle = PythonOperator(task_id="load", python_callable=load_upsert)
+    kalite = PythonOperator(task_id="quality", python_callable=kalite_testi)
+
+    cikar >> donustur >> yukle >> kalite   # bagimlilik sirasi
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Pipeline'ı orkestrasyonla çalıştırmak için:
+
+```bash
+uv pip install pandas duckdb apache-airflow
+```
+
+`catchup=True` ve `@daily` ayarı, geçmiş günleri **otomatik backfill** eder. Her görevi bir partition (gün) için idempotent yaz; böylece Airflow bir günü yeniden çalıştırdığında veri bozulmaz. Yerel ambar için `duckdb` hafif ve hızlıdır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Kaynak ve hedef:** Veri nereden geliyor (CSV, API, DB), nereye yazılacak (tablo)? Şemayı belirle.
+2. **Transform'u saf yaz:** `transform()` girdi DataFrame alıp çıktı DataFrame döndüren **saf** fonksiyon olsun — terminal/DB gerekmeden test edilir.
+3. **Idempotent load:** Hedefe **upsert** ile yaz (birincil anahtar = partition + iş anahtarı). Append'ten kaçın.
+4. **Partition'la:** Veriyi tarihe göre böl; her çalıştırma **tek bir günün** partition'ını işlesin.
+5. **Incremental yap:** Bir **watermark** tut (son işlenen tarih); her çalıştırma sadece ondan yenisini çeksin.
+6. **Kalite testi ekle:** Yükleme öncesi/sonrası benzersizlik, boşluk, aralık kurallarını doğrula; ihlalde **durdur**.
+7. **Orkestrasyon:** Adımları bir DAG'a bağla (extract → transform → load → quality), zamanla ve **backfill**'i aç. (→ Veri Mühendisliği track'i)
+8. **README:** Veri kaynağı, şema, watermark mantığı ve backfill nasıl tetiklenir — yaz.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Append ile yükleme (mükerrer veri):** Pipeline'ı saf `INSERT` ile yazıp tekrar çalıştırmak, satırları **çiftler**. Çökme sonrası bir tek yeniden deneme bile toplamları bozar. Daima **upsert/merge** kullan — idempotentlik pazarlık konusu değildir.
+</Callout>
+
+<Callout type="uyari">
+**Her seferinde tam yükleme (full reload):** Veri büyüdükçe "tüm tabloyu sil-yeniden yaz" stratejisi çöker (saatler sürer, kaynak yer). **Incremental load** + watermark ile sadece yeniyi işle; tam yükleme sadece ilk kurulum ve büyük şema değişikliğinde gerekir.
+</Callout>
+
+<Callout type="uyari">
+**Kalite testi olmadan yüklemek:** Sessizce bozuk veri (negatif tutar, mükerrer id, eksik anahtar) ambara akarsa, hatayı **haftalar sonra** raporda yakalarsın — ve kaynağı bulmak çok zorlaşır. Her yüklemeye otomatik kalite kapısı koy.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="48-capstone/proje-veri-pipeline/ex1"
+  prompt="Incremental filtre: kayitlardan SADECE watermark'tan SONRAKI tarihli olanlari dondur. yeni_kayitlar(kayitlar, watermark) — kayitlar [(tarih, deger)] listesi, watermark bir tarih string'i. tarih > watermark olanlari sirayla dondur."
+  starterCode={`def yeni_kayitlar(kayitlar, watermark):\n    # tarih string'leri ISO formatta: '2026-06-29' (string > karsilastirmasi calisir)\n    ...`}
+  tests={`kayitlar = [('2026-06-27', 1), ('2026-06-28', 2), ('2026-06-29', 3)]\nassert yeni_kayitlar(kayitlar, '2026-06-27') == [('2026-06-28', 2), ('2026-06-29', 3)]\nassert yeni_kayitlar(kayitlar, '2026-06-29') == []\nassert yeni_kayitlar([], '2026-01-01') == []`}
+  hintOnFail={`return [k for k in kayitlar if k[0] > watermark]`}
+  solution={`def yeni_kayitlar(kayitlar, watermark):\n    return [k for k in kayitlar if k[0] > watermark]`}
+/>
+
+## 📝 Özet
+- Veri pipeline: kaynaktan hedefe **tekrar çalıştırılabilir** akış (ETL/ELT)
+- **Idempotency** anahtarı: append değil **upsert/merge** — iki çalıştırma aynı sonucu verir
+- **Partitioning** (genelde tarih) + **incremental load** (watermark) ile sadece yeniyi işle
+- **Backfill:** geçmiş partition'ı güvenle yeniden çalıştırmak (idempotent olduğu için bozulmaz)
+- **Orchestration** (Airflow/Prefect) sırayı, bağımlılığı, zamanlamayı yönetir
+- Her yüklemeye **veri kalitesi testi** kapısı koy; bozuk veri ambara sızmasın
+- Transform'u **saf fonksiyon** yaz; orkestrasyon/DB tarayıcıda çalışmaz, Pro Mod ile kur

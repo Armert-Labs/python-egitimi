@@ -1,0 +1,140 @@
+---
+title: "Proje: Yük Testi ve Darboğaz Analizi"
+description: Capstone servisine yük testi (locust/k6) uygulayıp kapasite tahmini, pool sizing, p95/p99 ölçümü ve darboğaz analizi yapan adım adım proje
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu bir **proje** dersi: capstone servisini gerçek trafik altında **ölçecek** ve sınırını bulacaksın. "Saniyede kaç istek taşır?", "p95 gecikme nedir?", "ilk tıkanan yer (darboğaz) neresi?" sorularını **tahminle değil, ölçümle** yanıtlayacaksın. Sonra darboğazı (pool boyutu, önbellek, yavaş sorgu) düzeltip **tekrar ölçerek** iyileşmeyi kanıtlayacaksın. Bu döngü, kapasite planlamasının özüdür.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Köprü yük testi:** Yeni bir köprüyü trafiğe açmadan önce üzerine giderek **ağırlaşan** kamyonlar dizilir ve köprünün ne zaman esnemeye/çatlamaya başladığı ölçülür. Amaç köprüyü kırmak değil, **güvenli sınırı** bilmek. Yük testi de servisin köprüsüdür: trafiği kademeli artırırsın, sistem hangi noktada "esnemeye" (gecikme artışı) ve "çatlamaya" (hata) başlıyor diye izlersin. Sınırı bilmeyen, açılış gününde köprüde kalır.
+</Callout>
+
+## 📖 Plan ve Kavramlar
+Yük testi projesinin temel kavramları:
+
+- **Throughput (verim):** Birim zamanda işlenen istek — **RPS** (requests per second). Sistemin "debisi".
+- **Latency (gecikme):** Bir isteğin sürdüğü zaman. Ortalama yanıltır; **yüzdelikler** (percentile) kullanılır: **p50** (medyan), **p95**, **p99**. "Kullanıcıların %99'u şu süreden hızlı yanıt aldı."
+- **Error rate (hata oranı):** Yük altında başarısız isteklerin yüzdesi. Genelde gecikme patlamadan **önce** tırmanmaya başlar.
+- **Little Yasası (Little's Law):** `L = λ × W` — sistemdeki **eşzamanlı iş sayısı** (L) = geliş hızı (λ, RPS) × ortalama süre (W, saniye). Pool/worker boyutunu **hesaplamak** için kullanılır.
+- **Pool sizing (havuz boyutu):** Veritabanı bağlantı havuzu ya da worker sayısı. Az olursa kuyruk birikir; çok olursa kaynak israfı. Little Yasası doğru sayıyı verir.
+- **Knee point (diz noktası):** Yükü artırırken gecikmenin **aniden** dikleştiği eşik — kapasitenin pratik sınırı.
+- **Profiling (profilleme):** Darboğazın **nerede** olduğunu (CPU, I/O, yavaş sorgu, kilit) ölçen analiz. **Önce ölç, sonra optimize et.**
+
+## 📄 Yük Testi Aracı (statik — locust, tarayıcıda çalışmaz)
+Yük üreten araçlar (Locust, k6) gerçek ağ ve hedef servis ister. Tipik bir Locust senaryosu:
+
+```python
+# locustfile.py
+from locust import HttpUser, task, between
+
+class Kullanici(HttpUser):
+    wait_time = between(0.5, 2.0)   # kullanicilar arasi dusunme suresi
+
+    @task(3)                        # 3 kat agirlikli
+    def listele(self):
+        self.client.get("/siparisler")
+
+    @task(1)
+    def olustur(self):
+        self.client.post("/siparisler", json={"tutar": 100})
+```
+
+```text
+# Calistirma (terminal):
+locust -f locustfile.py --host http://localhost:8000
+# Web arayuzunden kullanici sayisini kademeli artir: 10 -> 50 -> 200 ...
+```
+
+## ▶️ Canlı Örnek — gecikme yüzdeliklerini hesapla (numpy, gerçekten çalışır)
+Yük testi sana bir gecikme listesi verir. **Ortalamaya değil yüzdeliklere** bak — birkaç yavaş istek ortalamada kaybolur ama p99'da görünür:
+
+<PyCell code={`import numpy as np
+
+# Yuk testinden donen gecikmeler (ms) — cogu hizli, birkaci cok yavas
+gecikmeler = np.array([40, 42, 45, 41, 43, 44, 46, 42, 40, 39,
+                       41, 43, 800, 42, 41, 950, 44, 43, 42, 700])
+
+print(f"Ortalama : {gecikmeler.mean():6.1f} ms  (yaniltici!)")
+print(f"p50      : {np.percentile(gecikmeler, 50):6.1f} ms")
+print(f"p95      : {np.percentile(gecikmeler, 95):6.1f} ms")
+print(f"p99      : {np.percentile(gecikmeler, 99):6.1f} ms")
+print(f"max      : {gecikmeler.max():6.1f} ms")
+print()
+print("Cogu istek 40 ms civari ama p99 ~900 ms -> kuyruk takiliyor (tail latency)")`} packages={["numpy"]} />
+
+## ▶️ Canlı Örnek — Little Yasası ile pool sizing (gerçekten çalışır)
+Kaç eşzamanlı işçiye ihtiyacın var? Geliş hızını ve ortalama süreyi çarp:
+
+<PyCell code={`def gerekli_eszamanli(rps, ortalama_sure_sn):
+    # Little Yasasi: L = lambda * W
+    return rps * ortalama_sure_sn
+
+def gerekli_pool(rps, ortalama_sure_sn, guvenlik=1.3):
+    # diz noktasi oncesi pay birakmak icin %30 guvenlik marji
+    import math
+    return math.ceil(gerekli_eszamanli(rps, ortalama_sure_sn) * guvenlik)
+
+# Ornek: 200 RPS, her istek ortalama 50 ms (=0.05 sn) DB bekliyor
+rps, sure = 200, 0.05
+print("Eszamanli is (L):", gerekli_eszamanli(rps, sure))   # 10
+print("Onerilen pool   :", gerekli_pool(rps, sure))        # 13
+
+# Trafik 5 kat artarsa?
+print("5x trafikte pool:", gerekli_pool(rps * 5, sure))    # 65`} />
+
+<Callout type="ipucu">
+Little Yasası darboğazı **önceden** gösterir: 200 RPS × 0.05 sn = 10 eşzamanlı iş gerekiyorsa ve DB bağlantı havuzun **5** ise, istekler havuz için **kuyruğa** girer — p95/p99 patlar. Pool'u 13'e çıkarınca kuyruk erir. Ölçümden önce bu hesap, nereye bakacağını söyler.
+</Callout>
+
+## 🔬 Adım adım (proje rehberi)
+1. **Hedef belirle (SLO):** Önce başarı ölçütünü yaz — örneğin "200 RPS'te p95 gecikme 300 ms altında, hata oranı %1 altında".
+2. **Baseline ölç:** Tek kullanıcıyla (yüksüz) p50/p95'i ölç. Bu, "en iyi durum" referansındır.
+3. **Kademeli yük (ramp):** Kullanıcı sayısını adım adım artır (10 → 50 → 100 → 200 ...). Her adımda RPS, p95, p99, hata oranını kaydet.
+4. **Diz noktasını bul:** Gecikmenin **aniden** dikleştiği yükü işaretle — pratik kapasiten budur.
+5. **Profil çıkar:** Diz noktasında darboğazı bul — CPU mu, DB mi, yavaş sorgu mu, kilit mi? Tahmin etme, **profille**. (→ Performans track'i)
+6. **Tek değişiklik yap:** Tek bir darboğazı düzelt (pool büyüt, sorguya index, sık veriyi önbellekle). Aynı anda birden çok şeyi değiştirme — neyin işe yaradığını anlayamazsın.
+7. **Tekrar ölç:** Aynı yük testini koştur, p95/p99'un düştüğünü **kanıtla**. İyileşme yoksa değişikliği geri al.
+8. **Tekrarla:** SLO karşılanana kadar 4-7 arası adımları döndür. Her tur tek darboğaz.
+9. **Raporla:** Önce/sonra grafiklerini, bulunan darboğazları ve yapılan düzeltmeleri yaz.
+
+## 📋 Kontrol Listesi
+
+```text
+[ ] SLO yazili (hedef RPS, p95 esigi, max hata orani)
+[ ] Baseline (yuksuz) olculdu
+[ ] Yuk kademeli artirildi; her adim kaydedildi
+[ ] Diz noktasi (knee) bulundu
+[ ] Darbogaz PROFILLE tespit edildi (tahminle degil)
+[ ] Tek seferde tek degisiklik yapildi
+[ ] Degisiklik sonrasi yeniden olculdu, iyilesme kanitlandi
+[ ] Sonuc raporu (once/sonra) yazildi
+```
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece localhost'ta test etmek:** Yük üreteci ile servis aynı makinedeyse, ikisi **aynı CPU**'yu paylaşır ve ağ gecikmesi yok sayılır — sonuçlar üretimle alakasız çıkar. Yük üretecini **ayrı bir makineden** çalıştır.
+</Callout>
+
+<Callout type="uyari">
+**Ortalamaya bakmak, p99'u görmezden gelmek:** Ortalama 45 ms gayet iyi görünür ama kullanıcıların %1'i 900 ms bekliyorsa (tail latency), en değerli müşterilerin kötü deneyim yaşıyor olabilir. Karar **p95/p99** ile verilir, ortalamayla değil.
+</Callout>
+
+<Callout type="uyari">
+**Profillemeden optimize etmek:** "Herhalde şu döngü yavaştır" deyip rastgele kod hızlandırmak zaman kaybıdır — darboğaz çoğu zaman beklediğin yerde değildir (genelde I/O, DB, kilit). **Önce ölç (profille), sonra düzelt.** Isınma (warmup) turu olmadan ölçmek de ilk-istek yavaşlığını sonuca karıştırır.
+</Callout>
+
+## 📝 Özet
+- Yük testi = servisin **güvenli sınırını ölçerek** bulmak (köprü yük testi gibi)
+- Karar metrikleri: **throughput (RPS)**, **p50/p95/p99 gecikme**, **hata oranı** — ortalama yanıltır
+- **Little Yasası** `L = λ × W` ile pool/worker sayısını **hesapla**; az pool = kuyruk = p99 patlaması
+- **Diz noktası**: gecikmenin aniden dikleştiği yük = pratik kapasite
+- Darboğazı **profille** (tahmin etme); **tek seferde tek değişiklik** yap, sonra **yeniden ölç**
+- locust/k6 tarayıcıda çalışmaz (statik); ölçüm/hesap mantığını numpy ile çalıştırdık

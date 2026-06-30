@@ -1,0 +1,108 @@
+---
+title: Idempotency ve Teslimat Garantileri
+description: "Idempotency, at-least-once vs exactly-once illüzyonu, idempotency-key + DB unique constraint/upsert"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Idempotency'yi** (bir işlemi birden çok kez çalıştırmanın tek kez çalıştırmakla aynı sonucu vermesi) ve **teslimat garantilerini** öğreneceksin: dağıtık sistemlerde bir mesajın **at-least-once** (en az bir kez) geleceğini, "exactly-once" (tam bir kez) garantisinin neden bir **illüzyon** olduğunu, ve bunu **idempotency-key** + DB **unique constraint**/**upsert** ile nasıl güvenle çözeceğini. Bu, senior dağıtık düşünmenin temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Asansör çağırma düğmesi:** Asansörü çağırmak için düğmeye bir kez de bassan, sinirden beş kez de bassan, asansör **bir kez** gelir. Düğme idempotenttir: tekrar basmak sonucu değiştirmez. Şimdi bunu ödemeyle düşün: "100 lira çek" isteğini ağ hatası yüzünden üç kez gönderirsen, idempotent değilse **300 lira** gider. Çözüm: her isteğe bir kimlik (idempotency-key) verip "bu kimliği daha önce gördüm mü?" diye sormaktır — tıpkı asansörün "zaten çağrıldım" demesi gibi.
+</Callout>
+
+## 📖 Kavram
+Dağıtık sistemde mesajlar ağ üzerinden gider ve ağ güvenilmezdir. Bir mesaj gönderilir ama **onayı (ack) kaybolursa**, gönderen "ulaşmadı" sanıp tekrar gönderir. Bu yüzden gerçek dünyada teslimat garantisi şudur:
+
+- **At-most-once (en çok bir kez):** Tekrar gönderme yok. Mesaj kaybolabilir. (Veri kaybı riski)
+- **At-least-once (en az bir kez):** Onay gelmezse tekrar gönder. Mesaj **tekrarlanabilir**. (Pratikte standart)
+- **Exactly-once (tam bir kez):** "Ne kaybolur ne tekrarlanır." Ağ seviyesinde **mümkün değildir**.
+
+### "Exactly-once" neden illüzyon?
+Gönderen, mesajı yollayıp onay bekler. Onay kaybolursa gönderen "geldi mi gelmedi mi" bilemez. Ya tekrar gönderir (tekrarlanma riski) ya göndermez (kayıp riski). Bu ikilemi **iletişim katmanında** çözmek imkânsızdır. Çözüm yer değiştirir: **at-least-once teslim et + alıcıyı idempotent yap**. Sonuçta "exactly-once **işleme**" elde edersin; ama bu, teslimatın değil, **işlemenin** garantisidir.
+
+### Idempotency-key + DB unique constraint
+Her isteğe benzersiz bir **idempotency-key** (UUID gibi) ekle. Alıcı, bu anahtarı veritabanında **PRIMARY KEY** / **UNIQUE** sütununda saklar:
+
+- Anahtar yeni → işle ve kaydet.
+- Anahtar zaten var → **tekrar işleme**, önceki sonucu döndür.
+
+Veritabanının **unique constraint**'i (benzersizlik kısıtı), iki isteğin yarış (race) içinde gelse bile yalnızca birinin kaydedilmesini **atomik** olarak garanti eder. Alternatif: **upsert** (`INSERT ... ON CONFLICT DO NOTHING`) — varsa yok say.
+
+## 📄 Canlı Örnek (idempotent ödeme)
+
+Aynı ödeme isteğinin ağ hatası yüzünden 3 kez geldiğini, ama `idempotency_key` `PRIMARY KEY` olduğu için yalnızca **bir kez** işlendiğini görelim.
+
+<PyCell code={`import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE odemeler (idempotency_key TEXT PRIMARY KEY, tutar INTEGER)")
+
+def odeme_isle(key, tutar):
+    try:
+        db.execute("INSERT INTO odemeler (idempotency_key, tutar) VALUES (?, ?)", (key, tutar))
+        db.commit()
+        return "ISLENDI"
+    except sqlite3.IntegrityError:
+        return "ZATEN_VAR (tekrar islenmedi)"
+
+# At-least-once gercegi: ayni istek 3 kez geldi
+for deneme in range(1, 4):
+    sonuc = odeme_isle("siparis-42", 100)
+    print(f"{deneme}. teslimat -> {sonuc}")
+
+adet, toplam = db.execute("SELECT COUNT(*), SUM(tutar) FROM odemeler").fetchone()
+print(f"Kayit sayisi: {adet}, toplam cekilen: {toplam} lira")`} />
+
+3 kez "100 lira çek" geldi ama yalnızca **100 lira** çekildi: idempotency-key müşteriyi korudu.
+
+## 🔬 Adım adım
+1. **At-least-once'ı kabul et:** Mesajlar tekrarlanabilir; bunu bir hata değil, **gerçeklik** olarak tasarla.
+2. **Her isteğe kimlik ver:** İstemci, isteğe benzersiz bir `idempotency-key` (UUID) ekler ve **tekrarda aynısını** gönderir.
+3. **Kimliği kalıcı sakla:** Alıcı, anahtarı bir tabloda `PRIMARY KEY`/`UNIQUE` sütununda tutar.
+4. **Önce kontrol et:** Anahtar varsa işleme — kayıtlı sonucu döndür. Yoksa işle ve kaydet.
+5. **Atomikliği DB'ye bırak:** Yarış durumunda doğru kararı `UNIQUE` kısıtı veya `INSERT ... ON CONFLICT` verir; uygulamada `if-then` ile çözmeye çalışma.
+6. **"Exactly-once işleme" hedefle:** Teslimat at-least-once + alıcı idempotent = pratikte tam-bir-kez **etki**.
+
+<Callout type="ipucu">
+**Pro Mod:** PostgreSQL'de upsert: `INSERT INTO islemler (key, ...) VALUES (...) ON CONFLICT (key) DO NOTHING RETURNING id`. Dönen satır boşsa istek tekrarıdır. Stripe gibi ödeme API'leri tam olarak `Idempotency-Key` HTTP başlığıyla bu deseni uygular; sen de dış efektli (para, e-posta) her uç noktada bunu sun.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Exactly-once teslimata güvenmek:** "Kuyruğum exactly-once veriyor" diye idempotency'yi atlamak en pahalı hatadır. Ağ onayı kaybolabildiği için teslimat **her zaman** tekrarlanabilir varsayılmalı; alıcıyı idempotent yapmadan çift ödeme/çift e-posta kaçınılmazdır.
+</Callout>
+
+<Callout type="uyari">
+**Idempotency'yi `if SELECT then INSERT` ile yapmak:** "Önce var mı diye bak, yoksa ekle" iki ayrı adımdır; iki istek aynı anda gelirse ikisi de "yok" görüp ikisi de ekler (race condition). Benzersizliği **tek atomik adımda** DB'ye yaptır: `UNIQUE` kısıt veya `ON CONFLICT`.
+</Callout>
+
+<Callout type="uyari">
+**Her tekrarda yeni key üretmek:** İstemci, isteği tekrar gönderirken **yeni** bir idempotency-key üretirse, alıcı bunu yeni iş sanar ve tekrar işler. Anahtar, mantıksal işlemle (örn. "sepet checkout") bir kez üretilip **tüm tekrarlarda aynı** kalmalıdır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/idempotency-ve-teslimat-garantileri/ex1"
+  prompt="Idempotent işleyici yaz: 'isle(gorulen, key)' fonksiyonu, 'gorulen' kümesinde 'key' yoksa onu ekleyip True (yeni işlendi) döndürsün; varsa hiçbir şey eklemeden False (tekrar, atlandı) döndürsün."
+  starterCode={`def isle(gorulen, key):\n    # key gorulmediyse ekle ve True dondur; gorulduyse False\n    ...`}
+  tests={`g = set()\nassert isle(g, "a") == True\nassert isle(g, "a") == False\nassert isle(g, "b") == True\nassert isle(g, "b") == False\nassert len(g) == 2`}
+  hintOnFail={`if key in gorulen: return False; sonra gorulen.add(key); return True`}
+  solution={`def isle(gorulen, key):\n    if key in gorulen:\n        return False\n    gorulen.add(key)\n    return True`}
+/>
+
+## 📝 Özet
+- **Idempotency:** bir işlemi N kez çalıştırmak, 1 kez çalıştırmakla aynı sonucu verir (asansör düğmesi)
+- **Teslimat garantileri:** at-most-once (kayıp riski), **at-least-once** (standart, tekrar riski), exactly-once (illüzyon)
+- **Exactly-once teslimat yoktur:** onay kaybolabildiği için mesaj her zaman tekrarlanabilir varsayılır
+- **Çözüm:** at-least-once teslim et + alıcıyı idempotent yap = pratikte **exactly-once işleme** (etki)
+- **Nasıl:** isteğe `idempotency-key` ekle, DB'de `UNIQUE`/`PRIMARY KEY` ile sakla, varsa tekrar işleme (`ON CONFLICT DO NOTHING`)
+- Benzersizliği **atomik** olarak DB'ye yaptır; `SELECT-then-INSERT` yarış durumunda çift işler

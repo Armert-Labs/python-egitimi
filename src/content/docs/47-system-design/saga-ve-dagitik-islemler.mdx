@@ -1,0 +1,114 @@
+---
+title: Saga ve Dağıtık İşlemler
+description: "Saga pattern, distributed transaction, 2PC alternatifleri ve transaction sınırı (consistency boundary)"
+sidebar:
+  order: 3.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Dağıtık işlemleri** (distributed transaction) ve onları yönetmenin pratik yolu **saga pattern**'i öğreneceksin: birden çok servise yayılan bir iş akışında "ya hepsi olsun ya hiçbiri" garantisini, klasik **2PC** (two-phase commit) yerine **telafi (compensation)** ile nasıl sağlarsın. En kritik beceri: **transaction sınırını** (consistency boundary) doğru çizmek — "bu işlem nerede başlar, nerede biter?"
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tatil rezervasyonu:** Tatil için uçak + otel + araç kiralama ayrı ayrı yerlerden alınır. Tek bir "iptal et hepsini" düğmesi yoktur. Uçağı aldın, oteli aldın, ama araç kiralama "yok" dedi. Şimdi geri sarman lazım: oteli iptal et, uçağı iptal et. İşte **saga** budur: her adımı tek tek yap, bir adım patlarsa **yapılanları ters sırayla geri al** (telafi et). Her servisin kendi "iptal" işlemi vardır; saga bunları orkestra eder.
+</Callout>
+
+## 📖 Kavram
+Tek bir veritabanında "ya hepsi ya hiçbiri" kolaydır: `BEGIN ... COMMIT/ROLLBACK`. Ama iş **birden çok servise/veritabanına** yayılınca tek transaction kuramazsın. İki yaklaşım var.
+
+### 2PC (two-phase commit) ve neden kaçınılır
+**2PC**, bir koordinatörün tüm katılımcılara önce "hazır mısın?" (prepare) sonra "commit et" dediği protokoldür. Sorunları:
+- **Bloklayıcı:** Koordinatör "prepare" sonrası çökerse, katılımcılar kilidi tutarak **belirsizce bekler**.
+- **Düşük erişilebilirlik:** Tek katılımcı yavaşsa herkes bekler; ölçeklenmez.
+- Mikroservis dünyasında pratikte **kaçınılır**.
+
+### Saga pattern
+Saga, büyük işlemi **küçük yerel transaction'lar** dizisine böler. Her adım kendi servisinde commit olur. Bir adım başarısız olursa, önceki adımların **telafi işlemleri** (compensating transactions) ters sırada çalıştırılır:
+
+```
+İleri:  odeme_al → stok_dus → kargo_olustur ✗
+Geri :              stok_geri_ekle ← odeme_iade   (telafi, ters sıra)
+```
+
+İki tür koordinasyon:
+- **Choreography (koreografi):** Her servis bir olay yayınlar, diğeri dinleyip tepki verir. Merkez yok; gevşek bağlı ama izlemesi zor.
+- **Orchestration (orkestrasyon):** Bir "saga orchestrator" adımları sırayla çağırır ve hata olunca telafileri tetikler. Merkezî, izlenebilir.
+
+### Transaction sınırı (consistency boundary)
+En önemli tasarım kararı: **neyin tek transaction'da, neyin saga'da** olacağını belirleyen sınır. Bu sınır genelde bir **aggregate**'tir (tutarlı tutulması gereken en küçük veri kümesi, örn. "Sipariş + kalemleri"). Aggregate **içi** güçlü tutarlı (tek transaction); aggregate'ler **arası** saga ile **sonunda tutarlı** (eventually consistent). Bu sınırı çizmek staff seviyenin refleksidir.
+
+## 📄 Canlı Örnek (telafili saga)
+
+Adımları sırayla çalıştır; biri patlarsa tamamlananları **ters sırada** geri al.
+
+<PyCell code={`def saga_calistir(adimlar):
+    # adimlar: (isim, basarili_mi, telafi_adi) listesi
+    tamamlanan = []
+    for isim, basarili_mi, telafi in adimlar:
+        if basarili_mi:
+            tamamlanan.append((isim, telafi))
+            print(f"OK   : {isim}")
+        else:
+            print(f"HATA : {isim} -> telafi baslatiliyor")
+            for t_isim, t in reversed(tamamlanan):
+                print(f"  geri al: {t}")
+            return "BASARISIZ (telafi edildi)"
+    return "BASARILI"
+
+adimlar = [
+    ("odeme_al",      True,  "odeme_iade"),
+    ("stok_dus",      True,  "stok_geri_ekle"),
+    ("kargo_olustur", False, "kargo_iptal"),
+]
+print("Sonuc:", saga_calistir(adimlar))`} />
+
+`kargo_olustur` patladığı için saga, `stok_dus` ve `odeme_al`'ı **ters sırada** telafi etti.
+
+## 🔬 Adım adım
+1. **Sınırı çiz:** Hangi veri tek transaction'da tutarlı olmalı (aggregate)? Onun **dışı** saga'ya devredilir.
+2. **Adımlara böl:** Her servis çağrısını kendi yerel transaction'ı olan bir saga adımı yap.
+3. **Her adıma telafi yaz:** "odeme_al" → "odeme_iade"; her ileri adımın bir geri-alma işlemi olmalı.
+4. **Sırayla ilerle:** Adımları çalıştır; her başarılıyı "tamamlananlar"a ekle.
+5. **Hata olunca geri sar:** İlk hatada, tamamlananları **ters sırada** telafi et.
+6. **2PC'den kaçın:** Mikroservis arası global kilitli commit yerine saga + idempotent telafi kullan.
+
+<Callout type="ipucu">
+**Pro Mod:** Orkestrasyon için Temporal veya Camunda gibi **workflow engine**'ler kullanılır: adımları, retry'ları, telafileri ve uzun süren durumu (saatlerce/günlerce) dayanıklı biçimde yönetir. Saga adımları ve telafileri **idempotent** olmalı; telafi de tekrar çağrılabilir (örn. iki kez "iade" tek iade etmeli).
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dağıtık işlemi 2PC ile zorlamak:** Mikroservislere global two-phase commit kurmak, tek katılımcı çökünce tüm sistemi kilitler ve erişilebilirliği yok eder. Servisler arası "ya hepsi ya hiçbiri" için saga (telafi) tasarla; 2PC'yi tek veritabanı sınırında bırak.
+</Callout>
+
+<Callout type="uyari">
+**Telafi işlemini unutmak:** Her ileri adımın bir geri-alma karşılığı yoksa, yarıda kalan saga **kalıcı tutarsızlık** bırakır (para çekildi, ürün gönderilmedi). Adımı tasarlarken telafisini **aynı anda** tasarla; "geri alınamaz" adımları sona koy.
+</Callout>
+
+<Callout type="uyari">
+**Transaction sınırını yanlış çizmek:** Çok geniş tutmak (her şeyi tek aggregate yapmak) ölçeği öldürür; çok dar tutmak basit bir işi bile saga'ya çevirip karmaşıklaştırır. Sınırı **birlikte tutarlı kalması zorunlu** en küçük veri kümesine göre çiz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/saga-ve-dagitik-islemler/ex1"
+  prompt="Saga telafi sırasını yaz: 'telafi_sirasi(tamamlanan)' başarıyla tamamlanmış adım adlarının listesini alıp, telafilerin ÇALIŞMA sırasını (ters çevrilmiş listeyi) döndürsün."
+  starterCode={`def telafi_sirasi(tamamlanan):\n    # tamamlanan adimlarin TERS sirasini dondur\n    ...`}
+  tests={`assert telafi_sirasi(["odeme", "stok", "kargo"]) == ["kargo", "stok", "odeme"]\nassert telafi_sirasi([]) == []\nassert telafi_sirasi(["a"]) == ["a"]\nassert telafi_sirasi(["a", "b"]) == ["b", "a"]`}
+  hintOnFail={`return list(reversed(tamamlanan))  # ya da tamamlanan[::-1]`}
+  solution={`def telafi_sirasi(tamamlanan):\n    return list(reversed(tamamlanan))`}
+/>
+
+## 📝 Özet
+- **Dağıtık işlem:** birden çok servise yayılan iş; tek `COMMIT/ROLLBACK` kurulamaz
+- **2PC:** koordinatörlü prepare+commit; bloklayıcı ve erişilebilirliği düşük → mikroserviste kaçınılır
+- **Saga:** işi yerel transaction adımlarına böl; hata olunca tamamlananları **ters sırada telafi et**
+- **Choreography** (olay temelli, merkezsiz) vs **orchestration** (merkezî, izlenebilir)
+- **Transaction sınırı (aggregate):** içi güçlü tutarlı (tek transaction), arası saga ile **sonunda tutarlı**
+- Her ileri adımın **idempotent telafisi** olmalı; sınırı "birlikte tutarlı kalması zorunlu" en küçük kümeye göre çiz

@@ -1,0 +1,151 @@
+---
+title: Distributed Tracing ve OpenTelemetry
+description: span/trace/context propagation, OpenTelemetry, auto-instrumentation, OTLP exporter ve trace-log korelasyonu
+sidebar:
+  order: 2.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Distributed tracing** (dağıtık iz sürme) ile bir isteğin sistem içindeki **tüm yolunu** uçtan uca izlemeyi öğreneceksin: **span** (iş parçası), **trace** (izin tamamı), **context propagation** (bağlam taşıma) kavramları ve **OpenTelemetry** (OTel) ile bunların pratiği — auto-instrumentation, OTLP exporter ve trace-log korelasyonu.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo takip numarası:** Bir kolin yola çıkar; depodan depoya, şehirden şehre geçer. Tek bir **takip numarası** (trace_id) tüm bu durakları birbirine bağlar. Her durakta "ne zaman girdi, ne zaman çıktı" kaydı vardır — bu duraklar **span**'lerdir. Sonunda haritaya bakıp "kolim tam olarak hangi depoda 2 gün bekledi?" diye görebilirsin. Tracing, isteğin yolculuğuna takip numarası takmaktır: yavaşlığın **tam nerede** olduğunu gösterir.
+</Callout>
+
+## 📖 Kavram
+**Span:** Tek bir iş parçası — bir fonksiyon çağrısı, bir veritabanı sorgusu, bir servis isteği. Başlangıç/bitiş zamanı ve etiketleri (attributes) vardır.
+
+**Trace (iz):** Aynı isteğe ait **tüm span'lerin ağacı**. Hepsi ortak bir **trace_id** ile bağlıdır. Her span'in bir **span_id**'si ve genelde bir **parent_id**'si (üst span) olur — böylece "kim kimi çağırdı" ağacı oluşur.
+
+**Context propagation (bağlam taşıma):** İstek bir servisten diğerine geçerken **trace_id'yi birlikte taşımak**. Genelde HTTP başlığıyla yapılır (W3C Trace Context standardı: `traceparent` başlığı). Taşımayı unutursan her servis kendi ayrı trace'ini üretir ve yolculuk **kopuk** görünür.
+
+**OpenTelemetry (OTel):** Tracing/metrics/logs için **satıcıdan bağımsız** (vendor-neutral) standart: bir API + SDK. Kodunu bir kez OTel ile donatırsın; sonra **exporter** ile herhangi bir arka uca (Jaeger, Tempo, Sentry, ticari ürünler) gönderebilirsin. Belirli bir firmaya kilitlenmezsin.
+
+**Auto-instrumentation (otomatik donatma):** Kodunu elle değiştirmeden, yaygın kütüphaneleri (HTTP istemcisi, web çatısı, veritabanı sürücüsü) otomatik sarmalayıp span üretme.
+
+**OTLP (OpenTelemetry Protocol):** OTel verisini bir toplayıcıya (collector) veya arka uca göndermek için kullanılan standart protokol; exporter bunu konuşur.
+
+**Trace-log korelasyonu:** Her log satırına ilgili **trace_id**'yi eklersin; böylece bir hata logundan tıklayıp **tam o isteğin trace'ine** gidebilirsin. Loglar, metrics ve trace birbirine bağlanır.
+
+## ▶️ Canlı Örnek: Minik tracer ile span ağacı
+
+OTel tarayıcıda çalışmaz; ama mantığı saf Python ile birebir kurabiliriz. Bir context manager (bağlam yöneticisi) ile span'leri açıp süreleri ölçüyor, sonra ağacı yazdırıyoruz.
+
+<PyCell code={`import time, contextlib
+
+class Izci:  # minik tracer
+    def __init__(self):
+        self.spanlar = []
+    @contextlib.contextmanager
+    def span(self, ad, ebeveyn=None):
+        sid = len(self.spanlar) + 1
+        kayit = {"id": sid, "ad": ad, "ebeveyn": ebeveyn, "sure_ms": None}
+        self.spanlar.append(kayit)
+        bas = time.perf_counter()
+        try:
+            yield sid
+        finally:
+            kayit["sure_ms"] = (time.perf_counter() - bas) * 1000
+
+def bekle(ms):
+    # tarayicida sleep yerine kucuk bir mesguliyet dongusu
+    son = time.perf_counter() + ms / 1000
+    while time.perf_counter() < son:
+        pass
+
+izci = Izci()
+with izci.span("istek") as kok:
+    with izci.span("auth", kok):
+        bekle(5)
+    with izci.span("db_sorgu", kok):
+        bekle(40)        # en yavas adim
+    with izci.span("sablon", kok):
+        bekle(8)
+
+print("TRACE agaci (sure ms):")
+for s in izci.spanlar:
+    girinti = "" if s["ebeveyn"] is None else "  "
+    print(f"{girinti}{s['ad']:<10} {s['sure_ms']:6.1f} ms")`} />
+
+Ağaca bakınca darboğazın `db_sorgu` olduğu hemen görülür — tracing'in tek işi bu: "yavaşlık tam nerede?" sorusunu cevaplamak.
+
+## 📄 Gerçek araç: OpenTelemetry (statik kod)
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+trace.set_tracer_provider(TracerProvider())
+trace.get_tracer_provider().add_span_processor(
+    BatchSpanProcessor(OTLPSpanExporter(endpoint="http://collector:4317"))
+)
+tracer = trace.get_tracer("uygulama")
+
+with tracer.start_as_current_span("db_sorgu") as span:
+    span.set_attribute("db.tablo", "kullanicilar")  # PII/secret KOYMA
+    ...
+```
+
+Kodu hiç değiştirmeden donatmak için **auto-instrumentation**:
+
+```bash
+uv pip install opentelemetry-distro opentelemetry-exporter-otlp
+opentelemetry-bootstrap -a install
+opentelemetry-instrument python uygulama.py
+```
+
+<Callout type="ipucu">
+**Pro Mod (Sentry ile hata + trace):** Hata izleme ve performans/tracing'i birlikte istiyorsan **Sentry** pratik bir başlangıçtır; OTel verisini de alır:
+
+```bash
+uv pip install sentry-sdk
+```
+
+`sentry_sdk.init(dsn=..., traces_sample_rate=0.1)` ile hatalar ve trace'ler tek panoda birleşir.
+</Callout>
+
+## 🔬 Adım adım (bir trace'i okuma)
+1. **Kök span'i bul:** İsteğin tamamını temsil eder; toplam süreyi verir.
+2. **Çocuk span'lere in:** Hangi alt işlem ne kadar sürmüş? Ağaçta en uzun dalı ara.
+3. **Boşlukları gör:** Span'ler arası ölçülmemiş süre, gözden kaçan bir adım (örn. ağ bekleme) demektir.
+4. **trace_id ile loglara geç:** Aynı trace_id'li logları çek; "ne oldu" detayını oradan oku.
+5. **Tekrarlayan deseni yakala:** Aynı sorgu 50 kez mi çağrılıyor? (N+1 problemi) Trace bunu çıplak gösterir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Context propagation'ı unutmak:** trace_id'yi servisler arası taşımazsan, her servis ayrı trace üretir ve uçtan uca yolculuk **kopuk** görünür. HTTP istemcilerini auto-instrumentation ile donat ki `traceparent` başlığı kendiliğinden taşınsın.
+</Callout>
+
+<Callout type="uyari">
+**Aşırı span üretmek:** Her satıra span açarsan trace okunamaz hale gelir ve maliyet artar. Anlamlı sınırlara (servis çağrısı, DB sorgusu, dış istek) span koy; iç ayrıntıyı attribute olarak ekle.
+</Callout>
+
+<Callout type="uyari">
+**Span attribute'una hassas veri koymak:** Şifre, token, kart no, kişisel veri span etiketlerine **yazılmaz** — trace'ler de loglar gibi merkezi ve görünür yerde tutulur. Yalnızca tanımlayıcı, hassas olmayan veriyi ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/distributed-tracing-opentelemetry/ex1"
+  prompt="en_yavas_span(spanlar) yaz: spanlar sozluk listesi; her birinde 'ad', 'baslangic', 'bitis' (ms) var. Suresi (bitis-baslangic) en buyuk olanin 'ad'ini dondur. Bos liste icin None. Ipucu: max(..., key=...) kullan."
+  starterCode={`def en_yavas_span(spanlar):\n    # suresi en buyuk span'in adini dondur\n    pass`}
+  tests={`assert en_yavas_span([]) is None\nassert en_yavas_span([{"ad": "db", "baslangic": 10, "bitis": 210}, {"ad": "cache", "baslangic": 0, "bitis": 5}]) == "db"\nassert en_yavas_span([{"ad": "a", "baslangic": 0, "bitis": 100}, {"ad": "b", "baslangic": 0, "bitis": 50}]) == "a"`}
+  hintOnFail={`def en_yavas_span(spanlar):\n    if not spanlar:\n        return None\n    return max(spanlar, key=lambda s: s["bitis"] - s["baslangic"])["ad"]`}
+  solution={`def en_yavas_span(spanlar):\n    if not spanlar:\n        return None\n    return max(spanlar, key=lambda s: s["bitis"] - s["baslangic"])["ad"]`}
+/>
+
+## 📝 Özet
+- **Span** tek iş parçası, **trace** aynı isteğin tüm span ağacı; ortak **trace_id** ile bağlanır
+- **Context propagation:** trace_id'yi servisler arası taşı (W3C `traceparent`) — yoksa trace kopar
+- **OpenTelemetry** satıcıdan bağımsız standarttır; **auto-instrumentation** ile kodu değiştirmeden donatırsın
+- **OTLP** exporter ile herhangi bir arka uca (Jaeger/Tempo/Sentry) gönderirsin
+- **Trace-log korelasyonu:** log'a trace_id ekle; hatadan tam isteğin izine geç — attribute'a hassas veri koyma

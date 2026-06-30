@@ -1,0 +1,188 @@
+---
+title: "Proje: Uçtan Uca Deployment (Capstone)"
+description: "FastAPI+Postgres+Redis+worker stack'ini multi-stage imaj, full CI/CD, observability ve canary ile canlıya almak"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu **capstone** projesinde Faz I-DevOps'un tüm track'lerini (Linux/uv, Docker, CI/CD, güvenlik, observability) **tek bir gerçek üretim sisteminde** birleştireceksin. Hedef: bir **FastAPI + Postgres + Redis + worker** yığınını; **multi-stage Docker imajı**, **uçtan uca CI/CD hattı**, **observability** (gözlemlenebilirlik) ve **canary deploy** ile canlı, izlenen ve güvenli bir servise dönüştürmek. Amaç parçaları değil, **bütünü** çalışır görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek tek müzisyenlerden orkestraya:** Şimdiye kadar her enstrümanı tek tek öğrendin — Docker (yaylılar), CI/CD (nefesliler), güvenlik (perküsyon), observability (şef). Tek başına çalan her müzisyen güzel ama dağınıktır. **Capstone**, hepsini bir araya getirip **aynı eseri birlikte** çaldırmaktır: kod yazılır, test edilir, paketlenir, güvenlik taranır, kademeli yayına alınır ve sürekli dinlenir (izlenir). Senior'luk tek enstrümanı değil, **orkestrayı yönetmektir**.
+</Callout>
+
+## 🗺️ Sistem Mimarisi
+Yayına alacağımız yığın:
+
+```
+                 +-------------------+
+   istek  --->   |  FastAPI (web)    |  <- HTTP API, /saglik ucu
+                 +---------+---------+
+                           |
+              +------------+------------+
+              |                         |
+        +-----v-----+            +------v------+
+        | Postgres  |            |   Redis     |
+        | (kalici)  |            | (kuyruk/    |
+        +-----------+            |  onbellek)  |
+                                 +------+------+
+                                        |
+                                 +------v------+
+                                 |   Worker    |  <- agir isleri
+                                 | (arka plan) |     arkada isler
+                                 +-------------+
+```
+
+- **FastAPI:** HTTP API; bir `/saglik` (health) ucu sunar.
+- **Postgres:** kalıcı veri (managed DB).
+- **Redis:** kuyruk + önbellek.
+- **Worker:** ağır/uzun işleri arka planda işleyen ayrı süreç.
+
+## 🗺️ Proje Planı
+Beş aşama:
+
+1. **Multi-stage imaj:** Küçük, güvenli üretim imajı (build + runtime ayrımı).
+2. **CI/CD hattı:** Quality gate + güvenlik + imaj tarama + build/push.
+3. **Migration:** Zero-downtime expand-contract (Alembic).
+4. **Canary deploy:** Kademeli aç, sağlık izle, gerekirse rollback.
+5. **Observability:** `/saglik` ucu + metrik/log/trace ile sürekli izleme.
+
+Çalıştırılabilir parçalarda (health-check toplayıcı, deploy karar mantığı) Python koşacağız. Dockerfile, compose, FastAPI ve gerçek deploy tarayıcıda çalışmaz → statik kod + Pro Mod.
+
+## 🧩 Parça 1 — Multi-stage Dockerfile (statik)
+
+İki aşamalı imaj: **build** aşamasında bağımlılıkları kurarız, **runtime** aşamasına sadece gerekeni kopyalarız → küçük ve güvenli imaj.
+
+```dockerfile
+# 1) BUILD asamasi — bagimliliklar burada kurulur
+FROM python:3.12-slim AS build
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --prefix=/install -r requirements.txt
+
+# 2) RUNTIME asamasi — sadece gerekeni tasi (kucuk + guvenli)
+FROM python:3.12-slim AS runtime
+WORKDIR /app
+COPY --from=build /install /usr/local
+COPY src/ ./src/
+RUN useradd -m uygulama        # root degil, sinirli kullanici
+USER uygulama
+EXPOSE 8000
+HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/saglik')"
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+İki kazanç: imaj küçük (build araçları runtime'a sızmaz) ve **root olmayan** kullanıcı + `HEALTHCHECK` ile güvenli.
+
+## 🧩 Parça 2 — Yığını compose ile tanımlama (statik)
+
+Yerel/test için tüm yığını tek dosyada tanımlarız:
+
+```yaml
+# docker-compose.yml (kavramsal)
+services:
+  web:
+    build: .
+    ports: ["8000:8000"]
+    depends_on: [db, redis]
+  worker:
+    build: .
+    command: ["python", "-m", "src.worker"]
+    depends_on: [redis]
+  db:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: gizli }
+  redis:
+    image: redis:7
+```
+
+## 🧩 Parça 3 — Health-check toplayıcı (çalışır)
+
+Bir servisi canlıya almadan önce **tüm bileşenlerin** sağlıklı olduğunu doğrulamak gerekir. `/saglik` ucunun mantığını yazalım: web, db, redis, worker hepsi ayakta mı?
+
+<PyCell code={`def saglik_ucu(bilesenler):
+    # bilesenler: {"db": True, "redis": True, "worker": True}
+    detay = dict(bilesenler)
+    hepsi = all(detay.values())
+    durum = "saglikli" if hepsi else "bozuk"
+    kod = 200 if hepsi else 503     # 503 = servis hazir degil
+    return {"durum": durum, "kod": kod, "detay": detay}
+
+# Her sey ayakta
+print(saglik_ucu({"db": True, "redis": True, "worker": True}))
+# Redis dustu -> 503, deploy ilerlememeli
+print(saglik_ucu({"db": True, "redis": False, "worker": True}))`} />
+
+Bir bileşen bile düşükse uç `503` döner; canary bunu görüp **ilerlemez/rollback** eder. Health-check, deploy'un sağlık sinyalidir.
+
+## 🧩 Parça 4 — Uçtan uca release kararı (çalışır)
+
+Tüm aşamaları birleştiren **tek karar fonksiyonu**: gate'ler, imaj taraması, health ve canary sağlığı — hepsi yeşilse canlıya, değilse dur/rollback.
+
+<PyCell code={`def release_karari(gate_yesil, imaj_temiz, saglik_kodu, canary_metrik):
+    if not gate_yesil:
+        return "DUR -> quality/security gate kirmizi (build yok)"
+    if not imaj_temiz:
+        return "DUR -> Trivy kritik acik (push yok)"
+    if saglik_kodu != 200:
+        return f"DUR -> health {saglik_kodu} (bilesen bozuk, deploy yok)"
+    if canary_metrik["hata"] > 0.02 or canary_metrik["gecikme"] > 300:
+        return "ROLLBACK -> canary sagligi bozuk, eski surume don"
+    return "YAYINDA -> %100 canli, izlemeye devam"
+
+# Basarili release
+print(release_karari(True, True, 200, {"hata": 0.005, "gecikme": 140}))
+# Canary'de gecikme patladi
+print(release_karari(True, True, 200, {"hata": 0.004, "gecikme": 510}))
+# Imajda kritik acik
+print(release_karari(True, False, 200, {"hata": 0.0, "gecikme": 100}))`} />
+
+Tek fonksiyon, tüm track'in özetidir: **gate → imaj tarama → health → canary** sırasıyla her kapı kontrol edilir; herhangi biri kırmızıysa yayın durur ya da geri alınır.
+
+## 🧩 Parça 5 — Observability (kavram + Pro Mod)
+
+Servis canlıya çıktıktan sonra iş bitmez; **sürekli izlenir**. Üç sütun:
+- **Metrikler** (metrics): istek sayısı, hata oranı, gecikme (Prometheus).
+- **Loglar** (logs): yapılandırılmış olay kayıtları.
+- **İzler** (traces): bir isteğin servisler arası yolculuğu (OpenTelemetry).
+
+Canary kararları (Parça 4) tam olarak bu metriklerden beslenir: hata oranı/gecikme observability'den okunur.
+
+<Callout type="ipucu">
+**Pro Mod (gerçek yığını ayağa kaldır):** Tüm sistemi kendi makinende çalıştır:
+
+```bash
+docker compose up --build              # web + worker + db + redis
+curl http://localhost:8000/saglik      # health ucu 200 mu?
+alembic upgrade head                   # expand migration
+```
+
+Üretimde: CI/CD imajı build edip registry'ye push eder; **Cloud Run/ECS/K8s** canary ile deploy eder; **Prometheus+Grafana** metrikleri toplar; eşik aşılınca otomatik **rollback** tetiklenir. Tüm parçalar (Docker, CI/CD, güvenlik, observability) tek akışta birleşir.
+</Callout>
+
+## ✅ Kontrol Listesi
+Production capstone'unu işaretle:
+
+- [ ] İmaj **multi-stage** mı? (build/runtime ayrı → küçük, güvenli)
+- [ ] Container **root olmayan** kullanıcıyla mı çalışıyor?
+- [ ] CI/CD'de **quality + security gate** + **Trivy** var mı?
+- [ ] Migration **zero-downtime** (expand-contract) mı?
+- [ ] Deploy **canary** mı, **otomatik rollback** var mı?
+- [ ] `/saglik` ucu tüm bileşenleri (db, redis, worker) kontrol ediyor mu?
+- [ ] **Observability** kurulu mu? (metrik + log + trace)
+- [ ] Bulut erişimi **OIDC** ile keysiz mi, sırlar yönetiliyor mu?
+- [ ] Canary kararları gerçek **metriklerden** mi besleniyor?
+
+## 📝 Özet
+- Capstone = **multi-stage imaj + full CI/CD + zero-downtime migration + canary + observability** tek sistemde
+- **Multi-stage Dockerfile:** build/runtime ayrımı → küçük, root olmayan, sağlık-kontrollü imaj
+- Yığın: **FastAPI + Postgres + Redis + worker**; `/saglik` ucu tüm bileşenleri doğrular
+- Tek **release kararı**: gate → imaj tarama → health → canary; biri kırmızıysa dur/rollback
+- **Observability** (metrik/log/trace) canary kararlarını besler; servis canlıdan sonra da izlenir
+- Faz I-DevOps'un tüm parçaları (Linux/uv, Docker, CI/CD, güvenlik, observability) **tek orkestrada** birleşir
+- Senior'luk tek aracı değil, **uçtan uca akışı** güvenle yönetmektir

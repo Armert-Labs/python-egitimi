@@ -1,0 +1,119 @@
+---
+title: Alerting Derinliği ve On-Call Kültürü
+description: symptom vs cause alarm, alert fatigue, on-call rotasyonu, runbook ve blameless post-mortem
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Sağlıklı **alerting** (uyarı) ve **on-call** (nöbet) kültürünü öğreneceksin: belirti mi sebep mi üzerinden alarm (symptom vs cause), **alert fatigue** (alarm yorgunluğu), nöbet rotasyonu, **runbook** (müdahale rehberi) ve **blameless post-mortem** (suçsuz olay analizi). Doğru alarm kurmak teknik kadar **operasyonel kültür** işidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane acil servis triyajı:** Her gelen "acil" değildir. Bir triyaj hemşiresi kimin **hemen** doktora gideceğine (page — telefon çaldıran alarm), kimin bekleyebileceğine (ticket — kayıt) karar verir. Nöbetçi doktorun elinde bir **protokol kâğıdı** vardır (runbook): "şu belirtide şu adımları uygula." Kritik bir vakadan sonra ekip oturup ne olduğunu **kimseyi suçlamadan** gözden geçirir (blameless post-mortem) ki bir dahakine daha iyi olsun. İyi alerting tam olarak budur.
+</Callout>
+
+## 📖 Kavram
+**Symptom-based vs cause-based (belirti mi, sebep mi):** **Belirti** (symptom) kullanıcıya dokunan şeydir: "istekler hata alıyor", "sayfa yavaş". **Sebep** (cause) iç teknik durumdur: "CPU %90". İnsanı uyandıran alarmlar **belirtiye** bağlanır — CPU yüksek ama kullanıcı hiç etkilenmiyorsa gece kimseyi kaldırma. Sebep, alarm çaldıktan sonra **araştırılacak** şeydir.
+
+**Alert fatigue (alarm yorgunluğu):** Çok sayıda gereksiz/yanlış alarm gelirse ekip duyarsızlaşır ve alarmlara bakmayı bırakır — sonra **gerçek** olayı kaçırır. Az ama anlamlı alarm, çok ama gürültülü alarmdan iyidir.
+
+**Severity tiers (önem seviyeleri):**
+- **Page** (telefonu çaldıran): hemen müdahale gerek, kullanıcı acı çekiyor
+- **Ticket** (kayıt/bildirim): yarın bakılabilir
+- **Log/dashboard** (sadece kayıt): bilgi amaçlı, alarm değil
+
+**On-call rotation (nöbet rotasyonu):** Kimin ne zaman nöbette olduğu sırayla paylaşılır. **Primary** (birincil) ilk yanıt verir; ulaşılamazsa **secondary**'ye veya yöneticiye **eskalasyon** olur. Nöbet **insani** olmalı: kimse sürekli ve uykusuz nöbet tutmaz, yoksa tükenir.
+
+**Runbook (müdahale rehberi):** "Bu alarm çalınca ne yapılır" diye adım adım yazılı rehber: nasıl teşhis edilir, nasıl geçici çözüm uygulanır, kim aranır. Gece yarısı uyanan kişinin sıfırdan düşünmesini engeller.
+
+**Post-mortem (olay sonrası analiz):** Olay bittikten sonra yapılan yazılı değerlendirme: zaman çizelgesi, kök neden, etki, **eylem maddeleri**. **Blameless** (suçsuz) olmalı — amaç kişiyi cezalandırmak değil, **sistemi** düzeltmektir; insanlar suçlanırsa gerçeği saklar.
+
+**Burn-rate alarm (SLO bağlantısı):** "Şu an 1 hata oldu" zayıf bir sinyaldir. Daha iyisi: "hata bütçemizi **ne kadar hızlı** tüketiyoruz?" Hızlı yanma → page, yavaş yanma → ticket.
+
+## ▶️ Canlı Örnek: Burn-rate ile alarm kararı
+
+SLO %99.9 ise izin verilen hata oranı binde birdir (0.001). Gerçek hata oranını buna bölünce **yanma hızını** (burn rate) buluruz: bütçeyi normalin kaç katı hızla tüketiyoruz?
+
+<PyCell code={`def yanma_hizi(gercek_hata_orani, izin_hata_orani):
+    if izin_hata_orani == 0:
+        return float("inf") if gercek_hata_orani > 0 else 0.0
+    return gercek_hata_orani / izin_hata_orani
+
+izin = 0.001  # SLO %99.9 -> binde bir hataya izin var
+senaryolar = [0.0005, 0.001, 0.002, 0.014]
+
+for g in senaryolar:
+    hiz = yanma_hizi(g, izin)
+    if hiz >= 14:
+        karar = "PAGE  (hizli yanma: butce saatler icinde biter)"
+    elif hiz >= 1:
+        karar = "TICKET(butceyi asiyoruz ama yavas)"
+    else:
+        karar = "sorun yok"
+    print(f"hata_orani={g:.4f}  yanma_hizi={hiz:5.1f}x  -> {karar}")`} />
+
+Aynı eşik tek bir "hata oldu" alarmından çok daha sağlıklıdır: küçük dalgalanmalar page üretmez, ama bütçeyi hızla yiyen gerçek bir olay anında telefonu çaldırır.
+
+## 📄 Gerçek araç: Alertmanager kuralı (statik)
+
+```yaml
+groups:
+  - name: slo-alarmlari
+    rules:
+      - alert: HizliButceYanmasi
+        expr: hata_orani / 0.001 >= 14    # 14x burn rate
+        for: 5m
+        labels:
+          severity: page                  # telefonu caldir
+        annotations:
+          runbook: "https://wiki/runbooks/yuksek-hata-orani"
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Yönlendirme ve nöbet için **Alertmanager** (Prometheus), **PagerDuty** veya **Opsgenie** kullanılır: alarmı doğru kişiye yönlendirir, yanıt yoksa eskale eder, sessize alma (silence) ve gruplama yapar. Her alarm `annotations.runbook` ile bir müdahale rehberine bağlanmalıdır — alarm çalınca kişi "ne yapacağım?" diye düşünmesin.
+</Callout>
+
+## 🔬 Adım adım (bir olayın akışı)
+1. **Alarm çalar (page):** Belirtiye dayalı, eyleme dönük bir alarm primary'yi uyandırır.
+2. **Ack (sahiplen):** Nöbetçi alarmı üstlenir; ikinci kişi devreye girmesin diye işaretler.
+3. **Teşhis (runbook):** Runbook adımlarıyla log + metric + trace'e bakıp kök nedene iner.
+4. **Mitigate (geçici çözüm):** Önce kullanıcının acısını dindir (rollback, ölçek artır, devre kes) — kalıcı çözüm sonra.
+5. **Resolve (kapat):** Belirti düzelince olayı kapat.
+6. **Post-mortem:** Zaman çizelgesi, kök neden, eylem maddeleri — **suçsuz** dille yaz, takip et.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sebep (cause) üzerinden page atmak:** "CPU %90" diye telefon çaldırmak, kullanıcı hiç etkilenmese de geceleri ekibi yıpratır. Önce **kullanıcıya dokunan belirtiye** (hata oranı, gecikme) page bağla; CPU gibi sebepler dashboard/araştırma içindir.
+</Callout>
+
+<Callout type="uyari">
+**Runbook'suz alarm:** Çalınca ne yapılacağı belli olmayan alarm, gece yarısı paniğe yol açar. Her page'lik alarmın bir runbook linki olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Suçlayıcı post-mortem:** "Kim bu butona bastı?" kültürü, insanların hatayı gizlemesine yol açar ve öğrenmeyi öldürür. Post-mortem **blameless** olmalı; hedef kişi değil, sürecin/sistemin düzeltilmesidir.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/alerting-ve-on-call/ex1"
+  prompt="alarm_yonlendir(kullanici_etkili, onem) yaz: kullanici_etkili False ise her zaman 'log' dondur. kullanici_etkili True ve onem 'yuksek' ise 'page'; onem 'yuksek' degilse 'ticket' dondur. (symptom-based: yalnizca kullaniciya dokunan seyler page/ticket olur.)"
+  starterCode={`def alarm_yonlendir(kullanici_etkili, onem):\n    # kullaniciyi etkilemiyorsa log; etkiliyorsa oneme gore page/ticket\n    pass`}
+  tests={`assert alarm_yonlendir(True, "yuksek") == "page"\nassert alarm_yonlendir(True, "dusuk") == "ticket"\nassert alarm_yonlendir(False, "yuksek") == "log"\nassert alarm_yonlendir(False, "dusuk") == "log"`}
+  hintOnFail={`def alarm_yonlendir(kullanici_etkili, onem):\n    if not kullanici_etkili:\n        return "log"\n    return "page" if onem == "yuksek" else "ticket"`}
+  solution={`def alarm_yonlendir(kullanici_etkili, onem):\n    if not kullanici_etkili:\n        return "log"\n    return "page" if onem == "yuksek" else "ticket"`}
+/>
+
+## 📝 Özet
+- **Symptom üzerinden** page at (kullanıcıya dokunan belirti); **cause** (CPU vb.) araştırma içindir
+- **Severity tiers:** page (hemen) / ticket (yarın) / log (bilgi) — her şeyi "acil" yaparsan hiçbiri acil olmaz
+- **Alert fatigue:** çok yanlış alarm ekibi duyarsızlaştırır; az ama anlamlı alarm kur
+- **On-call** rotasyonu insani olmalı; primary/secondary + eskalasyon; her alarmın bir **runbook**'u olsun
+- **Blameless post-mortem:** suçlama değil, sistemi düzeltme; **burn-rate** alarmı tek "hata oldu"dan iyidir

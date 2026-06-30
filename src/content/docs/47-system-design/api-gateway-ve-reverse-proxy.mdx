@@ -1,0 +1,125 @@
+---
+title: API Gateway ve Reverse Proxy
+description: "API gateway / reverse proxy derinliği: L7 routing, upstream timeout, connection draining, request buffering, rate limit"
+sidebar:
+  order: 3.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**API gateway** ve **reverse proxy**'yi (ters vekil) derinlemesine öğreneceksin: mikroservis dünyasının **giriş kapısı**. nginx/Envoy/Traefik gibi araçların yaptığı **L7 (uygulama katmanı) routing**, **upstream timeout** (arka servise süre sınırı), **connection draining** (bağlantı boşaltma), **request buffering** (istek tamponlama) ve **rate limit**'i göreceksin. Staff mühendis trafiği burada tasarlar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otelin lobi resepsiyonu:** Otele gelen herkes önce resepsiyona (reverse proxy) uğrar. Resepsiyon, misafiri doğru kata/odaya yönlendirir (routing), kimliğini kontrol eder (auth), çok soru soranı sınırlar (rate limit) ve odadaki görevli meşgulse "biraz bekleyin" der (timeout/buffer). Misafir hangi odanın boş olduğunu, kaç oda olduğunu bilmez — sadece resepsiyonu görür. İşte gateway budur: tüm trafiğin tek, akıllı giriş noktası.
+</Callout>
+
+## 📖 Kavram
+**Reverse proxy**, istemcilerden gelen istekleri alıp arkadaki sunuculara (**upstream**) ileten ve cevabı geri taşıyan aracıdır. İstemci yalnızca proxy'yi görür. **API gateway**, reverse proxy'nin üstüne API'ye özel akıl ekler: kimlik doğrulama, rate limit, istek dönüştürme, birden çok servisi tek API gibi sunma.
+
+### L4 vs L7
+- **L4 (taşıma katmanı):** Sadece IP/port'a bakar; içeriği görmez. Hızlı ama "akılsız".
+- **L7 (uygulama katmanı):** HTTP içeriğini (yol, başlık, host) görür. Yola göre yönlendirme, başlık ekleme, içeriğe göre karar — gateway burada çalışır.
+
+### Temel yetenekler
+- **L7 routing:** `/api/odeme` → ödeme servisi, `/api/kullanici` → kullanıcı servisi. Path/host/header'a göre upstream seçer.
+- **Upstream timeout:** Arka servis yavaşsa sonsuza bekleme; `connect`, `read`, `send` için ayrı timeout'lar. Yoksa tek yavaş servis tüm gateway bağlantılarını kilitler.
+- **Connection draining:** Bir upstream'i kapatırken (deploy/scale-down) yeni istek **gönderme**, ama süren isteklerin **bitmesini bekle**. Böylece kesinti olmaz.
+- **Request buffering:** Yavaş istemcinin gövdesini proxy tamponlar, tamamlanınca upstream'e iletir; upstream worker'ı yavaş istemciyle meşgul olmaz.
+- **Rate limit / health check / TLS termination:** Hız sınırı, sağlıksız upstream'i devreden çıkarma, TLS'i kenarda sonlandırma.
+
+## 📄 Canlı Örnek (L7 path routing)
+
+Gateway'in kalbi: yola göre upstream seçmek. Saf Python ile **prefix tabanlı** yönlendiriciyi canlandıralım (gerçek ağ yok).
+
+<PyCell code={`# Kurallar onceliklidir: daha ozgul on-ekler ustte, genel olan altta
+kurallar = [
+    ("/api/odeme",     "odeme-servisi"),
+    ("/api/kullanici", "kullanici-servisi"),
+    ("/api",           "genel-servis"),
+    ("/",              "statik-site"),
+]
+
+def yonlendir(yol):
+    for on_ek, upstream in kurallar:
+        if yol.startswith(on_ek):
+            return upstream
+    return "404-bulunamadi"
+
+for yol in ["/api/odeme/123", "/api/kullanici/me", "/api/saglik", "/hakkinda"]:
+    print(f"{yol:22s} -> {yonlendir(yol)}")`} />
+
+`/api/odeme/123` en özgül kurala düşer; `/api/saglik` ise genel `/api` kuralına. Kural sırası önemlidir.
+
+## 📄 Komut / Yapılandırma (nginx örneği)
+
+Gerçek bir reverse proxy yapılandırması (statik örnek — gateway tarayıcıda çalışmaz):
+
+```nginx
+upstream odeme_servisi {
+    server 10.0.0.11:8000;
+    server 10.0.0.12:8000;        # iki kopya: yuk dengeleme
+}
+
+server {
+    listen 443 ssl;
+
+    location /api/odeme/ {
+        proxy_pass http://odeme_servisi;
+        proxy_connect_timeout 2s;   # baglanma suresi
+        proxy_read_timeout 5s;      # cevap bekleme suresi (upstream timeout)
+        proxy_set_header X-Request-ID $request_id;   # izleme icin
+    }
+
+    limit_req zone=api burst=20 nodelay;   # rate limit
+}
+```
+
+## 🔬 Adım adım
+1. **Tek giriş kur:** Tüm dış trafik gateway'den geçsin; servisleri doğrudan internete açma.
+2. **L7 yönlendir:** Yol/host/header'a göre doğru upstream'i seç; kuralları **özgülden genele** sırala.
+3. **Timeout koy:** Her upstream çağrısına `connect/read/send` timeout'u ver; yavaş servisi izole et.
+4. **Buffer ve limit:** Yavaş istemciyi tamponla; kötüye kullanımı `limit_req` ile sınırla.
+5. **İz ekle:** Her isteğe `X-Request-ID` ata ve upstream'e ilet (dağıtık izleme için).
+6. **Zarif kapat:** Deploy/scale-down'da connection draining ile süren istekleri bitir, yenisini gönderme.
+
+<Callout type="ipucu">
+**Pro Mod:** Modern seçenekler: **Envoy** (yüksek performanslı, dinamik yapılandırma, service mesh temeli), **Traefik** (otomatik servis keşfi, container-native), **nginx** (klasik, kanıtlanmış). Kubernetes'te bu rolü **Ingress Controller** üstlenir. Yerelde denemek: `docker run -p 8080:80 -v ./nginx.conf:/etc/nginx/nginx.conf nginx`.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Upstream timeout koymamak:** Arka servis yavaşladığında proxy sonsuza bekler ve tüm bağlantı havuzu yavaş servise kilitlenir; gateway tümden cevap veremez (cascading failure). Her upstream'e **mutlaka** connect/read timeout koy.
+</Callout>
+
+<Callout type="uyari">
+**Yönlendirme kurallarını yanlış sıralamak:** Genel `/api` kuralını özgül `/api/odeme`'den **önce** koyarsan, `/api/odeme` hiç eşleşmez (genel kural önce yakalar). Kuralları her zaman **en özgülden en genele** sırala.
+</Callout>
+
+<Callout type="uyari">
+**Draining'siz kapatma:** Bir upstream'i deploy sırasında aniden kapatırsan, o an işlenen istekler **yarıda kesilir** (502/504). Önce yeni istek göndermeyi durdur (drain), süren isteklerin bitmesini bekle, sonra kapat — sıfır kesinti böyle olur.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/api-gateway-ve-reverse-proxy/ex1"
+  prompt="L7 yönlendirme yaz: 'yonlendir(kurallar, yol)' fonksiyonu; 'kurallar' (on_ek, hedef) ikililerinden oluşan bir listedir. 'yol', verilen ön-eklerden İLK eşleşenin hedefini döndürsün; hiçbiri eşleşmezse 'yok' döndürsün."
+  starterCode={`def yonlendir(kurallar, yol):\n    # yol, ilk eslesen on-ekin hedefini dondursun; yoksa 'yok'\n    ...`}
+  tests={`k = [("/api/odeme", "ODEME"), ("/api", "GENEL"), ("/", "SITE")]\nassert yonlendir(k, "/api/odeme/1") == "ODEME"\nassert yonlendir(k, "/api/x") == "GENEL"\nassert yonlendir(k, "/hakkinda") == "SITE"\nassert yonlendir([], "/x") == "yok"`}
+  hintOnFail={`for on_ek, hedef in kurallar: if yol.startswith(on_ek): return hedef; sonra return "yok"`}
+  solution={`def yonlendir(kurallar, yol):\n    for on_ek, hedef in kurallar:\n        if yol.startswith(on_ek):\n            return hedef\n    return "yok"`}
+/>
+
+## 📝 Özet
+- **Reverse proxy:** istemci ile upstream'ler arasında aracı; istemci yalnızca proxy'yi görür
+- **API gateway:** reverse proxy + API aklı (auth, rate limit, dönüştürme, tek API cephesi)
+- **L7 routing:** HTTP yol/host/header'a göre upstream seç; kuralları **özgülden genele** sırala
+- **Upstream timeout:** her arka çağrıya süre sınırı; yavaş servisi izole et (yoksa cascading failure)
+- **Connection draining:** kapatırken yeni istek gönderme, süreni bitir → sıfır kesinti
+- **Request buffering + rate limit** kenarda yapılır; her isteğe `X-Request-ID` ekleyip izlenebilirlik kazandır
+- Araçlar: nginx, **Envoy**, **Traefik**; K8s'te **Ingress Controller**

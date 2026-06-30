@@ -1,0 +1,200 @@
+---
+title: "Proje: Tam Gözlemlenebilir Servis"
+description: "Structured log + /metrics (Prometheus) + OTel trace + bir alert kuralı, ardından simüle incident teşhisi"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gözlemlenebilirliğin **üç direğini** ve alerting'i tek bir serviste birleştireceksin: **yapılandırılmış log**, **`/metrics`** (Prometheus), **OTel trace** ve bir **alert kuralı**. Sonunda simüle bir **incident** (olay) üzerinde log + metric + trace'i birlikte okuyarak teşhis yapacaksın — gerçek hayatta nöbetçinin yaptığı tam olarak budur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçak kokpitini kurmak:** Önceki derslerde kokpitin göstergelerini tanıdın; şimdi **kuruyoruz**. Kara kutu her olayı yazar (log), göstergeler anlık sağlığı gösterir (metric), uçuş rotası kaydı yolculuğu izler (trace), ve tehlike anında bir **alarm** çalar (alert). Bir sorun çıktığında pilot bu üçüne birden bakıp "ne oldu, ne kadar kötü, tam nerede?" sorularını saniyede cevaplar. Bu proje o kokpiti baştan döşemektir.
+</Callout>
+
+## 📦 Proje Planı
+
+```text
+SERVIS her istegi islerken:
+   -> LOG     : yapilandirilmis JSON (olay + trace_id)
+   -> METRIC  : counter (istek/hata) + histogram (gecikme) -> /metrics
+   -> TRACE   : span agaci (istek -> auth -> db -> sablon)
+   -> ALERT   : burn-rate kurali (hata butcesi hizli yaniyorsa page)
+
+INCIDENT aninda:
+   -> METRIC p99 sicradi + hata artti  (NE KADAR kotu?)
+   -> TRACE  en yavas span'i gosterir   (TAM NEREDE?)
+   -> LOG    trace_id ile detayi verir   (NE oldu?)
+```
+
+## 🧩 Parça 1 — Yapılandırılmış log (çalıştırılabilir)
+
+Her log satırı JSON'dur ve isteğin **trace_id**'sini taşır — böylece log ile trace birbirine bağlanır.
+
+<PyCell code={`import logging, json
+
+logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
+logger = logging.getLogger("servis")
+
+def log_olay(olay, trace_id, **alanlar):
+    logger.info(json.dumps({"olay": olay, "trace_id": trace_id, **alanlar}, ensure_ascii=False))
+
+log_olay("istek_basladi", trace_id="abc123", yol="/odeme")
+log_olay("hata", trace_id="abc123", mesaj="connection pool exhausted", servis="db")`} />
+
+## 🧩 Parça 2 — /metrics (çalıştırılabilir mini-registry)
+
+Gerçekte `prometheus_client` kullanırsın; burada mantığı saf Python ile kurup **Prometheus metin formatında** `/metrics` çıktısı üretiyoruz.
+
+<PyCell code={`import math
+
+istek_toplam = 0
+hata_toplam = 0
+gecikmeler = []
+
+def kaydet(gecikme_ms, hata=False):
+    global istek_toplam, hata_toplam
+    istek_toplam += 1
+    if hata:
+        hata_toplam += 1
+    gecikmeler.append(gecikme_ms)
+
+def yuzdelik(degerler, p):
+    if not degerler: return 0
+    s = sorted(degerler)
+    return s[max(1, math.ceil(p / 100 * len(s))) - 1]
+
+# birkac istek simule et
+for ms in [30, 32, 28, 35, 900, 980]:
+    kaydet(ms, hata=(ms > 500))
+
+def metrics_metni():
+    return "\\n".join([
+        "# TYPE istek_toplam counter",
+        f"istek_toplam {istek_toplam}",
+        "# TYPE hata_toplam counter",
+        f"hata_toplam {hata_toplam}",
+        "# TYPE istek_p99_ms gauge",
+        f"istek_p99_ms {yuzdelik(gecikmeler, 99)}",
+    ])
+
+print(metrics_metni())`} />
+
+Prometheus bu metni `/metrics` ucundan scrape eder; Grafana ile grafiğe döker.
+
+## 🧩 Parça 3 — OTel trace (çalıştırılabilir mini tracer)
+
+İsteğin span ağacını kurup süreleri ölçüyoruz (gerçekte OTel + OTLP exporter).
+
+<PyCell code={`import time, contextlib
+
+spanlar = []
+
+@contextlib.contextmanager
+def span(ad):
+    bas = time.perf_counter()
+    kayit = {"ad": ad, "sure_ms": None}
+    spanlar.append(kayit)
+    try:
+        yield
+    finally:
+        kayit["sure_ms"] = (time.perf_counter() - bas) * 1000
+
+def bekle(ms):
+    son = time.perf_counter() + ms / 1000
+    while time.perf_counter() < son:
+        pass
+
+with span("istek"):
+    with span("auth"):
+        bekle(4)
+    with span("db_sorgu"):
+        bekle(45)      # darbogaz
+    with span("sablon"):
+        bekle(6)
+
+for s in spanlar:
+    print(f"{s['ad']:<10} {s['sure_ms']:6.1f} ms")`} />
+
+## 🧩 Parça 4 — Alert kuralı (statik + çalıştırılabilir)
+
+Prometheus alert kuralı (statik):
+
+```yaml
+- alert: HizliButceYanmasi
+  expr: hata_toplam / istek_toplam / 0.001 >= 14   # 14x burn rate
+  for: 5m
+  labels: { severity: page }
+  annotations: { runbook: "https://wiki/runbooks/yuksek-hata" }
+```
+
+Aynı kararı saf Python ile:
+
+<PyCell code={`def alarm_karari(hata, toplam, izin=0.001):
+    if toplam == 0:
+        return "veri yok"
+    hiz = (hata / toplam) / izin       # burn rate
+    if hiz >= 14:
+        return f"PAGE  (yanma {hiz:.0f}x)"
+    if hiz >= 1:
+        return f"TICKET(yanma {hiz:.1f}x)"
+    return f"sorun yok (yanma {hiz:.2f}x)"
+
+print("Saglikli :", alarm_karari(1, 1000))
+print("Incident :", alarm_karari(330, 1000))`} />
+
+## 🔍 Simüle Incident Teşhisi
+
+Şimdi üç direği birlikte okuyarak teşhis koyalım. Metric "ne kadar kötü", trace "tam nerede", log "ne oldu" der.
+
+<PyCell code={`import math
+
+# METRIC: son istekler -> p99 sicradi, hata orani yukseldi
+gecikmeler = [30, 32, 28, 35, 31, 900, 950, 1100, 980, 1050]
+hatalar, toplam = 8, 100
+def p(degerler, yuzde):
+    s = sorted(degerler)
+    return s[max(1, math.ceil(yuzde / 100 * len(s))) - 1]
+
+# TRACE: yavas istegin span agaci -> suclu db_sorgu
+spanlar = [
+    {"ad": "istek", "sure_ms": 1050},
+    {"ad": "auth", "sure_ms": 5},
+    {"ad": "db_sorgu", "sure_ms": 1010},   # darbogaz
+    {"ad": "sablon", "sure_ms": 8},
+]
+
+# LOG: ilgili yapilandirilmis satir
+log = {"olay": "hata", "trace_id": "abc123", "mesaj": "connection pool exhausted", "servis": "db"}
+
+print("METRIC p99 gecikme :", p(gecikmeler, 99), "ms  (normal ~35 ms)")
+print("METRIC hata orani  :", f"{hatalar / toplam:.0%}")
+en_yavas = max(spanlar[1:], key=lambda s: s["sure_ms"])
+print("TRACE  en yavas span:", en_yavas["ad"], en_yavas["sure_ms"], "ms")
+print("LOG    ipucu        :", log["mesaj"])
+print()
+print("TESHIS: p99 sicradi + hata artti -> TRACE db_sorgu'yu suclu gosteriyor")
+print("        -> LOG 'connection pool exhausted' -> DB baglanti havuzu kucuk")
+print("        Cozum: havuz boyutunu artir / yavas sorguyu indeksle")`} />
+
+İşte gözlemlenebilirliğin gücü: üç sinyal birbirini tamamladığında, teşhis dakikalar değil **saniyeler** sürer.
+
+## ✅ Kontrol Listesi
+- [ ] Her log **yapılandırılmış** (JSON) ve **trace_id** taşıyor
+- [ ] `/metrics` ucu counter (istek/hata) + histogram (gecikme/p99) yayınlıyor
+- [ ] Her istek bir **span ağacı** üretiyor; darboğaz trace'te görünüyor
+- [ ] **Burn-rate** alert kuralı var; hızlı yanmada page, yavaşta ticket
+- [ ] Log/metric/trace **trace_id** üzerinden birbirine bağlı (korelasyon)
+- [ ] Loglara ve span attribute'larına **secret/PII yazılmıyor**
+
+## 📝 Özet
+- Gözlemlenebilirliğin üç direği + alerting **tek serviste** birleştirildi
+- **Log** (ne oldu) JSON + trace_id; **metric** (ne kadar) `/metrics` + p99; **trace** (nerede) span ağacı
+- **Burn-rate** alert kuralı: hata bütçesi hızlı yanıyorsa page, yavaş yanıyorsa ticket
+- Incident teşhisi: metric "ne kadar kötü", trace "tam nerede", log "ne oldu" der — üçü birlikte
+- Üç sinyal **trace_id** ile korele olunca teşhis saniyeler sürer; secret/PII asla yazılmaz

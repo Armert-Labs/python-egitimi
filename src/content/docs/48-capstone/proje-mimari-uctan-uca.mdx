@@ -1,0 +1,188 @@
+---
+title: "Bitirme Projesi: Uçtan Uca Mimari"
+description: "İleri seviye dağıtık sistem capstone'u: FastAPI + Postgres + Redis + worker + outbox + observability + canary deploy birleşik mimari"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Temel backend projesinin (önceki ders) **üretim sınıfı** halini kuracaksın. Tek bir uygulama değil; bir **API**, kalıcı bir **veritabanı** (Postgres), bir **önbellek/kuyruk** (Redis), arka planda iş yapan bir **worker** ve bunları güvenle birbirine bağlayan **outbox** deseni. Üzerine 47. fazın **gözlemlenebilirlik** (observability) ve **kanarya dağıtım** (canary deploy) bilgisini koyarak gerçek bir dağıtık sistem ortaya çıkar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargo şirketi:** Şube (API) müşteriden paketi alır ve deftere yazar (Postgres). Ama "paketi aldım" bilgisini hemen merkeze telefonla bildirmeye kalkarsa, telefon o an çalışmıyorsa kayıt ile bildirim **birbirinden kopar**. Akıllı şube, paketi deftere yazarken **aynı kalemle** "merkeze bildirilecek" notunu da yan sayfaya (outbox — giden kutusu) düşer. Sonra bir kurye (worker) o sayfayı okuyup merkeze taşır. Böylece "deftere yazıldı ama bildirilmedi" ya da tersi **asla** olmaz.
+</Callout>
+
+## 📖 Kavram
+Sistemin parçaları ve her birinin görevi:
+
+- **FastAPI (API katmanı):** Dış istekleri karşılar, doğrular, veritabanına yazar. Hızlı yanıt verir; uzun işleri kendisi yapmaz.
+- **Postgres (kalıcı durum):** Tek **doğruluk kaynağı** (source of truth). Para, sipariş gibi kaybolmaması gereken her şey burada **transaction** (işlem — ya hep ya hiç) ile yazılır.
+- **Redis (önbellek + kuyruk):** Sık okunan veriyi **önbellekler** (cache) ve worker'a iş aktaran **kuyruk** görevi görür. Hız ve tampon sağlar.
+- **Worker (arka plan işçisi):** API'nin yanıtını bekletmemek için ağır işleri (e-posta, rapor, dış çağrı) **arka planda** yapar.
+- **Outbox (giden kutusu deseni):** Veritabanı yazımı ile "olay yayınla" adımını **tek transaction**'da birleştirir; böylece **dual-write** (çifte yazım) tutarsızlığını çözer.
+- **Observability (gözlemlenebilirlik):** **Log** (ne oldu), **metric** (ne kadar/ne hızda), **trace** (istek hangi servislerden geçti) üçlüsü. Sistemin içini dışarıdan görmeni sağlar.
+- **Canary deploy (kanarya dağıtım):** Yeni sürümü **önce küçük bir trafik dilimine** verip metrikleri izlemek; sorun yoksa kademeli olarak %100'e çıkarmak.
+
+Örnek proje: **Sipariş servisi** — sipariş alır (API), Postgres'e yazar, outbox üzerinden "sipariş_oluştu" olayını yayınlar, worker bu olayı işleyip stok düşer ve bildirim gönderir.
+
+## 📄 Mimari (uçtan uca akış)
+
+```text
+       istek
+         │
+         ▼
+   ┌───────────┐   yaz (tek transaction)   ┌──────────────┐
+   │  FastAPI  │ ─────────────────────────▶│   Postgres   │
+   │   (API)   │   siparis + outbox kaydi  │ siparis|outbox│
+   └───────────┘                           └──────┬───────┘
+         │ hizli yanit                             │ relay okur
+         ▼                                         ▼
+     kullanici                              ┌──────────────┐
+                                            │    Redis     │ kuyruk
+                                            └──────┬───────┘
+                                                   ▼
+                                            ┌──────────────┐
+                                            │   Worker     │ stok/bildirim
+                                            └──────────────┘
+
+ her ok uzerinde: log + metric + trace  (observability)
+ yeni surum: once %5 trafik (canary) -> izle -> %100
+```
+
+## 📄 API + Outbox Yazımı (statik — sunucu tarayıcıda çalışmaz)
+Kritik nokta: sipariş **ve** olay kaydı **aynı transaction** içinde yazılır. İkisi ya birlikte olur ya hiç olmaz:
+
+```python
+# app/routers/siparisler.py
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app import models, schemas
+import json, uuid
+
+router = APIRouter(prefix="/siparisler", tags=["siparisler"])
+
+@router.post("/", status_code=201)
+def siparis_olustur(veri: schemas.SiparisYaz, db: Session = Depends(get_db)):
+    siparis = models.Siparis(**veri.dict())
+    db.add(siparis)
+    db.flush()  # id uretilsin ama henuz commit yok
+
+    # AYNI transaction icinde outbox kaydi:
+    olay = models.Outbox(
+        olay_id=str(uuid.uuid4()),
+        tur="siparis_olustu",
+        govde=json.dumps({"siparis_id": siparis.id}),
+    )
+    db.add(olay)
+    db.commit()  # siparis + outbox ATOMIK olarak yazilir
+    return {"siparis_id": siparis.id}
+```
+
+## ▶️ Canlı Örnek — outbox desenini simüle et (sqlite3, gerçekten çalışır)
+Postgres tarayıcıda yok ama `sqlite3` yerleşiktir ve transaction mantığı aynıdır. Aşağıda sipariş + outbox tek transaction'da yazılır, sonra bir **relay** yayınlanmamış olayları okuyup işaretler. Tekrar çalıştırınca **aynı olay iki kez yayınlanmaz** (idempotent):
+
+<PyCell code={`import sqlite3, json, uuid
+
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE siparis(id INTEGER PRIMARY KEY, tutar REAL)")
+db.execute("""CREATE TABLE outbox(
+    olay_id TEXT PRIMARY KEY, tur TEXT, govde TEXT, yayinlandi INTEGER DEFAULT 0)""")
+
+def siparis_olustur(tutar):
+    cur = db.cursor()
+    try:
+        cur.execute("INSERT INTO siparis(tutar) VALUES(?)", (tutar,))
+        sid = cur.lastrowid
+        cur.execute("INSERT INTO outbox(olay_id, tur, govde) VALUES(?,?,?)",
+                    (str(uuid.uuid4()), "siparis_olustu", json.dumps({"siparis_id": sid})))
+        db.commit()          # siparis + outbox birlikte yazilir
+    except Exception:
+        db.rollback()        # biri patlarsa ikisi de geri alinir
+        raise
+    return sid
+
+def relay():
+    cur = db.cursor()
+    rows = cur.execute("SELECT olay_id, govde FROM outbox WHERE yayinlandi=0").fetchall()
+    for olay_id, govde in rows:
+        print("yayinlandi:", govde)               # gercekte Redis'e push
+        cur.execute("UPDATE outbox SET yayinlandi=1 WHERE olay_id=?", (olay_id,))
+    db.commit()
+
+siparis_olustur(150.0)
+siparis_olustur(99.0)
+print("--- 1. relay ---"); relay()
+print("--- 2. relay (tekrar) ---"); relay()   # bos: ayni olay tekrar yayinlanmaz`} />
+
+<Callout type="ipucu">
+Worker tarafında **idempotency** (aynı olayı iki kez işlemenin zararsız olması) şarttır: ağ aksaklığında bir olay iki kez teslim edilebilir. Worker, işlediği `olay_id`'leri bir kümede tutup tekrarı atlamalıdır — bir sonraki alıştırmada bunu yazacaksın.
+</Callout>
+
+## 📄 Kanarya Dağıtım (statik — strateji)
+Yeni sürümü tüm trafiğe birden vermek risklidir. Kademeli ver, metriği izle, kötüyse geri al:
+
+```text
+1. v2'yi devreye al ama trafigin sadece %5'ini yonlendir (canary)
+2. 10 dk izle: hata orani, p95 gecikme, 5xx sayisi
+3. Metrikler v1 ile ayni/iyiyse -> %25 -> %50 -> %100 kademeli artir
+4. Herhangi bir esik asilirsa -> aninda v1'e geri don (rollback)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Tüm yığını ayağa kaldırmak için `docker compose` kullan. Önce paketleri kur:
+
+```bash
+uv pip install fastapi uvicorn sqlalchemy psycopg2-binary redis celery
+```
+
+`docker-compose.yml` içinde `api`, `postgres`, `redis`, `worker` servislerini tanımla; worker için Celery/RQ kullan. Outbox relay'ini ya periyodik bir görev ya da Postgres `LISTEN/NOTIFY` ile tetikle. Trace için OpenTelemetry, metrik için Prometheus + Grafana ekle.
+</Callout>
+
+## 🔬 Adım adım
+1. **Çekirdek API + DB:** Önceki backend projesinden başla — sipariş CRUD'u Postgres'e yazsın. (→ FastAPI / ORM track'i)
+2. **Outbox tablosu:** Her durum değiştiren yazımı, **aynı transaction**'da bir `outbox` kaydıyla eşle. Dual-write'ı baştan engelle.
+3. **Relay + Redis:** Yayınlanmamış outbox kayıtlarını okuyup Redis kuyruğuna basan bir relay yaz.
+4. **Worker:** Kuyruktan olayı alıp işleyen (stok düş, bildirim gönder) **idempotent** bir worker yaz. (→ Eşzamanlılık track'i)
+5. **Önbellek:** Sık okunan veriyi Redis'te önbellekle; **cache invalidation** (önbellek tazeleme) kuralını belirle.
+6. **Observability:** Her isteğe **trace id** ekle, yapılandırılmış log bas, temel metrikleri (RED: Rate-Errors-Duration) topla. (→ System Design track'i)
+7. **SLO + dayanıklılık:** Timeout, retry (exponential backoff), circuit breaker ekle; bir SLO (örneğin p95 gecikme) belirle. (→ Resilience dersi)
+8. **Canary deploy:** Yeni sürümü önce küçük trafiğe ver, metrik eşiğiyle otomatik geri alma kur. (→ CI/CD track'i)
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dual-write tuzağı:** Önce Postgres'e yazıp **sonra ayrı bir çağrıyla** Redis/kuyruğa yazmak. İki yazım arası uygulama çökerse veri ile olay **kopar** — sipariş var ama bildirim hiç gitmez (ya da tersi). Çözüm: olayı **outbox** ile aynı transaction'da yaz, yayını sonra relay yapsın.
+</Callout>
+
+<Callout type="uyari">
+**Idempotent olmayan worker:** Kuyruklar "en az bir kez teslim" (at-least-once) garantisi verir; aynı olay iki kez gelebilir. Worker tekrarı yakalamazsa stok iki kez düşer, e-posta iki kez gider. Her olayın `olay_id`'sini kontrol et.
+</Callout>
+
+<Callout type="uyari">
+**Gözlemlenebilirlik olmadan dağıtmak:** Trace/metric/log yokken canary'nin "iyi mi kötü mü" olduğunu **anlayamazsın** — geri alma kararını neye göre vereceksin? Önce gözleri tak, sonra dağıt.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="48-capstone/proje-mimari-uctan-uca/ex1"
+  prompt="Idempotent worker mantigi: olaylari isle ama AYNI olay_id ikinci kez gelirse atla. isle(olaylar) -> islenen benzersiz olay_id'lerin listesini GELIS sirasina gore dondursun. Girdi: [{'id':'a'}, {'id':'b'}, {'id':'a'}] -> ['a','b']."
+  starterCode={`def isle(olaylar):\n    gorulen = set()\n    sonuc = []\n    # her olay icin: id daha once gorulmediyse isle ve ekle\n    ...`}
+  tests={`assert isle([{'id':'a'}, {'id':'b'}, {'id':'a'}]) == ['a', 'b']\nassert isle([]) == []\nassert isle([{'id':'x'}, {'id':'x'}, {'id':'x'}]) == ['x']`}
+  hintOnFail={`for o in olaylar:\n    if o['id'] not in gorulen:\n        gorulen.add(o['id'])\n        sonuc.append(o['id'])\nreturn sonuc`}
+  solution={`def isle(olaylar):\n    gorulen = set()\n    sonuc = []\n    for o in olaylar:\n        if o['id'] not in gorulen:\n            gorulen.add(o['id'])\n            sonuc.append(o['id'])\n    return sonuc`}
+/>
+
+## 📝 Özet
+- Üretim sınıfı backend: **FastAPI + Postgres + Redis + worker + outbox + observability + canary**
+- **Outbox deseni:** durum yazımı ile olay yayınını **tek transaction**'da birleştirir → dual-write tutarsızlığını çözer
+- **Relay** outbox'ı okuyup kuyruğa basar; **worker** olayı **idempotent** işler (at-least-once teslimat)
+- **Observability** (log + metric + trace) olmadan dağıtım kör uçuştur
+- **Canary deploy:** önce küçük trafik, metrik eşiğiyle otomatik geri alma
+- Sunucu/Postgres/Redis tarayıcıda çalışmaz; mantığı `sqlite3` ile simüle ettik, Pro Mod ile `docker compose` kullan

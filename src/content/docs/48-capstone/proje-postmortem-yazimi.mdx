@@ -1,0 +1,165 @@
+---
+title: "Proje: Post-Mortem Yazımı"
+description: Bir incident (olay) senaryosu için suçlamasız post-mortem yazma — zaman çizelgesi, kök neden (5 neden), MTTR, aksiyon maddeleri ve runbook
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu bir **proje** dersi: bir **incident** (olay — üretimde bir şeyin bozulması) senaryosu için **post-mortem** (olay sonrası analiz) yazacaksın. Log, trace ve metrikle olayı **teşhis edecek**, suçlamadan (blameless) kök nedeni bulacak, MTTR gibi metrikleri hesaplayacak ve aynı olayın tekrarını önleyen **aksiyon maddeleri** + **runbook** üreteceksin. Bu, 47. fazın gözlemlenebilirlik bilgisini **operasyonel olgunluğa** çeviren beceridir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçak kazası araştırması:** Bir uçak kazasından sonra amaç **pilotu hapse atmak değildir** — kara kutu okunur, olay dakika dakika yeniden kurulur ve "hangi sistem, hangi koşulda, neden bu sonucu doğurdu?" sorusu yanıtlanır. Çünkü asıl hedef **bir sonraki uçağın düşmemesidir**. Post-mortem de böyledir: kişi aramaz, **sistemi** sorgular. "Kim yaptı?" değil, "sistem nasıl olur da insan hatasının üretimi bozmasına izin verdi?" diye sorar.
+</Callout>
+
+## 📖 Plan ve Kavramlar
+Post-mortem'in temel kavramları:
+
+- **Incident (olay):** Kullanıcıyı etkileyen, beklenmeyen bir bozulma. Şiddetine göre **SEV** seviyesi verilir (SEV1 = en kritik).
+- **Blameless (suçlamasız) kültür:** Kişiyi değil **sistemi/süreci** sorgulamak. Suçlama, insanların hatayı **gizlemesine** yol açar; suçlamasızlık ise dürüst anlatımı ve gerçek öğrenmeyi getirir.
+- **Timeline (zaman çizelgesi):** Olayın başladığı an, fark edildiği an, müdahale ve çözüm anlarının **dakika dakika** sıralaması. Log/trace/metrik buradan beslenir.
+- **MTTD / MTTR:** **M**ean **T**ime **T**o **D**etect (fark etme süresi) ve **M**ean **T**ime **T**o **R**ecover (toparlanma süresi). Olgunluğun nicel ölçüsü.
+- **Kök neden — 5 Neden (5 Whys):** "Neden?" sorusunu ardı ardına ~5 kez sorarak yüzeysel belirtiden gerçek nedene inmek.
+- **Error budget (hata bütçesi):** SLO'nun izin verdiği toplam "bozuk olabilir" süresi. Olay bu bütçeden ne kadar yaktı?
+- **Aksiyon maddesi (action item):** Aynı olayı önleyecek, **sahibi ve tarihi belli**, somut iş. Belirsiz değil ("daha dikkatli olalım"), ölçülebilir ("readiness check'e DB kontrolü ekle").
+- **Runbook:** Olay tekrarlarsa **adım adım** ne yapılacağını anlatan operasyon kılavuzu.
+
+## 📄 Post-Mortem Şablonu (statik — projende doldur)
+
+```text
+# Post-Mortem: <kisa baslik>
+
+Tarih: 2026-06-29   Siddet: SEV2   Sure: 47 dk   Yazan: <ad>
+
+## Ozet (1 paragraf)
+Ne oldu, kim etkilendi, ne kadar surdu.
+
+## Etki
+- Etkilenen kullanici/istek sayisi, gelir/itibar etkisi
+- Hata butcesinden yakilan sure
+
+## Zaman Cizelgesi (UTC)
+10:00  ilk hatali istekler basladi (metrik: 5xx tirmandi)
+10:12  alarm tetiklendi, nobetci uyarildi (MTTD = 12 dk)
+10:20  kok neden bulundu (trace: db pool tukendi)
+10:47  duzeltme uygulandi, metrikler normale dondu (MTTR = 47 dk)
+
+## Kok Neden (5 Neden)
+1. Neden 5xx artti?    -> istekler db baglantisi bekledi
+2. Neden bekledi?      -> pool (5) tukenmisti
+3. Neden tukendi?      -> trafik 4 kat artti, pool sabitti
+4. Neden sabitti?      -> kapasite planlamasi yapilmamisti
+5. Neden yapilmamisti? -> yuk testi surece dahil degildi  <-- KOK NEDEN
+
+## Ne Iyi Gitti / Ne Kotu Gitti
++ alarm hizli tetiklendi
+- pool boyutu izlenmiyordu, kor noktaydi
+
+## Aksiyon Maddeleri (sahip + tarih)
+[ ] DB pool boyutunu metrik panosuna ekle      — Ali  — 07-05
+[ ] Surece yuk testi kapisi ekle               — Ayse — 07-12
+[ ] Pool auto-scaling arastir                  — Ali  — 07-20
+
+## Runbook (tekrarlarsa)
+1. Pano: "db_pool_kullanim" %90 ustunde mi?
+2. Evetse pool'u gecici buyut (env: DB_POOL=20), deploy
+3. Trafik kaynagini kontrol et (anormal mi, saldiri mi?)
+```
+
+## ▶️ Canlı Örnek — incident metriklerini hesapla (gerçekten çalışır)
+Zaman çizelgesinden MTTD, MTTR ve süreyi otomatik çıkar. Dakikaları elle saymak yerine hesapla:
+
+<PyCell code={`from datetime import datetime
+
+def dk(t):
+    return datetime.strptime(t, "%H:%M")
+
+cizelge = {
+    "basladi":   "10:00",   # olay basladi
+    "fark":      "10:12",   # fark edildi / alarm
+    "cozuldu":   "10:47",   # tamamen toparlandi
+}
+
+basladi = dk(cizelge["basladi"])
+fark    = dk(cizelge["fark"])
+cozuldu = dk(cizelge["cozuldu"])
+
+mttd = (fark - basladi).seconds // 60       # fark etme suresi
+mttr = (cozuldu - basladi).seconds // 60    # toparlanma suresi
+print(f"MTTD (fark etme)   : {mttd} dk")
+print(f"MTTR (toparlanma)  : {mttr} dk")
+
+# Aylik hata butcesi: SLO %99.9 -> ayda ~43 dk bozuk olabilir
+butce_dk = 43
+yakim_yuzde = mttr / butce_dk * 100
+print(f"Bu olay aylik hata butcesinin %{yakim_yuzde:.0f}'ini yakti")`} />
+
+## ▶️ Canlı Örnek — aksiyon maddelerini doğrula (gerçekten çalışır)
+İyi bir aksiyon maddesinin **sahibi** ve **tarihi** olmalı. Eksikleri otomatik yakala:
+
+<PyCell code={`aksiyonlar = [
+    {"is": "pool metrigi ekle", "sahip": "Ali",  "tarih": "2026-07-05"},
+    {"is": "daha dikkatli ol",  "sahip": None,    "tarih": None},
+    {"is": "yuk testi kapisi",  "sahip": "Ayse", "tarih": "2026-07-12"},
+]
+
+def gecersizler(liste):
+    kotu = []
+    for a in liste:
+        if not a["sahip"] or not a["tarih"]:
+            kotu.append(a["is"])
+    return kotu
+
+eksik = gecersizler(aksiyonlar)
+print("Sahibi/tarihi eksik (gecersiz) aksiyonlar:", eksik)
+print("Sonuc:", "TUMU gecerli" if not eksik else "DUZELT: yukaridakiler belirsiz")`} />
+
+## 🔬 Adım adım (proje rehberi)
+1. **Senaryo seç:** Gerçek ya da kurgu bir olay belirle (örnek: "trafik 4 katına çıkınca DB pool tükendi, 47 dk boyunca %30 istek 5xx aldı").
+2. **Veriyi topla:** Olayın izlerini topla — **metrik** (5xx grafiği), **log** (hata satırları), **trace** (isteğin nerede takıldığı). Bunlar çizelgenin kanıtıdır.
+3. **Zaman çizelgesi kur:** Başlama, fark etme, müdahale, çözüm anlarını dakika dakika yaz. MTTD ve MTTR'yi hesapla.
+4. **Etkiyi ölç:** Kaç kullanıcı/istek etkilendi, hata bütçesinden ne kadar yandı?
+5. **Kök nedeni bul (5 Neden):** Belirtiden ("5xx arttı") başlayıp "neden?" diye ineceğin yere kadar git — gerçek neden çoğu zaman **süreçtedir**, kişide değil.
+6. **Suçlamasız yaz:** "X kişi yanlış deploy etti" yerine "deploy süreci yanlış config'i yakalayamadı" de. Sistemi sorgula.
+7. **Aksiyon maddeleri çıkar:** Her birinin **sahibi ve tarihi** olsun; tekrarı **gerçekten** önlesin (kök nedene dokunsun).
+8. **Runbook yaz:** Olay tekrarlarsa nöbetçinin izleyeceği adım adım kılavuzu ekle.
+9. **Paylaş:** Post-mortem'i ekibe açık yaz; öğrenme paylaşıldıkça değer kazanır.
+
+## 📋 Kontrol Listesi
+
+```text
+[ ] Zaman cizelgesi dakika dakika, log/trace/metrik ile desteklendi
+[ ] MTTD ve MTTR hesaplandi
+[ ] Etki (kullanici/istek + hata butcesi) olculdu
+[ ] Kok neden 5-Neden ile bulundu (belirti degil)
+[ ] Dil SUCLAMASIZ (kisi degil sistem/surec)
+[ ] Her aksiyon maddesinin sahibi + tarihi var
+[ ] Runbook (tekrarlarsa ne yapilir) yazildi
+[ ] Ekiple paylasildi
+```
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Suçlu aramak:** "Bunu kim yaptı?" sorusu insanları **savunmaya** ve gerçeği gizlemeye iter; bir dahaki olayda kimse dürüst anlatmaz. Doğru soru "**sistem** nasıl bu hataya izin verdi?"dir. Suçlamasızlık zayıflık değil, en hızlı öğrenme yoludur.
+</Callout>
+
+<Callout type="uyari">
+**Belirsiz aksiyon maddesi:** "Daha dikkatli olalım", "iletişimi artıralım" gibi maddeler **ölçülemez** ve hiçbir şeyi değiştirmez. Her madde somut, **sahibi ve tarihi belli** ve kök nedene dokunan bir iş olmalı — yoksa aynı olay geri gelir.
+</Callout>
+
+<Callout type="uyari">
+**Belirtide durmak:** "5xx arttı, sunucuyu yeniden başlattık, düzeldi" bir kök neden değildir — sadece yangını söndürdün, kibriti bulmadın. **5 Neden** ile gerçek nedene (kapasite planı yok, yük testi süreçte değil) inmezsen olay tekrarlar.
+</Callout>
+
+## 📝 Özet
+- **Post-mortem:** olay sonrası, **suçlamasız** öğrenme belgesi (uçak kazası araştırması gibi)
+- **Timeline**'ı log/trace/metrik ile dakika dakika kur; **MTTD** ve **MTTR**'yi hesapla
+- Etkiyi ölç: kullanıcı/istek + **hata bütçesinden** yakılan süre
+- Kök nedeni **5 Neden** ile bul; gerçek neden genelde **süreçte**, kişide değil
+- Aksiyon maddeleri **somut + sahip + tarih** olmalı; runbook tekrarı yönetir
+- Dil **suçlamasız** olur — suçlama gerçeği gizletir, öğrenmeyi öldürür

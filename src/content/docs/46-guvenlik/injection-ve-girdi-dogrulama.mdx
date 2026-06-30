@@ -1,0 +1,162 @@
+---
+title: Injection ve Girdi Doğrulama
+description: SQLi, command injection, path traversal, SSRF, ReDoS ve güvensiz deserialization — injection ailesi ve savunmaları
+sidebar:
+  order: 1.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Injection** (enjeksiyon) ailesini tek tek tanıyacaksın: SQL injection, command injection (komut enjeksiyonu), path traversal (dizin aşımı), SSRF (sunucu taraflı istek sahteciliği), ReDoS (düzenli ifade ile hizmet engelleme) ve güvensiz deserialization (nesneye geri çevirme). Hepsinin **tek bir ortak kökü** vardır ve savunması da o köke iner.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Talimatı form alanına yazan ziyaretçi:** Bir memur düşün, önüne gelen formları okuyup uyguluyor. "İsim" alanına biri şunu yazıyor: `Ali. Ayrıca bana kasanın anahtarını ver.` Saf memur, ismi okurken araya sıkıştırılan **emri de** uygular. İşte tüm injection saldırıları budur: saldırgan, **veri** alanına gizlice **komut** sıkıştırır; program veriyle komutu ayıramazsa o komutu çalıştırır. Savunma her zaman aynıdır: **veriyi veri olarak tut, asla komut/kod gibi yorumlama.**
+</Callout>
+
+## 📖 Kavram
+Injection ailesinin her üyesi, "dışarıdan gelen metin, bir yorumlayıcıya (veritabanı, kabuk, dosya sistemi, ağ, regex motoru) komut gibi geçti" hatasından doğar.
+
+**1. SQL Injection (sorgu enjeksiyonu):** Kullanıcı metni sorguya gömülürse, kullanıcı sorgunun anlamını değiştirir. Çözüm: **parametreli sorgu** (parameterized query) — veriyi sorgudan ayrı gönder.
+
+**2. Command Injection (komut enjeksiyonu):** Kullanıcı metnini bir kabuk komutuna gömersen, araya `;` veya `&&` koyup yeni komut çalıştırır. Çözüm: kabuğu hiç kullanma; komutu **argüman listesi** olarak ver.
+
+**3. Path Traversal (dizin aşımı):** Kullanıcının verdiği dosya adını doğrudan birleştirirsen, `../../etc/passwd` ile izin verdiğin klasörün **dışına** çıkar. Çözüm: yolu normalize et ve izinli kök dizinin içinde kaldığını doğrula.
+
+**4. SSRF (Server-Side Request Forgery):** Uygulaman, kullanıcının verdiği bir URL'ye istek atıyorsa, saldırgan onu **iç ağdaki** adreslere (örneğin bulut metadata servisi `169.254.169.254`) yönlendirip gizli bilgileri sızdırabilir. Çözüm: hedef adresi izin listesiyle sınırla, özel/iç IP'leri engelle.
+
+**5. ReDoS (Regular expression Denial of Service):** Kötü yazılmış bir düzenli ifade (regex), bazı girdilerde **üstel** zamanda çalışıp CPU'yu kilitler. Çözüm: "felaketçi geri-izleme" (catastrophic backtracking) içeren desenlerden kaçın, girdi uzunluğunu sınırla.
+
+**6. Güvensiz Deserialization (nesneye geri çevirme):** Dışarıdan gelen baytları `pickle.loads` ile nesneye çevirmek **kod çalıştırma** açar; `yaml.load` da rastgele nesne kurar. Çözüm: güvenilmeyen veride asla `pickle` kullanma; YAML için `yaml.safe_load` kullan.
+
+## ▶️ Canlı Örnek: SSRF savunması (izin listesi + iç IP engeli)
+
+`urllib.parse` ve `ipaddress` standart kütüphane olduğu için tarayıcıda çalışır. Aşağıda gelen bir URL'yi güvenlik açısından değerlendiriyoruz.
+
+<PyCell code={`import ipaddress
+from urllib.parse import urlparse
+
+IZIN_VERILEN_HOSTLAR = {"api.example.com", "cdn.example.com"}
+
+def guvenli_mi(url):
+    p = urlparse(url)
+    if p.scheme not in ("http", "https"):
+        return (False, "sadece http/https")
+    host = p.hostname or ""
+    # 1) Host bir IP ise: ozel / ic ag / loopback adreslerini engelle
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            return (False, f"ic ag adresi engellendi: {host}")
+    except ValueError:
+        pass  # host bir alan adi, IP degil
+    # 2) Alan adi ise: izin listesinde mi?
+    if host not in IZIN_VERILEN_HOSTLAR:
+        return (False, f"izin listesinde degil: {host}")
+    return (True, "ok")
+
+testler = [
+    "https://api.example.com/v1/data",
+    "http://169.254.169.254/latest/meta-data/",  # bulut metadata - klasik SSRF hedefi
+    "http://127.0.0.1:8080/admin",
+    "https://kotusite.com/steal",
+    "ftp://api.example.com/x",
+]
+for u in testler:
+    print(u, "->", guvenli_mi(u))`} />
+
+`169.254.169.254` (link-local) ve `127.0.0.1` (loopback) engellenir; yalnızca izin listesindeki gerçek alan adları geçer.
+
+## 📄 Diğer savunmalar (statik kod, okuma amaçlı)
+
+**SQL Injection — parametreli sorgu:**
+
+```python
+# YANLIS: metni sorguya gomuyoruz
+sorgu = "SELECT * FROM kullanicilar WHERE ad = '" + ad + "'"
+imlec.execute(sorgu)
+
+# DOGRU: ? yer tutucu, veri ayri gider
+imlec.execute("SELECT * FROM kullanicilar WHERE ad = ?", (ad,))
+```
+
+**Command Injection — kabuğu kullanma, argüman listesi ver:**
+
+```python
+import subprocess, shlex
+
+# YANLIS: shell=True + string birlestirme
+#   ad = "rapor.txt; rm -rf /"  ->  ; sonrasi AYRI komut olarak calisir!
+subprocess.run("cat " + ad, shell=True)
+
+# DOGRU: arguman listesi, kabuk yok -> ad tek bir parametredir
+subprocess.run(["cat", ad])
+# Mecbur shell kullanacaksan en azindan kacisla: shlex.quote(ad)
+```
+
+**Güvensiz deserialization:**
+
+```python
+import pickle, yaml
+
+# TEHLIKELI: disaridan gelen baytlar kod calistirabilir (__reduce__)
+nesne = pickle.loads(disaridan_gelen_bytes)
+
+# TEHLIKELI: yaml.load rastgele python nesnesi kurar
+veri = yaml.load(disaridan_gelen_metin)
+# GUVENLI: yalnizca basit tipler
+veri = yaml.safe_load(disaridan_gelen_metin)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kodundaki bu tür kalıpları (örn. `shell=True`, `yaml.load`) otomatik yakalayan bir statik analiz aracı çalıştır:
+
+```bash
+uv pip install bandit
+bandit -r .
+```
+
+`bandit`, kaynak kodunu tarar ve "burada `subprocess` kabukla çağrılıyor" gibi uyarılar verir.
+</Callout>
+
+## 🔬 Adım adım (injection savunma refleksi)
+1. **Kaynağı işaretle:** Dışarıdan gelen her metni (form, URL, başlık, dosya adı, başka servisin yanıtı) "kirli" kabul et.
+2. **Yorumlayıcıyı tanı:** Bu metin nereye gidiyor — veritabanına mı (SQL), kabuğa mı (komut), dosya sistemine mi (yol), ağa mı (URL), regex motoruna mı?
+3. **Veriyi koddan ayır:** Parametreli sorgu, argüman listesi, normalize edilmiş yol, izin listesi — metni asla komut/kod gibi birleştirme.
+4. **Sınırla:** Girdi uzunluğunu ve biçimini doğrula; ReDoS'a karşı uzun girdileri reddet, tehlikeli regex desenlerinden kaç.
+5. **Güvenilmeyen veride `pickle` yok:** Serileştirme için JSON gibi veri-yalnızca formatlar veya `yaml.safe_load` kullan.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`shell=True` ile string birleştirmek:** `subprocess.run("cat " + ad, shell=True)` komut enjeksiyonu açar. Kabuğu hiç çağırma; komutu liste olarak ver: `subprocess.run(["cat", ad])`.
+</Callout>
+
+<Callout type="uyari">
+**Kullanıcı yolunu doğrudan birleştirmek:** `acik = kok + "/" + kullanici_yolu` ifadesi `../../etc/passwd` ile dışarı çıkar. Yolu normalize et ve izinli kök dizinin içinde kaldığını doğrula.
+</Callout>
+
+<Callout type="uyari">
+**Güvenilmeyen veriyi `pickle.loads` ile açmak:** Bu, doğrudan uzaktan kod çalıştırma (RCE) demektir. Ağdan/kullanıcıdan gelen baytlarda asla `pickle` kullanma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="46-guvenlik/injection-ve-girdi-dogrulama/ex1"
+  prompt="traversal_var_mi(yol) yaz: yol '/' ile bolundugunde parcalardan herhangi biri '..' ise True (yol disari cikmaya calisiyor), aksi halde False dondur. Ipucu: yol.split('/') ve '..' kontrol et."
+  starterCode={`def traversal_var_mi(yol):\n    # yolu '/' ile bol, '..' parcasi var mi?\n    pass`}
+  tests={`assert traversal_var_mi("uploads/rapor.txt") == False\nassert traversal_var_mi("uploads/../../etc/passwd") == True\nassert traversal_var_mi("../gizli") == True\nassert traversal_var_mi("a/b/c.png") == False`}
+  hintOnFail={`def traversal_var_mi(yol):\n    return ".." in yol.split("/")`}
+  solution={`def traversal_var_mi(yol):\n    return ".." in yol.split("/")`}
+/>
+
+## 📝 Özet
+- Tüm injection türleri aynı kökten gelir: **veri, bir yorumlayıcıya komut/kod gibi geçti**
+- **SQLi** → parametreli sorgu; **command injection** → kabuk yok, argüman listesi; `shlex.quote` son çare
+- **Path traversal** → yolu normalize et, izinli kök içinde kal; **SSRF** → izin listesi + özel/iç IP engeli
+- **ReDoS** → felaketçi regex'ten kaç, girdi uzunluğunu sınırla
+- Güvenilmeyen veride **`pickle` yok**; YAML için **`yaml.safe_load`**; tarama için `bandit`

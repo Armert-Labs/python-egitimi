@@ -1,0 +1,158 @@
+---
+title: "Proje: Güvenli Pipeline"
+description: "Full Quality Gate: test+lint+mypy+Bandit+pip-audit+gitleaks+Trivy+image build+push içeren tek GitHub Actions hattı"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede, bu track'te öğrendiğin **quality gate** ve **pipeline güvenliği** parçalarını **tek çalışan bir hatta** birleştireceksin. Hedef: kod push edilince **test + lint + mypy + Bandit + pip-audit + gitleaks**'ten geçen, sonra **Docker imajı build edip Trivy ile tarayan** ve hepsi yeşilse **registry'ye push** eden bir GitHub Actions workflow'u. Amaç tek tek araçları değil, hepsinin **birlikte** nasıl bir bekçi oluşturduğunu görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Çok kapılı güvenli giriş:** Bir veri merkezine girerken art arda kapılardan geçersin: kimlik, parmak izi, çanta kontrolü, son olarak da güvenlik görevlisinin onayı. Her kapı bağımsız ama **zincir** halinde çalışır — biri açılmazsa içeri giremezsin. Bu proje, kodun için tam böyle bir **çok kapılı giriş** kurar: en sonunda yalnızca "tertemiz ve güvenli" kod imaja dönüşüp registry'ye girer.
+</Callout>
+
+## 🗺️ Proje Planı
+Hattı dört aşamada kuracağız:
+
+1. **Kalite kapıları:** ruff (lint), mypy (tip), pytest + coverage eşiği.
+2. **Güvenlik kapıları:** Bandit (SAST), pip-audit (SCA), gitleaks (secret).
+3. **İmaj + tarama:** Docker imajı build et, Trivy ile tara.
+4. **Yayın:** Tüm kapılar yeşilse imajı registry'ye push et.
+
+Çalıştırılabilir parçalarda (gate karar mantığı) tarayıcıda Python koşacağız. GitHub Actions, Docker ve tarama araçları tarayıcıda çalışmaz → statik workflow + Pro Mod.
+
+## 🧩 Parça 1 — Gate orkestrasyonu (çalışır)
+
+Önce tüm kapıları çalıştırıp **tek bir kararı** üreten beyni yazalım. Pipeline'ın özü budur: her kapının sonucunu topla, hepsi geçmedikçe ilerleme.
+
+<PyCell code={`def hat_calistir(kontroller, kapsam, kapsam_esik=80):
+    # kontroller: {ad: gecti_mi} — her kapinin sonucu
+    rapor = dict(kontroller)
+    rapor["coverage"] = kapsam >= kapsam_esik
+
+    sira = ["lint", "mypy", "test", "coverage",
+            "bandit", "pip_audit", "gitleaks"]
+    for ad in sira:
+        gecti = rapor.get(ad, True)
+        print(("OK " if gecti else "XX ") + ad)
+        if not gecti:
+            return f"HAT DURDU ({ad}) -> imaj build YOK, push YOK"
+    return "TUM KAPILAR YESIL -> imaj build + Trivy + push"
+
+sonuc = hat_calistir(
+    {"lint": True, "mypy": True, "test": True,
+     "bandit": True, "pip_audit": False, "gitleaks": True},
+    kapsam=83)
+print("\\n" + sonuc)`} />
+
+`pip_audit` kırmızı olduğu için hat orada durur; pahalı imaj build adımına **hiç** geçilmez. Bu "erken dur" davranışı zaman ve para tasarrufudur.
+
+## 🧩 Parça 2 — Kalite + güvenlik kapıları (statik workflow)
+
+Aşağıdaki workflow **tarayıcıda çalışmaz**. İlk job tüm kapıları sırayla çalıştırır; biri patlarsa GitHub hattı durdurur.
+
+```yaml
+# .github/workflows/secure-pipeline.yml
+name: Secure Pipeline
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read          # en az yetki
+
+jobs:
+  kapilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+
+      - name: Lint
+        run: ruff check .
+      - name: Tip
+        run: mypy src/
+      - name: Test + coverage esigi
+        run: pytest --cov=src --cov-fail-under=80
+      - name: SAST
+        run: bandit -r src/
+      - name: SCA
+        run: pip-audit
+      - name: Secret tarama
+        uses: gitleaks/gitleaks-action@v2
+```
+
+## 🧩 Parça 3 — İmaj build + Trivy tarama + push (statik workflow)
+
+Kapılar geçince **ikinci job** çalışır: imajı build eder, Trivy ile tarar, temizse registry'ye push eder. `needs: kapilar`, bu job'ın yalnızca kapılar yeşilse çalışmasını sağlar.
+
+```yaml
+  imaj:
+    needs: kapilar            # kapilar gecmeden CALISMAZ
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write         # registry'ye push icin tek ek yetki
+      id-token: write         # OIDC (keysiz registry/cloud)
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+      - name: Imaj build
+        run: docker build -t ghcr.io/kullanici/uygulama:${{ github.sha }} .
+
+      - name: Trivy ile tara
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ghcr.io/kullanici/uygulama:${{ github.sha }}
+          exit-code: "1"          # acik bulunursa job PATLAR
+          severity: HIGH,CRITICAL
+
+      - name: Registry'ye push
+        run: docker push ghcr.io/kullanici/uygulama:${{ github.sha }}
+```
+
+Dikkat: Trivy'nin `exit-code: "1"` ayarı, **HIGH/CRITICAL** açık bulunursa adımı hata koduyla bitirir → imaj **push edilmez**. Güvensiz imaj registry'ye giremez.
+
+## 🧩 Parça 4 — Trivy sonucuna göre push kararı (çalışır)
+
+İmaj tarama sonucunu değerlendiren karar mantığını yazalım — pipeline tam olarak bunu yapar:
+
+<PyCell code={`def imaj_pushlanabilir_mi(bulgular):
+    # bulgular: {"CRITICAL": n, "HIGH": n, "MEDIUM": n, "LOW": n}
+    engel = bulgular.get("CRITICAL", 0) + bulgular.get("HIGH", 0)
+    if engel > 0:
+        return False, f"{engel} HIGH/CRITICAL acik -> PUSH YOK, imaji duzelt"
+    dusuk = bulgular.get("MEDIUM", 0) + bulgular.get("LOW", 0)
+    return True, f"Kritik acik yok ({dusuk} dusuk seviye) -> PUSH OK"
+
+print(imaj_pushlanabilir_mi({"CRITICAL": 0, "HIGH": 0, "MEDIUM": 3, "LOW": 9}))
+print(imaj_pushlanabilir_mi({"CRITICAL": 1, "HIGH": 2, "MEDIUM": 0, "LOW": 4}))`} />
+
+İlk imajda kritik açık yok → push serbest. İkincide CRITICAL/HIGH var → registry'ye giremez; önce temel imajı güncelleyip yeniden build edersin.
+
+## ✅ Kontrol Listesi
+Güvenli bir pipeline kurarken şunları işaretle:
+
+- [ ] **Lint + tip + test** kapıları var mı? (ruff, mypy, pytest)
+- [ ] **Coverage eşiği** zorunlu mu? (`--cov-fail-under`)
+- [ ] **SAST/SCA/secret** kapıları var mı? (Bandit, pip-audit, gitleaks)
+- [ ] İmaj **Trivy** ile taranıyor mu, kritik açıkta push **engelleniyor** mu?
+- [ ] Job'lar **en az yetkili** mi? (`contents: read`, gerekince tek tek aç)
+- [ ] Action'lar **sha'ya pinli** mi?
+- [ ] İmaj job'ı `needs:` ile kapılara **bağlı** mı? (kapılar geçmeden çalışmaz)
+- [ ] Registry/bulut erişimi **OIDC** ile keysiz mi?
+
+## 📝 Özet
+- Güvenli pipeline = **kalite kapıları + güvenlik kapıları + imaj tarama + koşullu push** zinciri
+- Tek karar mantığı: **hepsi yeşil** olmadıkça ilerleme yok; bir kırmızı kapı hattı durdurur (erken dur)
+- İkinci job `needs:` ile birinciye bağlı → kapılar geçmeden imaj build edilmez
+- **Trivy** kritik açık bulursa imaj **push edilmez**; güvensiz imaj registry'ye giremez
+- **En az yetki** + **sha pinleme** + **OIDC** ile hattın kendisi de sertleştirilir
+- Parçaları tek tek değil, **bekçi zinciri** olarak düşün — yalnızca temiz ve güvenli kod yayına yaklaşır

@@ -1,0 +1,126 @@
+---
+title: Önbellek Mimarisi
+description: "Önbellek katmanları (client/CDN/app/DB), cache-aside/read-through/write-through/write-behind, invalidation ve cache stampede"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Önbelleği** (cache) öğreneceksin: sık istenen veriyi yavaş kaynaktan (veritabanı) tekrar tekrar almak yerine hızlı bir yere kopyalayıp oradan servis etme tekniği. Önbellek **katmanlarını** (client, CDN, uygulama, DB), dört yazma/okuma desenini (cache-aside, read-through, write-through, write-behind), **geçersizleştirmeyi** (invalidation) ve en sinsi tuzağı **cache stampede**'i (önbellek izdihamı) tanıyacaksın.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mutfak tezgahındaki tuzluk:** Her yemekte tuz lazım. Tuzu bodrumdaki depodan (yavaş veritabanı) almak yerine, sık kullandığın için tezgaha küçük bir tuzluk (önbellek) koyarsın. Çoğu zaman elin tezgaha uzanır (cache hit), depoya inmezsin. Tuzluk boşalınca bir kez depoya inip doldurursun (cache miss). Ama dikkat: tuzluk dolu sanıp ama aslında boşsa, **bütün aile aynı anda** bodruma koşarsa depo kapısında izdiham olur — işte cache stampede budur.
+</Callout>
+
+## 📖 Kavram
+**Önbellek** (cache), pahalı bir işin (DB sorgusu, ağ çağrısı, hesaplama) sonucunu hızlı erişilen bir yerde saklayıp, aynı veri tekrar istendiğinde işi baştan yapmadan döndürmektir. İki temel ölçüt:
+
+- **Cache hit (isabet):** İstenen veri önbellekte var, hızlı dönüldü.
+- **Cache miss (ıska):** Önbellekte yok, yavaş kaynağa gidildi ve sonra önbelleğe yazıldı.
+
+### Önbellek katmanları
+Veri, kullanıcıya ulaşana kadar birden çok yerde önbelleğe alınabilir:
+
+```
+[Tarayıcı/Client]  →  [CDN/Edge]  →  [Uygulama cache (Redis)]  →  [DB cache]  →  [Veritabanı]
+   en hızlı, en yakın                                                         en yavaş, en taze
+```
+
+Kullanıcıya ne kadar yakın önbellek varsa o kadar hızlıdır ama veri o kadar **eski** (stale) olabilir.
+
+### Dört desen
+- **Cache-aside (yandan önbellek):** Uygulama önce önbelleğe bakar; yoksa DB'den okur, önbelleğe yazar. En yaygın desen.
+- **Read-through (okuma-geçişli):** Önbellek kütüphanesi yokluğu kendisi DB'den çekip doldurur; uygulama sadece önbellekle konuşur.
+- **Write-through (yazma-geçişli):** Yazma hem önbelleğe hem DB'ye **aynı anda** gider. Veri hep taze, yazma yavaş.
+- **Write-behind (yazma-arkadan):** Yazma önce önbelleğe, DB'ye **sonra toplu** gider. Hızlı ama çökerse veri kaybı riski.
+
+### Geçersizleştirme (invalidation)
+Veri DB'de değişince önbellekteki kopya **eskir**. "En zor iki problem: önbellek geçersizleştirme ve isimlendirme" sözü buradan gelir. Yöntemler: **TTL** (time-to-live, süre dolunca sil), yazınca ilgili anahtarı sil, sürüm etiketi (versioning).
+
+### Cache stampede / thundering herd
+Popüler bir anahtarın TTL'i dolduğu **tam o anda** binlerce istek aynı anda önbellekte boşluk görür ve **hepsi birden** DB'ye saldırır. DB çöker. Çözümler: **single-flight** (aynı anahtar için tek istek DB'ye gider, diğerleri bekler), TTL'e **jitter** (rastgele sapma) ekleme, süre dolmadan arka planda yenileme (early refresh).
+
+## 📄 Canlı Örnek (cache-aside)
+
+Cache-aside'ı saf Python ile canlandıralım: "yavaş DB" çağrı sayacıyla temsil edilir; önbellek sayesinde aynı anahtar DB'ye yalnızca **bir kez** gider.
+
+<PyCell code={`db_okuma_sayaci = {"sayi": 0}
+
+def veritabanindan_oku(anahtar):
+    db_okuma_sayaci["sayi"] += 1     # yavas kaynaga her gidis sayilir
+    return f"deger_{anahtar}"
+
+onbellek = {}
+isabet = 0
+iska = 0
+
+def cache_aside_oku(anahtar):
+    global isabet, iska
+    if anahtar in onbellek:          # 1) once cache'e bak
+        isabet += 1
+        return onbellek[anahtar]
+    iska += 1                        # 2) yoksa yavas kaynaga git
+    deger = veritabanindan_oku(anahtar)
+    onbellek[anahtar] = deger        # 3) cache'e yaz, sonra dondur
+    return deger
+
+istekler = ["a", "b", "a", "a", "c", "b", "a"]
+for istek in istekler:
+    cache_aside_oku(istek)
+
+print(f"Toplam istek    : {len(istekler)}")
+print(f"Cache isabet    : {isabet}")
+print(f"Cache iska      : {iska}")
+print(f"DB'ye giden okuma: {db_okuma_sayaci['sayi']}")`} />
+
+7 istek geldi ama DB'ye yalnızca 3 okuma gitti (a, b, c birer kez). Geri kalanı önbellekten döndü.
+
+## 🔬 Adım adım
+1. **Önce önbelleğe bak:** İstenen anahtar önbellekte mi? Varsa hemen döndür (hit).
+2. **Yoksa kaynağa git:** Yavaş kaynaktan (DB/servis) oku (miss).
+3. **Önbelleğe yaz:** Dönen değeri bir **TTL** ile önbelleğe koy ki bir sonraki istek hızlı olsun.
+4. **Yazınca geçersizleştir:** Veri değiştiğinde ilgili önbellek anahtarını sil veya güncelle; eski veri servis etme.
+5. **Katmanı verinin tazelik ihtiyacına göre seç:** Çok değişen veri kısa TTL veya hiç önbellek; az değişen veri (kategori listesi) uzun TTL + CDN.
+6. **Stampede'e karşı koru:** Popüler anahtarlarda single-flight + TTL jitter kullan.
+
+<Callout type="ipucu">
+**Pro Mod:** Gerçek uygulamada önbellek katmanı Redis/Memcached olur. Yerel deneme için: `uv pip install redis`. Bir Redis sunucusu (`docker run -p 6379:6379 redis`) açıp `cache.get(key)` / `cache.setex(key, ttl, value)` çağırırsın. TTL'i her zaman ver; süresiz önbellek = eskimiş veri bombası.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**TTL'siz önbellek:** Süre sınırı koymazsan veri DB'de değişse bile önbellek sonsuza dek eski değeri servis eder. Her önbellek anahtarına mutlaka bir **TTL** ver; "ne zaman eskir" sorusunu en baştan yanıtla.
+</Callout>
+
+<Callout type="uyari">
+**Cache stampede'i görmezden gelmek:** Tüm anahtarlar aynı anda eskirse (örneğin sabit 60 sn TTL ile aynı anda doldurulmuşsa), hepsi aynı saniyede düşer ve DB'ye sürü saldırır. TTL'e **jitter** ekle (60 ± rastgele) ve popüler anahtarlarda **single-flight** uygula.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi önbelleğe almak:** Nadiren okunan ama sık değişen veriyi önbelleğe almak isabet getirmez, sadece geçersizleştirme yükü ekler. Önbellek, **çok okunan + az değişen** veri için kazançlıdır; her sorgunun önüne kör cache koyma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/onbellek-mimarisi/ex1"
+  prompt="Cache-aside okuma yaz: 'oku(onbellek, anahtar, yukle)' önce 'onbellek' sözlüğüne baksın; varsa değeri döndürsün, yoksa 'yukle(anahtar)' fonksiyonunu çağırıp sonucu önbelleğe yazdıktan sonra döndürsün."
+  starterCode={`def oku(onbellek, anahtar, yukle):\n    # once onbellege bak; yoksa yukle() cagir, cache'e yaz, dondur\n    ...`}
+  tests={`cagri = []\ndef yukle(k):\n    cagri.append(k)\n    return k.upper()\nc = {}\nassert oku(c, "x", yukle) == "X"\nassert oku(c, "x", yukle) == "X"\nassert cagri == ["x"]\nassert oku(c, "y", yukle) == "Y"\nassert cagri == ["x", "y"]`}
+  hintOnFail={`Once 'if anahtar in onbellek: return onbellek[anahtar]'. Sonra deger = yukle(anahtar); onbellek[anahtar] = deger; return deger.`}
+  solution={`def oku(onbellek, anahtar, yukle):\n    if anahtar in onbellek:\n        return onbellek[anahtar]\n    deger = yukle(anahtar)\n    onbellek[anahtar] = deger\n    return deger`}
+/>
+
+## 📝 Özet
+- **Önbellek:** pahalı işin sonucunu hızlı bir yere kopyalama; **hit** (isabet) hızlı, **miss** (ıska) yavaş kaynağa gider
+- **Katmanlar:** client → CDN → uygulama (Redis) → DB → veritabanı; kullanıcıya yakın = hızlı ama eski olabilir
+- **Desenler:** cache-aside (en yaygın), read-through, write-through (hep taze, yavaş yazma), write-behind (hızlı, kayıp riski)
+- **Geçersizleştirme:** TTL, yazınca sil, sürüm etiketi — eski veri servis etme
+- **Cache stampede:** TTL aynı anda dolunca sürü DB'ye saldırır → single-flight + TTL jitter + early refresh
+- Önbellek **çok okunan + az değişen** veride kazançlıdır; TTL'siz cache eskimiş veri bombasıdır

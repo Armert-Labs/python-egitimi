@@ -1,0 +1,160 @@
+---
+title: "Paketleme ve Dağıtma"
+description: "Artefakt spektrumu: wheel/sdist, pyproject.toml, entry point, semver, PyInstaller, OIDC ile Trusted Publishing"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yazdığın kodu, başkalarının kurup çalıştırabileceği **tekrar üretilebilir bir artefakta** (paket) dönüştürmeyi öğreneceksin. Bir senior; "bende çalışan klasör"ü değil, sürümlü, imzalı, herkeste aynı çalışan bir paket üretir. Bu derste artefakt türlerini (**wheel/sdist**), proje tanım dosyasını (**pyproject.toml**), komut satırı girişini (**entry point**), sürüm numaralandırmayı (**semver**), tek dosya çıktıyı (**PyInstaller**) ve **OIDC ile keysiz PyPI yayını**nı göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hazır kek vs. tek tek malzeme:** Birine kek vermenin iki yolu var. Birincisi: una, yumurtaya, fırına... her malzemeyi tek tek verip "kendin yap" demek — herkeste farklı çıkar, biri yakar, biri çiğ bırakır. İkincisi: **kutulanmış, pişmiş keki** vermek — herkes aynı keki yer, hiç uğraşmaz.
+
+Kodun **artefaktı** (wheel) pişmiş kektir. Kaynak kodunu tek tek dosya olarak dağıtmak yerine, **tek bir kutuda**, sürüm etiketiyle, bağımlılık listesiyle verirsin. `pip install paket` diyen herkes aynı "keki" alır.
+</Callout>
+
+## 📖 Kavram
+Bir **artefakt** (artifact), pipeline'ın ürettiği, dağıtılmaya hazır çıktıdır. Python dünyasında artefakt spektrumu:
+
+### 1. sdist ve wheel
+- **sdist** — *source distribution* (kaynak dağıtımı): `.tar.gz` içinde ham kaynak kod. Kuran makinede "build" edilmesi gerekir.
+- **wheel** — `.whl` uzantılı, **önceden build edilmiş** paket. Kurulumu hızlıdır, çoğu zaman tercih edilir. (Pişmiş kek budur.)
+
+### 2. pyproject.toml
+Modern Python projesinin **tek tanım dosyası**. Paketin adı, sürümü, bağımlılıkları, giriş noktaları burada durur:
+
+```toml
+[project]
+name = "benim-arac"
+version = "1.2.0"
+dependencies = ["requests>=2.31"]
+
+[project.scripts]
+benim-arac = "benim_arac.cli:main"   # entry point / console script
+```
+
+### 3. Entry point / console script
+`[project.scripts]` bölümü bir **konsol komutu** tanımlar. `pip install` sonrası kullanıcı terminale `benim-arac` yazınca, Python `benim_arac/cli.py` içindeki `main()` fonksiyonunu çalıştırır. Kullanıcı `python -m ...` yazmak zorunda kalmaz.
+
+### 4. Semver (anlamsal sürümleme)
+**Semver** — *Semantic Versioning*: sürüm numarası `MAJOR.MINOR.PATCH` (örn. `1.2.0`). Kuralı:
+- **PATCH** (son hane): geriye uyumlu **hata düzeltmesi** (`1.2.0 -> 1.2.1`)
+- **MINOR** (orta hane): geriye uyumlu **yeni özellik** (`1.2.1 -> 1.3.0`)
+- **MAJOR** (ilk hane): **uyumu bozan** değişiklik (`1.3.0 -> 2.0.0`)
+
+Kullanıcı sürüme bakıp güncellemenin güvenli olup olmadığını anlar.
+
+### 5. PyInstaller (tek dosya çıktı)
+Python kurulu olmayan bir kullanıcıya program vermek için **PyInstaller**, kodu + yorumlayıcıyı **tek bir çalıştırılabilir dosyaya** paketler. Kullanıcı `pip` veya Python kurmadan çift tıklayıp çalıştırır.
+
+### 6. Trusted Publishing (OIDC ile keysiz PyPI yayını)
+**PyPI** (Python Package Index) paketlerin yayınlandığı merkezi depodur. Eskiden yayın için PyPI'dan bir **API token** alıp GitHub Secrets'a koyardın. **Trusted Publishing** ile bunun yerine **OIDC** kullanılır: GitHub Actions kısa ömürlü bir kimlik kanıtı üretir, PyPI "bu workflow'a güveniyorum" der — **saklanan kalıcı token yoktur**.
+
+## 📄 Build ve keysiz yayın (statik, sadece okuma)
+
+Build komutları ve yayın workflow'u **tarayıcıda çalışmaz**; iskeleti şudur:
+
+```bash
+# Yerelde wheel + sdist uret
+python -m build           # dist/ icine .whl ve .tar.gz olusur
+```
+
+```yaml
+# .github/workflows/publish.yml — OIDC ile keysiz PyPI yayini
+on:
+  release:
+    types: [published]
+permissions:
+  id-token: write          # Trusted Publishing icin OIDC
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install build && python -m build
+      - name: PyPI'a keysiz yayinla
+        uses: pypa/gh-action-pypi-publish@release/v1
+        # token YOK — OIDC ile guven kurulur
+```
+
+## 🔬 Adım adım (kütüphane yayınlama)
+1. **Tanımla:** `pyproject.toml` ile ad, sürüm, bağımlılık ve entry point'i yaz.
+2. **Sürüm ver:** Değişikliğin türüne göre semver'i artır (patch/minor/major).
+3. **Build et:** `python -m build` ile `dist/` içine wheel + sdist üret.
+4. **Doğrula:** `pip install dist/*.whl` ile temiz bir ortamda kurulup çalıştığını test et.
+5. **Yayınla:** Bir GitHub Release oluştur; workflow OIDC ile PyPI'a keysiz yükler.
+6. **CLI dağıtımı (opsiyonel):** Python'suz kullanıcı için `pyinstaller` ile tek dosya üret.
+
+Semver karşılaştırma **mantığını** saf Python ile yazalım — pipeline yeni sürümün eskisinden büyük olduğunu böyle doğrular:
+
+<PyCell code={`def surum_ayristir(s):
+    return tuple(int(x) for x in s.split("."))   # "1.2.0" -> (1, 2, 0)
+
+def buyuk_mu(yeni, eski):
+    return surum_ayristir(yeni) > surum_ayristir(eski)
+
+def artis_turu(eski, yeni):
+    e, y = surum_ayristir(eski), surum_ayristir(yeni)
+    if y[0] != e[0]:
+        return "MAJOR (uyumu bozar)"
+    if y[1] != e[1]:
+        return "MINOR (yeni ozellik)"
+    return "PATCH (hata duzeltme)"
+
+print(buyuk_mu("1.3.0", "1.2.5"))            # True
+print(buyuk_mu("1.2.0", "1.2.0"))            # False (ayni surum yayinlanamaz)
+print(artis_turu("1.2.0", "1.2.1"))          # PATCH
+print(artis_turu("1.2.1", "1.3.0"))          # MINOR
+print(artis_turu("1.3.0", "2.0.0"))          # MAJOR`} />
+
+Pipeline genelde "yeni sürüm eskisinden büyük mü?" diye bakar; değilse yayını reddeder (aynı sürüm iki kez yayınlanamaz).
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Aynı sürümü iki kez yayınlamak:** PyPI bir sürüm numarasını **bir kez** kabul eder; aynı `1.2.0`'ı tekrar yükleyemezsin. Bir hata düzelttiysen yeni bir sürüm (örn. `1.2.1`) ver. "Üstüne yazma" yoktur — bu, kullanıcıların aldığı paketin değişmezliğini (immutability) korur.
+</Callout>
+
+<Callout type="uyari">
+**Sürümü elle, gelişigüzel artırmak:** `1.2.0`'dan doğrudan `5.0.0`'a atlamak ya da uyum bozan bir değişikliği "patch" diye yayınlamak kullanıcıları kırar. Semver bir **sözleşmedir**: MAJOR artışı "dikkat, kodun bozulabilir" der. Değişikliğin türüne uygun haneyi artır.
+</Callout>
+
+<Callout type="ipucu">
+**Pro Mod (yerelde build + test yayını):** Gerçek PyPI'a göndermeden önce her şeyi yerelde dene:
+
+```bash
+uv pip install build twine
+python -m build
+twine check dist/*          # paket meta verisi gecerli mi?
+```
+
+Test için **TestPyPI** (`test.pypi.org`) kullan — gerçek depoyu kirletmeden yayın akışını prova edersin. Üretimde token yerine **Trusted Publishing (OIDC)** kur; saklanan sır kalmaz.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="45-cicd/paketleme-ve-dagitma/ex1"
+  prompt="yayinlanabilir(yeni, mevcut) yaz. yeni ve mevcut, 'MAJOR.MINOR.PATCH' biciminde surum metinleridir. yeni surum, mevcut listedeki HICBIR surume esit DEGIL ve hepsinden BUYUK ise True dondur (yayinlanabilir). Aksi halde False. mevcut bir liste."
+  starterCode={`def yayinlanabilir(yeni, mevcut):\n    # yeni, mevcut'taki tum surumlerden kesinlikle buyuk olmali\n    pass`}
+  tests={`assert yayinlanabilir("1.2.1", ["1.2.0", "1.1.0"]) is True\nassert yayinlanabilir("1.2.0", ["1.2.0"]) is False\nassert yayinlanabilir("1.2.0", ["1.3.0"]) is False\nassert yayinlanabilir("2.0.0", []) is True`}
+  hintOnFail={`Bir yardimci ile metni tuple'a cevir: tuple(int(x) for x in s.split(".")). Sonra all(yeni_t > tuple(...) for s in mevcut)`}
+  solution={`def yayinlanabilir(yeni, mevcut):\n    def ayr(s):\n        return tuple(int(x) for x in s.split("."))\n    yt = ayr(yeni)\n    return all(yt > ayr(s) for s in mevcut)`}
+/>
+
+## 📝 Özet
+- **Artefakt:** dağıtılmaya hazır çıktı; **wheel** (önceden build, hızlı) ve **sdist** (kaynak)
+- **pyproject.toml:** paketin adı, sürümü, bağımlılıkları ve **entry point**'i tanımlayan tek dosya
+- **Entry point / console script:** `pip install` sonrası terminal komutu sağlar
+- **Semver** `MAJOR.MINOR.PATCH`: patch=düzeltme, minor=yeni özellik, major=uyum bozar — bir **sözleşmedir**
+- **PyInstaller:** Python'suz kullanıcı için tek çalıştırılabilir dosya
+- **Trusted Publishing (OIDC):** PyPI'a **keysiz** yayın; saklanan token yok
+- Aynı sürüm iki kez yayınlanamaz. Pro Mod: TestPyPI'da prova, `twine check` ile doğrula

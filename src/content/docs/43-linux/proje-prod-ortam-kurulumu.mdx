@@ -1,0 +1,201 @@
+---
+title: "Proje: Reproducible Servis İskeleti"
+description: uv ile kilitli ortam, pydantic-settings tipli config ve systemd unit dosyasını uçtan uca üretim-hazır kuruluma bağlayan proje
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir uygulamayı **sıfırdan üretim sunucusuna** koyacak, tekrar-üretilebilir (reproducible) bir **servis iskeleti** kuracaksın. Üç parçayı uçtan uca birleştiriyorsun: **uv** ile kilitli ortam (`uv.lock` + `--frozen`), **pydantic-settings** ile tipli ve doğrulanan config, ve **systemd** unit dosyası ile servisin kendi başlaması/çökünce kalkması. Sonunda bir **deploy önkontrolü** (pre-flight) yazacaksın: üç şart da sağlanmazsa deploy **hiç başlamaz**. Bu proje, bu track'teki venv/uv, 12-factor, config ve systemd derslerini tek üretim-hazır kuruluma bağlar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçağı kalkışa hazırlamak:** Bir uçak üç bağımsız kontrolden geçmeden kalkamaz: (1) **yakıt doğru tipte ve dolu mu** — kilitli ortam, (2) **uçuş planı eksiksiz mi** — tipli config, (3) **otopilot ve acil sistemler kurulu mu** — systemd (çökünce yeniden kalkış). Pilot her göstergeyi tek tek işaretler; bir tanesi bile kırmızıysa uçak **pistten çıkmaz**. Bizim deploy önkontrolümüz de aynısını yapar: üçü de yeşil değilse sunucuya **hiç** çıkmaz.
+</Callout>
+
+## 🗺️ Plan
+İskelet üç katmandan oluşur ve hepsi tek bir önkontrolden geçer:
+
+1. **Kilitli ortam** — `uv init` + `uv add` ile `uv.lock` üret; sunucuda `uv sync --frozen` ile **birebir** aynı sürümleri kur. `uv.lock` repoya **girer**.
+2. **Tipli config** — `pydantic-settings` ile ayarları bir sınıfta topla; ortam/`.env`'ten oku, **tipe çevir**, eksik zorunlu alanda **başlarken** çök. `.env.example` repoya girer, gerçek `.env` `.gitignore`'da kalır.
+3. **systemd servisi** — bir unit dosyası ile uygulamayı servis yap: `ExecStart` kilitli `.venv`'i çağırsın, `EnvironmentFile` config'i versin, `Restart=on-failure` çökünce kaldırsın.
+
+Sonunda bir **pre-flight script**: üç katmanı da doğrula, hepsi geçerse `exit 0` (kalkışa hazır), biri bile düşerse `exit 1` (deploy durur). CI bu sinyale göre yayını engeller.
+
+## 🧩 Parçalar
+
+**1) Kilitli ortam (gerçek terminalde, tarayıcıda değil):**
+
+```bash
+# Yerelde: proje + bagimliliklar -> uv.lock uretilir
+uv init magaza && cd magaza
+uv add fastapi uvicorn pydantic-settings
+git add pyproject.toml uv.lock        # ikisi de repoya GIRER
+
+# Sunucuda: kilitten BIREBIR kur (kilidi degistirme)
+uv sync --frozen
+```
+
+**2) Tipli config (`settings.py`):**
+
+```python
+# settings.py  (Pro Mod'da: uv add pydantic-settings)
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env")
+
+    app_adi: str = "magaza"
+    port: int = 8000                  # "8000" -> 8000 otomatik
+    debug: bool = False               # "true"/"1" -> True
+    veritabani_url: str = Field(...)  # ZORUNLU; yoksa baslatma cokerr
+
+settings = Settings()
+```
+
+Yanına repoya **giren** şablon:
+
+```bash
+# .env.example  (repoya GIRER, gercek deger YOK)
+APP_ADI=magaza
+PORT=8000
+DEBUG=false
+VERITABANI_URL=    # zorunlu: gercek degeri .env'e yaz
+```
+
+**3) systemd unit (`/etc/systemd/system/magaza.service`):**
+
+```ini
+[Unit]
+Description=Magaza API
+After=network.target
+
+[Service]
+User=deploy
+WorkingDirectory=/opt/magaza
+EnvironmentFile=/opt/magaza/.env
+ExecStart=/opt/magaza/.venv/bin/python -m app
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Dikkat: `ExecStart` doğrudan **kilitli `.venv`** içindeki Python'u çağırır — sistem Python'unu değil. Böylece servis, `uv sync --frozen` ile kurulan tam o sürümleri çalıştırır.
+
+<Callout type="ipucu">
+**Pro Mod (yerel uçtan uca):** `uv init magaza && cd magaza && uv add fastapi pydantic-settings`. `uv.lock`'u commit'le. Bir `settings.py` + `.env.example` yaz, `cp .env.example .env` ile doldur. Sunucuda `uv sync --frozen`, sonra yukarıdaki `magaza.service`'i koyup `sudo systemctl daemon-reload && sudo systemctl enable --now magaza`. Uygulamayı bilerek çökert; `Restart=on-failure` sayesinde systemd'nin yeniden kaldırdığını `systemctl status magaza` ile gözlemle.
+</Callout>
+
+## 🔬 Adım adım (kontrol listesi)
+1. **Ortamı kilitle:** `uv init` + `uv add`; `uv.lock`'u commit'le. Sunucuda `uv sync --frozen`.
+2. **Config'i tiple:** `Settings(BaseSettings)` yaz; zorunlu alanı `Field(...)` ile işaretle; `.env.example`'ı repoya koy.
+3. **Servisi tanımla:** Unit dosyasında `ExecStart` kilitli `.venv`'i, `EnvironmentFile` config'i göstersin, `Restart=on-failure` olsun.
+4. **Tanıt + başlat:** `daemon-reload` → `enable --now`. Durumu `systemctl status`, log'u `journalctl -u magaza -f` ile izle.
+5. **Önkontrol koy:** Deploy'dan önce üç katmanı da doğrula; biri düşerse `exit 1` ver, CI yayını engellesin.
+
+Bu önkontrolün **referans uygulaması** saf Python'dur ve **gerçekten çalışır** (gerçek uv/systemd yok → mantığı birebir canlandırıyoruz):
+
+<PyCell code={`import hashlib
+
+# PROD ON-KONTROL (pre-flight): uretim oncesi 3 sart BIRDEN saglanmali.
+# Biri bile dusene deploy durur (exit 1). uv/systemd yok -> mantik saf Python.
+
+# --- 1) KILITLI ORTAM: uv.lock hash dogrulamasi ---
+def paket_hash(icerik):
+    return "sha256:" + hashlib.sha256(icerik).hexdigest()[:12]
+
+uv_lock   = {"fastapi": paket_hash(b"fastapi-0.111-saglam")}
+indirilen = {"fastapi": b"fastapi-0.111-saglam"}   # uv sync --frozen ciktisi
+
+def kilit_dogrula(uv_lock, indirilen):
+    for ad, beklenen in uv_lock.items():
+        if paket_hash(indirilen[ad]) != beklenen:
+            return False, ad + " hash tutmadi"
+    return True, "ok"
+
+# --- 2) TIPLI CONFIG: pydantic-settings mantigi ---
+gerekli = ["PORT", "VERITABANI_URL"]
+ortam = {"PORT": "8000", "DEBUG": "true", "VERITABANI_URL": "postgres://db/magaza"}
+
+def config_dogrula(ortam, gerekli):
+    eksik = [k for k in gerekli if k not in ortam or ortam[k] == ""]
+    if eksik:
+        return False, "eksik zorunlu alan: " + ", ".join(eksik)
+    try:
+        int(ortam["PORT"])             # tipe cevir: "8000" -> 8000
+    except ValueError:
+        return False, "PORT sayi degil"
+    return True, "ok"
+
+# --- 3) SYSTEMD UNIT: ExecStart kilitli .venv'i kullanmali ---
+unit = {
+    "ExecStart": "/opt/magaza/.venv/bin/python -m app",
+    "EnvironmentFile": "/opt/magaza/.env",
+    "Restart": "on-failure",
+}
+
+def unit_dogrula(unit):
+    if not unit["ExecStart"].endswith("/.venv/bin/python -m app"):
+        return False, "ExecStart kilitli .venv'i kullanmiyor"
+    if unit.get("Restart") != "on-failure":
+        return False, "Restart=on-failure eksik"
+    return True, "ok"
+
+adimlar = [
+    ("Kilitli ortam (uv.lock hash)", kilit_dogrula(uv_lock, indirilen)),
+    ("Tipli config (pydantic)",      config_dogrula(ortam, gerekli)),
+    ("systemd unit",                 unit_dogrula(unit)),
+]
+
+print("== PROD ON-KONTROL ==")
+hepsi_ok = True
+for ad, (ok, detay) in adimlar:
+    isaret = "OK " if ok else "DUSTU"
+    satir = "  [" + isaret + "] " + ad
+    if not ok:
+        satir += " -> " + detay
+    print(satir)
+    hepsi_ok = hepsi_ok and ok
+
+exit_code = 0 if hepsi_ok else 1
+print("KALKISA HAZIR" if hepsi_ok else "DEPLOY DURDU")
+print("exit code:", exit_code)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sunucuda düz `uv sync` çalıştırmak:** Düz `uv sync` gerekirse kilidi günceller; deploy anında bu, "test ettiğin sürüm" yerine başka bir sürümün kurulması demektir. Üretimde mutlaka `uv sync --frozen` (veya `--locked`) kullan ki `uv.lock` aynen uygulansın.
+</Callout>
+
+<Callout type="uyari">
+**`ExecStart`'ta sistem Python'unu çağırmak:** `ExecStart=/usr/bin/python ...` yazarsan servis, izole `.venv`'i değil sistemdeki rastgele paketleri kullanır — reproducible kurulum çöker. `ExecStart` her zaman `/opt/magaza/.venv/bin/python`'u, yani `uv sync --frozen` ile dolan ortamı göstermeli.
+</Callout>
+
+<Callout type="uyari">
+**Gerçek `.env`'i veya secret'ı repoya koymak:** Repoya yalnızca `.env.example` (boş şablon), `pyproject.toml` ve `uv.lock` girer. İçinde gerçek değer olan `.env` `.gitignore`'dadır ve sunucuya `EnvironmentFile` ile verilir. Önkontrolü `daemon-reload` yapmadan unit değiştirmekle de karıştırma: her unit değişiminden sonra `daemon-reload`.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="43-linux/proje-prod-ortam-kurulumu/ex1"
+  prompt="ortam sözlüğünde 'gerekli' listesindeki anahtarlardan eksik (hiç yok ya da boş metin) olanları sırayla 'eksik' listesine ata."
+  starterCode={`ortam = {"PORT": "8000", "VERITABANI_URL": ""}\ngerekli = ["PORT", "VERITABANI_URL"]\n# eksik = ...`}
+  tests={`assert eksik == ["VERITABANI_URL"]`}
+  hintOnFail={`eksik = [k for k in gerekli if k not in ortam or ortam[k] == ""]`}
+  solution={`ortam = {"PORT": "8000", "VERITABANI_URL": ""}\ngerekli = ["PORT", "VERITABANI_URL"]\neksik = [k for k in gerekli if k not in ortam or ortam[k] == ""]`}
+/>
+
+## 📝 Özet
+- **Reproducible servis iskeleti** = kilitli ortam + tipli config + systemd, tek önkontrolde birleşir
+- **uv:** `uv add` ile `uv.lock` üret, commit'le; sunucuda `uv sync --frozen` ile birebir kur
+- **pydantic-settings:** ayarları tiple, zorunlu alanı `Field(...)` ile işaretle, `.env.example` repoya girer
+- **systemd:** `ExecStart` kilitli `.venv`'i çağırsın, `EnvironmentFile` config versin, `Restart=on-failure`
+- **Pre-flight:** üç katman da geçerse `exit 0` (kalkışa hazır), biri düşerse `exit 1` (deploy durur)
+- Gerçek `.env`/secret repoya girmez; sunucuya `EnvironmentFile` ile verilir

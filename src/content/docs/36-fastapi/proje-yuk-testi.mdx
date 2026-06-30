@@ -1,0 +1,127 @@
+---
+title: "Proje: Yük Testi ve Darboğaz Analizi"
+description: "locust/k6 ile yük üretip p50/p95/p99 ölçme, blocking çağrı kaynaklı doygunluğu bulma ve worker tuning"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede servise **kontrollü yük** uygulayıp (locust/k6 ile sanal kullanıcılar) **darboğazı veriyle** bulacağız. Üç dersi birleştirir: **async/blocking** (bloklayan çağrı event loop'u nasıl doyurur), **dayanıklılık desenleri** (yük altında timeout/backpressure davranışı) ve **gözlemlenebilirlik** (p50/p95/p99, throughput). Sonuç: "yavaş" hissini **sayıya** çevirmek, suçlu satırı bulmak ve worker sayısını **tahminle değil ölçümle** ayarlamak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Köprünün yük testi:** Bir köprüyü açmadan önce üzerine **giderek artan** kamyon koyar, hangi yükte sallanmaya/çatlamaya başladığını ölçersin — gerçek trafik gelmeden zayıf noktayı bulursun. **Yük testi** budur: locust/k6 sanal kullanıcıları "kamyon"dur, kademeli artırırsın, sistemin **nerede büküldüğünü** (gecikme fırlar, hata başlar) görürsün. **Ortalama** gecikme yalancı bir sayıdır — köprünün "ortalama" dayanıklılığı değil, **en zayıf** kirişi önemlidir; o yüzden **p95/p99**'a (en kötü %5/%1) bakarsın.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Senaryo yaz:** locust/k6 ile gerçek kullanıcı akışını taklit et (login → liste → detay).
+2. **Kademeli yük:** sanal kullanıcıyı azar azar artır, kırılma noktasını bul.
+3. **Metrikleri oku:** throughput (istek/sn), p50/p95/p99 gecikme, hata oranı.
+4. **Darboğazı bul:** p99 fırlamışsa hangi endpoint/satır? Çoğu zaman async içinde **bloklayan** bir çağrı.
+5. **Düzelt ve tekrar ölç:** blocking'i `run_in_executor`/async sürücüye taşı, worker'ı ayarla, **tekrar** test et.
+
+## 🧩 Parça 1-2-3: Yük analizinin matematiği — canlı
+
+Gerçek yük aracı (ağ, çoklu süreç) tarayıcıda çalışmaz; ama **toplanan gecikme verisini analiz etmeyi** — neden ortalamanın yalan söylediğini ve Little yasasını — saf Python + numpy ile **canlı** görelim. Aşağıdaki kod tarayıcıda **çalışır**:
+
+<PyCell code={`import numpy as np
+rng = np.random.default_rng(0)
+
+# 10000 istegin gecikmeleri (ms).
+# Cogu hizli; ama bir endpoint ASYNC icinde BLOKLAYAN cagri yapinca
+# o yuzde 10 istek kuyrukta birikip +300ms gecikiyor.
+saglikli = rng.gamma(shape=2.0, scale=10.0, size=9000)        # ~20ms civari
+bloklu   = rng.gamma(shape=2.0, scale=10.0, size=1000) + 300  # blocking kuyrugu
+gecikme  = np.concatenate([saglikli, bloklu])
+
+print("ortalama:", round(gecikme.mean(), 1), "ms  <- YANILTIR")
+for etiket, p in [("p50", 50), ("p95", 95), ("p99", 99)]:
+    print(etiket, ":", round(np.percentile(gecikme, p), 1), "ms")
+
+# p50 hizli ama p99 patlamis -> bir azinlik istek doygunlukta bekliyor.
+# Little yasasi: eszamanli_istek = throughput * ortalama_gecikme(sn)
+throughput = 500.0                          # istek/sn
+eszamanli = throughput * (gecikme.mean() / 1000)
+print("Little yasasi -> ortalama eszamanli istek:", round(eszamanli))
+print("Worker/kuyruk derinligini buna gore boyutlandir")`} />
+
+Dikkat: **ortalama** gecikme "idare eder" gibi görünür ama **p99** çok yüksektir — istemcilerin en kötü %1'i ciddi bekliyor. Bu desen (düşük p50, fırlamış p99) klasik **doygunluk** işaretidir: async bir endpoint içinde **bloklayan** bir çağrı event loop'u kilitleyince azınlık istekler kuyrukta birikir. **Little yasası** (eşzamanlı istek = throughput × ortalama gecikme) worker ve kuyruk boyutunu ölçüyle seçmeni sağlar.
+
+## 🧩 Parça 4-5: Gerçek (Pro Mod) yük testi — locust ve k6
+
+Locust senaryosu (Python ile sanal kullanıcı):
+
+```python
+# locustfile.py
+from locust import HttpUser, task, between
+
+class SiparisKullanicisi(HttpUser):
+    wait_time = between(1, 3)          # kullanicilar arasi dusunme suresi
+
+    def on_start(self):
+        r = self.client.post("/token", data={"username": "ayse", "password": "x"})
+        self.token = r.json()["access_token"]
+
+    @task(3)                            # 3 kat daha sik: liste
+    def liste(self):
+        self.client.get("/siparisler", headers={"Authorization": f"Bearer {self.token}"})
+
+    @task(1)
+    def detay(self):
+        self.client.get("/siparisler/10", headers={"Authorization": f"Bearer {self.token}"})
+```
+
+k6 senaryosu (kademeli yük rampası):
+
+```javascript
+// yuk.js
+import http from 'k6/http';
+import { check } from 'k6';
+
+export const options = {
+  stages: [
+    { duration: '30s', target: 50 },   // 50 sanal kullaniciya ramp-up
+    { duration: '1m',  target: 200 },  // 200'e cik (kirilma noktasi ara)
+    { duration: '30s', target: 0 },    // ramp-down
+  ],
+  thresholds: { http_req_duration: ['p(95)<200'] },  // p95 esigi 200ms
+};
+
+export default function () {
+  const r = http.get('http://localhost:8000/siparisler/10');
+  check(r, { 'durum 200': (res) => res.status === 200 });
+}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install locust          # k6 ayri: brew install k6
+```
+
+`locust -f locustfile.py --host http://localhost:8000` çalıştır, web arayüzünden kullanıcıyı **kademeli** artır ve p95/p99'un fırladığı noktayı bul. k6 için `k6 run yuk.js`. Yük testini **gözlemlenebilirlik** ile birlikte koş: Grafana'da p99 tepesini gördüğün anı, aynı `request_id`'li log ve trace'e zıplayarak suçlu satırı bul. Düzeltmeden önce ve sonra **aynı** senaryoyu çalıştır — iyileşmeyi sayıyla kanıtla.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Senaryo **gerçek akışı** taklit ediyor (login + sık/seyrek uçlar ağırlıklı), tek uç değil.
+- [ ] Yük **kademeli** artıyor (ramp-up) — kırılma noktası bulunuyor, tek sabit değer değil.
+- [ ] **Ortalamaya değil p95/p99**'a bakılıyor; hata oranı ve throughput birlikte okunuyor.
+- [ ] p99 fırlamasının kaynağı bulundu: çoğu zaman async içinde **bloklayan** çağrı (event loop doygunluğu).
+- [ ] Düzeltme: blocking iş `run_in_executor`/async sürücüye taşındı; **worker tuning** ölçümle yapıldı.
+- [ ] Yük testi **gözlemlenebilirlikle** koşuldu (request ID ile metric → log → trace zıplaması).
+- [ ] Dayanıklılık doğrulandı: yük altında timeout/backpressure (`503`) beklendiği gibi devrede.
+- [ ] Düzeltme **sonrası** aynı senaryo tekrar koşuldu; iyileşme sayıyla kanıtlandı.
+
+## 📝 Özet
+- Yük testi "yavaş" hissini **sayıya** çevirir: throughput (istek/sn), p50/p95/p99 gecikme, hata oranı
+- **Ortalama yalan söyler**; en kötü %5/%1 olan **p95/p99** doygunluğu ve kuyruk birikimini ortaya çıkarır
+- Düşük p50 + fırlamış p99 = klasik **doygunluk**; sebebi sıkça async içinde **bloklayan** çağrı
+- **Little yasası** (eşzamanlı = throughput × gecikme) ile worker/kuyruk boyutunu ölçüyle seç
+- **locust** (Python) ve **k6** (JS) ile kademeli yük üret, kırılma noktasını bul
+- Yük testini **gözlemlenebilirlikle** koş: tepeden log ve trace'e zıplayıp suçlu satırı bul; düzelt → **tekrar ölç**
+- Yük aracı tarayıcıda çalışmaz (Pro Mod); gecikme analizi/Little yasası saf Python + numpy ile canlandırılır

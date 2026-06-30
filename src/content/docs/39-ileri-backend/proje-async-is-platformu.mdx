@@ -1,0 +1,219 @@
+---
+title: "Proje: Idempotent Async İş Akışı Platformu"
+description: "İmzalı webhook alıcısı, idempotent görevler, retry/backoff + dead-letter ve telafi edici saga'yı tek dayanıklı pipeline'da birleştiren proje"
+sidebar:
+  order: 4.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede dış dünyadan tetiklenen, çok adımlı ve **dayanıklı** bir iş akışı kuracağız. Üç dersi birleştiriyoruz: **Celery teslimat garantileri** (at-least-once, idempotent görev, retry/backoff, dead-letter), **webhook tasarımı** (HMAC imza doğrulama, idempotent alıcı) ve **saga** (çok adımlı işlemde bir adım patlarsa öncekileri **telafi edici eylemlerle** geri sarma). Senaryo: bir ödeme sağlayıcısı `webhook` ile "ödeme onaylandı" der → imza doğrulanır → tekrar gelirse atlanır (idempotent) → bir saga başlar: **stok rezerve → ödeme çek → kargo oluştur**; herhangi biri patlarsa yapılanlar tersten geri alınır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mühürlü mektup + montaj hattı + geri alma düğmesi:** Postacı (webhook gönderen) sana mühürlü bir mektup getirir; önce **mührün gerçek** olduğunu kontrol edersin (HMAC imza). Aynı mektup ikinci kez gelirse (postacı emin olmak için iki kez bırakır — at-least-once) "bunu zaten açtım" deyip atlarsın (idempotent alıcı). Mektuptaki sipariş bir **montaj hattına** girer: parça tak, boya, paketle. Eğer paketleme adımı bozulursa, hattı durdurup **boyayı sök, parçayı çıkar** — yani her ileri adımın bir **geri alma** eşi vardır (saga telafisi). Bir istasyon geçici arızalanırsa hemen pes etmek yerine **artan aralıklarla** tekrar denenir; sürekli bozuksa "arızalı kutusuna" konur (dead-letter).
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **İmzalı webhook alıcısı:** Gövdeyi HMAC-SHA256 ile doğrula; `event_id` ile tekrarları ele (idempotent alıcı).
+2. **Telafi edici saga:** İleri adımlar + her birinin telafisi; bir adım patlarsa yapılanları **tersten** geri al.
+3. **Retry/backoff + dead-letter:** Geçici hatada exponential backoff ile tekrar dene; sınırı aşanı ölü-mektup kuyruğuna at.
+4. **Pro Mod:** Celery + Redis + FastAPI ile gerçek sürüm (broker, worker, webhook endpoint).
+
+## 🧩 Parça 1: İmzalı, idempotent webhook alıcısı
+Webhook gövdesi internetten gelir — **doğrulanmadan** işlenmemeli. Gönderenle paylaşılan gizli anahtarla HMAC üretip karşılaştırırız; ayrıca aynı olay iki kez gelirse ikincisini atlarız. `hmac`/`hashlib` tarayıcıda **çalışır**:
+
+<PyCell code={`import hmac, hashlib
+
+GIZLI = "paylasilan-sir"
+
+def imzala(govde, sir):
+    return hmac.new(sir.encode(), govde.encode(), hashlib.sha256).hexdigest()
+
+islenmis = set()   # idempotent alici: gorulen event_id'ler
+
+def webhook_al(event_id, govde, imza):
+    # 1) Imza dogru mu? (sabit-zamanli karsilastirma -> timing attack'a kapali)
+    beklenen = imzala(govde, GIZLI)
+    if not hmac.compare_digest(beklenen, imza):
+        return "401 imza gecersiz"
+    # 2) Daha once islendi mi? (at-least-once -> tekrar gelebilir)
+    if event_id in islenmis:
+        return "200 zaten islendi (idempotent)"
+    islenmis.add(event_id)
+    return "200 islendi: " + govde
+
+govde = '{"siparis": 42, "durum": "odendi"}'
+dogru_imza = imzala(govde, GIZLI)
+
+print(webhook_al("evt-1", govde, "sahte-imza"))      # 401 -> reddedildi
+print(webhook_al("evt-1", govde, dogru_imza))        # 200 islendi
+print(webhook_al("evt-1", govde, dogru_imza))        # 200 zaten islendi (tekrar)`} />
+
+İmzasız/sahte istek `401` alır. Doğru imzalı ilk istek işlenir; **aynı** `event_id` ile gelen ikinci istek hiç tekrar işlenmez — gönderen retry yapsa bile yan etki bir kez oluşur.
+
+## 🧩 Parça 2: Telafi edici saga
+Sipariş birden çok bağımsız servise dokunur (stok, ödeme, kargo). Hepsini tek veritabanı transaction'ına alamayız; bunun yerine her ileri adımın bir **telafisi** olur. Bir adım patlarsa, o ana kadar **başarılı** adımları tersten geri alırız. Tarayıcıda **çalışır**:
+
+<PyCell code={`# Her adim: (ad, ileri_fonksiyon, telafi_fonksiyonu)
+durum = {"stok": 10, "tahsilat": 0, "kargo": None}
+
+def stok_rezerve(s):  durum["stok"] -= 1;        return True
+def stok_iade(s):     durum["stok"] += 1
+def odeme_cek(s):     durum["tahsilat"] += s["tutar"]; return True
+def odeme_iade(s):    durum["tahsilat"] -= s["tutar"]
+def kargo_olustur(s):
+    if s.get("adres_gecersiz"):
+        raise RuntimeError("kargo: gecersiz adres")   # bu adim PATLAR
+    durum["kargo"] = "olusturuldu"; return True
+def kargo_iptal(s):   durum["kargo"] = None
+
+ADIMLAR = [
+    ("stok_rezerve", stok_rezerve, stok_iade),
+    ("odeme_cek",    odeme_cek,    odeme_iade),
+    ("kargo_olustur", kargo_olustur, kargo_iptal),
+]
+
+def saga(siparis):
+    yapilan = []
+    for ad, ileri, telafi in ADIMLAR:
+        try:
+            ileri(siparis)
+            yapilan.append((ad, telafi))
+            print("OK   ->", ad)
+        except Exception as e:
+            print("HATA ->", ad, ":", e)
+            for gad, gtelafi in reversed(yapilan):   # tersten geri sar
+                gtelafi(siparis)
+                print("TELAFI <-", gad)
+            return "BASARISIZ -> telafi edildi"
+    return "TAMAMLANDI"
+
+print(saga({"tutar": 100, "adres_gecersiz": True}))
+print("Son durum:", durum)   # stok ve tahsilat geri alinmis olmali`} />
+
+`kargo_olustur` patlayınca, daha önce başarılı olan `odeme_cek` ve `stok_rezerve` **tersten** telafi edilir; stok geri eklenir, tahsilat iade edilir. Sonuç: sistem tutarlı kalır — yarım kalmış bir sipariş bırakılmaz.
+
+## 🧩 Parça 3: Retry/backoff + dead-letter
+Saga adımları (ör. ödeme servisi) geçici olarak `503` dönebilir. Hemen pes etmek yerine artan beklemeyle tekrar deneriz; sınırı aşan **zehirli** iş ölü-mektup kuyruğuna gider. Tarayıcıda **çalışır**:
+
+<PyCell code={`dead_letter = []
+
+def calistir_retry(gorev_adi, calistir, max_deneme=4, taban=1, tavan=30):
+    for deneme in range(max_deneme):
+        try:
+            sonuc = calistir(deneme)
+            print(f"{gorev_adi}: deneme {deneme} -> BASARILI")
+            return sonuc
+        except Exception as e:
+            bekleme = min(taban * 2 ** deneme, tavan)   # exponential backoff
+            print(f"{gorev_adi}: deneme {deneme} hata ({e}) -> {bekleme}s bekle")
+            # gercekte: time.sleep(bekleme) + kucuk jitter
+    dead_letter.append(gorev_adi)        # sinir asildi -> zehirli, ayir
+    print(f"{gorev_adi}: DEAD-LETTER'a tasindi")
+    return None
+
+# Ilk 2 deneme patlar, 3.'de duzelir (gecici hata taklidi)
+def kararsiz_odeme(deneme):
+    if deneme < 2:
+        raise RuntimeError("503 gecici")
+    return "ok"
+
+calistir_retry("odeme_cek", kararsiz_odeme)
+
+# Hep patlayan bir gorev -> dead-letter
+def hep_patlar(deneme):
+    raise RuntimeError("500 kalici")
+
+calistir_retry("rapor_uret", hep_patlar)
+print("Dead-letter kuyrugu:", dead_letter)`} />
+
+Geçici hata 2 deneme sonra düzelir ve iş tamamlanır. Sürekli patlayan iş, sınırsız döngüye girip kuyruğu tıkamasın diye **dead-letter**'a alınır; orada elle incelenir. Bütün adımlar **idempotent** olmalı çünkü retry, daha önce kısmen çalışmış bir görevi tekrar çağırabilir.
+
+## 🧩 Parça 4: Gerçek (Pro Mod) sürüm — FastAPI webhook + Celery saga
+Yerelde gerçek platform broker + worker ister (tarayıcıda **çalışmaz**, iskelet):
+
+```python
+# webhook.py (FastAPI) — statik
+import hmac, hashlib
+from fastapi import FastAPI, Request, Header, HTTPException
+from tasks import siparis_saga
+
+app = FastAPI()
+GIZLI = b"paylasilan-sir"
+
+@app.post("/webhook/odeme")
+async def odeme(request: Request, x_signature: str = Header(...),
+                x_event_id: str = Header(...)):
+    govde = await request.body()
+    beklenen = hmac.new(GIZLI, govde, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(beklenen, x_signature):
+        raise HTTPException(401, "imza gecersiz")
+    # idempotent alici: event_id'yi anahtar olarak gorev kuyruga at
+    siparis_saga.apply_async(args=[govde.decode()], task_id=x_event_id)
+    return {"durum": "kuyruga alindi"}
+```
+
+```python
+# tasks.py (Celery) — statik
+from celery import Celery
+app = Celery("isler", broker="redis://localhost:6379/0")
+
+@app.task(bind=True, max_retries=4, acks_late=True)
+def siparis_saga(self, govde):
+    yapilan = []
+    try:
+        stok_rezerve();  yapilan.append(stok_iade)
+        odeme_cek();     yapilan.append(odeme_iade)
+        kargo_olustur()
+    except GeciciHata as e:
+        # exponential backoff ile tekrar dene (idempotent oldugu icin guvenli)
+        raise self.retry(exc=e, countdown=2 ** self.request.retries)
+    except KaliciHata:
+        for telafi in reversed(yapilan):   # saga: tersten geri sar
+            telafi()
+        raise   # tukenince Celery bunu dead-letter'a yonlendirir
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi uvicorn celery "redis>=5"
+docker run -p 6379:6379 redis
+celery -A tasks worker -l info
+uvicorn webhook:app --reload
+```
+
+`task_id=x_event_id` vermek, aynı webhook iki kez gelse bile Celery'nin **aynı görevi** kullanmasını sağlar (idempotent kuyruğa alma). Bir saga adımını bilerek patlat ve telafilerin loglandığını gör; geçici hata için adımı `raise` ettir ve countdown backoff'u izle. Tükenince görevin dead-letter (ör. ayrı bir kuyruk/`on_failure`) yoluna düştüğünü doğrula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/proje-async-is-platformu/ex1"
+  prompt="Saga geri-sarma sırasını üret: 'yapilan' başarılı adım adlarının listesi. Telafi TERSTEN yapılır; 'telafi_sirasi' listesine yapilan'ın ters çevrilmiş halini ata."
+  starterCode={`yapilan = ["stok_rezerve", "odeme_cek"]\n# telafi_sirasi = ...`}
+  tests={`assert telafi_sirasi == ["odeme_cek", "stok_rezerve"]`}
+  hintOnFail={`telafi_sirasi = list(reversed(yapilan))`}
+  solution={`yapilan = ["stok_rezerve", "odeme_cek"]\ntelafi_sirasi = list(reversed(yapilan))`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] Webhook gövdesi **HMAC** ile doğrulanıyor; `compare_digest` ile sabit-zamanlı karşılaştırma.
+- [ ] Alıcı **idempotent**: aynı `event_id` ile gelen tekrar işlenmiyor (kuyruğa alma da idempotent).
+- [ ] Saga'da her ileri adımın bir **telafisi** var; patlamada yapılanlar **tersten** geri sarılıyor.
+- [ ] Görevler idempotent — retry kısmen çalışmış işi tekrar çağırsa bile yan etki bir kez.
+- [ ] Geçici hatada **exponential backoff (+ jitter)**, sınırlı deneme; kalıcı/tükenmiş iş **dead-letter**'a.
+- [ ] `acks_late` benzeri ayar ile worker çökerse görev kaybolmuyor (at-least-once).
+- [ ] Webhook hızlıca `202/200` dönüp ağır işi kuyruğa atıyor (gönderen timeout'a düşmesin).
+
+## 📝 Özet
+- Dayanıklı async platform üç dersi birleştirir: **Celery garantileri**, **webhook tasarımı**, **saga**.
+- Webhook alıcısı önce **imzayı doğrular**, sonra **idempotent** davranır — at-least-once tekrarları zararsızdır.
+- **Saga** çok servisli işlemi yönetir: her ileri adımın telafisi vardır; hata olunca **tersten geri sarılır**.
+- Geçici hatalar **retry/backoff** ile yutulur, kalıcı/zehirli işler **dead-letter**'a ayrılır; tüm adımlar idempotent olmalı.
+- Çekirdek mantık (imza + saga + retry) saf Python'la **canlandırılabilir**; gerçek sürüm Celery + Redis + FastAPI ister (Pro Mod).

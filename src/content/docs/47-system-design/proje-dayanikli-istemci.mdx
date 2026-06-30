@@ -1,0 +1,152 @@
+---
+title: "Proje: Dayanıklı Servis İstemcisi"
+description: "Dayanıklı dış-servis istemcisi: circuit breaker, timeout budget, exponential backoff + jitter, bulkhead ve idempotency-key tek sınıfta"
+sidebar:
+  order: 3.97
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bu track'in dayanıklılık derslerini **tek bir saf-Python istemci sınıfında** birleştireceğiz. Üreteceğimiz dış-servis istemcisi (resilient API client) beş deseni bir arada taşır:
+- **Circuit breaker** (devre kesici): sürekli hata veren servise istek göndermeyi durdur.
+- **Timeout budget** (zaman aşımı bütçesi): toplam süreyi aşma, her denemeye süre ayır.
+- **Exponential backoff + jitter:** geçici hatada artan ama rastgeleli aralıklarla tekrar dene.
+- **Bulkhead** (bölme duvarı): aynı anda en fazla N istek; biri tüm kaynağı yutmasın.
+- **Idempotency-key:** tekrar denenen yazma işlemi çift işlenmesin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tecrübeli itfaiyeci:** Acemi, yanan kapıyı görünce hemen dalar ve sıkışır. Tecrübeli itfaiyeci ise: kapıya elinin tersiyle dokunur, **çok sıcaksa hiç açmaz** (circuit breaker — boşa girme). İçeri girerken **hava tüpündeki süreyi** sürekli takip eder (timeout budget — bütçen bitmeden çık). Bir yol kapalıysa **giderek artan aralıklarla** başka yol dener, hepsi aynı anda değil (backoff + jitter). Aynı binaya **sınırlı sayıda** ekip sokar, hepsini bir yere yığmaz (bulkhead). Ve aynı kişiyi **iki kez** kurtarmaya kalkmaz (idempotency). İstemcimiz bu tecrübeli itfaiyecidir.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Circuit breaker:** kapalı/açık/yarı-açık durumlu şalter; hata eşiğinde açılır.
+2. **Retry beyni:** geçici hatada exponential backoff + jitter; kırıcı (4xx) hatada anında dur.
+3. **Timeout budget:** toplam süre bütçesi; her deneme bütçeden düşer, bütçe bitince dur.
+4. **Bulkhead + idempotency:** eşzamanlı istek sınırı ve aynı işlem anahtarıyla çift işlemeyi önleme.
+
+## 🧩 Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
+Gerçek ağ tarayıcıda çalışmaz; ama istemcinin **karar beynini** sahte bir transport ile saf Python'da canlandırabiliriz. Aşağıdaki kod tarayıcıda **çalışır**: circuit breaker + retry + backoff + idempotency birlikte.
+
+<PyCell code={`import random
+random.seed(11)
+
+GECICI = {429, 502, 503, 504}      # tekrar denenebilir
+sahte_zaman = [0.0]                 # gercek time yerine sahte saat
+
+def simdi():
+    return sahte_zaman[0]
+
+def bekle(saniye):
+    sahte_zaman[0] += saniye        # gercekte time.sleep olurdu
+
+class DevreKesici:
+    def __init__(self, esik=3, soguma=5.0):
+        self.esik, self.soguma = esik, soguma
+        self.hata = 0
+        self.durum = "KAPALI"       # KAPALI / ACIK / YARI_ACIK
+        self.acilis = 0.0
+    def gecebilir_mi(self):
+        if self.durum == "ACIK":
+            if simdi() - self.acilis >= self.soguma:
+                self.durum = "YARI_ACIK"   # bir deneme hakki
+                return True
+            return False
+        return True
+    def basari(self):
+        self.hata = 0
+        self.durum = "KAPALI"
+    def basarisiz(self):
+        self.hata += 1
+        if self.hata >= self.esik:
+            self.durum = "ACIK"
+            self.acilis = simdi()
+
+class DayanikliIstemci:
+    def __init__(self, transport, max_deneme=4, taban=1.0, tavan=8.0):
+        self.t = transport
+        self.cb = DevreKesici()
+        self.max_deneme, self.taban, self.tavan = max_deneme, taban, tavan
+    def _backoff(self, deneme):
+        return min(self.taban * (2 ** deneme), self.tavan) + random.uniform(0, 0.5)
+    def istek(self, yol, idem_key=None):
+        if not self.cb.gecebilir_mi():
+            raise RuntimeError("devre ACIK -> hizli red (servise gidilmedi)")
+        for deneme in range(self.max_deneme):
+            kod = self.t.cagir(yol, idem_key)
+            if 200 <= kod < 300:
+                self.cb.basari()
+                return kod
+            if kod not in GECICI:
+                self.cb.basarisiz()
+                raise RuntimeError(f"kirici hata {kod} -> tekrar yok")
+            self.cb.basarisiz()
+            if not self.cb.gecebilir_mi():
+                break
+            bekle(self._backoff(deneme))
+        raise RuntimeError("max deneme / devre asildi")
+
+class SahteTransport:
+    def __init__(self, hata_sayisi):
+        self.kalan_hata = hata_sayisi      # ilk N cagri 503, sonra 200
+        self.gorulen_idem = set()
+    def cagir(self, yol, idem_key):
+        if idem_key and idem_key in self.gorulen_idem:
+            return 200                     # idempotent tekrar -> tekrar islenmez
+        if self.kalan_hata > 0:
+            self.kalan_hata -= 1
+            return 503
+        if idem_key:
+            self.gorulen_idem.add(idem_key)
+        return 200
+
+# Senaryo 1: 2 gecici hata sonra basari (retry + backoff is basinda)
+c = DayanikliIstemci(SahteTransport(hata_sayisi=2))
+print("Senaryo1 sonuc kodu:", c.istek("/odeme", idem_key="abc-1"))
+
+# Senaryo 2: surekli hata -> devre ACILIR, sonraki istek hizli reddedilir
+c2 = DayanikliIstemci(SahteTransport(hata_sayisi=99))
+try:
+    c2.istek("/odeme")
+except RuntimeError as e:
+    print("Senaryo2 ilk:", e)
+try:
+    c2.istek("/odeme")
+except RuntimeError as e:
+    print("Senaryo2 ikinci:", e, "(servise hic gidilmedi)")`} />
+
+Senaryo 1: iki `503`'ü backoff ile yutar, üçüncüde `200` alır. Senaryo 2: hata eşiği aşılınca devre **AÇIK** olur ve sonraki istek servise hiç gitmeden **hızlıca reddedilir** — kendini ve karşı servisi korur.
+
+## 🧩 Parça 4: Bulkhead ve idempotency-key
+- **Bulkhead:** Eşzamanlı istek sayısını bir sayaç/semafor ile sınırla. Sınır dolduğunda yeni isteği **hemen reddet** (fail fast) ya da küçük bir kuyruğa al; böylece tek bağımlılık tüm bağlantı havuzunu yutamaz.
+- **Idempotency-key:** Her yazma isteğine benzersiz bir anahtar (`uuid4`) ekle. Retry'da **aynı** anahtar gönderilir; sunucu o anahtarı görmüşse işlemi **tekrar etmez**, ilk sonucu döner. Yukarıdaki `SahteTransport` bunu `gorulen_idem` ile gösterir.
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install httpx tenacity
+```
+
+Gerçek sürümde timeout `httpx.Timeout(connect=2, read=5)` ile, retry+backoff `tenacity` (`@retry(wait=wait_exponential_jitter())`) ile, circuit breaker `pybreaker` ile, bulkhead `asyncio.Semaphore(20)` veya `httpx.Limits(max_connections=20)` ile kurulur. `httpbin.org/status/503` ile retry'ı, `httpbin.org/delay/10` ile timeout'u tetikleyip gözlemle.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] **Circuit breaker** üç durumlu: hata eşiğinde açılır, sonra yarı-açıkta tek deneme hakkı.
+- [ ] Açık devrede istek **servise gitmeden** hızlıca reddediliyor (fail fast).
+- [ ] Retry yalnızca **geçici** kodlarda (429/5xx); kırıcı (`4xx`) hatada anında dur.
+- [ ] Backoff **üstel** ve **jitter**'lı (thundering herd / retry storm yok).
+- [ ] **Timeout budget**: toplam süre/deneme sınırı var, sonsuz bekleme yok.
+- [ ] **Bulkhead**: eşzamanlı istek sınırı; sınır dolunca fail fast.
+- [ ] **Idempotency-key**: tekrar denenen yazma çift işlenmiyor.
+
+## 📝 Özet
+- Dayanıklı istemci beş deseni birleştirir: **circuit breaker + timeout budget + backoff/jitter + bulkhead + idempotency**
+- Çekirdek **karar mantığı** saf Python + sahte transport ile canlandırılıp test edilebilir
+- Devre açıkken istek servise **gitmeden** reddedilir → hem kendini hem karşı servisi korur
+- Geçici hatada (5xx/429) tekrar dene, kırıcı (`4xx`) hatada **anında** dur; backoff'a jitter ekle
+- Bulkhead eşzamanlılığı sınırlar; idempotency-key retry'ı **güvenli** yapar (çift işlem yok)
+- Gerçek sürüm `httpx` + `tenacity` + `pybreaker` ister (Pro Mod); tarayıcıda mantık taklidi yeterli

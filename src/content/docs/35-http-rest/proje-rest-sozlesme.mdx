@@ -1,0 +1,275 @@
+---
+title: "Proje: Sözleşme-Öncelikli REST API"
+description: "OpenAPI/JSON Schema ile contract-first tasarım: versiyonlama, idempotency, pagination ve RFC 7807 hata zarfını tek bir API sözleşmesinde birleştiren proje"
+sidebar:
+  order: 5.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede track'in dağınık derslerini **tek bir API sözleşmesinde** birleştireceğiz. Yaklaşımımız **sözleşme-öncelikli** (contract-first — önce API'nin kurallarını yazıp koddan **bağımsız** bir sözleşme oluşturmak, kodu sonra ona uydurmak) olacak. Sözleşmeyi yazmak için iki standart kullanırız: **OpenAPI** (bir API'yi —yollar, metotlar, alanlar— makinece okunur biçimde tanımlayan endüstri standardı) ve **JSON Schema** (bir JSON verinin hangi alanları, hangi tipte ve hangi sınırlarda taşıması gerektiğini anlatan kural dili).
+
+Tek bir mini "Sipariş API" sözleşmesinde şu dersleri birleştireceğiz:
+- **Versiyonlama:** yollar `/v1/...` ile sürümlenir (kırıcı değişiklik gelince `/v2`).
+- **İstek doğrulama:** gelen gövde, sözleşmedeki JSON Schema'ya göre denetlenir (Pydantic dersi).
+- **Idempotency:** POST, `Idempotency-Key` ile **güvenli tekrar** edilebilir (çift kayıt yok).
+- **Pagination:** liste uçları **keyset/cursor** ile sayfalanır ("neyden sonra?", "kaçıncı?" değil).
+- **Hata zarfı:** her hata **RFC 7807 problem+json** ile **tek standart şekle** uyar.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ruhsatlı mimari proje:** Bir bina dikmeden önce mühendisler **onaylı proje çizimini** hazırlar: oda ölçüleri, taşıyıcı kolonlar, tesisat — hepsi kâğıt üzerinde, **inşaat başlamadan** bellidir. Usta gelip "ben buraya bir duvar daha eklerim" diyemez; çizim **sözleşmedir**, herkes ona uyar. Sözleşme-öncelikli API tasarımı budur: önce **OpenAPI/JSON Schema** çizimini yaparsın, sonra hem sunucu kodu hem de istemciler **aynı çizime** göre yapılır. Çizim olmadan inşa edersen (önce kod, sonra "dokümana bakarız"), her ekip farklı bir bina hayal eder ve kapı pencereye denk gelmez. Sözleşme, binlerce istemcinin **aynı** binayı görmesini garanti eder.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Sözleşmeyi yaz:** `/v1/siparisler` için OpenAPI taslağı + istek gövdesinin JSON Schema'sı (statik çizim).
+2. **Sözleşmeyi koda dök:** şema doğrulama + Idempotency-Key + RFC 7807 hata zarfını **tek motorda** birleştir (saf Python, canlı).
+3. **Listeyi sayfala:** aynı sözleşmenin liste ucunu **keyset cursor** ile gerçekle (saf Python, canlı).
+4. **Gerçek sürüm:** FastAPI + Pydantic ile OpenAPI'yi **otomatik** üret (Pro Mod, statik).
+
+## 🧩 Parça 1: Sözleşmeyi yaz (OpenAPI + JSON Schema)
+Önce **çizim**. Bu bir koddan çok bir **anlaşmadır**: sunucu ve istemci buna bakarak yazılır. Tarayıcıda çalışmaz çünkü kod değil, **belge**dir:
+
+```yaml
+# openapi.yaml — sozlesmenin ozeti (contract-first)
+openapi: 3.1.0
+info:
+  title: Siparis API
+  version: 1.0.0
+paths:
+  /v1/siparisler:                 # URL yolu ile versiyon
+    post:
+      summary: Yeni siparis olustur
+      parameters:
+        - name: Idempotency-Key    # guvenli tekrar icin istemci uretir
+          in: header
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiparisIstek" }
+      responses:
+        "201": { description: Olusturuldu }
+        "422":
+          description: Dogrulama hatasi
+          content:
+            application/problem+json:   # RFC 7807 hata zarfi
+              schema: { $ref: "#/components/schemas/Problem" }
+    get:
+      summary: Siparisleri sayfali listele (keyset)
+      parameters:
+        - { name: limit,  in: query, schema: { type: integer, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }   # "neyden sonra"
+components:
+  schemas:
+    SiparisIstek:                 # JSON Schema: istek govdesinin sekli
+      type: object
+      required: [urun_id, adet]
+      properties:
+        urun_id: { type: integer, minimum: 1 }
+        adet:    { type: integer, minimum: 1, maximum: 100 }
+        not:     { type: string }
+    Problem:                      # RFC 7807 standart hata zarfi
+      type: object
+      properties:
+        type:   { type: string }
+        title:  { type: string }
+        status: { type: integer }
+        detail: { type: string }
+```
+
+Dikkat: tek bir çizimde **dört ders** birden var — `/v1` (versiyonlama), `Idempotency-Key` başlığı, `SiparisIstek` şeması (doğrulama), `limit`/`cursor` (pagination) ve `Problem` (hata zarfı). İstemci bu dosyaya bakarak SDK üretebilir; biz de aynı dosyaya uyan sunucuyu yazarız.
+
+## 🧩 Parça 2: Sözleşmeyi koda dök (doğrulama + idempotency + hata zarfı)
+Şimdi çizimi **çalışan mantığa** çevirelim. Tarayıcıda `jsonschema` kütüphanesi yok; ama JSON Schema'nın **fikrini** saf Python dict-doğrulamasıyla canlandırabiliriz. Aşağıdaki kod tarayıcıda **çalışır** ve üç dersi tek motorda birleştirir:
+
+<PyCell code={`# --- SOZLESME (JSON Schema'nin saf-dict karsiligi) ---
+SIPARIS_SEMASI = {
+    "zorunlu": ["urun_id", "adet"],
+    "alanlar": {
+        "urun_id": {"tip": int, "min": 1},
+        "adet":    {"tip": int, "min": 1, "max": 100},
+        "not":     {"tip": str},
+    },
+}
+
+def problem(status, title, detail, instance=None):
+    # RFC 7807 problem+json: her hata AYNI sekle uyar
+    govde = {"type": "about:blank", "title": title, "status": status, "detail": detail}
+    if instance:
+        govde["instance"] = instance
+    return status, "application/problem+json", govde
+
+def govde_dogrula(veri, sema):
+    hatalar = []
+    for alan in sema["zorunlu"]:
+        if alan not in veri:
+            hatalar.append(f"{alan} zorunludur")
+    for alan, kural in sema["alanlar"].items():
+        if alan not in veri:
+            continue
+        deger = veri[alan]
+        if not isinstance(deger, kural["tip"]):
+            hatalar.append(f"{alan} tipi {kural['tip'].__name__} olmali")
+            continue
+        if "min" in kural and deger < kural["min"]:
+            hatalar.append(f"{alan} en az {kural['min']} olmali")
+        if "max" in kural and deger > kural["max"]:
+            hatalar.append(f"{alan} en cok {kural['max']} olmali")
+    return hatalar
+
+# --- DEPOLAR ---
+siparisler = []          # kalici kayitlar
+idempotent_depo = {}     # Idempotency-Key -> kaydedilmis yanit
+
+def siparis_olustur(govde, idem_key=None):
+    # 1) Idempotency: ayni anahtar -> ISLEMI TEKRARLAMA, kayitli yaniti dondur
+    if idem_key and idem_key in idempotent_depo:
+        return idempotent_depo[idem_key]
+    # 2) Sozlesme dogrulamasi -> hata varsa standart zarf
+    hatalar = govde_dogrula(govde, SIPARIS_SEMASI)
+    if hatalar:
+        return problem(422, "Dogrulama hatasi", "; ".join(hatalar), instance="/v1/siparisler")
+    # 3) Kaydi olustur
+    kayit = {"id": len(siparisler) + 1, "urun_id": govde["urun_id"], "adet": govde["adet"]}
+    siparisler.append(kayit)
+    yanit = (201, "application/json", kayit)
+    if idem_key:
+        idempotent_depo[idem_key] = yanit   # SONUCU sakla (sadece anahtari degil)
+    return yanit
+
+# Gecerli istek -> 201
+print(siparis_olustur({"urun_id": 7, "adet": 2}, idem_key="abc-1"))
+# Yanit kaybolmus, istemci AYNI anahtarla tekrar denedi -> ayni yanit, YENI kayit yok
+print(siparis_olustur({"urun_id": 7, "adet": 2}, idem_key="abc-1"))
+# Gecersiz: adet eksik -> 422 problem+json
+print(siparis_olustur({"urun_id": 7}))
+# Gecersiz: iki kural birden (urun_id<1 ve adet>100) -> tum hatalar tek seferde
+print(siparis_olustur({"urun_id": 0, "adet": 999}))
+print("Toplam kayit:", len(siparisler), "(2 basarili POST denemesine ragmen 1)")`} />
+
+1. **Idempotency önce bakılır:** aynı `Idempotency-Key` görülürse motor doğrulamaya bile gitmez, ilk yanıtı birebir döndürür — çift kayıt önlenir.
+2. **Doğrulama sözleşmeye göre:** eksik alan, yanlış tip, sınır ihlali tek tek toplanır; **tüm** hatalar tek seferde bildirilir.
+3. **Hata zarfı tutarlı:** her hata `problem(...)` üzerinden geçer → her zaman aynı şekil (`type/title/status/detail`) ve `application/problem+json`.
+
+## 🧩 Parça 3: Liste ucunu keyset cursor ile sayfala
+Sözleşmenin `GET /v1/siparisler?limit=&cursor=` ucunu gerçekleyelim. Cursor "son gördüğüm kayıttan **sonrası**" der; offset gibi "ilk N'i sayıp at" demez. Tarayıcıda **çalışır**:
+
+<PyCell code={`# id'ye gore artan sirali kayitlar (sozlesmedeki liste ucu)
+KAYITLAR = [{"id": i, "ad": f"siparis-{i}"} for i in range(1, 8)]
+
+def sayfa_getir(kayitlar, limit, cursor=None):
+    # cursor = son gorulen id; ondan SONRAKILER (keyset)
+    son_id = cursor if cursor is not None else 0
+    secilen = [k for k in kayitlar if k["id"] > son_id][:limit]
+    # bir sonraki cursor: bu sayfanin son id'si; daha kayit kalmadiysa None
+    if secilen and secilen[-1]["id"] < kayitlar[-1]["id"]:
+        next_cursor = secilen[-1]["id"]
+    else:
+        next_cursor = None
+    return {"veri": secilen, "next": next_cursor}
+
+# 1. sayfa
+s1 = sayfa_getir(KAYITLAR, limit=3)
+print("sayfa 1:", [k["id"] for k in s1["veri"]], "next =", s1["next"])
+# 2. sayfa: onceki yanitin next'ini cursor olarak gonder
+s2 = sayfa_getir(KAYITLAR, limit=3, cursor=s1["next"])
+print("sayfa 2:", [k["id"] for k in s2["veri"]], "next =", s2["next"])
+# 3. sayfa: son sayfa -> next None (akis bitti)
+s3 = sayfa_getir(KAYITLAR, limit=3, cursor=s2["next"])
+print("sayfa 3:", [k["id"] for k in s3["veri"]], "next =", s3["next"])`} />
+
+İstemci `next` boş gelene kadar onu bir sonraki isteğin `cursor`'ı yapar — sonsuz kaydırma böyle çalışır. Gerçek API'de bu cursor istemciye **opak** (base64 ile kodlanmış) verilir ki ham `id` sızmasın ve yarın sıralama değişince eski cursor'lar güvenle kırılabilsin.
+
+<Callout type="ipucu">
+Sözleşmedeki üç parçanın **birbirini tamamladığına** dikkat et: POST `201` ile kaynak yaratır, GET aynı kaynakları **sayfalı** listeler, hata olursa ikisi de **aynı** problem+json zarfını döndürür. İstemci tek bir hata-işleme kodu yazar, tüm uçlarda çalışır — sözleşmenin asıl gücü budur.
+</Callout>
+
+## 🧩 Parça 4: Gerçek sürüm (Pro Mod) — FastAPI sözleşmeyi otomatik üretir
+Yerelde sözleşmeyi **elle yazmazsın**: Pydantic modellerini ve uç noktaları yazarsın, FastAPI senin için OpenAPI'yi (`/openapi.json`) ve etkileşimli dokümanı (`/docs`) **otomatik** üretir. Bu kod ağ/sunucu ister, tarayıcıda **çalışmaz**:
+
+```python
+from fastapi import FastAPI, Header
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field
+
+app = FastAPI(title="Siparis API", version="1.0.0")   # OpenAPI otomatik: /openapi.json
+
+class SiparisIstek(BaseModel):           # sozlesmenin request semasi (JSON Schema'ya cevrilir)
+    urun_id: int = Field(ge=1)
+    adet: int = Field(ge=1, le=100)
+    aciklama: str | None = None
+
+idempotent_depo: dict = {}
+siparisler: list = []
+
+@app.post("/v1/siparisler", status_code=201)          # URL yolu ile versiyon: /v1
+def siparis_olustur(istek: SiparisIstek,
+                    idempotency_key: str | None = Header(default=None)):
+    if idempotency_key and idempotency_key in idempotent_depo:
+        return idempotent_depo[idempotency_key]       # tekrar yok, kayitli yaniti dondur
+    kayit = {"id": len(siparisler) + 1, "urun_id": istek.urun_id, "adet": istek.adet}
+    siparisler.append(kayit)
+    if idempotency_key:
+        idempotent_depo[idempotency_key] = kayit
+    return kayit
+
+@app.get("/v1/siparisler")                            # keyset pagination
+def liste(limit: int = 20, cursor: int = 0):
+    secilen = [k for k in siparisler if k["id"] > cursor][:limit]
+    next_cursor = secilen[-1]["id"] if secilen else None
+    return {"veri": secilen, "next": next_cursor}
+
+@app.exception_handler(RequestValidationError)        # Pydantic hatasi -> RFC 7807
+def dogrulama_hatasi(request, exc):
+    return JSONResponse(
+        status_code=422,
+        media_type="application/problem+json",
+        content={"type": "about:blank", "title": "Dogrulama hatasi",
+                 "status": 422, "detail": str(exc.errors())},
+    )
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install "fastapi[standard]" pydantic
+uv run fastapi dev main.py
+```
+
+Sunucu kalkınca `http://127.0.0.1:8000/openapi.json` adresine git: FastAPI'nin senin yerine **ürettiği** sözleşmeyi göreceksin — Parça 1'de elle yazdığımız çizimin otomatik hali. `http://127.0.0.1:8000/docs` ile uçları tarayıcıdan dene; `Idempotency-Key` başlığıyla aynı POST'u iki kez gönder ve tek kayıt oluştuğunu gör.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/proje-rest-sozlesme/ex1"
+  prompt={`siparis_isle(govde, depo, idem_key) yaz: (1) idem_key depoda varsa kayitli yaniti dondur (tekrar yapma); (2) govde'de 'adet' yoksa veya adet 1'den kucukse (422, {"title": "gecersiz"}) dondur ve DEPOYA YAZMA; (3) gecerliyse yanit=(201, {"adet": govde["adet"]}) yap, depo[idem_key]=yanit yaz ve dondur.`}
+  starterCode={`def siparis_isle(govde, depo, idem_key):\n    # 1) idem_key depoda -> kayitli yaniti dondur\n    # 2) adet yok/gecersiz -> (422, {"title": "gecersiz"}), depoya YAZMA\n    # 3) gecerli -> (201, {"adet": ...}) sakla ve dondur\n    pass\n\ndepo = {}\nprint(siparis_isle({"adet": 2}, depo, "k1"))\nprint(siparis_isle({"adet": 9}, depo, "k1"))  # ayni anahtar -> ilk yanit`}
+  tests={`depo = {}\nassert siparis_isle({"adet": 2}, depo, "k1") == (201, {"adet": 2})\n# ayni anahtar tekrar -> AYNI yanit, depo buyumez (idempotency once bakilir)\nassert siparis_isle({"adet": 9}, depo, "k1") == (201, {"adet": 2})\nassert len(depo) == 1\n# gecersiz: adet yok -> 422, depoya yazilmaz\nassert siparis_isle({}, depo, "k2") == (422, {"title": "gecersiz"})\nassert "k2" not in depo\n# gecersiz: adet 1'den kucuk\nassert siparis_isle({"adet": 0}, depo, "k3") == (422, {"title": "gecersiz"})\nassert len(depo) == 1`}
+  hintOnFail={`if idem_key in depo: return depo[idem_key]  /  if "adet" not in govde or govde["adet"] < 1: return (422, {"title": "gecersiz"})  /  yanit = (201, {"adet": govde["adet"]}); depo[idem_key] = yanit; return yanit`}
+  solution={`def siparis_isle(govde, depo, idem_key):\n    if idem_key in depo:\n        return depo[idem_key]\n    if "adet" not in govde or govde["adet"] < 1:\n        return (422, {"title": "gecersiz"})\n    yanit = (201, {"adet": govde["adet"]})\n    depo[idem_key] = yanit\n    return yanit\n\ndepo = {}\nprint(siparis_isle({"adet": 2}, depo, "k1"))\nprint(siparis_isle({"adet": 9}, depo, "k1"))`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] Sözleşme **önce** yazıldı (OpenAPI/JSON Schema), kod ona uyduruldu — contract-first.
+- [ ] Yollar `/v1/...` ile **versiyonlu**; kırıcı değişiklik gelirse `/v2` açılır.
+- [ ] Gelen gövde **şemaya** göre doğrulanıyor; **tüm** hatalar tek seferde toplanıyor.
+- [ ] POST `Idempotency-Key` ile güvenli tekrarlanıyor; doğrulamadan **önce** anahtar kontrol ediliyor; sonuç (sadece anahtar değil) saklanıyor.
+- [ ] Liste ucu **keyset/cursor** ile sayfalanıyor; `next` boşalınca akış bitiyor; cursor istemciye **opak** veriliyor.
+- [ ] Her hata **RFC 7807 problem+json** ile tek standart şekle uyuyor; `application/problem+json` döndürülüyor.
+- [ ] Doğru durum kodları: yaratımda `201`, doğrulama hatasında `422`.
+
+## 📝 Özet
+- **Sözleşme-öncelikli (contract-first):** önce OpenAPI/JSON Schema çizimini yap; sunucu ve istemciler **aynı** çizime göre yazılır — kapı pencereye denk gelir.
+- Tek bir mini sözleşme **dört dersi** birleştirir: `/v1` versiyonlama, şema doğrulama, `Idempotency-Key` ile güvenli POST, keyset cursor ile pagination.
+- **Hata zarfı tutarlı olmalı:** her hata RFC 7807 problem+json ile aynı şekle uyar; istemci tek bir hata-işleme kodu yazar, tüm uçlarda çalışır.
+- Idempotency **doğrulamadan önce** bakılır ve **sonucu** saklar; pagination "neyden sonra?" der, "kaçıncı?" demez.
+- Gerçek hayatta sözleşmeyi elle yazmazsın: **FastAPI + Pydantic** OpenAPI'yi otomatik üretir (Pro Mod); tarayıcıda karar mantığını saf Python'la canlandırmak yeterlidir.

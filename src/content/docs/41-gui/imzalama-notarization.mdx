@@ -1,0 +1,162 @@
+---
+title: "Kod İmzalama ve Notarization: Gerçek Dağıtım"
+description: "macOS imzalama + notarization (Gatekeeper), Windows SmartScreen/antivirüs yanlış pozitifleri ve neden her OS için ayrı build gerektiği"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Exercise from '../../../components/Exercise.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki derslerde PyInstaller ile `.exe` (ya da Mac/Linux çalıştırılabiliri) ürettin. Ama dosyayı bir arkadaşına gönderdiğinde işletim sistemi onu açmadan **"Bu uygulama güvenli değil, geliştirici doğrulanamadı"** uyarısı verir; antivirüs bazen dosyayı **siler**. Bu derste paketlemenin asıl zor yarısını öğreneceksin: **kod imzalama** (code signing — programa dijital kimlik kartı takmak), macOS **notarization** (Apple onayı) ve Windows **SmartScreen** itibarı. Bir de neden tek makinede tüm platformlar için build alamayacağını (cross-compile yokluğu) göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pasaport ve gümrük:** Çalıştırılabilir dosyan, başka bir ülkeye (kullanıcının bilgisayarına) giden bir yolcu gibidir. **Kod imzalama** = yolcuya **pasaport** vermek: "Bu programı şu geliştirici yaptı ve gönderildikten sonra kimse içeriğini değiştirmedi." **Notarization** = Apple'ın gümrük kontrolünden geçirip pasaporta **vize damgası** vurması. Pasaportu ve vizesi olmayan yolcu sınırda durdurulur (Gatekeeper/SmartScreen uyarısı). Pasaportlu ama vizesiz yolcu de bekletilir. İkisi de tam olunca yolcu **uyarısız** içeri girer.
+</Callout>
+
+## 📖 Kavram
+- **Kod imzalama (code signing):** Programa, geliştiricinin özel anahtarıyla üretilmiş bir **dijital imza** eklemek. İmza iki şeyi kanıtlar: (1) programı kim yaptı (**kimlik**), (2) imzalandıktan sonra dosya **değiştirilmedi** (**bütünlük**). İmza, satın aldığın bir **sertifika** ile yapılır.
+- **macOS Gatekeeper:** Mac'in, indirilen uygulamaları açmadan önce kontrol eden bekçisi. İmzasız/onaysız uygulamayı engeller.
+- **Notarization (noterleme):** Uygulamayı Apple'ın sunucusuna gönderip **otomatik kötü amaçlı yazılım taramasından** geçirmek. Apple "temiz" derse bir onay üretir.
+- **Stapling (zımbalama):** Apple'ın verdiği onay biletini uygulamanın **içine zımbalamak** (`stapler`), böylece kullanıcı **internetsizken** bile Gatekeeper onayı görebilir.
+- **Windows SmartScreen:** Windows'un benzeri bekçisi. İmzalı dosyaları kabul eder ama yeni/az indirilen dosyalara **itibar** birikene kadar uyarı gösterir. **EV sertifikası** (Extended Validation — güçlü doğrulama) bu itibarı anında verir.
+- **Yanlış pozitif (false positive):** Antivirüsün, zararsız PyInstaller çıktısını yanlışlıkla "virüs" sanması. İmza bu riski **azaltır**.
+- **Cross-compile yokluğu:** Tek makinede tüm platformlar için paket üretememek. **Windows build'i Windows'ta, Mac build'i Mac'te** alınır.
+
+<Callout type="uyari">
+İmzalama, notarization ve `signtool`/`codesign` komutları **işletim sistemi** araçlarıdır → **tarayıcıda çalışmaz**. Komutları statik okuyacağız; "kullanıcı uyarı görür mü?" kararını saf-Python ile canlandıracağız.
+</Callout>
+
+## 💻 macOS: İmzala → Notarize Et → Zımbala (terminal — statik)
+
+Sıra önemlidir: önce imzala, sonra Apple'a gönder, onay gelince zımbala.
+
+```bash
+# 1) Imzala (Developer ID sertifikasi ve "hardened runtime" ile)
+codesign --deep --force --options runtime \
+  --sign "Developer ID Application: Adin Soyadin (TEAMID)" \
+  MyApp.app
+
+# 2) Apple'a gonder ve onay icin BEKLE (.zip/.dmg olarak)
+ditto -c -k --keepParent MyApp.app MyApp.zip
+xcrun notarytool submit MyApp.zip \
+  --apple-id "mail@ornek.com" --team-id "TEAMID" \
+  --password "app-ozel-parola" --wait
+
+# 3) Onay gelince bileti uygulamaya zimbala (cevrimdisi calissin)
+xcrun stapler staple MyApp.app
+
+# Dogrula: Gatekeeper bu uygulamayi kabul ediyor mu?
+spctl --assess --type execute --verbose MyApp.app   # -> "accepted"
+```
+
+## 💻 Windows: İmzala (SmartScreen için) (terminal — statik)
+
+```bash
+# Authenticode imzasi + ZAMAN DAMGASI (sertifika suresi gecse bile imza gecerli kalir)
+signtool sign /fd SHA256 /a ^
+  /tr http://timestamp.digicert.com /td SHA256 ^
+  MyApp.exe
+
+# Imzayi dogrula
+signtool verify /pa /v MyApp.exe
+```
+
+SmartScreen itibarı zamanla (indirme sayısıyla) birikir. **EV sertifikası** bu itibarı **anında** verir — küçük geliştiriciler genelde normal sertifikayla başlayıp itibarın oturmasını bekler.
+
+## ▶️ "Kullanıcı Uyarı Görür mü?" Kararı (saf Python)
+
+Gatekeeper/SmartScreen mantığının özünü saf Python'la canlandıralım: bir dağıtımın durumuna bakıp kullanıcının **uyarı görüp görmeyeceğine** ve **eksik adımlara** karar veren minik bir teşhis.
+
+<PyCell code={`def dagitim_kontrol(durum):
+    # macOS icin uyarisiz acilmak: imza + notarize + staple gerekir
+    gereken = {
+        "imzali": "kod imzalama (codesign)",
+        "notarize_edildi": "notarization (notarytool)",
+        "staple_edildi": "stapling (stapler staple)",
+    }
+    eksik = [aciklama for anahtar, aciklama in gereken.items() if not durum.get(anahtar)]
+    uyari_cikar = len(eksik) > 0
+    return uyari_cikar, eksik
+
+# Sadece imzalanmis ama notarize edilmemis bir uygulama:
+durum = {"imzali": True, "notarize_edildi": False, "staple_edildi": False}
+uyari, eksik = dagitim_kontrol(durum)
+print("Kullanici uyari gorur mu?", "EVET" if uyari else "HAYIR")
+print("Eksik adimlar:", eksik)`} />
+
+İmza tek başına yeterli değildir — macOS'ta üç adımın **hepsi** tamamlanınca uyarı kalkar. Çekirdek kural: **eksik adım varsa kullanıcı uyarı görür**.
+
+## 🔬 Adım adım
+1. **Sertifika al:** macOS için Apple Developer hesabından **Developer ID**, Windows için bir CA'dan (sertifika sağlayıcı) Authenticode/EV sertifikası edin.
+2. **İmzala:** macOS'ta `codesign --options runtime`, Windows'ta `signtool sign` ile zaman damgalı imzala.
+3. **(macOS) Notarize et:** `notarytool submit --wait` ile Apple'a gönder, "Accepted" yanıtını bekle.
+4. **(macOS) Zımbala:** `stapler staple` ile onayı uygulamaya göm.
+5. **Doğrula:** macOS'ta `spctl --assess`, Windows'ta `signtool verify` ile imzanın geçerli olduğunu kontrol et.
+6. **Her OS'u ayrı build et:** Windows çıktısını Windows'ta, Mac çıktısını Mac'te al — tek makinede hepsini üretemezsin.
+
+<Callout type="ipucu">
+**Pro Mod:** Cross-compile olmadığı için pratik çözüm **CI/CD** (sürekli entegrasyon — otomatik build sunucusu). GitHub Actions'ta bir **matrix** ile aynı anda üç ayrı runner'da build alınır:
+
+```yaml
+# .github/workflows/build.yml (ozet)
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv pip install pyinstaller
+      - run: pyinstaller --onefile --windowed pencere.py
+      # imzalama/notarization adimlari OS'a gore eklenir
+```
+
+Sertifikaları ve parolaları **GitHub Secrets** içinde tut; asla repoya koyma.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"İmzaladım, yeter sandım":** macOS'ta yalnız `codesign` yapmak yetmez. Notarization ve stapling olmadan kullanıcı yine "geliştirici doğrulanamadı" uyarısı alır. Üç adımı da tamamla.
+</Callout>
+
+<Callout type="uyari">
+**Zaman damgasını (timestamp) unutmak:** İmzaya zaman damgası koymazsan, sertifikan bir gün sona erince **eskiden imzaladığın dosyalar da geçersiz** sayılır. `signtool`'da `/tr`, imzalamada her zaman zaman damgası sunucusu kullan.
+</Callout>
+
+<Callout type="uyari">
+**Tek makinede tüm platformlara build almaya çalışmak:** Python'da güvenilir cross-compile **yoktur**. Mac'te `.exe`, Windows'ta `.app` üretemezsin. Her hedef OS için o OS'ta (veya CI matrix runner'ında) build al.
+</Callout>
+
+<Callout type="uyari">
+**Antivirüs yanlış pozitifini kod hatası sanmak:** İmzasız PyInstaller `.exe`'leri antivirüs bazen "şüpheli" işaretler. Bu kodunda hata olduğu anlamına gelmez; **imzalama** ve dosyanın yaygınlaşması bu yanlış pozitifleri büyük ölçüde giderir.
+</Callout>
+
+## ✏️ Alıştırma
+
+Dağıtım durumuna bakıp eksik adımları ve kullanıcının uyarı görüp görmeyeceğini hesapla.
+
+<Exercise
+  id="41-gui/imzalama-notarization/ex1"
+  prompt="durum adli sozluk verildi (anahtarlar: imzali, notarize_edildi, staple_edildi; degerler True/False). Degeri False olan adimlarin ANAHTAR adlarini (string) 'eksik' adli listeye ekle (sozlukteki sirayla). Eksik adim varsa kullanici uyari gorur: 'uyari_cikar' degiskenine (eksik bos degilse True) ata."
+  starterCode={`durum = {"imzali": True, "notarize_edildi": False, "staple_edildi": False}\n# eksik = ...\n# uyari_cikar = ...`}
+  tests={`assert eksik == ["notarize_edildi", "staple_edildi"]\nassert uyari_cikar is True`}
+  hintOnFail={`eksik = [ad for ad, deger in durum.items() if not deger]\nuyari_cikar = len(eksik) > 0`}
+  solution={`durum = {"imzali": True, "notarize_edildi": False, "staple_edildi": False}\neksik = [ad for ad, deger in durum.items() if not deger]\nuyari_cikar = len(eksik) > 0`}
+/>
+
+## 📝 Özet
+- **Kod imzalama:** programa dijital kimlik (geliştirici + bütünlük) ekler; satın alınan sertifika gerekir
+- **macOS:** `codesign` → `notarytool submit --wait` → `stapler staple`; üçü de şart, biri eksikse uyarı çıkar
+- **Doğrulama:** macOS `spctl --assess` "accepted", Windows `signtool verify` ile imzayı kontrol et
+- **Windows SmartScreen:** imza + itibar; **EV sertifikası** itibarı anında verir
+- **Zaman damgası** (`/tr`) imzanı sertifika süresi dolsa bile geçerli tutar
+- **Antivirüs yanlış pozitifi** kod hatası değildir; imza bu riski azaltır
+- **Cross-compile yok:** her OS için ayrı build → pratik çözüm **CI/CD matrix** (GitHub Actions); sırları **Secrets**'ta tut

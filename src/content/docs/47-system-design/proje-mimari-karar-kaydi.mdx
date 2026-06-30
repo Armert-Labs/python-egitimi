@@ -1,0 +1,109 @@
+---
+title: "Proje: Mimari Karar Kaydı (ADR)"
+description: "Bir sistem için ADR + tasarım dokümanı yazma: CAP seçimi, tutarlılık modeli, SLO hedefi, deploy stratejisi ve trade-off gerekçesi"
+sidebar:
+  order: 3.98
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede track boyunca öğrendiğin kararları **yazılı bir mimari karar kaydına** (ADR — Architecture Decision Record) ve kısa bir tasarım dokümanına dönüştüreceksin. İyi bir staff mühendisin işi sadece doğru kararı vermek değil, **neden** o kararı verdiğini, hangi alternatifleri eledğini ve **trade-off**'unu (ödünleşim) gelecekteki ekibe bırakacak şekilde **yazmaktır**. CAP seçimi, tutarlılık modeli, SLO hedefi ve deploy stratejisini tek bir gerekçeli kararda sentezleyeceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ameliyat raporu:** İyi bir cerrah ameliyattan sonra rapor yazar: hastanın durumu neydi (bağlam), hangi yöntemi neden seçti, hangi alternatifi neden elemedi, ne gibi riskler vardı. Aylar sonra başka bir doktor bu raporu okuyup "neden böyle yapılmış?" sorusunun cevabını bulur — kararı yeniden tartışmak zorunda kalmaz. **ADR** mimaride bu ameliyat raporudur: "Neden PostgreSQL seçtik, neden mikroservis değil monolit?" sorusunun cevabını gelecekteki ekibe bırakır. Kod **ne** yaptığını söyler; ADR **neden** yaptığını anlatır.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **ADR nedir, ne zaman yazılır:** Geri dönüşü zor, etkisi geniş kararlar.
+2. **ADR şablonu:** Başlık, durum, bağlam, karar, sonuçlar/trade-off.
+3. **Karar matrisi:** Alternatifleri ağırlıklı kriterlerle puanlayıp gerekçelendirme (saf Python).
+4. **Tasarım dokümanı:** CAP, tutarlılık, SLO ve deploy kararlarını tek metinde sentez.
+
+## 🧩 Parça 1: ADR ne zaman yazılır?
+Her küçük karar için ADR yazılmaz. ADR şu kararlar için tutulur:
+- **Geri dönüşü zor:** Veritabanı seçimi, monolit/mikroservis, dil/framework.
+- **Etkisi geniş:** Birçok ekibi/servisi bağlayan API sözleşmesi, tutarlılık modeli.
+- **Tartışmalı:** Ekip içinde fikir ayrılığı olan, gelecekte "neden böyle?" diye sorulacak kararlar.
+
+ADR'ler numaralı ve **değişmez** (immutable) tutulur: bir karar değişirse eskisini silmez, "**superseded by ADR-014**" diye işaretleyip yenisini eklersin. Böylece karar **tarihi** korunur.
+
+## 🧩 Parça 2: ADR şablonu
+Sade ve standart bir ADR şablonu (Michael Nygard formatı):
+
+```markdown
+# ADR-007: Sipariş servisi için veri deposu seçimi
+
+## Durum
+Kabul edildi (2026-06-30) — superseded değil
+
+## Bağlam
+Sipariş servisi saniyede ~2.000 yazma alacak. Siparişin parasal
+tutarlılığı kritik; bayat (stale) veri kabul edilemez. Ekip
+PostgreSQL'e hakim, Cassandra deneyimi yok.
+
+## Karar
+PostgreSQL (tek birincil + read replica) kullanılacak. Parasal
+alanlarda güçlü tutarlılık (CP tarafı) tercih edilir.
+
+## Sonuçlar (trade-off)
++ Güçlü tutarlılık, tanıdık araç, ACID transaction.
++ Read replica ile okuma ölçeklenir.
+- Yazma tek birincide; aşırı yazma yükünde sharding gerekecek.
+- Bölge düşerse failover RTO ~dakikalar (senkron replika maliyetli).
+```
+
+Önemli olan **Bağlam → Karar → Sonuçlar** zinciri: kararı bağlamdan **türet**, sonuçların hem artısını hem eksisini **dürüstçe** yaz.
+
+## 🧩 Parça 3: Karar matrisi (gerekçelendirme)
+Alternatifleri "hissle" değil, **ağırlıklı kriterlerle** puanlamak kararı savunulabilir kılar. Saf Python'la bir karar matrisi:
+
+<PyCell code={`# Kriterler ve onem agirliklari (toplam 1.0)
+kriterler = {"tutarlilik": 0.4, "olceklenebilirlik": 0.3, "ekip_asinaligi": 0.2, "maliyet": 0.1}
+
+# Her secenek icin 1-10 arasi puanlar
+secenekler = {
+    "PostgreSQL (CP)":      {"tutarlilik": 9, "olceklenebilirlik": 6, "ekip_asinaligi": 9, "maliyet": 7},
+    "Cassandra (AP)":       {"tutarlilik": 4, "olceklenebilirlik": 9, "ekip_asinaligi": 3, "maliyet": 6},
+    "DynamoDB (managed)":   {"tutarlilik": 6, "olceklenebilirlik": 9, "ekip_asinaligi": 4, "maliyet": 5},
+}
+
+def agirlikli_puan(puanlar):
+    return sum(puanlar[k] * w for k, w in kriterler.items())
+
+siralama = sorted(secenekler.items(), key=lambda kv: agirlikli_puan(kv[1]), reverse=True)
+for ad, puanlar in siralama:
+    print(f"{ad:22s} -> {agirlikli_puan(puanlar):.2f}")
+print("KAZANAN:", siralama[0][0])`} />
+
+Tutarlılık ağırlığı yüksek olduğu için (parasal sistem) **PostgreSQL** öne çıkar. Ağırlıkları değiştir (örn. ölçeklenebilirliği 0.5 yap) ve kararın nasıl döndüğünü gör — bu, kararın **neye duyarlı** olduğunu gösterir.
+
+## 🧩 Parça 4: Tasarım dokümanı — dört kararı sentezle
+İyi bir tasarım dokümanı şu dört kararı **birbirine bağlı** anlatır:
+
+- **CAP seçimi:** Ağ bölünmesinde (partition) tutarlılık mı (CP) erişilebilirlik mi (AP)? Parasal sipariş → **CP**. Beğeni sayacı → **AP** olabilir.
+- **Tutarlılık modeli:** Güçlü mü (strong) nihai mi (eventual)? Bakiye → güçlü; bildirim → nihai.
+- **SLO hedefi:** "%99.9 başarı, p99 < 300ms." Bu, error budget'ı ve deploy cesaretini belirler.
+- **Deploy stratejisi:** Riskli değişiklik → **canary + otomatik rollback**; şema değişimi → **expand-contract**.
+
+Bu dördü tutarlı olmalı: CP + güçlü tutarlılık seçtiysen, SLO'da bölge-arası senkron yazmanın gecikmesini hesaba kat; AP seçtiysen, kullanıcının bayat veri görebileceğini ürün ekibiyle konuş.
+
+## ✅ Kontrol Listesi
+- [ ] Karar **bağlamdan türetildi** (Bağlam → Karar → Sonuçlar zinciri net).
+- [ ] En az iki **alternatif** değerlendirildi ve neden elendiği yazıldı.
+- [ ] **Trade-off** dürüst: hem artı hem eksi listelendi (sadece artı değil).
+- [ ] **CAP** ve **tutarlılık modeli** veri türüne göre seçildi (parasal vs sayaç).
+- [ ] **SLO hedefi** sayıyla kondu (başarı oranı + p99); error budget'a bağlandı.
+- [ ] **Deploy stratejisi** (canary/rollback + expand-contract) belirtildi.
+- [ ] ADR numaralı ve değişmez; karar değişirse "superseded by" ile işaretleniyor.
+
+## 📝 Özet
+- **ADR**, geri dönüşü zor / etkisi geniş kararların **neden**ini gelecekteki ekibe bırakan yazılı kayıttır
+- Şablon: **Durum → Bağlam → Karar → Sonuçlar (trade-off)**; kararı bağlamdan türet, eksileri de yaz
+- **Karar matrisi** ile alternatifleri ağırlıklı kriterlerle puanla → savunulabilir, duyarlılığı görünür karar
+- Tasarım dokümanı dört kararı sentezler: **CAP, tutarlılık modeli, SLO hedefi, deploy stratejisi**
+- Bu dört karar **tutarlı** olmalı (CP + güçlü tutarlılık → senkron yazma gecikmesini SLO'ya yansıt)
+- ADR'ler numaralı ve **değişmez**; eskisini silme, "superseded by" ile yenisine bağla

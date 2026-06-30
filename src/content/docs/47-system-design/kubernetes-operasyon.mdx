@@ -1,0 +1,144 @@
+---
+title: Kubernetes Operasyon
+description: "K8s gerçek operasyon: Deployment/Service, liveness/readiness probe, HPA, resource request/limit, OOMKilled, graceful shutdown (SIGTERM)"
+sidebar:
+  order: 3.92
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Kubernetes**'i (K8s — konteyner orkestrasyon platformu) genel bakıştan çıkarıp **gerçek operasyon** açısından öğreneceksin: **Deployment/Service** (uygulama ve ağ tanımı), **liveness/readiness probe** (canlılık/hazırlık yoklaması), **HPA** (otomatik yatay ölçekleme), **resource request/limit** (kaynak garantisi ve tavanı), **OOMKilled** (bellek tavanını aşınca öldürülme) ve **graceful shutdown** (SIGTERM ile zarif kapanış). 2026'da bir staff backend mühendisi bu kavramları her gün okur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Akıllı restoran müdürü:** Kubernetes, mutfaktaki garsonları (pod'ları) yöneten bir müdür gibidir. Müdür her garsona "ayakta mısın?" diye sorar (**liveness**); bayılan garsonu kenara çekip yenisini çağırır. "Sipariş almaya hazır mısın?" diye de sorar (**readiness**); henüz önlüğünü bağlamamış garsona masa yönlendirmez. Akşam kalabalık basınca yeni garson çağırır (**HPA**), sakinleşince gönderir. Her garsona "şu kadar tabağın garanti, ama şundan fazlasını taşıyamazsın" der (**request/limit**). Ve mesai bitince garsona "elindeki siparişi bitir, sonra çık" der (**graceful shutdown**) — masada müşteriyi yarıda bırakmaz.
+</Callout>
+
+## 📖 Kavram
+
+### Deployment ve Service
+- **Pod:** Bir veya birkaç konteynerin çalıştığı en küçük birim. Geçicidir (ephemeral); ölür, IP'si değişir.
+- **Deployment:** "Bu uygulamadan **3 kopya** (replica) hep ayakta olsun" der; pod ölürse yenisini kurar, güncellemeyi yönetir.
+- **Service:** Pod'lar gelip gittiği için sabit bir **iç adres** + yük dengeleme sağlar; istek hangi sağlıklı pod'a gidecekse o yönlendirir.
+
+### Probe'lar: liveness vs readiness (en çok karıştırılan)
+- **Liveness probe (canlılık):** "Bu pod **takıldı mı**?" Başarısızsa K8s pod'u **öldürüp yeniden başlatır**. Deadlock/donma için.
+- **Readiness probe (hazırlık):** "Bu pod **trafik almaya hazır mı**?" Başarısızsa pod **öldürülmez**, sadece Service onu **trafik dışı** bırakır (örn. henüz cache ısınıyor, DB bağlanıyor). Hazır olunca geri alınır.
+- Karıştırırsan felaket: readiness gerekirken liveness kullanırsan, geçici yavaşlıkta K8s sağlıklı pod'ları boşuna öldürür → kısır döngü.
+
+### HPA (Horizontal Pod Autoscaler)
+Yükü ölçer (örn. ortalama CPU) ve replica sayısını otomatik artırıp azaltır. Hedef CPU %50 iken mevcut %80 ise, daha çok kopya açar. Formül:
+
+```
+istenenKopya = ceil( mevcutKopya × (mevcutMetrik / hedefMetrik) )
+```
+
+Sonra `minReplicas`/`maxReplicas` sınırlarına kırpılır.
+
+### Resource request vs limit
+- **request (istek):** Pod'un **garanti** ettiği minimum kaynak; zamanlayıcı (scheduler) bu kadarını olan bir makineye yerleştirir.
+- **limit (tavan):** Aşamayacağı maksimum. **Bellek** limitini aşan pod **OOMKilled** olur (Out Of Memory — çekirdek öldürür). **CPU** limitini aşan ise öldürülmez, **throttle** edilir (yavaşlatılır).
+
+### Graceful shutdown (SIGTERM)
+K8s bir pod'u durdururken önce **SIGTERM** sinyali yollar ve bir süre (`terminationGracePeriodSeconds`, vars. 30sn) bekler. Uygulaman bu sinyali yakalayıp: yeni istek **almayı kes**, eldeki istekleri **bitir**, bağlantıları **kapat**, sonra çık. Yakalamazsan süre dolunca **SIGKILL** gelir ve istekler yarıda kesilir.
+
+## 📄 Canlı Örnek (HPA ölçekleme kararı)
+
+HPA'nın replica hesabını saf Python'la canlandıralım (gerçek K8s yok).
+
+<PyCell code={`import math
+
+def istenen_kopya(mevcut_kopya, mevcut_cpu, hedef_cpu, min_k, max_k):
+    ham = math.ceil(mevcut_kopya * (mevcut_cpu / hedef_cpu))
+    return max(min_k, min(ham, max_k))     # min/max sinirlarina kirp
+
+senaryolar = [
+    (4, 80, 50),    # yuk yuksek -> buyu
+    (4, 20, 50),    # yuk dusuk  -> kucul
+    (8, 100, 25),   # cok yuksek -> tavan
+]
+for mevcut, cpu, hedef in senaryolar:
+    yeni = istenen_kopya(mevcut, cpu, hedef, min_k=2, max_k=10)
+    print(f"mevcut={mevcut} kopya, cpu=%{cpu}, hedef=%{hedef} -> {yeni} kopya")`} />
+
+CPU %80 iken hedef %50 ise `ceil(4 × 80/50) = ceil(6.4) = 7`; %20 iken `ceil(1.6)=2`; %100 iken hesap 32 çıkar ama `maxReplicas=10`'a kırpılır.
+
+## 📄 Komut / Yapılandırma (Deployment + probe + resource)
+
+Gerçek bir manifest (statik — K8s tarayıcıda çalışmaz):
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: odeme-servisi
+spec:
+  replicas: 3
+  template:
+    spec:
+      terminationGracePeriodSeconds: 30   # SIGTERM sonrasi taninan sure
+      containers:
+        - name: app
+          image: odeme:1.4.2
+          resources:
+            requests:                      # garanti edilen
+              cpu: "250m"
+              memory: "256Mi"
+            limits:                        # tavan (bellegi asarsa OOMKilled)
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:                  # trafige hazir mi?
+            httpGet: { path: /healthz/ready, port: 8000 }
+            periodSeconds: 5
+          livenessProbe:                   # takildi mi? -> yeniden baslat
+            httpGet: { path: /healthz/live, port: 8000 }
+            periodSeconds: 10
+```
+
+## 🔬 Adım adım
+1. **Deployment yaz:** Replica sayısını ver; pod'u Service ile sabit adrese bağla.
+2. **İki probe ayır:** Hazırlık → `readinessProbe` (trafik kes), donma → `livenessProbe` (yeniden başlat). Karıştırma.
+3. **request/limit koy:** Garanti için request, koruma için limit; bellek limitini gerçekçi ver (OOMKilled'dan kaç).
+4. **HPA tanımla:** Hedef CPU/metrik + min/max replica; ani yükte otomatik büyüsün.
+5. **SIGTERM yakala:** Uygulamada sinyal işleyici koy; yeni istek alma, eldekini bitir, sonra çık.
+6. **İzle:** `kubectl describe pod` ile `OOMKilled`, `CrashLoopBackOff`, probe başarısızlıklarını oku.
+
+<Callout type="ipucu">
+**Pro Mod:** Yerelde **minikube** veya **kind** ile küme kur: `kubectl apply -f deployment.yaml`, `kubectl get pods -w`, `kubectl describe pod <ad>` (OOMKilled/restart sebebi burada), `kubectl logs <ad> --previous` (çöken konteynerin son logu), `kubectl top pod` (canlı CPU/bellek). HPA için `metrics-server` gerekir. SIGTERM testini Python'da `signal.signal(signal.SIGTERM, handler)` ile kurarsın.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Liveness ve readiness'i karıştırmak:** Geçici yavaşlıkta (cache ısınması, DB bağlanması) **readiness** kullanman gerekirken **liveness** kullanırsan, K8s sağlıklı ama yavaş pod'ları **öldürür**; yeniden başlat → yine yavaş → yine öldür: `CrashLoopBackOff`. Hazırlık için readiness, donma için liveness.
+</Callout>
+
+<Callout type="uyari">
+**Bellek limitini düşük/eksik koymak:** Limit çok düşükse pod yük altında **OOMKilled** olur ve sürekli yeniden başlar; hiç limit yoksa tek pod tüm makinenin belleğini yiyip komşu pod'ları çökertir. Gerçek kullanımı ölçüp **gerçekçi** bir bellek limiti ver.
+</Callout>
+
+<Callout type="uyari">
+**SIGTERM'i yok saymak:** Sinyali yakalamazsan, deploy/scale-down sırasında pod eldeki istekleri **yarıda keser** (kullanıcı 502 görür) ve süre dolunca SIGKILL ile sertçe ölür. Mutlaka SIGTERM yakala: yeni isteği reddet, mevcut isteği bitir, bağlantıyı kapat, sonra çık.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/kubernetes-operasyon/ex1"
+  prompt="HPA replica kararını yaz: 'hpa_kopya(mevcut, mevcut_cpu, hedef_cpu, min_k, max_k)'. İstenen kopya 'ceil(mevcut * mevcut_cpu / hedef_cpu)' olsun, sonra [min_k, max_k] aralığına kırpılsın. (math.ceil kullan.)"
+  starterCode={`def hpa_kopya(mevcut, mevcut_cpu, hedef_cpu, min_k, max_k):\n    import math\n    # ham = ceil(mevcut * mevcut_cpu / hedef_cpu); sonra min/max'a kirp\n    ...`}
+  tests={`assert hpa_kopya(4, 80, 50, 1, 10) == 7\nassert hpa_kopya(4, 20, 50, 2, 10) == 2\nassert hpa_kopya(4, 10, 50, 2, 10) == 2\nassert hpa_kopya(8, 100, 25, 1, 10) == 10`}
+  hintOnFail={`import math; ham = math.ceil(mevcut * mevcut_cpu / hedef_cpu); return max(min_k, min(ham, max_k))`}
+  solution={`def hpa_kopya(mevcut, mevcut_cpu, hedef_cpu, min_k, max_k):\n    import math\n    ham = math.ceil(mevcut * mevcut_cpu / hedef_cpu)\n    return max(min_k, min(ham, max_k))`}
+/>
+
+## 📝 Özet
+- **Deployment** replica'yı ayakta tutar; **Service** pod'lara sabit adres + yük dengeleme verir
+- **readinessProbe** → trafik kes (öldürme); **livenessProbe** → yeniden başlat (donma); karıştırma
+- **HPA:** `ceil(mevcut × mevcut/hedef)` sonra min/max'a kırp → otomatik ölçekleme
+- **request** = garanti, **limit** = tavan; **bellek** limiti aşılırsa **OOMKilled**, CPU aşılırsa throttle
+- **SIGTERM** yakala → yeni isteği kes, eldekini bitir, sonra çık (graceful shutdown); yoksa SIGKILL keser
+- Teşhis: `kubectl describe pod`, `logs --previous`, `top pod`

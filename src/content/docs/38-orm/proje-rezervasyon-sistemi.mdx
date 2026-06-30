@@ -1,0 +1,198 @@
+---
+title: "Proje: Eşzamanlı Rezervasyon ve Stok Sistemi"
+description: "Atomik UPDATE, transaction izolasyonu, idempotency key ve async ile race-condition'sız, idempotent yazma"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede Transaction/İzolasyon, DB Idempotency, SQLAlchemy 2.0 Derin ve Async SQLAlchemy derslerini **birleştirip** gerçek bir **eşzamanlı rezervasyon/stok sistemi** kuracaksın. İki zor problemi aynı anda çözeceksin: **oversell yok** (kapasiteden fazla satış olmaması — race condition'sız) ve **idempotent yazma** (kullanıcı "rezerve et"e iki kez bassa da tek rezervasyon). En son aynı mantığın **SQLAlchemy** ve **async** versiyonlarını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Konser gişesi, son 2 bilet:** Aynı anda yüzlerce kişi "son 2 bilet"e saldırıyor. Kötü gişe iki sorun yaşar: (1) iki kişi aynı anda "2 bilet var" görüp ikisi de alır → **3 bilet satılır** (oversell). (2) İnternet kopunca kullanıcı iki kez tıklar → **çift ücret**. İyi gişe stok düşmeyi **tek hamlede** yapar ("bilet varsa düş") ve her tıklamaya bir **fiş numarası** verip "bu numarayı gördüm mü?" diye bakar. Kararı **gişenin defteri** (veritabanı) verir — uygulamanın "sanırım vardı" tahminine güvenmeyiz.
+</Callout>
+
+## 📋 Plan
+1. **Veri modeli:** `etkinlik` (kapasite, satilan) ve `rezervasyon` (idem_key UNIQUE, durum).
+2. **Atomik stok:** Oversell'i `UPDATE ... SET satilan = satilan + 1 WHERE satilan < kapasite` ile engelle.
+3. **Idempotent yazma:** `idem_key` UNIQUE + tek transaction; retry aynı sonucu döner, çift düşmez.
+4. **SQLAlchemy 2.0:** Aynı mantığı `update()` + `ON CONFLICT DO NOTHING` ile yaz.
+5. **Async:** Yüksek throughput için `AsyncSession` versiyonu.
+
+## 🧩 Parça 1 — Veri Modeli
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE etkinlik (id INTEGER PRIMARY KEY, kapasite INTEGER, satilan INTEGER DEFAULT 0)")
+cur.execute("INSERT INTO etkinlik (id, kapasite, satilan) VALUES (1, 2, 0)")  # sadece 2 koltuk
+cur.execute("""CREATE TABLE rezervasyon (
+    id INTEGER PRIMARY KEY,
+    idem_key TEXT UNIQUE,          -- ayni anahtar ikinci kez giremez (idempotency)
+    etkinlik_id INTEGER,
+    durum TEXT
+)""")
+conn.commit()
+print("Etkinlik 1 -> kapasite:", cur.execute("SELECT kapasite FROM etkinlik WHERE id=1").fetchone()[0])
+print("Rezervasyon tablosu hazir (idem_key UNIQUE).")`} />
+
+## 🧩 Parça 2 — Atomik Stok: Oversell'i Engelle
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE etkinlik (id INTEGER PRIMARY KEY, kapasite INTEGER, satilan INTEGER)")
+cur.execute("INSERT INTO etkinlik VALUES (1, 2, 0)")   # 2 koltuk
+conn.commit()
+
+# YANLIS olurdu: SELECT satilan -> Python'da satilan+1 -> UPDATE.
+#   Iki istek ayni anda 0 okur, ikisi de 1 yazar -> oversell. (read-modify-write yarisi)
+# DOGRU: tek atomik ifade. Kosul UPDATE'in WHERE'inde -> kararI veritabani verir.
+def rezerve_et():
+    cur.execute("UPDATE etkinlik SET satilan = satilan + 1 WHERE id=1 AND satilan < kapasite")
+    return "ONAYLANDI" if cur.rowcount == 1 else "DOLU"
+
+for i in range(4):
+    print(f"istek {i+1}:", rezerve_et())          # ilk 2 ONAYLANDI, sonraki 2 DOLU
+print("satilan (asla 2'yi gecmez):",
+      cur.execute("SELECT satilan FROM etkinlik WHERE id=1").fetchone()[0])
+cur.close(); conn.close()`} />
+
+## 🧩 Parça 3 — Idempotent Rezervasyon (Atomik Stok + Tek Transaction)
+
+Şimdi ikisini birleştiriyoruz: idempotency key kontrolü **ve** atomik stok düşme **ve** hepsi **tek transaction**'da (ya rezervasyon + stok birlikte olur, ya hiçbiri).
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE etkinlik (id INTEGER PRIMARY KEY, kapasite INTEGER, satilan INTEGER DEFAULT 0)")
+cur.execute("INSERT INTO etkinlik (id, kapasite, satilan) VALUES (1, 2, 0)")
+cur.execute("CREATE TABLE rezervasyon (id INTEGER PRIMARY KEY, idem_key TEXT UNIQUE, durum TEXT)")
+conn.commit()
+
+def rezerve_et(idem_key, etkinlik_id):
+    try:
+        # 1) IDEMPOTENT: ayni anahtar daha once islendiyse ESKI sonucu dondur (cift dusme yok)
+        var = cur.execute("SELECT durum FROM rezervasyon WHERE idem_key=?", (idem_key,)).fetchone()
+        if var:
+            return f"{var[0]} (tekrar - idempotent)"
+        # 2) ATOMIK stok dusme: oversell imkansiz
+        cur.execute("UPDATE etkinlik SET satilan = satilan + 1 WHERE id=? AND satilan < kapasite",
+                    (etkinlik_id,))
+        durum = "ONAYLANDI" if cur.rowcount == 1 else "DOLU"
+        # 3) rezervasyon + stok AYNI transaction'da -> ya ikisi ya hicbiri
+        cur.execute("INSERT INTO rezervasyon (idem_key, durum) VALUES (?, ?)", (idem_key, durum))
+        conn.commit()
+        return durum
+    except sqlite3.IntegrityError:
+        # UNIQUE yarisi: tam ayni anda iki kez ayni anahtar -> ikinciyi DB reddetti
+        conn.rollback()
+        durum = cur.execute("SELECT durum FROM rezervasyon WHERE idem_key=?", (idem_key,)).fetchone()[0]
+        return f"{durum} (yaris - idempotent)"
+
+print("A k-1      :", rezerve_et("k-1", 1))   # ONAYLANDI (1/2)
+print("B k-2      :", rezerve_et("k-2", 1))   # ONAYLANDI (2/2)
+print("C k-3      :", rezerve_et("k-3", 1))   # DOLU (oversell yok)
+print("A k-1 retry:", rezerve_et("k-1", 1))   # ONAYLANDI (idempotent, cift dusmez)
+print("satilan    :", cur.execute("SELECT satilan FROM etkinlik WHERE id=1").fetchone()[0], "(max 2)")
+cur.close(); conn.close()`} />
+
+## 🧩 Parça 4 — SQLAlchemy 2.0 Versiyonu (statik)
+
+Aynı mantık SQLAlchemy 2.0 ile; PostgreSQL'in `ON CONFLICT DO NOTHING`'i idempotency'yi **veritabanına** zorlar. Bu kod gerçek bir PostgreSQL ister, **tarayıcıda çalışmaz**:
+
+```python
+from sqlalchemy import create_engine, select, update
+from sqlalchemy.orm import Session
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+engine = create_engine("postgresql+psycopg://u:p@localhost/app")
+
+def rezerve_et(idem_key, etkinlik_id):
+    with Session(engine) as s:                       # istek basina KISA omurlu session
+        # 1) idempotency: UNIQUE catisirsa DO NOTHING (rowcount 0) -> eski sonucu don
+        ekle = (pg_insert(Rezervasyon)
+                .values(idem_key=idem_key, etkinlik_id=etkinlik_id, durum="ISLENIYOR")
+                .on_conflict_do_nothing(index_elements=["idem_key"]))
+        if s.execute(ekle).rowcount == 0:
+            s.rollback()
+            return s.scalar(select(Rezervasyon.durum).where(Rezervasyon.idem_key == idem_key))
+        # 2) atomik stok dusme: kosul WHERE'de -> oversell yok, yaris yok
+        sonuc = s.execute(update(Etkinlik)
+                .where(Etkinlik.id == etkinlik_id, Etkinlik.satilan < Etkinlik.kapasite)
+                .values(satilan=Etkinlik.satilan + 1))
+        durum = "ONAYLANDI" if sonuc.rowcount == 1 else "DOLU"
+        # 3) idem kaydi + stok AYNI transaction'da commit (Unit of Work) -> ya ikisi ya hicbiri
+        s.execute(update(Rezervasyon).where(Rezervasyon.idem_key == idem_key).values(durum=durum))
+        s.commit()
+        return durum
+```
+
+## 🧩 Parça 5 — Async Versiyonu (yüksek throughput, statik)
+
+Yüksek eşzamanlılıkta (binlerce istek) aynı akışı `AsyncSession` ile yaparsın; worker stok beklerken başka istekleri işler:
+
+```python
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+async def rezerve_et(session: AsyncSession, idem_key, etkinlik_id):
+    ekle = (pg_insert(Rezervasyon)
+            .values(idem_key=idem_key, etkinlik_id=etkinlik_id, durum="ISLENIYOR")
+            .on_conflict_do_nothing(index_elements=["idem_key"]))
+    if (await session.execute(ekle)).rowcount == 0:            # zaten islendi
+        await session.rollback()
+        return await session.scalar(
+            select(Rezervasyon.durum).where(Rezervasyon.idem_key == idem_key))
+    sonuc = await session.execute(update(Etkinlik)
+            .where(Etkinlik.id == etkinlik_id, Etkinlik.satilan < Etkinlik.kapasite)
+            .values(satilan=Etkinlik.satilan + 1))
+    durum = "ONAYLANDI" if sonuc.rowcount == 1 else "DOLU"
+    await session.execute(
+        update(Rezervasyon).where(Rezervasyon.idem_key == idem_key).values(durum=durum))
+    await session.commit()
+    return durum
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install "sqlalchemy[asyncio]" asyncpg
+```
+
+Çok yoğun çekişmede (aynı koltuğa onlarca istek) ya **pessimistic lock** (`SELECT ... FOR UPDATE`) ile satırı kilitle, ya **atomik UPDATE**'te kal (kilit kısa, en hızlısı genelde budur). `SERIALIZABLE` izolasyon kullanırsan **serialization failure** alabilirsin — bunu yakalayıp **yeniden dene** (retry). Idempotency key'i **istemci** üretmeli ve retry'larda **aynı** kalmalı.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Oversell'i `UPDATE ... WHERE satilan < kapasite` ile, tek atomik ifadeyle engelliyorsun (read-modify-write değil).
+- [ ] `idem_key` `UNIQUE`; idempotency kararını **veritabanı** veriyor (`ON CONFLICT`/`IntegrityError`).
+- [ ] Rezervasyon kaydı + stok düşme **aynı** transaction'da (ya ikisi ya hiçbiri).
+- [ ] Retry (aynı `idem_key`) çift düşürmüyor, eski sonucu döndürüyor.
+- [ ] Async versiyonda tüm I/O `await`'li ve `ON CONFLICT` ile idempotent.
+
+## ✏️ Alıştırma — Idempotent + Oversell'siz Çekirdek
+
+<Exercise
+  id="38-orm/proje-rezervasyon-sistemi/ex1"
+  prompt="rezerve(durumlar, etkinlik, key): key durumlar'da varsa ESKI durumu dondur (idempotent, stok DUSME). Yoksa: etkinlik['satilan'] < etkinlik['kapasite'] ise satilan'i +1 yap ve 'ONAYLANDI' kaydet/dondur; degilse 'DOLU' kaydet/dondur. sonuc = ikinci kez rezerve(durumlar, etkinlik, 'k-1')."
+  starterCode={`durumlar = {}\netkinlik = {"kapasite": 1, "satilan": 0}\n\ndef rezerve(durumlar, etkinlik, key):\n    ...\n\n# ilk = rezerve(durumlar, etkinlik, "k-1")\n# sonuc = rezerve(durumlar, etkinlik, "k-1")`}
+  tests={`assert ilk == "ONAYLANDI"\nassert sonuc == "ONAYLANDI"\nassert etkinlik["satilan"] == 1\nassert rezerve(durumlar, etkinlik, "k-2") == "DOLU"\nassert etkinlik["satilan"] == 1`}
+  hintOnFail={`if key in durumlar:\n    return durumlar[key]\nif etkinlik["satilan"] < etkinlik["kapasite"]:\n    etkinlik["satilan"] += 1\n    durumlar[key] = "ONAYLANDI"\nelse:\n    durumlar[key] = "DOLU"\nreturn durumlar[key]`}
+  solution={`durumlar = {}\netkinlik = {"kapasite": 1, "satilan": 0}\n\ndef rezerve(durumlar, etkinlik, key):\n    if key in durumlar:\n        return durumlar[key]\n    if etkinlik["satilan"] < etkinlik["kapasite"]:\n        etkinlik["satilan"] += 1\n        durumlar[key] = "ONAYLANDI"\n    else:\n        durumlar[key] = "DOLU"\n    return durumlar[key]\n\nilk = rezerve(durumlar, etkinlik, "k-1")\nsonuc = rezerve(durumlar, etkinlik, "k-1")`}
+/>
+
+## 📝 Özet
+- **Oversell'i** atomik `UPDATE ... SET satilan = satilan + 1 WHERE satilan < kapasite` ile engelle (read-modify-write yarışını çöz)
+- **Idempotency'yi** `idem_key UNIQUE` + `ON CONFLICT DO NOTHING`/`IntegrityError` ile **veritabanına** zorla
+- Rezervasyon kaydı + stok düşme **tek transaction**'da → ya ikisi ya hiçbiri (atomiklik)
+- Retry aynı `idem_key` ile gelir; çift düşmez, eski sonucu döner
+- **SQLAlchemy 2.0:** `update()` + `pg_insert().on_conflict_do_nothing()`; session kısa ömürlü, sonunda bir commit
+- **Async:** `AsyncSession` ile yüksek throughput; tüm I/O `await`'li, `SERIALIZABLE`'da serialization failure'ı yakalayıp yeniden dene
+- Pro Mod: `uv pip install "sqlalchemy[asyncio]" asyncpg`

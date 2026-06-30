@@ -1,0 +1,187 @@
+---
+title: Production Deployment
+description: "gunicorn+uvicorn worker tuning, graceful shutdown/SIGTERM, liveness/readiness probe, Docker ve nginx reverse proxy"
+sidebar:
+  order: 4.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Localde çalışıyor" ile **production-ready** (gerçek kullanıcı yüküne hazır) arasındaki boşluğu kapatacaksın. Öğreneceklerin: **worker tuning** (kaç işçi süreç açılmalı), **graceful shutdown** (kapanırken yarım istekleri kesmeden bitirme, `SIGTERM` sinyali), **liveness/readiness probe** (sağlık yoklaması), **Docker** ile paketleme ve **nginx reverse proxy** (öndeki kapıcı sunucu). Bunlar olmadan servis dağıtılamaz — ilk yükte ya tıkanır ya da her deploy'da istek kaybeder.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran açılışı:** **Worker'lar** mutfaktaki aşçılardır — kaç aşçı? Çok az olursa siparişler kuyrukta bekler; çok fazla olursa mutfak (RAM) tıkışır. **Graceful shutdown** kapanış saatidir: kapıya "kapalı" tabelasını asarsın (yeni müşteri almazsın) ama **içerideki masaların yemeğini bitirirsin** — tabağı ortada bırakıp ışığı kapatmazsın. **Readiness probe** kapıcının "mutfak açık mı?" diye sorması, **liveness probe** ise "aşçı baygın mı, ambulans çağıralım mı?" sorusudur — ikisi farklı sorudur. **nginx** kapıdaki host'tur: müşteriyi karşılar, doğru aşçıya yönlendirir, kötü niyetliyi içeri almaz.
+</Callout>
+
+## 📖 Kavram
+**Worker (işçi süreç) sayısı.** `uvicorn` tek süreçtir, tek çekirdek kullanır. Üretimde `gunicorn` birden çok uvicorn worker'ı yönetir — böylece çok çekirdeği kullanırsın. Başlangıç formülü: `worker = (2 × çekirdek) + 1`. Bu formül **senkron/karışık** yük için kabadır. Tamamen **async I/O** ağırlıklı servislerde tek worker bile çok eşzamanlı isteği taşır (event loop), bu yüzden worker sayısını çekirdeğe yakın tutar, RAM'e göre ayarlarsın. Her worker bağımsız RAM tüketir — kör körüne büyütmek bellek tüketir.
+
+**Graceful shutdown ve `SIGTERM`.** Orchestrator (Kubernetes/systemd) kapatırken önce `SIGTERM` sinyali yollar. Doğru davranış: **readiness'i kapat** (yeni trafik gelmesin), **işlenen istekleri bitir** (drain), sonra çık. `gunicorn` `--graceful-timeout` ile bu süreyi tanır. Bu süre dolmadan biten istek kaybolmaz; dolarsa `SIGKILL` ile zorla kapanır (istek kesilir). Deploy sırasında "rastgele 502" görmenin ana sebebi eksik graceful shutdown'dır.
+
+**Liveness ve readiness — aynı şey değil.**
+
+| Probe | Soru | Başarısızsa ne olur |
+|-------|------|---------------------|
+| **liveness** | Süreç ölü/kilitli mi? | Pod **yeniden başlatılır** |
+| **readiness** | Trafik almaya hazır mı? | Trafik kesilir, **restart yok** |
+
+DB bağlantısını **liveness**'e koymarsan: DB anlık düşünce tüm pod'lar restart döngüsüne girer (gereksiz). DB gibi bağımlılıkları **readiness**'e koyarsın.
+
+**Docker:** Uygulamayı bağımlılıklarıyla tek imaja paketler — "benim makinemde çalışıyordu" sorununu bitirir. **nginx reverse proxy:** önde durur; TLS sonlandırma, gzip, rate limit, statik dosya ve birden çok worker'a yük dağıtımı yapar.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Sağlık uçları ve graceful shutdown kancası:
+
+```python
+# app.py
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+
+hazir = {"deger": False}
+
+@asynccontextmanager
+async def yasam(app: FastAPI):
+    # Acilis: baglantilari kur, sonra readiness'i ac
+    hazir["deger"] = True
+    yield
+    # Kapanis (SIGTERM): once trafigi kes, sonra kaynaklari birak
+    hazir["deger"] = False
+
+app = FastAPI(lifespan=yasam)
+
+@app.get("/healthz")     # liveness: surec ayakta mi? (hafif, bagimlilik YOK)
+async def liveness():
+    return {"durum": "ayakta"}
+
+@app.get("/readyz")      # readiness: trafik alabilir mi? (bagimlilik kontrolu)
+async def readiness():
+    if not hazir["deger"]:
+        from fastapi import Response
+        return Response(status_code=503)
+    return {"durum": "hazir"}
+```
+
+Üretim sunucusu (gunicorn + uvicorn worker, graceful timeout):
+
+```bash
+gunicorn app:app \
+  -k uvicorn.workers.UvicornWorker \
+  -w 5 \                       # (2 x 2 cekirdek) + 1
+  --graceful-timeout 30 \      # SIGTERM sonrasi drain suresi
+  --timeout 60 \               # tek istek azami suresi
+  --bind 0.0.0.0:8000
+```
+
+Docker imajı:
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+# STOPSIGNAL SIGTERM zaten varsayilan; gunicorn drain eder
+EXPOSE 8000
+CMD ["gunicorn", "app:app", "-k", "uvicorn.workers.UvicornWorker", "-w", "5", "--graceful-timeout", "30", "--bind", "0.0.0.0:8000"]
+```
+
+nginx reverse proxy (önde duran kapıcı):
+
+```nginx
+upstream uygulama { server 127.0.0.1:8000; }
+server {
+    listen 80;
+    location / {
+        proxy_pass http://uygulama;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi "uvicorn[standard]" gunicorn
+```
+
+`gunicorn app:app -k uvicorn.workers.UvicornWorker -w 5 --graceful-timeout 30` ile başlat. Başka bir terminalde uzun bir isteği tetikleyip ana sürece `kill -TERM <pid>` gönder; isteğin **kesilmeden bittiğini** ve yeni isteklerin reddedildiğini gözlemle. Kubernetes'te `readinessProbe` için `/readyz`, `livenessProbe` için `/healthz` kullan; `terminationGracePeriodSeconds` değerini `--graceful-timeout`'tan büyük tut.
+</Callout>
+
+## 🔬 Adım adım
+1. **Worker sayısı** seç: senkron/karışık yükte `(2 × çekirdek) + 1`; saf async'te çekirdeğe yakın, RAM'e göre.
+2. **liveness** (`/healthz`) hafif olsun — bağımlılık yoklamaz; **readiness** (`/readyz`) DB/cache hazır mı diye bakar.
+3. `lifespan` ile açılışta readiness'i aç, kapanışta önce kapat (drain başlasın).
+4. `--graceful-timeout` tanı ki `SIGTERM` sonrası işlenen istekler bitebilsin.
+5. **Docker**'a paketle; `CMD`'de gunicorn'u uvicorn worker ile çalıştır.
+6. Önüne **nginx** koy: TLS, rate limit, yük dağıtımı.
+
+Graceful shutdown'ın kalbini — trafiği kes, mevcutleri bitir — saf Python'la canlandıralım:
+
+<PyCell code={`# SIGTERM gelince: yeni istek YOK, isleyenler bitsin (drain)
+class Sunucu:
+    def __init__(self):
+        self.hazir = True     # readiness: yeni istek kabul edilsin mi?
+        self.calisan = 0      # su an islenen istek sayisi
+
+    def readiness(self):
+        return 200 if self.hazir else 503
+
+    def istek_al(self):
+        if not self.hazir:
+            return 503        # load balancer baska worker'a yonlendirir
+        self.calisan += 1
+        return 200
+
+    def istek_bitir(self):
+        self.calisan -= 1
+
+    def sigterm(self):
+        self.hazir = False    # ONCE trafigi kes (readiness 503 doner)
+
+s = Sunucu()
+s.istek_al(); s.istek_al()                 # 2 istek islenmeye basladi
+print("readiness:", s.readiness(), "calisan:", s.calisan)
+
+s.sigterm()                                # kapanma sinyali geldi
+print("sigterm sonrasi readiness:", s.readiness())   # 503 -> yeni gelmez
+print("yeni istek kodu:", s.istek_al())              # 503 (reddedildi)
+
+s.istek_bitir(); s.istek_bitir()           # mevcut 2 istek tamamlandi
+print("drain bitti, kalan:", s.calisan, "-> guvenle kapan")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**liveness ile readiness'i karıştırmak:** liveness probe'una DB bağlantısı koyarsan, DB bir an düştüğünde sağlıklı pod'lar "ölü" sayılıp **restart döngüsüne** girer ve sorun büyür. Bağımlılık kontrolleri **readiness**'e (trafiği keser, restart etmez) gider; liveness sadece "süreç kilitlenmiş mi?" diye bakar ve hafif kalır.
+</Callout>
+
+<Callout type="uyari">
+**Graceful shutdown'sız deploy ve körlemesine çok worker:** `--graceful-timeout` tanımlamazsan her deploy'da işlenen istekler kesilir (kullanıcı "502" görür). Ayrıca worker sayısını rastgele büyük (`-w 64`) yapmak RAM'i tüketir, takas (swap) başlar, sistem **yavaşlar**. Worker'ı çekirdeğe ve ölçülen RAM tüketimine göre ayarla, yük testiyle doğrula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/deployment-prod/ex1"
+  prompt={`gunicorn baslangic worker formulunu yaz: worker_sayisi(cekirdek) fonksiyonu (2 * cekirdek) + 1 dondursun.`}
+  starterCode={`def worker_sayisi(cekirdek):\n    pass`}
+  tests={`assert worker_sayisi(1) == 3\nassert worker_sayisi(2) == 5\nassert worker_sayisi(4) == 9`}
+  hintOnFail={`Formul: 2 ile cekirdegi carp, sonuca 1 ekle -> return 2 * cekirdek + 1`}
+  solution={`def worker_sayisi(cekirdek):\n    return 2 * cekirdek + 1`}
+/>
+
+## 📝 Özet
+- **Worker tuning:** senkron/karışık yükte `(2 × çekirdek) + 1`; saf async'te daha az; RAM'e göre doğrula
+- **gunicorn + uvicorn worker** üretim için çoklu süreç sağlar; `uvicorn` tek başına geliştirme/küçük yük
+- **Graceful shutdown:** `SIGTERM` gelince önce readiness'i kapat, işlenen istekleri bitir (`--graceful-timeout`), sonra çık
+- **liveness** (süreç ayakta mı, restart eder) ile **readiness** (trafik alabilir mi, restart etmez) **farklı** uçlardır
+- Bağımlılık (DB/cache) kontrolü **readiness**'e konur, liveness'e değil
+- **Docker** ile paketle, önüne **nginx reverse proxy** koy (TLS, rate limit, yük dağıtımı)
+- Sunucu/Docker kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi "uvicorn[standard]" gunicorn`

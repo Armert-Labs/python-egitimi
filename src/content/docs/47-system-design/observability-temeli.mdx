@@ -1,0 +1,107 @@
+---
+title: Observability Temeli
+description: "Gözlemlenebilirlik: structured logging, correlation ID, metrics (counter/gauge/histogram), distributed tracing, OpenTelemetry, cardinality patlaması"
+sidebar:
+  order: 3.91
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Gözlemlenebilirliği** (observability) öğreneceksin: bir sistemin içeride ne yaptığını **dışarıdan** anlayabilme becerisi. Üç ayağı tanıyacağız — **structured logging** (yapısal log), **metrics** (sayısal ölçüm: counter/gauge/histogram) ve **distributed tracing** (dağıtık izleme). Bunları birbirine bağlayan **correlation ID** (ilişkilendirme kimliği), hepsini standartlaştıran **OpenTelemetry** ve gizli maliyet bombası **cardinality patlaması**nı (etiket kombinasyonu patlaması) göreceksin. Bunlar olmadan dağıtık sistem teşhis edilemez.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargonun takip numarası:** Bir kargo gönderdin. Paketin üzerinde tek bir **takip numarası** var. O numarayla paket hangi depodan geçti, hangi araca bindi, nerede bekledi — hepsini görebilirsin. Numara olmasaydı, binlerce paket arasında seninkini bulmak imkânsızdı. Dağıtık sistemde de bir istek 5-10 servisten geçer. Her log satırına aynı **correlation ID**'yi (takip numarası) basarsan, o tek isteğin tüm yolculuğunu baştan sona dizebilirsin. İşte gözlemlenebilirliğin sırrı: her şeyi tek bir iple birbirine bağlamak.
+</Callout>
+
+## 📖 Kavram
+**Monitoring** "bildiğin soruları" (CPU kaç?) izler; **observability** ise "**bilmediğin** soruları" sonradan sorabilmektir ("dün 14:32'de bu kullanıcının isteği neden yavaştı?"). Üç temel sinyal:
+
+### 1) Structured logging (yapısal log)
+Düz metin log (`"hata oldu user 5"`) makinenin ayıklaması zordur. **Yapısal log** = her satır bir **JSON** nesnesi: `{"seviye":"error","kullanici":5,"sure_ms":230}`. Alanlara göre filtrele, grupla, ara. Mutlaka bir **correlation/request ID** alanı koy.
+
+### 2) Metrics (sayısal ölçüm)
+Zamanla toplanan sayılar. Üç temel tip:
+
+- **Counter (sayaç):** Sadece **artar** (toplam istek, toplam hata). Hızını (rate) türevinden alırsın.
+- **Gauge (gösterge):** İnip çıkar (anlık bellek, kuyruk uzunluğu, aktif bağlantı).
+- **Histogram (dağılım):** Değerleri **kovalara** (bucket) atar; gecikme dağılımını ve p50/p99'u buradan çıkarırsın.
+
+### 3) Distributed tracing (dağıtık izleme)
+Bir istek N servisten geçerken her adım bir **span** (zaman aralığı) olur. Hepsi tek bir **trace ID** altında toplanır; ana span çocuk span'leri içerir. Böylece "isteğin %80'i şu serviste geçti" diyebilirsin. Logları, metrikleri ve trace'leri **aynı ID** ile bağlarsan teşhis dakikalara iner.
+
+### OpenTelemetry (OTel)
+Log/metric/trace üretmenin **satıcı-bağımsız standardı**. Kodunu OTel ile enstrümante edersin (işaretlersin); arkada Jaeger, Prometheus, Grafana, Datadog — hangisini seçersen seç, kodu değiştirmezsin.
+
+### Cardinality patlaması (en pahalı tuzak)
+Bir metriğin her **etiket kombinasyonu** ayrı bir zaman serisi yaratır. Seri sayısı, etiketlerin değer sayılarının **çarpımıdır**. `endpoint` (10) × `user_id` (1.000.000) × `request_id` (sonsuz) = milyarlarca seri → bellek ve fatura patlar. Kural: metrik etiketine **yüksek-kardinaliteli** (user_id, request_id, email) alan **koyma**; onlar **log/trace**'e gider, metriğe değil.
+
+## 📄 Canlı Örnek (yapısal log + correlation ID)
+
+Tek bir `request_id`'yi tüm log satırlarına bağlayan yapısal logger (saf Python).
+
+<PyCell code={`import json
+
+def log_uret(seviye, mesaj, request_id, **alanlar):
+    kayit = {"seviye": seviye, "mesaj": mesaj, "request_id": request_id}
+    kayit.update(alanlar)                       # ekstra baglam alanlari
+    return json.dumps(kayit, ensure_ascii=False)
+
+def istek_isle(request_id):
+    print(log_uret("info", "istek alindi", request_id, yol="/odeme"))
+    print(log_uret("info", "db sorgusu", request_id, sure_ms=12, tablo="siparis"))
+    print(log_uret("warn", "yavas yanit", request_id, sure_ms=230))
+
+# Ayni request_id ile tum satirlar birbirine baglanir
+istek_isle("req-abc-123")`} />
+
+Çıktıdaki her satır JSON; hepsinde aynı `request_id` var. Log toplama aracında `request_id="req-abc-123"` diye süzersen, o isteğin tüm yolculuğu sırayla önüne gelir.
+
+## 🔬 Adım adım
+1. **Yapısal logla:** Düz metin değil JSON üret; her satıra `request_id`/`trace_id` ekle.
+2. **ID'yi yay:** İstek girişte bir ID üret (yoksa), tüm alt servis çağrılarına **başlıkla** taşı (`X-Request-ID`).
+3. **Doğru metrik tipini seç:** Toplam → counter, anlık → gauge, dağılım/gecikme → histogram.
+4. **Etiketleri sınırla:** Metriğe düşük-kardinaliteli etiket (endpoint, status_code) koy; user_id/request_id'yi **asla**.
+5. **Trace ekle:** Servisler arası çağrıyı span'lerle sar; aynı trace_id ile log/metric'e bağla.
+6. **OTel ile standartla:** Kodu OpenTelemetry ile enstrümante et; arka uç (backend) seçimini sonraya bırak.
+
+<Callout type="ipucu">
+**Pro Mod:** Yerelde `uv pip install opentelemetry-api opentelemetry-sdk` ile başlarsın. Trace'leri **Jaeger** (`docker run jaegertracing/all-in-one`), metrikleri **Prometheus**, logları **Loki**'ye gönderir; hepsini **Grafana**'da tek ekranda birleştirirsin. Histogram için Prometheus'ta `histogram_quantile(0.99, ...)` ile p99 çıkarılır. Yüksek-kardinalite alanları (user_id) **exemplar** veya log olarak tut, metrik etiketi yapma.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Metrik etiketine user_id/request_id koymak:** Her benzersiz değer yeni bir zaman serisi yaratır; milyon kullanıcı = milyon seri = bellek ve fatura patlaması (cardinality explosion). Yüksek-kardinaliteli alanlar **log ve trace**'e gider; metrik etiketi **düşük-kardinaliteli** (endpoint, status) kalmalı.
+</Callout>
+
+<Callout type="uyari">
+**Correlation ID'yi yaymamak:** İstek 6 servisten geçerken ID'yi başlıkla taşımazsan, her servisin logu **kopuk** kalır ve o tek isteği uçtan uca dizemezsin. ID'yi girişte üret, **her** alt çağrıya ilet; logların ortak alanı yap.
+</Callout>
+
+<Callout type="uyari">
+**Düz metin log basmak:** `"user 5 odeme hatasi 230ms"` gibi serbest metin, makineyle filtrelenemez ve grafiklenemez. Yapısal (JSON) logla; alanları ayrı tut ki sonradan `sure_ms > 200` gibi sorabil.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/observability-temeli/ex1"
+  prompt="Cardinality (zaman serisi sayısı) hesapla: 'seri_sayisi(kardinaliteler)' fonksiyonu, her etiketin değer sayısını içeren bir liste alır ve bunların ÇARPIMINI döndürür (boş liste için 1). Böylece etiket eklemenin maliyetini gör."
+  starterCode={`def seri_sayisi(kardinaliteler):\n    # tum kardinalitelerin carpimi; bos liste -> 1\n    ...`}
+  tests={`assert seri_sayisi([5]) == 5\nassert seri_sayisi([2, 3]) == 6\nassert seri_sayisi([10, 1000, 1000]) == 10_000_000\nassert seri_sayisi([]) == 1`}
+  hintOnFail={`sonuc = 1; for k in kardinaliteler: sonuc *= k; return sonuc`}
+  solution={`def seri_sayisi(kardinaliteler):\n    sonuc = 1\n    for k in kardinaliteler:\n        sonuc *= k\n    return sonuc`}
+/>
+
+## 📝 Özet
+- **Observability** = bilmediğin soruları sonradan sorabilmek; üç ayak: **log + metric + trace**
+- **Structured logging:** her satır JSON; mutlaka `request_id`/`trace_id` alanı
+- **Metric tipleri:** counter (artar), gauge (inip çıkar), histogram (dağılım → p99)
+- **Distributed tracing:** istek yolculuğu span'lerle; tek **trace ID** altında toplanır
+- **Correlation ID**'yi girişte üret, tüm alt çağrılara başlıkla yay → uçtan uca teşhis
+- **OpenTelemetry** ile satıcı-bağımsız enstrümantasyon yap
+- **Cardinality patlaması:** metrik etiketine yüksek-kardinaliteli alan (user_id) koyma → seri = etiketlerin çarpımı

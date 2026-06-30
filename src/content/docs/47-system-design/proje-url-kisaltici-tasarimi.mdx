@@ -1,0 +1,128 @@
+---
+title: "Proje: URL Kısaltıcı Tasarımı"
+description: "Klasik sistem tasarımı mülakatı: kapasite tahmini, key üretimi (base62), sharding, cache, load balancing ve CDN tek dokümanda"
+sidebar:
+  order: 3.96
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede klasik bir sistem tasarımı mülakatını uçtan uca yapacağız: **URL kısaltıcı** (bit.ly gibi). Uzun bir URL'yi alıp `kisa.lt/aZ3x9` gibi kısa bir koda çevireceğiz. Tek bir tasarım dokümanında **kapasite tahmini** (capacity estimation), **key üretimi** (base62), **sharding** (anahtar dağıtımı), **cache**, **load balancing** ve **CDN** kavramlarını birleştireceğiz. Bu, track boyunca öğrendiğin parçaları tek resimde toplayan bir sentez projesidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Vestiyer fişi:** Tiyatroya paltonu bırakırsın, sana küçük bir **fiş** (`42`) verilir. Paltonun nerede asılı olduğunu, hangi askıda durduğunu bilmen gerekmez — fişi uzatırsın, paltonu geri alırsın. URL kısaltıcı tam olarak bir vestiyerdir: uzun URL = paltonun, kısa kod = fiş. Sistemin tek işi, fişi (kısa kodu) doğru paltoya (uzun URL'ye) bağlayan bir **defter** tutmak ve milyonlarca kişi aynı anda fiş gösterdiğinde **bir saniyede** paltoyu bulmak.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Gereksinim + kapasite tahmini:** Kaç yazma/okuma? Ne kadar depolama? Okuma mı yazma mı ağır?
+2. **Key üretimi:** Kısa, benzersiz kodu nasıl üretiriz? (base62 + sayaç).
+3. **Sharding:** Milyarlarca kaydı tek DB tutamaz; anahtarı bölgelere nasıl dağıtırız?
+4. **Okuma yolu:** Cache + load balancing + CDN ile okumayı ışık hızına çıkarmak.
+
+## 🧩 Parça 1: Gereksinim ve kapasite tahmini
+Önce "ne kadar büyük?" sorusunu sayıyla cevaplarız (mülakatın ilk adımı):
+
+- **Trafik:** Günde 100M yeni kısaltma varsayalım → ~1.160 yazma/sn. Okuma:yazma oranı **100:1** → ~116.000 okuma/sn. **Okuma ağır** bir sistem.
+- **Depolama:** Kayıt başına ~500 byte (uzun URL + kısa kod + meta). 5 yıl: `100M × 365 × 5 ≈ 182 milyar` kayıt × 500B ≈ **~91 TB**. Tek makineye sığmaz → sharding şart.
+- **Key uzunluğu:** base62 ile 7 karakter `62^7 ≈ 3.5 trilyon` kombinasyon verir — 182 milyar kayıt için bol bol yeter.
+
+<Callout type="benzetme">
+**Mülakat ipucu:** Sayıları **yuvarla** ve yüksek sesle düşün. "100M/gün ≈ 1000/sn yazma" demek, "tam 1.157" demekten iyidir. Amaç aritmetik değil, **büyüklük mertebesini** (order of magnitude) doğru yakalamak.
+</Callout>
+
+## 🧩 Parça 2: Key üretimi (base62)
+En temiz yöntem: bir **sayaç** (auto-increment id) tut, onu **base62**'ye çevir. base62 = `0-9 a-z A-Z` (62 karakter) → kısa ve URL-güvenli kod. Bu kısmı saf Python'la **canlı** kuralım:
+
+<PyCell code={`ALFABE = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+def base62_kodla(sayi):
+    if sayi == 0:
+        return ALFABE[0]
+    s = ""
+    while sayi > 0:
+        sayi, kalan = divmod(sayi, 62)
+        s = ALFABE[kalan] + s
+    return s
+
+def base62_coz(kod):
+    sayi = 0
+    for ch in kod:
+        sayi = sayi * 62 + ALFABE.index(ch)
+    return sayi
+
+for sayi in [1, 125, 1_000_000, 999_999_999]:
+    kod = base62_kodla(sayi)
+    print(f"id={sayi:>12,} -> kod={kod:>6s} -> geri={base62_coz(kod)}")
+
+# 7 karakterlik adres uzayinin buyuklugu
+print("7 karakter kombinasyon:", 62 ** 7)`} />
+
+`id → kod` çevirimi tersine çevrilebilir (`base62_coz`), yani DB'de kodu saklamadan id'den üretebilirsin. Sayaç **benzersiz** olduğu için kod da benzersizdir — çakışma (collision) yok.
+
+<Callout type="ipucu">
+**Alternatif:** Rastgele kod (`secrets`) üretip DB'de benzersizlik kontrolü de yapılabilir, ama çakışma olunca yeniden denemek gerekir. Dağıtık sayaç için tek bir auto-increment darboğaz olur; çözüm: her shard'a **ayrı sayı aralığı** ver (örn. shard-1: 1-1M, shard-2: 1M-2M) veya **Snowflake** tarzı id üreteci kullan.
+</Callout>
+
+## 🧩 Parça 3: Sharding (anahtar dağıtımı)
+91 TB tek makineye sığmaz; kayıtları birden çok **shard**'a (parça/veritabanı) böleriz. Kısa kodu hash'leyip shard seçeriz. Saf Python'la dağılımı görelim:
+
+<PyCell code={`def shard_sec(kod, shard_sayisi):
+    # kararli bir hash: kodun karakter kodlarini topla (ornek amacli)
+    h = sum(ord(ch) for ch in kod)
+    return h % shard_sayisi
+
+# Ornek kodlari shard'lara dagit, dengeyi gor
+from collections import Counter
+
+ALFABE = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+def base62_kodla(sayi):
+    if sayi == 0:
+        return ALFABE[0]
+    s = ""
+    while sayi > 0:
+        sayi, kalan = divmod(sayi, 62)
+        s = ALFABE[kalan] + s
+    return s
+
+dagilim = Counter(shard_sec(base62_kodla(i), 4) for i in range(1, 10001))
+for shard in sorted(dagilim):
+    print(f"shard-{shard}: {dagilim[shard]} kayit")`} />
+
+Anahtarlar shard'lara dağılır. Gerçekte `hash % N` yerine **consistent hashing** (tutarlı hashleme) tercih edilir: shard ekleyip çıkardığında **tüm** anahtarların yeniden dağılmasını önler — sadece komşu dilim taşınır.
+
+## 🧩 Parça 4: Okuma yolu (cache + LB + CDN)
+Sistem okuma-ağır olduğu için okumayı hızlandırmak tasarımın kalbidir:
+
+- **Load balancer:** Gelen `116.000 okuma/sn`'yi birçok uygulama sunucusuna dağıt (yatay ölçek).
+- **Cache (Redis):** En popüler kodlar (kısa URL'lerin %20'si trafiğin %80'i — Pareto) cache'te tutulur; DB'ye gitmeden mikrosaniyede döner. Cache-aside deseni: önce cache'e bak, yoksa DB'den oku ve cache'e yaz.
+- **CDN:** `301/302` yönlendirmesi statik gibi davranır; coğrafi olarak kullanıcıya yakın **edge** düğümünden servis edilir, gecikme düşer.
+- **DB:** Yalnızca cache-miss'te dokunulur; okuma için **read replica**'lar eklenir.
+
+```
+[Kullanici] -> [CDN] -> [Load Balancer] -> [App Sunuculari]
+                                              |  cache-hit
+                                              v
+                                          [Redis Cache] --(miss)--> [DB shard'lari + replica]
+```
+
+## ✅ Kontrol Listesi
+- [ ] Kapasite **sayıyla** tahmin edildi (yazma/sn, okuma/sn, 5 yıllık depolama).
+- [ ] Okuma:yazma oranı belirlendi; sistem **okuma-ağır** olarak tasarlandı.
+- [ ] Key üretimi **base62 + benzersiz sayaç** (çakışmasız); kod uzunluğu adres uzayına yetiyor.
+- [ ] Depolama tek makineye sığmıyor → **sharding** (tercihen consistent hashing).
+- [ ] **Cache** (cache-aside) ile sıcak kodlar DB'ye gitmeden dönüyor.
+- [ ] **Load balancer** ile uygulama katmanı yatay ölçekleniyor; DB'ye **read replica**.
+- [ ] **CDN** ile yönlendirme kullanıcıya yakın edge'den servis ediliyor.
+- [ ] Tek noktada arıza (single point of failure) yok; sayaç/shard darboğazı çözüldü.
+
+## 📝 Özet
+- Sistem tasarımı **kapasite tahminiyle** başlar: sayıları yuvarla, büyüklük mertebesini yakala
+- URL kısaltıcı **okuma-ağır**dır → tasarımın kalbi okuma yolunu hızlandırmak
+- **base62 + benzersiz sayaç** çakışmasız kısa kod verir; `id ↔ kod` tersine çevrilebilir
+- Depolama büyükse **sharding** şart; `hash % N` yerine **consistent hashing** ile yeniden dağılımı azalt
+- Okuma yolu: **CDN → load balancer → app → cache (Redis) → DB replica**; sıcak veri cache'ten
+- Darboğazları (tek sayaç, tek DB, SPOF) baştan düşün; her katmanı ölçeklenebilir kur

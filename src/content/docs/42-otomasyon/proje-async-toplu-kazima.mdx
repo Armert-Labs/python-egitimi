@@ -1,0 +1,191 @@
+---
+title: "Proje: Async Toplu Kazıyıcı ve Rapor CLI'si"
+description: "httpx async + Semaphore ile sınırlı eşzamanlı kazıma, dayanıklı retry, CSV/JSON çıktı ve typer/rich CLI arayüzünü uçtan uca birleştiren araç"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede yüzlerce URL'yi **hızlı ama saygılı** çeken, sonucu dosyaya yazan ve düzgün bir **CLI** ile çalışan bir toplu kazıyıcı yapacaksın. Birleştirdiğin parçalar:
+
+- **httpx async + `asyncio.Semaphore`** ile sınırlı eşzamanlı istek (Ders 3.1),
+- her istekte **dayanıklı retry** (Ders 1.1),
+- sonuçları **CSV ve JSON**'a yazma (Ders 3.2),
+- **typer + rich** ile şık bir komut satırı arayüzü (Ders 4).
+
+Sonuç: Scrapy kurmadan, tek bir komutla çalışan ölçekli bir kazıma aracı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Postaneye toplu mektup atan kurye:** 500 mektubu tek tek elden teslim etmek (senkron) günler sürer. Akıllı kurye 5 motosikletliyle çalışır (Semaphore = aynı anda en fazla 5), her biri yoldayken diğerleri devam eder. Kapı açılmazsa kurye birkaç kez tekrar dener (retry), sonunda her teslimatın sonucunu (başarılı/başarısız) bir **teslimat defterine** yazar (CSV/JSON). Sen sadece "şu 500 adrese git" komutunu verirsin (CLI) — gerisini sistem halleder.
+</Callout>
+
+## 🗺️ Plan
+Aracı dört parçaya bölüyoruz:
+
+1. **Async çekirdek** — `httpx.AsyncClient` + `Semaphore` + görev içinde retry.
+2. **Çıktı yazıcı** — sonuç listesini CSV ve JSON'a kaydet.
+3. **Rapor özeti** — başarı/hata sayımı, ortalama boyut.
+4. **CLI arayüzü** — `typer` ile argümanlar, `rich` ile tablo/ilerleme.
+
+## 🧩 Parça 1 — Async çekirdek (STATİK)
+`asyncio` olay döngüsü ve gerçek ağ tarayıcıda çalışmaz; bu kod kendi makinende çalışır. Hatayı **görev içinde** yakalıyoruz ki bir kötü URL diğer 499'u götürmesin:
+
+```python
+# uv pip install httpx
+import asyncio
+import httpx
+
+GECICI_KODLAR = {429, 500, 502, 503, 504}
+
+async def tek_url(client, sem, url, max_deneme=4):
+    async with sem:                         # ayni anda en fazla N istek
+        for deneme in range(max_deneme):
+            try:
+                yanit = await client.get(url, timeout=10)
+                if yanit.status_code in GECICI_KODLAR:
+                    raise httpx.HTTPStatusError("gecici", request=None, response=yanit)
+                yanit.raise_for_status()
+                return {"url": url, "durum": "ok", "uzunluk": len(yanit.text)}
+            except httpx.HTTPError as hata:
+                if deneme == max_deneme - 1:
+                    return {"url": url, "durum": "hata", "neden": str(hata), "uzunluk": 0}
+                await asyncio.sleep(min(0.5 * 2 ** deneme, 8))
+
+async def hepsini_kazi(urller, es_zaman=5):
+    sem = asyncio.Semaphore(es_zaman)
+    async with httpx.AsyncClient() as client:
+        gorevler = [tek_url(client, sem, u) for u in urller]
+        return await asyncio.gather(*gorevler)
+```
+
+## 🧩 Parça 2 — Çıktı yazıcı (canlı)
+Sonuç listesini hem **CSV** (Excel/pandas için) hem **JSON** (programlar için) yazmak isteriz. Gerçek dosya yerine bellek-içi `io.StringIO` ile aynı mantığı tarayıcıda çalıştıralım:
+
+<PyCell code={`import csv
+import io
+import json
+
+sonuclar = [
+    {"url": "/s/1", "durum": "ok",   "uzunluk": 1200},
+    {"url": "/s/2", "durum": "ok",   "uzunluk": 800},
+    {"url": "/s/3", "durum": "hata", "uzunluk": 0},
+]
+
+def csv_yaz(kayitlar, akis):
+    yazici = csv.DictWriter(akis, fieldnames=["url", "durum", "uzunluk"])
+    yazici.writeheader()
+    yazici.writerows(kayitlar)
+
+# Gercekte: with open("rapor.csv", "w", newline="", encoding="utf-8") as f: csv_yaz(...)
+tampon = io.StringIO()
+csv_yaz(sonuclar, tampon)
+print("--- CSV ---")
+print(tampon.getvalue())
+
+print("--- JSON ---")
+print(json.dumps(sonuclar, ensure_ascii=False, indent=2))`} />
+
+## 🧩 Parça 3 — Rapor özeti (canlı)
+Kazıma bitince kullanıcı tek tek 500 satıra bakmaz; bir **özet** ister: kaç başarı, kaç hata, ortalama sayfa boyutu. Bu saf Python ve tarayıcıda çalışır:
+
+<PyCell code={`def rapor_ozeti(sonuclar):
+    basari = [s for s in sonuclar if s["durum"] == "ok"]
+    hata = [s for s in sonuclar if s["durum"] == "hata"]
+    ort = sum(s["uzunluk"] for s in basari) / len(basari) if basari else 0
+    return {
+        "toplam": len(sonuclar),
+        "basari": len(basari),
+        "hata": len(hata),
+        "basari_orani": round(100 * len(basari) / len(sonuclar), 1),
+        "ort_uzunluk": round(ort, 1),
+    }
+
+sonuclar = [
+    {"url": "/s/1", "durum": "ok",   "uzunluk": 1200},
+    {"url": "/s/2", "durum": "ok",   "uzunluk": 800},
+    {"url": "/s/3", "durum": "hata", "uzunluk": 0},
+    {"url": "/s/4", "durum": "ok",   "uzunluk": 1600},
+    {"url": "/s/5", "durum": "hata", "uzunluk": 0},
+]
+
+for anahtar, deger in rapor_ozeti(sonuclar).items():
+    print(f"{anahtar:>14}: {deger}")`} />
+
+## 🧩 Parça 4 — CLI arayüzü (STATİK)
+`typer` fonksiyon tip ipuçlarından otomatik CLI üretir; `rich` çıktıyı güzelleştirir. Bu tam araç terminalde çalışır:
+
+```python
+# uv pip install typer rich httpx
+import asyncio
+import typer
+from pathlib import Path
+from rich.console import Console
+from rich.table import Table
+
+app = typer.Typer()
+console = Console()
+
+@app.command()
+def kazi(
+    girdi: Path = typer.Argument(..., help="her satirda bir URL olan dosya"),
+    es_zaman: int = typer.Option(5, help="ayni anda istek sayisi"),
+    csv_cikti: Path = typer.Option("rapor.csv", help="CSV cikti yolu"),
+):
+    urller = girdi.read_text(encoding="utf-8").split()
+    console.print(f"[bold]{len(urller)}[/bold] URL, es-zaman={es_zaman}")
+
+    sonuclar = asyncio.run(hepsini_kazi(urller, es_zaman))
+
+    with open(csv_cikti, "w", newline="", encoding="utf-8") as f:
+        csv_yaz(sonuclar, f)
+
+    ozet = rapor_ozeti(sonuclar)
+    tablo = Table(title="Kazima Ozeti")
+    tablo.add_column("Olcut"); tablo.add_column("Deger", justify="right")
+    for anahtar, deger in ozet.items():
+        tablo.add_row(anahtar, str(deger))
+    console.print(tablo)
+
+if __name__ == "__main__":
+    app()
+```
+
+Çalıştırma: `uv run python kazi.py urller.txt --es-zaman 8 --csv-cikti sonuc.csv`
+
+## ✅ Kontrol Listesi
+- [ ] Her istekte `timeout` var ve eşzamanlılık `Semaphore` ile **sınırlı** mı?
+- [ ] Hata **görev içinde** yakalanıyor mu? (bir URL diğerlerini çökertmesin)
+- [ ] Sadece **geçici** hatalar (429/5xx) tekrar deniyor, kalıcılar (404) denenmiyor mu?
+- [ ] Çıktı hem CSV hem JSON, `encoding="utf-8"` ile mi yazılıyor?
+- [ ] Özet başarı/hata sayısını ve oranını doğru hesaplıyor mu?
+- [ ] CLI argümanları (`--es-zaman`, `--csv-cikti`) tip dönüşümüyle okunuyor mu?
+- [ ] `es_zaman` değeri makul mü? (siteyi çökertecek kadar büyük değil)
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Semaphore'suz binlerce isteği birden açmak:** `gather` ile sınırsız istek hem kendi makineni hem hedef sunucuyu çökertir ve seni anında ban ettirir. **Her zaman** `asyncio.Semaphore(n)` ile aynı anda kaç istek olacağını sınırla.
+</Callout>
+
+<Callout type="uyari">
+**`gather` içinde tek hatanın hepsini düşürmesi:** Bir görev exception fırlatırsa varsayılan davranışta tüm toplama çöker. Hatayı **görev içinde** `try/except` ile yakala ve "hata" durumu döndür; 1 kötü URL, 499 iyi URL'yi götürmesin.
+</Callout>
+
+<Callout type="uyari">
+**Sonucu sadece ekrana basmak:** 500 sonucu `print`'leyip kapatırsan veri uçar. Mutlaka **kalıcı** bir çıktıya (CSV/JSON) yaz; ekrana ise sadece özeti bas. UTF-8 ver ki Türkçe karakterler bozulmasın.
+</Callout>
+
+## 📝 Özet
+- Bu proje track'i birleştirir: **async + Semaphore + retry + CSV/JSON + typer/rich CLI**
+- **Async çekirdek:** `Semaphore` ile sınırlı eşzamanlılık; hatayı **görev içinde** yakala
+- **Retry:** sadece geçici hataları tekrar dene, `await asyncio.sleep` ile backoff
+- **Çıktı:** CSV (tablo) + JSON (yapı), her zaman `encoding="utf-8"`
+- **Özet:** kullanıcıya tek tek satır değil, başarı/hata/oran özeti göster
+- **CLI:** `typer` argümanları tipli okur, `rich` tabloyla şık sunar
+- Scrapy kurmadan, tek komutla çalışan ölçekli + dayanıklı kazıyıcı
+- Pro Mod: `uv pip install httpx typer rich`

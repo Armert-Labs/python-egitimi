@@ -1,0 +1,224 @@
+---
+title: "Proje: Production-Grade FastAPI Servisi (Capstone)"
+description: "Katmanlı mimari, JWT/OAuth2, BOLA yetkilendirme, test, gözlemlenebilirlik ve deployment'ı uçtan uca birleştiren tam sistem"
+sidebar:
+  order: 4.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu **capstone** (tüm track'i taçlandıran bitirme projesi) projede, FastAPI track'inin tüm derslerini **tek bir gerçek serviste** birleştireceğiz: **katmanlı mimari** (router → service → repository), **JWT/OAuth2** kimlik doğrulama, **BOLA/IDOR önleme** (sahiplik kontrolü), **test** (TestClient + pytest), **gözlemlenebilirlik** (JSON log + request ID + metrics) ve **production deployment** (gunicorn + graceful shutdown + sağlık uçları). Sonuç: yayına alınabilir, güvenli, izlenebilir bir "Sipariş Servisi".
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Düzgün işleyen bir banka şubesi:** Kapıda **güvenlik** kimliğini kontrol eder (JWT/OAuth2). Sadece **kendi** hesabını görebilirsin, yandakinin hesabını isteyemezsin (BOLA önleme). Şubenin içi **katmanlara** ayrılmıştır: gişe memuru (router) seni karşılar, uzman (service) işini yapar, kasa (repository) parayı saklar — kimse başkasının işine karışmaz. Her işlem **kayıt altına alınır** (loglar, request ID), müdür panodan **sayıları** izler (metrics). Şube **mesai bitince** kapısını düzgün kapatır: yeni müşteri almaz ama sıradakileri bitirir (graceful shutdown). Bizim servisimiz bu şubedir.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Ayarlar ve katmanlar:** `config` (env'den okunan ayarlar), `router` (HTTP), `service` (iş kuralı), `repository` (veri erişimi).
+2. **Kimlik doğrulama:** OAuth2 password flow + JWT; `get_current_user` bağımlılığı token'ı doğrular, `exp` kontrol eder.
+3. **Yetkilendirme (BOLA):** her kaynak erişiminde **sahiplik** kontrolü; başkasının kaynağına `404` (varlık sızdırma yok).
+4. **Gözlemlenebilirlik:** request ID middleware, JSON log, `/metrics`, sağlık uçları.
+5. **Test:** TestClient ile happy path + 401 + 404 (BOLA) + 422 senaryoları.
+6. **Deployment:** gunicorn + uvicorn worker, graceful shutdown, Docker.
+
+## 🧩 Parça 1-2-3: Karar beyni — saf Python'la canlı
+
+Gerçek FastAPI/JWT/DB tarayıcıda çalışmaz; ama servisin **güvenlik karar beynini** — kimlik doğrula → yetkilendir (BOLA) → işle — saf Python'la **canlı** kurabiliriz. Aşağıdaki kod tarayıcıda **çalışır**:
+
+<PyCell code={`# Production istek hatti: kimlik dogrula -> yetkilendir (BOLA) -> isle
+KULLANICILAR = {"tok-ayse": 1, "tok-veli": 2}          # token -> user_id
+SIPARISLER = {10: {"sahip": 1, "tutar": 50},
+              11: {"sahip": 2, "tutar": 75}}            # id -> kayit
+
+def kimlik_dogrula(token):
+    uid = KULLANICILAR.get(token)
+    if uid is None:
+        return None                  # gecersiz/eksik token
+    return uid
+
+def siparis_getir(token, siparis_id):
+    # 1) Kimlik (authentication)
+    uid = kimlik_dogrula(token)
+    if uid is None:
+        return {"durum": 401, "govde": {"detay": "kimlik gerekli"}}
+    # 2) Kaynak var mi?
+    kayit = SIPARISLER.get(siparis_id)
+    if kayit is None:
+        return {"durum": 404, "govde": {"detay": "bulunamadi"}}
+    # 3) Yetki (BOLA/IDOR): kaynak SAHIBI mi?
+    if kayit["sahip"] != uid:
+        # 403 DEGIL 404: "var ama senin degil" bilgisini sizdirma
+        return {"durum": 404, "govde": {"detay": "bulunamadi"}}
+    # 4) Isle
+    return {"durum": 200, "govde": kayit}
+
+print("kendi siparisi:    ", siparis_getir("tok-ayse", 10))   # 200
+print("baskasinin (BOLA): ", siparis_getir("tok-ayse", 11))   # 404
+print("kimliksiz:         ", siparis_getir("bilinmeyen", 10)) # 401`} />
+
+Dikkat: Ayşe **kendi** siparişini (10) görür; Veli'nin siparişini (11) isteyince **403 değil 404** alır — "böyle bir kayıt yok ama senin değil" bilgisini bile sızdırmayız. Kimliksiz istek **401**'dir. Bu üç-katlı karar (kimlik → varlık → sahiplik) her güvenli endpoint'in çekirdeğidir.
+
+## 🧩 Parça 4-5-6: Gerçek (Pro Mod) servis — katmanlı FastAPI
+
+Yerelde servis şöyle yapılanır (her katman ayrı dosya):
+
+```python
+# config.py — ayarlar env'den okunur (12-factor)
+from pydantic_settings import BaseSettings
+
+class Ayarlar(BaseSettings):
+    jwt_secret: str
+    jwt_alg: str = "HS256"
+    token_dakika: int = 30
+    class Config: env_file = ".env"
+
+ayarlar = Ayarlar()
+```
+
+```python
+# repository.py — veri erisimi (DB detayini saklar)
+class SiparisRepo:
+    def __init__(self, db): self.db = db
+    def getir(self, siparis_id: int):
+        return self.db.get(siparis_id)
+```
+
+```python
+# service.py — is kurali + yetkilendirme (BOLA burada)
+from fastapi import HTTPException
+
+class SiparisService:
+    def __init__(self, repo): self.repo = repo
+    def getir(self, siparis_id: int, kullanici_id: int):
+        kayit = self.repo.getir(siparis_id)
+        # Yok VEYA sahibi degil -> ikisinde de 404 (sizinti yok)
+        if kayit is None or kayit["sahip"] != kullanici_id:
+            raise HTTPException(404, "bulunamadi")
+        return kayit
+```
+
+```python
+# auth.py — JWT dogrulama bagimliligi
+import jwt
+from fastapi import Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+from config import ayarlar
+
+oauth2 = OAuth2PasswordBearer(tokenUrl="token")
+
+def get_current_user(token: str = Depends(oauth2)) -> int:
+    try:
+        # alg ACIKCA belirtilir (alg:none saldirisina kapali), exp dogrulanir
+        veri = jwt.decode(token, ayarlar.jwt_secret, algorithms=[ayarlar.jwt_alg])
+    except jwt.PyJWTError:
+        raise HTTPException(401, "gecersiz token")
+    return int(veri["sub"])
+```
+
+```python
+# router.py — HTTP katmani (ince: sadece baglar)
+from fastapi import APIRouter, Depends
+from auth import get_current_user
+
+router = APIRouter()
+
+@router.get("/siparisler/{siparis_id}")
+def siparis_getir(siparis_id: int,
+                  kullanici_id: int = Depends(get_current_user),
+                  service: SiparisService = Depends(get_service)):
+    return service.getir(siparis_id, kullanici_id)   # yetki service'te
+```
+
+```python
+# main.py — middleware (request ID + JSON log) + saglik uclari + lifespan
+import uuid, logging, json
+from contextvars import ContextVar
+from fastapi import FastAPI, Request, Response
+from router import router
+
+rid_var: ContextVar[str] = ContextVar("rid", default="-")
+log = logging.getLogger("app")
+hazir = {"deger": False}
+
+async def yasam(app):
+    hazir["deger"] = True
+    yield
+    hazir["deger"] = False           # SIGTERM: once trafigi kes
+
+app = FastAPI(lifespan=yasam)
+app.include_router(router)
+
+@app.middleware("http")
+async def izle(request: Request, call_next):
+    rid = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    rid_var.set(rid)
+    yanit = await call_next(request)
+    yanit.headers["X-Request-ID"] = rid
+    log.info(json.dumps({"rid": rid, "yol": request.url.path}))
+    return yanit
+
+@app.get("/healthz")                 # liveness (hafif)
+async def liveness(): return {"durum": "ayakta"}
+
+@app.get("/readyz")                  # readiness (drain'de 503)
+async def readiness():
+    return {"durum": "hazir"} if hazir["deger"] else Response(status_code=503)
+```
+
+Test (TestClient — sunucu açmadan; BOLA dahil):
+
+```python
+# test_siparis.py
+from fastapi.testclient import TestClient
+from main import app
+
+client = TestClient(app)
+
+def test_kimliksiz_401():
+    assert client.get("/siparisler/10").status_code == 401
+
+def test_baskasinin_siparisi_404(ayse_token):
+    # Ayse, Veli'nin siparisini isteyince 404 (BOLA engeli)
+    r = client.get("/siparisler/11", headers={"Authorization": f"Bearer {ayse_token}"})
+    assert r.status_code == 404
+```
+
+Çalıştırma:
+
+```bash
+gunicorn main:app -k uvicorn.workers.UvicornWorker -w 5 \
+  --graceful-timeout 30 --bind 0.0.0.0:8000
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi "uvicorn[standard]" gunicorn "pyjwt" pydantic-settings pytest httpx prometheus-fastapi-instrumentator
+```
+
+Katmanları ayrı dosyalara böl, sırrı (`jwt_secret`) `.env`'den oku (asla kodda gömme). `Instrumentator().instrument(app).expose(app)` ile `/metrics` aç. `pytest` ile happy path + 401 + 404(BOLA) + 422 senaryolarını yaz; hepsi yeşilse Docker imajı yapıp gunicorn ile yayına al. Liveness için `/healthz`, readiness için `/readyz` kullan.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] **Katmanlar ayrı:** router (HTTP) → service (iş kuralı) → repository (veri); HTTP detayı service'e sızmıyor.
+- [ ] **Kimlik:** OAuth2 + JWT; `algorithms=[...]` açıkça verili (alg:none kapalı), `exp` doğrulanıyor.
+- [ ] **Yetki (BOLA):** her kaynakta sahiplik kontrolü; başkasının kaynağına **404** (403 değil, sızıntı yok).
+- [ ] **Sır yönetimi:** `jwt_secret` env'den; kodda/loglarda gömülü değil.
+- [ ] **Gözlemlenebilirlik:** request ID middleware, JSON log, `/metrics`; hassas veri loglanmıyor.
+- [ ] **Sağlık uçları:** hafif `/healthz` (liveness) + bağımlılık kontrollü `/readyz` (readiness).
+- [ ] **Test:** happy path + 401 + 404(BOLA) + 422 (doğrulama) TestClient ile yeşil.
+- [ ] **Deployment:** gunicorn + uvicorn worker, `--graceful-timeout`, Docker; deploy'da istek kaybı yok.
+
+## 📝 Özet
+- Capstone, FastAPI track'ini **tek serviste** birleştirir: katmanlar + JWT/OAuth2 + BOLA + gözlemlenebilirlik + deployment
+- Güvenlik karar beyni **üç katmandır**: kimlik (401) → varlık (404) → sahiplik (BOLA, 404); saf Python'la canlandırılabilir
+- BOLA'da başkasının kaynağına **403 değil 404** dön — varlık bilgisini sızdırma
+- Katmanlar ayrı: router ince, **yetki ve iş kuralı service'te**, veri repository'de
+- JWT'de `algorithms` açık (alg:none kapalı), `exp` doğrulanır, sır env'den okunur
+- request ID + JSON log + `/metrics` + `/healthz`/`/readyz` ile izlenebilir ve sağlıklı
+- Gerçek servis tarayıcıda çalışmaz (Pro Mod); karar mantığı saf Python'la test edilebilir

@@ -1,0 +1,215 @@
+---
+title: "Proje: Zamanlı Fiyat Takip ve Bildirim Botu"
+description: "requests/BS4 ile fiyat çekme, retry/backoff ile dayanıklılık, SQLite ile geçmiş, schedule ile periyodik çalışma ve fiyat düşünce bildirim"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede gerçek bir **fiyat takip botu** yapacaksın: bir ürün sayfasını belirli aralıklarla ziyaret eder, fiyatı okur, geçmişe kaydeder ve fiyat **düşünce sana haber verir**. Bu araç, track boyunca öğrendiğin parçaları tek bir akışta birleştirir:
+
+- **requests/BS4** ile sayfayı çekip fiyatı ayıklamak,
+- **retry/backoff** ile ağ hatalarına dayanmak (Ders 1.1),
+- **SQLite** ile fiyat geçmişini kalıcılaştırmak (Ders 3.2),
+- **schedule** ile botu periyodik çalıştırmak (Ders 4),
+- fiyat eski kayıttan düşükse **bildirim** göndermek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Pazardaki dost manav:** Bir manava "şu domates 10 liranın altına düşerse beni ara" dersin. Manav her sabah fiyatı **not defterine** yazar (geçmiş = SQLite), her gün aynı saatte bakar (zamanlı = schedule) ve fiyat senin istediğin seviyeye **inince telefonunu çalar** (bildirim). Sen her gün pazara gitmezsin; manav senin yerine **izler ve sadece önemli anı haber verir**. Bu bot tam olarak o manavdır.
+</Callout>
+
+## 🗺️ Plan
+Botu beş parçaya bölüyoruz:
+
+1. **Fiyat ayıklayıcı** — HTML metninden sayısal fiyatı çıkar (TR biçimi: `1.299,90 TL`).
+2. **Dayanıklı çekici** — `requests` + retry/backoff ile sayfayı güvenle indir.
+3. **Geçmiş + karar** — SQLite'a ölçümü yaz, önceki fiyatla karşılaştır, "düştü mü?" kararı ver.
+4. **Bildirici** — fiyat düşünce mesaj/masaüstü/e-posta bildirimi gönder.
+5. **Zamanlayıcı** — `schedule` ile tüm akışı belirli aralıklarla çalıştır.
+
+## 🧩 Parça 1 — Fiyat ayıklayıcı (canlı)
+Sayfadan gelen ham metin `"1.299,90 TL"` gibidir. Bunu `1299.9` gibi bir sayıya çevirmeden karşılaştırma yapamayız. TR biçiminde **nokta binlik ayracı**, **virgül ondalık** demektir. Bu mantık saf Python'dur ve tarayıcıda çalışır:
+
+<PyCell code={`def fiyat_ayikla(metin):
+    # "1.299,90 TL" -> 1299.9  (TR: nokta=binlik, virgul=ondalik)
+    sadece_sayi = "".join(c for c in metin if c.isdigit() or c in ".,")
+    if not sadece_sayi:
+        return None
+    normalize = sadece_sayi.replace(".", "").replace(",", ".")
+    return float(normalize)
+
+ornekler = ["1.299,90 TL", "999,00 TL", "12.500,00 TL", "stokta yok"]
+for ham in ornekler:
+    print(f"{ham!r:>16} -> {fiyat_ayikla(ham)}")`} />
+
+## 🧩 Parça 2 — Dayanıklı çekici (STATİK)
+Gerçek `requests` çağrısı ve HTML ayrıştırma tarayıcıda çalışmaz; aşağıdaki kod kendi makinende çalışır. Retry/backoff mantığını Ders 1.1'den hatırla:
+
+```python
+import time
+import random
+import requests
+from bs4 import BeautifulSoup
+
+GECICI_KODLAR = {429, 500, 502, 503, 504}
+
+def sayfa_indir(oturum, url, max_deneme=4):
+    for deneme in range(max_deneme):
+        try:
+            yanit = oturum.get(url, timeout=10)
+            if yanit.status_code in GECICI_KODLAR:
+                raise requests.HTTPError(f"gecici {yanit.status_code}")
+            yanit.raise_for_status()
+            return yanit.text
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError):
+            if deneme == max_deneme - 1:
+                raise
+            time.sleep(min(0.5 * 2 ** deneme, 8) + random.uniform(0, 0.3))
+
+def fiyati_oku(html):
+    corba = BeautifulSoup(html, "html.parser")
+    etiket = corba.select_one("span.price")   # siteye gore CSS secici degisir
+    return fiyat_ayikla(etiket.get_text()) if etiket else None
+```
+
+## 🧩 Parça 3 — Geçmiş + karar (canlı)
+Botun kalbi burası. Her ölçümü SQLite'a yazar, **önceki** kayıtla karşılaştırır ve fiyat belirli bir eşikten fazla düştüyse "bildir" der. SQLite tarayıcıda gerçekten çalışır (`:memory:` veritabanı):
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("""
+    CREATE TABLE fiyat_gecmisi (
+        urun  TEXT,
+        zaman TEXT,
+        fiyat REAL
+    )
+""")
+
+def son_fiyat(urun):
+    imlec.execute(
+        "SELECT fiyat FROM fiyat_gecmisi WHERE urun = ? ORDER BY zaman DESC LIMIT 1",
+        (urun,),
+    )
+    satir = imlec.fetchone()
+    return satir[0] if satir else None
+
+def olcum_ekle(urun, zaman, fiyat, esik=1.0):
+    onceki = son_fiyat(urun)
+    imlec.execute(
+        "INSERT INTO fiyat_gecmisi (urun, zaman, fiyat) VALUES (?, ?, ?)",
+        (urun, zaman, fiyat),
+    )
+    baglanti.commit()
+    if onceki is not None and fiyat <= onceki - esik:
+        return f"DUSTU! {urun}: {onceki} -> {fiyat}  (BILDIRIM GONDER)"
+    return f"kaydedildi {urun}: {fiyat}"
+
+print(olcum_ekle("Kulaklik", "09:00", 1200.0))   # ilk olcum
+print(olcum_ekle("Kulaklik", "10:00", 1200.0))   # ayni -> bildirim yok
+print(olcum_ekle("Kulaklik", "11:00", 999.0))    # dustu -> bildirim
+print(olcum_ekle("Kulaklik", "12:00", 950.0))    # yine dustu
+print("Guncel son fiyat:", son_fiyat("Kulaklik"))`} />
+
+## 🧩 Parça 4 — Bildirici (STATİK)
+Fiyat düşünce bir yol seçersin: masaüstü bildirimi, e-posta, ya da bir mesajlaşma webhook'u. En basiti `plyer` ile masaüstü bildirimi:
+
+```python
+# uv pip install plyer
+from plyer import notification
+
+def bildir(baslik, mesaj):
+    notification.notify(title=baslik, message=mesaj, timeout=10)
+
+# E-posta alternatifi (stdlib, kurulum yok):
+import smtplib, os
+from email.message import EmailMessage
+
+def eposta_gonder(konu, govde, alici):
+    ileti = EmailMessage()
+    ileti["Subject"], ileti["To"] = konu, alici
+    ileti["From"] = os.environ["SMTP_KULLANICI"]      # sirri koda gomme!
+    ileti.set_content(govde)
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+        s.login(os.environ["SMTP_KULLANICI"], os.environ["SMTP_PAROLA"])
+        s.send_message(ileti)
+```
+
+<Callout type="ipucu">
+**Sırları koda gömme:** SMTP parolasını, API anahtarını koda yazıp Git'e göndermek onu herkese açar. Hepsini **ortam değişkeninde** (`os.environ`) tut.
+</Callout>
+
+## 🧩 Parça 5 — Zamanlayıcı ve ana akış (STATİK)
+Tüm parçaları birleştirip `schedule` ile periyodik çalıştırıyoruz. Bu tam program tarayıcıda değil, kendi makinende çalışır:
+
+```python
+# uv pip install requests beautifulsoup4 schedule plyer
+import schedule, time, requests
+from datetime import datetime
+
+URUN = "Kulaklik"
+URL = "https://magaza.example/urun/kulaklik"
+ESIK = 50.0     # 50 TL ve uzeri dususte haber ver
+
+oturum = requests.Session()
+oturum.headers.update({"User-Agent": "FiyatBotu/1.0"})
+
+def kontrol_et():
+    try:
+        html = sayfa_indir(oturum, URL)
+        fiyat = fiyati_oku(html)
+        if fiyat is None:
+            print("Fiyat okunamadi, atlandi")
+            return
+        zaman = datetime.now().isoformat(timespec="minutes")
+        sonuc = olcum_ekle(URUN, zaman, fiyat, esik=ESIK)
+        print(sonuc)
+        if "DUSTU" in sonuc:
+            bildir("Fiyat dustu!", f"{URUN} simdi {fiyat} TL")
+    except Exception as hata:
+        print(f"Kontrol basarisiz: {hata}")   # bot olmesin, bir sonraki tura devam
+
+schedule.every(30).minutes.do(kontrol_et)     # her 30 dakikada bir
+kontrol_et()                                  # ilk olcumu hemen al
+while True:
+    schedule.run_pending()
+    time.sleep(1)
+```
+
+## ✅ Kontrol Listesi
+- [ ] Fiyat ayıklayıcı TR biçimini (`1.299,90`) doğru sayıya çeviriyor mu?
+- [ ] Çekici `timeout` veriyor ve sadece **geçici** hataları (429/5xx) tekrar deniyor mu?
+- [ ] Geçmiş SQLite'a yazılıyor ve karşılaştırma **en son** kayda göre mi yapılıyor?
+- [ ] Bildirim sadece eşikten fazla **düşüşte** tetikleniyor mu (her ölçümde değil)?
+- [ ] Bir kontrol patlasa bot **ölmüyor**, bir sonraki tura devam ediyor mu?
+- [ ] SMTP/webhook sırları **ortam değişkeninde**, koda gömülü değil mi?
+- [ ] `schedule.run_pending()` çağıran `while True` döngüsü var mı?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her ölçümde bildirim göndermek:** Fiyatı her okuduğunda haber yollarsan, kullanıcı bildirim yağmuruna boğulur ve botu kapatır. Sadece fiyat **önceki kayda göre** eşikten fazla düştüğünde bildir; aynı/yükselen fiyatta sus.
+</Callout>
+
+<Callout type="uyari">
+**Tek bir hatanın botu öldürmesi:** Site bir an erişilmez olursa ve hatayı yakalamazsan, sonsuza dek çalışması gereken bot çöker ve takip biter. Ana akışı `try/except` ile sar; bir tur patlasa bir sonrakine devam etsin.
+</Callout>
+
+<Callout type="uyari">
+**CSS seçicisini "kalıcı" sanmak:** Siteler tasarımını değiştirir; `span.price` bir gün boş döner. Seçici boş gelince çökmek yerine "fiyat okunamadı" deyip atla ve gerekirse logla; bot ayakta kalsın.
+</Callout>
+
+## 📝 Özet
+- Bu proje track'in parçalarını birleştirir: **çekme + retry/backoff + SQLite geçmiş + schedule + bildirim**
+- **Fiyat ayıklama:** TR biçimini (nokta binlik, virgül ondalik) sayıya normalize et
+- **Geçmiş + karar:** her ölçümü kaydet, **en son** kayda göre karşılaştır, eşikten fazla düşüşte bildir
+- **Bildirim:** sadece önemli anda gönder; sırları **ortam değişkeninde** tut
+- **Dayanıklılık:** her tura `try/except` koy; bir hata tüm botu öldürmesin
+- Seçici bir gün kırılır — boş fiyatta çökmeyip atla, bot yaşasın
+- Pro Mod: `uv pip install requests beautifulsoup4 schedule plyer`

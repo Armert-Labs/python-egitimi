@@ -1,0 +1,107 @@
+---
+title: Coğrafi Dağıtım ve Failover
+description: "Çok bölgeli mimari: data locality, replikasyon, failover, RTO/RPO hedefleri ve disaster recovery"
+sidebar:
+  order: 3.94
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Coğrafi dağıtımı** (multi-region) ve **failover**'ı (yedeğe geçiş) öğreneceksin: bir veri merkezi/bölge tamamen çökerse sistem nasıl ayakta kalır? **Data locality** (veriyi kullanıcıya yakın tutma), **replikasyon** (kopyalama), bölge düşünce yedeğe **failover** ve felaket kurtarma hedefleri **RTO** (ne kadar sürede toparlanırız) ile **RPO** (ne kadar veri kaybını göze alırız). Bunlar **disaster recovery** (DR — felaket kurtarma) planının çekirdeğidir ve staff seviyesinde mimari karardır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Önemli evrakın iki kopyası, iki şehirde:** Diploma, tapu gibi evrakın tek kopyası tek çekmecede dursa, ev yanınca her şey biter. Akıllı insan ikinci bir kopyayı **başka şehirdeki** bir kasada tutar. Bir şehirde deprem olsa, diğer şehirdeki kopyayla hayata devam eder. İki soru kalır: yeni kopyaya **ne kadar çabuk** ulaşırım (RTO)? Ve son kopyaladığımdan beri **ne kadar yeni evrak kaybettim** (RPO)? Coğrafi dağıtım da budur: kritik veriyi/servisi birden çok bölgeye yayıp, bir bölge düştüğünde diğerinden devam etmek.
+</Callout>
+
+## 📖 Kavram
+
+### Neden çok bölge?
+- **Dayanıklılık:** Tek bölge (deprem, yangın, ağ kesintisi, bulut sağlayıcı arızası) çökerse hizmet bitmesin.
+- **Gecikme:** Kullanıcıya **coğrafi yakın** bölgeden hizmet ver (Avrupalıya Frankfurt, Asyalıya Singapur). Buna **data locality** denir.
+- **Yasal:** Bazı veriler yasa gereği ülke içinde kalmalı (data residency, örn. KVKK/GDPR).
+
+### Replikasyon modelleri
+- **Senkron (synchronous):** Yazma, **ikinci bölge de onaylayınca** başarılı sayılır. Veri kaybı ~sıfır (RPO≈0) ama yazma **yavaş** (bölgeler arası gecikme her isteğe eklenir).
+- **Asenkron (asynchronous):** Yazma birincil bölgede biter, ikinciye **arkadan** akar. Hızlı ama bir miktar **gecikme** (lag) vardır; bölge tam o an düşerse o lag kadar veri kaybedilir.
+
+### Failover (yedeğe geçiş)
+Birincil bölge sağlıksızsa trafiği yedek bölgeye yönlendirmek.
+- **Active-passive:** Yedek bölge bekler, sadece felakette devreye girer (ucuz, ama yedek "soğuk" olabilir).
+- **Active-active:** İki bölge de canlı trafik alır (hızlı failover ama veri tutarlılığı zordur).
+- Failover **otomatik** (sağlık yoklaması tetikler) veya manuel olabilir. Geri dönüş **failback** denir.
+
+### RTO ve RPO (DR'ın iki sayısı)
+- **RTO (Recovery Time Objective):** Kabul edilebilir **kesinti süresi**. "En fazla 15 dakikada ayakta olmalıyız." Düşük RTO → otomatik failover gerekir.
+- **RPO (Recovery Point Objective):** Kabul edilebilir **veri kaybı penceresi**. "En fazla son 5 dakikalık veriyi kaybedebiliriz." Düşük RPO → senkron replikasyon veya sık yedek gerekir.
+- İkisi de düşük = pahalı. İş gereksinimine göre seç; çoğu sistemde her veri aynı RTO/RPO'yu hak etmez.
+
+## 📄 Canlı Örnek (sağlık-bilinçli failover seçimi)
+
+Birincil bölge düştüğünde, sağlıklı bölgeler arasından **en düşük gecikmeliyi** seçen failover mantığı (saf Python).
+
+<PyCell code={`def failover_hedef(bolgeler):
+    # bolgeler: (ad, saglikli_mi, gecikme_ms) listesi
+    saglikli = [b for b in bolgeler if b[1]]
+    if not saglikli:
+        return None                          # hicbiri saglikli degil -> felaket
+    return min(saglikli, key=lambda b: b[2])[0]
+
+durum = [
+    ("eu-frankfurt", False, 5),     # birincil COKMUS
+    ("eu-paris",     True, 25),
+    ("us-virginia",  True, 95),
+    ("ap-singapur",  False, 10),
+]
+print("Yonlendirilecek bolge:", failover_hedef(durum))
+print("Tum bolgeler coker ise:", failover_hedef([("a", False, 5)]))`} />
+
+Birincil (Frankfurt) çökmüş; sağlıklı olanlar arasından en düşük gecikmeli **Paris** seçilir. Hepsi sağlıksızsa `None` döner — bu gerçek felaket senaryosudur, DR planı devreye girer.
+
+## 🔬 Adım adım
+1. **Kritik veriyi belirle:** Her şeyi çoğaltmak pahalı; iş açısından kritik olanı seç.
+2. **RTO/RPO koy:** İş ile konuş: "kaç dakika kesinti, kaç dakika veri kaybı?" Bu iki sayı tüm tasarımı belirler.
+3. **Replikasyon seç:** RPO≈0 gerekiyorsa senkron (yavaş); biraz lag kabulse asenkron (hızlı).
+4. **Failover kur:** Sağlık yoklaması + otomatik yönlendirme; sağlıklı en yakın bölgeye geç.
+5. **Tatbikat yap:** DR planını **gerçekten test et** (game day); test edilmemiş yedek = yedek değildir.
+6. **Failback planla:** Birincil dönünce trafiği nasıl geri alacağını ve veriyi nasıl senkronlayacağını tanımla.
+
+<Callout type="ipucu">
+**Pro Mod:** Bulutta bölgeler arası yönlendirme **DNS failover** (AWS Route 53 health check), **global load balancer** (GCP/Cloudflare) veya **anycast** ile yapılır. Veritabanı tarafında **PostgreSQL streaming replication**, **read replica**'lar ve managed çözümler (Aurora Global, Cloud Spanner) kullanılır. RPO için replication lag'i sürekli izle; lag RPO bütçeni aşarsa uyar.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yedeği hiç test etmemek:** "Yedek bölgemiz var" demek yetmez; failover **denenmemişse** felaket anında çalışmayabilir (eski yapılandırma, eksik veri, yanlış DNS TTL). Düzenli **DR tatbikatı** (game day) yap; test edilmemiş kurtarma planı = plan değildir.
+</Callout>
+
+<Callout type="uyari">
+**RTO/RPO'yu konuşmadan mimari kurmak:** "Yüksek erişilebilirlik istiyoruz" belirsizdir. Önce **sayı** koy: kaç dakika kesinti (RTO), kaç dakika veri kaybı (RPO) kabul? Bu sayılar senkron/asenkron, active-active/passive kararını **belirler**; sayısız tasarım ya yetersiz ya da gereksiz pahalı olur.
+</Callout>
+
+<Callout type="uyari">
+**Asenkron replikasyonda sıfır veri kaybı sanmak:** Asenkron replikasyonda birincil bölge tam o an çökerse, henüz kopyalanmamış (lag içindeki) veri **kaybolur**. RPO'n gerçekten sıfır olmalıysa **senkron** replikasyon (yazma yavaşlar) veya quorum yazma gerekir; yoksa lag kadar kayba razı ol.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/cografi-dagitim-ve-failover/ex1"
+  prompt="Failover hedefi seç: 'failover_hedef(bolgeler)' fonksiyonu, (ad, saglikli_mi, gecikme) üçlülerinden oluşan bir liste alır. SADECE sağlıklı (ikinci eleman True) bölgeler arasından gecikmesi EN DÜŞÜK olanın adını döndürsün; hiç sağlıklı yoksa None döndürsün."
+  starterCode={`def failover_hedef(bolgeler):\n    # saglikli olanlar arasinda en dusuk gecikmeli; yoksa None\n    ...`}
+  tests={`b = [("eu", True, 30), ("us", True, 90), ("ap", False, 10)]\nassert failover_hedef(b) == "eu"\nassert failover_hedef([("us", False, 5)]) is None\nassert failover_hedef([("a", True, 50), ("b", True, 20)]) == "b"\nassert failover_hedef([]) is None`}
+  hintOnFail={`saglikli = [x for x in bolgeler if x[1]]; if not saglikli: return None; return min(saglikli, key=lambda x: x[2])[0]`}
+  solution={`def failover_hedef(bolgeler):\n    saglikli = [b for b in bolgeler if b[1]]\n    if not saglikli:\n        return None\n    return min(saglikli, key=lambda b: b[2])[0]`}
+/>
+
+## 📝 Özet
+- **Çok bölge** üç sebep: dayanıklılık (felakete karşı), gecikme (data locality), yasa (data residency)
+- **Senkron replikasyon:** RPO≈0 ama yazma yavaş; **asenkron:** hızlı ama lag kadar veri kaybı riski
+- **Failover:** active-passive (ucuz) veya active-active (hızlı ama tutarlılık zor); geri dönüş = failback
+- **RTO** = kabul edilen kesinti süresi, **RPO** = kabul edilen veri kaybı penceresi; ikisi de düşük = pahalı
+- Failover'da sağlıklı + en yakın bölgeyi seç; hiçbiri yoksa DR planı devreye
+- **DR tatbikatı** olmadan yedek = yedek değil; RTO/RPO'yu sayıyla koy

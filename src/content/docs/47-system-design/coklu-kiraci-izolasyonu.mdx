@@ -1,0 +1,103 @@
+---
+title: Çoklu Kiracı İzolasyonu
+description: "Multi-tenancy izolasyonu: shared/silo/bridge modelleri, tenant veri ayrımı, çapraz-tenant sızıntısı ve policy engine (OPA) ile yetkilendirme"
+sidebar:
+  order: 3.95
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Çoklu kiracı izolasyonunu** (multi-tenancy isolation) öğreneceksin: tek bir uygulamada birçok müşterinin (**tenant** — kiracı) verisini, biri diğerininkini **asla göremeyecek** şekilde barındırmak. İzolasyon modellerini (**shared / silo / bridge**), tenant veri ayrımını, en pahalı SaaS güvenlik hatası olan **çapraz-tenant sızıntısını** (cross-tenant leak) ve yetkilendirmeyi merkezîleştiren **policy engine** (politika motoru, örn. **OPA**) yaklaşımını göreceksin. SaaS ölçeğinde authorization mimarisinin temeli budur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Apartman vs müstakil ev:** Birçok aileyi barındırmanın üç yolu var. Hepsini **tek büyük salonda** yaşatırsan ucuz ama biri diğerinin eşyasını görür — tehlikeli (saf shared). Herkese **ayrı müstakil ev** verirsen en güvenli ama çok pahalı ve yönetimi zor (silo). Ya da **apartman**: ortak bina, ama her dairenin **kendi kilidi** var; kimse komşunun dairesine giremez (bridge). SaaS multi-tenancy de böyle: tek sistemde herkesi barındırırsın ama her tenant'ın verisine **kilit** koyarsın. O kilidin tek bir kez bile açık kalması — komşu daireyi görmek — en pahalı güvenlik kâbusudur.
+</Callout>
+
+## 📖 Kavram
+
+### İzolasyon modelleri
+- **Shared (paylaşımlı):** Tüm tenant'lar **aynı veritabanı, aynı tablo**; her satırda bir `tenant_id` kolonu. En ucuz ve en kolay ölçeklenir, ama izolasyon **tamamen uygulama koduna** bağlıdır — tek bir eksik `WHERE tenant_id = ?` felakettir.
+- **Silo (izole):** Her tenant'a **ayrı veritabanı/şema**. En güçlü izolasyon, en kolay "veriyi sil/dışa aktar", ama tenant başına maliyet ve yönetim yükü yüksek; binlerce tenant zor ölçeklenir.
+- **Bridge (köprü/melez):** Ortası — ortak altyapı ama tenant başına ayrı şema veya mantıksal bölme. Maliyet/izolasyon dengesini ayarlar. Büyük müşteri silo, küçükler shared olabilir.
+
+### Tenant veri ayrımı (shared modelde)
+Her sorgu **mutlaka** tenant kapsamı içermeli. Bunu tek tek `WHERE`'lere bırakmak risklidir; bir geliştirici unutur. Savunmalar:
+- **Zorunlu kapsam (mandatory scoping):** Her sorguyu `tenant_id`'yi otomatik ekleyen tek bir katmandan geçir.
+- **Row-Level Security (RLS):** Veritabanı seviyesinde (örn. PostgreSQL RLS) her satıra erişimi tenant'a göre kısıtla — uygulama unutsa bile DB engeller.
+
+### Çapraz-tenant sızıntısı (en pahalı SaaS bug'ı)
+Bir tenant'ın isteği başka tenant'ın verisini görürse: veri ihlali, yasal sorumluluk, müşteri kaybı. Tipik sebepler: unutulan `tenant_id` filtresi, **IDOR** (URL'deki id'yi değiştirip başkasının kaydına erişme), önbellekte tenant'sız anahtar, log'da sızan veri. Kural: tenant ayrımı **her katmanda** doğrulanmalı (savunma katmanları).
+
+### Policy engine (OPA) ile yetkilendirme
+Yetkilendirme (authorization) mantığını her endpoint'e `if` ile dağıtmak yerine **merkezî bir politika motoruna** taşırsın. **OPA (Open Policy Agent)** popülerdir: politikaları **Rego** dilinde yazarsın, uygulama "bu kullanıcı bu kaynağa şu işlemi yapabilir mi?" diye sorar, motor `allow/deny` döner. Avantaj: kural tek yerde, denetlenebilir, kod dağıtmadan değiştirilebilir.
+
+## 📄 Canlı Örnek (tenant kapsamı + çapraz-tenant reddi)
+
+Yetkilendirme kararını saf Python'la modelleyelim: önce tenant eşleşmeli, sonra rol kontrol edilmeli.
+
+<PyCell code={`def yetki_ver(istek):
+    # 1) capraz-tenant erisim KESIN reddedilir (en kritik kontrol)
+    if istek["kullanici_tenant"] != istek["kaynak_tenant"]:
+        return False
+    # 2) ayni tenant icinde rol kontrolu
+    return istek["rol"] in {"admin", "editor"}
+
+ornekler = [
+    {"kullanici_tenant": "acme", "kaynak_tenant": "acme",  "rol": "editor"},  # ayni + yetkili
+    {"kullanici_tenant": "acme", "kaynak_tenant": "acme",  "rol": "viewer"},  # ayni ama yetkisiz
+    {"kullanici_tenant": "acme", "kaynak_tenant": "globex", "rol": "admin"},   # CAPRAZ-TENANT -> red
+]
+for e in ornekler:
+    karar = "IZIN" if yetki_ver(e) else "RED"
+    print(f"{e['kullanici_tenant']:6s} -> {e['kaynak_tenant']:6s} rol={e['rol']:6s} : {karar}")`} />
+
+Son örnekte kullanıcı `acme` tenant'ından ama kaynak `globex`'e ait — rol `admin` bile olsa **kesin reddedilir**. Tenant kontrolü her zaman rol kontrolünden **önce** ve daha katı gelir.
+
+## 🔬 Adım adım
+1. **Model seç:** Çok sayıda küçük tenant → shared; az sayıda büyük/regüle tenant → silo; karışık → bridge.
+2. **Her satıra tenant göm:** Shared modelde `tenant_id` kolonu zorunlu; tüm sorgular bununla kapsanmalı.
+3. **Kapsamı zorunlu kıl:** Filtreyi tek tek `WHERE`'e bırakma; ortak katman + tercihen DB **RLS** ile garanti et.
+4. **Her katmanda doğrula:** API, sorgu, önbellek anahtarı, log — hepsi tenant'a duyarlı olsun (savunma katmanları).
+5. **Yetkiyi merkezîleştir:** Authorization'ı endpoint'lere serpme; **policy engine** (OPA) ile tek yerde tut.
+6. **Sızıntı testi yaz:** "Tenant A, Tenant B'nin kaydına erişebiliyor mu?" testini CI'da otomatik koştur.
+
+<Callout type="ipucu">
+**Pro Mod:** PostgreSQL'de `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + `CREATE POLICY ... USING (tenant_id = current_setting('app.tenant'))` ile veritabanı seviyesinde izolasyon kurarsın; uygulama her bağlantıda tenant'ı `SET` eder. Yetkilendirme için OPA'yı sidecar olarak çalıştırıp (`opa run --server`) Rego politikalarını sorgularsın; alternatif: **Cedar**, **Casbin**, ya da Google Zanzibar-tarzı (SpiceDB) ilişki tabanlı yetkilendirme.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`tenant_id` filtresini unutmak:** Shared modelde tek bir sorguda `WHERE tenant_id = ?` unutulursa, o endpoint **tüm tenant'ların** verisini döndürür — klasik çapraz-tenant sızıntısı. Filtreyi insana güvenme; ortak katman + DB Row-Level Security ile **zorunlu** kıl.
+</Callout>
+
+<Callout type="uyari">
+**Yalnızca kimlik doğrulamaya güvenmek:** "Kullanıcı giriş yaptı" yetkilendirme değildir. Giriş yapmış bir kullanıcı URL'deki id'yi değiştirip (IDOR) başka tenant'ın kaydını isteyebilir. Her istekte **kaynağın tenant'ı = kullanıcının tenant'ı** kontrolünü ayrıca yap.
+</Callout>
+
+<Callout type="uyari">
+**Tenant'ı önbellek/log'da sızdırmak:** Önbellek anahtarına `tenant_id` koymazsan (`user:5` yerine `acme:user:5`), bir tenant'ın cache'i diğerine servis edilir. Aynı şekilde log/hata mesajlarında başka tenant'ın verisi görünebilir. İzolasyonu **her katmana** taşı: DB, cache, log, metrik.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/coklu-kiraci-izolasyonu/ex1"
+  prompt="Tenant kapsamı uygula: 'tenant_filtrele(kayitlar, tenant_id)' fonksiyonu, her biri 'tenant' anahtarı olan sözlüklerden oluşan bir liste alır ve SADECE 'tenant' alanı verilen 'tenant_id' ile eşleşen kayıtları (sırayı koruyarak) döndürsün."
+  starterCode={`def tenant_filtrele(kayitlar, tenant_id):\n    # sadece k["tenant"] == tenant_id olanlar\n    ...`}
+  tests={`kayitlar = [{"tenant": "a", "x": 1}, {"tenant": "b", "x": 2}, {"tenant": "a", "x": 3}]\nassert tenant_filtrele(kayitlar, "a") == [{"tenant": "a", "x": 1}, {"tenant": "a", "x": 3}]\nassert tenant_filtrele(kayitlar, "b") == [{"tenant": "b", "x": 2}]\nassert tenant_filtrele(kayitlar, "c") == []\nassert tenant_filtrele([], "a") == []`}
+  hintOnFail={`return [k for k in kayitlar if k["tenant"] == tenant_id]`}
+  solution={`def tenant_filtrele(kayitlar, tenant_id):\n    return [k for k in kayitlar if k["tenant"] == tenant_id]`}
+/>
+
+## 📝 Özet
+- **Multi-tenancy:** tek sistemde çok müşteri; izolasyon = biri diğerinin verisini **asla** görmesin
+- **Modeller:** shared (ucuz, koda bağlı), silo (güçlü izolasyon, pahalı), bridge (denge)
+- Shared'de her satıra `tenant_id`; kapsamı **zorunlu** kıl (ortak katman + DB **RLS**), `WHERE`'e güvenme
+- **Çapraz-tenant sızıntısı** en pahalı SaaS bug'ı: unutulan filtre, IDOR, tenant'sız cache/log
+- Tenant kontrolü **rolden önce** ve daha katı gelir; her katmanda (DB/cache/log) doğrula
+- Yetkilendirmeyi **policy engine** (OPA/Rego) ile merkezîleştir; sızıntı testini CI'da otomatikleştir

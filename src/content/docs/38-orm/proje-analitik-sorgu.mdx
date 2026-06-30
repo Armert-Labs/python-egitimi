@@ -1,0 +1,169 @@
+---
+title: "Proje: Analitik Sorgu Motoru"
+description: "Window functions, CTE, recursive hiyerarşi, NULL farkındalığı ve EXPLAIN ile plan optimizasyonu"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede İleri SQL (window/CTE), Index/EXPLAIN ve NULL mantığı derslerini **birleştirip** küçük bir **analitik sorgu motoru** kuracaksın. Bir şirketin çalışan + satış verisinden dört gerçek raporu çıkaracaksın:
+1. **Her departmanda top-2 satıcı** (window — `ROW_NUMBER`).
+2. **Aylık ciro + birikimli toplam** (window — `SUM() OVER`).
+3. **Bir yöneticinin tüm alt kadrosu** (recursive CTE — hiyerarşi).
+4. **NULL farkındalığı** (iade/eksik satışlar) ve **EXPLAIN** ile planı `SCAN`'den `SEARCH`'e çekmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Şirketin kontrol kulesi:** Ham veri (kim, ne zaman, ne kadar sattı) yerde dağınık duran fişlerdir. Analitik motor, kuleden bakıp bu fişlerden farklı manzaralar çıkarır: "her takımın yıldızı kim?", "ciro nasıl tırmanıyor?", "şu müdürün altında kimler var?". Aynı fişler, farklı pencerelerden (window) bakınca farklı hikâyeler anlatır. İşin sırrı: doğru pencereyi seçmek **ve** boş fişleri (NULL) yanlış saymamak.
+</Callout>
+
+## 📋 Plan
+1. **Veri modeli:** `calisan` (id, ad, mudur_id, departman) ve `satis` (calisan_id, ay, tutar) — bazı `tutar` değerleri `NULL` (iade/iptal) olacak ki NULL davranışını görelim.
+2. **Rapor 1 — Top-N:** `ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC)`, dışta `WHERE sira <= 2`.
+3. **Rapor 2 — Running total:** Aylık ciroyu `GROUP BY` ile özetle, `SUM() OVER (ORDER BY ay)` ile birikimli topla.
+4. **Rapor 3 — Hiyerarşi:** `WITH RECURSIVE` ile bir müdürün altındaki tüm zinciri gez.
+5. **NULL + EXPLAIN:** `SUM`/`COUNT` NULL'ı nasıl sayar; index ekleyince plan nasıl değişir.
+
+## 🧩 Parça 1 — Veri Modeli ve Örnek Veri
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+
+imlec.execute("CREATE TABLE calisan (id INTEGER PRIMARY KEY, ad TEXT, mudur_id INTEGER, departman TEXT)")
+imlec.executemany("INSERT INTO calisan VALUES (?,?,?,?)", [
+    (1, "Genel Mudur", None, "Yonetim"),
+    (2, "Satis Muduru", 1, "Satis"),
+    (3, "Ali",  2, "Satis"), (4, "Veli", 2, "Satis"),
+    (5, "IT Muduru", 1, "IT"),
+    (6, "Can",  5, "IT"),     (7, "Ece",  5, "IT")])
+
+# tutar NULL olabilir: iade/iptal edilmis satis (NULL davranisi icin onemli)
+imlec.execute("CREATE TABLE satis (id INTEGER PRIMARY KEY, calisan_id INTEGER, ay TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO satis (calisan_id, ay, tutar) VALUES (?,?,?)", [
+    (3,"2024-01",300), (3,"2024-02",200), (4,"2024-01",500),
+    (6,"2024-01",150), (6,"2024-02",None), (7,"2024-01",250), (7,"2024-03",100)])
+baglanti.commit()
+
+print("Calisan sayisi:", imlec.execute("SELECT COUNT(*) FROM calisan").fetchone()[0])
+print("Satis kaydi   :", imlec.execute("SELECT COUNT(*) FROM satis").fetchone()[0])
+print("tutar DOLU    :", imlec.execute("SELECT COUNT(tutar) FROM satis").fetchone()[0], "(NULL sayilmaz!)")`} />
+
+## 🧩 Parça 2 — Rapor 1: Her Departmanda Top-2 Satıcı (Window)
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE calisan (id INTEGER PRIMARY KEY, ad TEXT, departman TEXT)")
+imlec.executemany("INSERT INTO calisan VALUES (?,?,?)", [(3,"Ali","Satis"),(4,"Veli","Satis"),(6,"Can","IT"),(7,"Ece","IT")])
+imlec.execute("CREATE TABLE satis (calisan_id INTEGER, tutar INTEGER)")
+imlec.executemany("INSERT INTO satis VALUES (?,?)", [(3,300),(3,200),(4,500),(6,150),(7,250),(7,100)])
+
+# Window WHERE'de calismaz -> CTE'ye sar, dista sira'yi filtrele
+imlec.execute("""
+WITH kisi_toplam AS (
+  SELECT c.departman, c.ad, SUM(s.tutar) AS toplam
+  FROM calisan c JOIN satis s ON s.calisan_id = c.id
+  GROUP BY c.departman, c.ad
+),
+sirali AS (
+  SELECT departman, ad, toplam,
+    ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) AS sira
+  FROM kisi_toplam
+)
+SELECT departman, ad, toplam FROM sirali WHERE sira <= 2 ORDER BY departman, sira
+""")
+print("Departman | Calisan | Toplam (her departmanda top-2)")
+for r in imlec.fetchall():
+    print("  ", r)`} />
+
+## 🧩 Parça 3 — Rapor 2: Aylık Ciro + Birikimli Toplam (Running Total)
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE satis (ay TEXT, tutar INTEGER)")
+imlec.executemany("INSERT INTO satis VALUES (?,?)", [
+    ("2024-01",300),("2024-01",500),("2024-01",150),("2024-01",250),
+    ("2024-02",200),("2024-02",None),("2024-03",100)])
+
+imlec.execute("""
+WITH aylik AS (
+  SELECT ay, SUM(tutar) AS ciro     -- SUM NULL'i yok sayar (Subat'taki NULL toplama girmez)
+  FROM satis GROUP BY ay
+)
+SELECT ay, ciro,
+  SUM(ciro) OVER (ORDER BY ay ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS birikimli
+FROM aylik ORDER BY ay
+""")
+print("Ay      | Ciro | Birikimli")
+for ay, ciro, birikimli in imlec.fetchall():
+    print(f"{ay} | {ciro:>4} | {birikimli}")`} />
+
+## 🧩 Parça 4 — Rapor 3: Hiyerarşi (Recursive CTE) + NULL & EXPLAIN
+
+<PyCell code={`import sqlite3
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("CREATE TABLE calisan (id INTEGER PRIMARY KEY, ad TEXT, mudur_id INTEGER)")
+imlec.executemany("INSERT INTO calisan VALUES (?,?,?)", [
+    (1,"Genel Mudur",None),(2,"Satis Muduru",1),(3,"Ali",2),(4,"Veli",2),
+    (5,"IT Muduru",1),(6,"Can",5),(7,"Ece",5)])
+
+# Recursive CTE: 1 numarali yoneticinin TUM alt kadrosu (her seviye bir tur)
+imlec.execute("""
+WITH RECURSIVE alt_kadro AS (
+  SELECT id, ad, mudur_id, 0 AS seviye FROM calisan WHERE id = 1   -- anchor: kok
+  UNION ALL
+  SELECT c.id, c.ad, c.mudur_id, a.seviye + 1
+  FROM calisan c JOIN alt_kadro a ON c.mudur_id = a.id             -- her tur bir alt seviye
+)
+SELECT seviye, ad FROM alt_kadro ORDER BY seviye, ad
+""")
+print("Organizasyon agaci (seviye - ad):")
+for seviye, ad in imlec.fetchall():
+    print("  " * seviye, f"L{seviye} {ad}")
+
+# EXPLAIN: index'ten ONCE tum tablo SCAN; index'ten SONRA SEARCH
+def plan(sql):
+    imlec.execute("EXPLAIN QUERY PLAN " + sql)
+    return " | ".join(row[-1] for row in imlec.fetchall())
+sorgu = "SELECT * FROM calisan WHERE mudur_id = 2"
+print("\\nIndex YOK :", plan(sorgu))
+imlec.execute("CREATE INDEX ix_mudur ON calisan (mudur_id)")
+print("Index VAR :", plan(sorgu))`} />
+
+## ✅ Kontrol Listesi
+- [ ] Top-N için window'u CTE'ye sarıp dışta `WHERE sira <= N` uyguladın (window doğrudan `WHERE`'de çalışmaz).
+- [ ] `SUM`/`COUNT(tutar)`'ın `NULL`'ı **saymadığını** anladın; `COUNT(*)` ise tüm satırları sayar.
+- [ ] Running total `SUM() OVER (ORDER BY ...)` ile, sıralama anahtarı doğru.
+- [ ] Recursive CTE'de **anchor** (kök) + **çıkış koşulu** (join eşleşmesi) var — sonsuz döngü yok.
+- [ ] `EXPLAIN QUERY PLAN`'de doğru index ile `SCAN`'in `SEARCH`'e döndüğünü gördün.
+
+<Callout type="ipucu">
+**Pro Mod:** PostgreSQL'de `EXPLAIN (ANALYZE, BUFFERS)` gerçek süreyi ve okunan blok sayısını gösterir — "tahmini" değil "ölçülmüş" plan. Raporlar ağırlaşınca window+CTE sorgusunu bir **materialized view**'a alıp periyodik `REFRESH` edebilirsin: önce **doğru** sorguyu kur (window/CTE/NULL), sonra **hızlı** yap (index, özet tablo).
+</Callout>
+
+## ✏️ Alıştırma — Her Departmanda Lider (sira=1)
+
+<Exercise
+  id="38-orm/proje-analitik-sorgu/ex1"
+  prompt="departman_toplam(departman, calisan, toplam) tablosu hazir. HER departmanda en cok satani (sira=1) bul. Window'u alt sorguya sar, dista sira=1 filtrele. 'DEPARTMAN -> CALISAN' biciminde, departmana gore alfabetik yazdir."
+  setup={`import sqlite3\nbaglanti = sqlite3.connect(":memory:")\nimlec = baglanti.cursor()\nimlec.execute("CREATE TABLE departman_toplam (departman TEXT, calisan TEXT, toplam INTEGER)")\nimlec.executemany("INSERT INTO departman_toplam VALUES (?,?,?)", [("Satis","Ali",500),("Satis","Veli",300),("IT","Can",200),("IT","Ece",150)])`}
+  starterCode={`# Window'u alt sorguda hesapla, dista WHERE sira=1\n# imlec.execute("""\n# SELECT departman, calisan FROM (\n#   SELECT departman, calisan,\n#     ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) AS sira\n#   FROM departman_toplam\n# ) WHERE sira=1 ORDER BY departman""")\n# for d, c in imlec.fetchall():\n#     print(f"{d} -> {c}")\n`}
+  expectStdout={`IT -> Can\nSatis -> Ali`}
+  hintOnFail={`ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) ile sira ver, alt sorguya sar, dista WHERE sira=1. IT'de Can(200), Satis'te Ali(500) sira 1.`}
+  solution={`imlec.execute("""\nSELECT departman, calisan FROM (\n  SELECT departman, calisan,\n    ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) AS sira\n  FROM departman_toplam\n) WHERE sira=1 ORDER BY departman""")\nfor d, c in imlec.fetchall():\n    print(f"{d} -> {c}")`}
+/>
+
+## 📝 Özet
+- Bir analitik motor aynı ham veriden farklı raporlar çıkarır: top-N, aylık trend, hiyerarşi
+- **Window** (`ROW_NUMBER`, `SUM() OVER`) satır kaybetmeden sıra/running total verir; top-N için CTE'ye sarılır
+- **Recursive CTE** (`WITH RECURSIVE`) anchor + her tur bir alt seviye ile hiyerarşi gezer
+- **NULL:** `SUM`/`COUNT(sutun)` NULL'ı saymaz; `COUNT(*)` tüm satırları sayar — rapor doğruluğunu belirler
+- **EXPLAIN QUERY PLAN** ile `SCAN` (tüm tablo) → `SEARCH USING INDEX` (hedefli) farkını gör
+- Önce doğru sorguyu kur (window/CTE/NULL), sonra hızlandır (index, materialized view)

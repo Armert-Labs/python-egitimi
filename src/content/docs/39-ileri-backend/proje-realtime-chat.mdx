@@ -1,0 +1,209 @@
+---
+title: "Proje: Ölçeklenebilir Gerçek-Zamanlı Chat"
+description: "Çoklu worker pub/sub, presence cache invalidation ve dağıtık token-bucket rate limit'i tek canlı sistemde birleştiren chat/bildirim projesi"
+sidebar:
+  order: 2.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bu track'in **gerçek-zamanlı** derslerini tek bir sistemde birleştireceğiz: **ölçekli WebSocket** (birden çok worker, pub/sub ile köprü), **cache invalidation** (kim çevrimiçi bilgisini önbellekte tutup değişince temizleme) ve **dağıtık rate limiting** (her kullanıcının saniyede atabileceği mesajı token-bucket ile sınırlama). Sonuçta: bir kullanıcı mesaj yazar → **rate limit kapısından** geçer → **pub/sub** ile tüm worker'lara dağılır → her worker mesajı kendi bağlantılarına yazar; biri odaya katılınca/ayrılınca **presence önbelleği geçersizleştirilir**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telsizli AVM güvenliği + turnike + ziyaretçi defteri:** Her katın güvenlikçisi (worker) yalnızca kendi katındaki ziyaretçileri tanır. Biri anons yapmak isteyince önce **turnikeden** geçer — dakikada en fazla şu kadar anons (rate limit token-bucket). Geçen anons ortak **telsiz kanalına** verilir (pub/sub), tüm güvenlikçiler duyar ve kendi katındakilere iletir. Girişteki **ziyaretçi defteri** (presence cache) "şu an kimler içeride" sorusuna hızlı cevap verir; biri girip çıkınca defter güncellenmezse yanlış bilgi verir — bu yüzden her giriş/çıkışta o satır **silinir/tazelenir** (cache invalidation).
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Rate limit kapısı:** Her kullanıcı için bir token-bucket; saniyede en fazla N mesaj. Atomik düşürme (decrement) ile yarış (race) önlenir.
+2. **Pub/sub yayını:** Mesaj önce ortak kanala publish edilir; her worker subscribe'tır ve mesajı yalnızca **kendi yerel** bağlantılarına dağıtır.
+3. **Presence önbelleği + invalidation:** "Odada kimler var" sorgusu önbellekten döner; katılma/ayrılma o odanın önbelleğini **siler** (write sırasında invalidate).
+4. **Pro Mod:** FastAPI + Redis ile gerçek sürüm (WebSocket + pub/sub + Redis rate limit).
+
+## 🧩 Parça 1: Rate limit kapısı (token-bucket)
+Her mesaj göndermeden önce kullanıcının "kovasında" jeton olmalı. Kova zamanla **dolum hızı** (refill rate) kadar dolar, üst sınırı **kapasite**dir. Bu kod tarayıcıda **çalışır**:
+
+<PyCell code={`# Token-bucket: kullanici saniyede en fazla "dolum_hizi" mesaj atabilir,
+# ama "kapasite" kadar burst (ani patlama) biriktirebilir.
+class TokenBucket:
+    def __init__(self, kapasite, dolum_hizi):
+        self.kapasite = kapasite        # kovaya sigan en fazla jeton
+        self.dolum_hizi = dolum_hizi    # saniyede eklenen jeton
+        self.token = float(kapasite)    # baslangicta dolu
+        self.son = 0.0                  # son guncelleme zamani (saniye)
+
+    def izin_ver(self, simdi, maliyet=1):
+        # Once gecen sureye gore jeton ekle (refill), kapasiteyi asma
+        gecen = simdi - self.son
+        self.token = min(self.kapasite, self.token + gecen * self.dolum_hizi)
+        self.son = simdi
+        # Atomik: yeterliyse dus ve izin ver, degilse reddet
+        if self.token >= maliyet:
+            self.token -= maliyet
+            return True
+        return False
+
+# ayse'ye: kapasite 3, saniyede 1 jeton dolum
+kova = TokenBucket(kapasite=3, dolum_hizi=1)
+# t=0 aninda hizlica 5 mesaj denesin (burst)
+for i in range(5):
+    print(f"t=0  mesaj {i+1}: {'GECTI' if kova.izin_ver(0) else 'REDDEDILDI (limit)'}")
+# 2 saniye sonra kova ~2 jeton dolar
+print("--- 2 saniye sonra ---")
+for i in range(3):
+    print(f"t=2  mesaj {i+1}: {'GECTI' if kova.izin_ver(2) else 'REDDEDILDI (limit)'}")`} />
+
+İlk 3 mesaj kovadaki başlangıç jetonuyla geçer, 4-5 reddedilir. 2 saniye sonra kova ~2 jeton dolduğu için yeniden mesaj atılabilir. Gerçek dağıtık sistemde bu düşürme işlemi **Redis'te atomik** (Lua script / `INCR`) yapılır ki iki worker aynı anda jeton sayısını bozmasın.
+
+## 🧩 Parça 2: Pub/sub ile çoklu worker yayını
+Mesaj rate limit'ten geçtiyse tek worker'a değil, **tüm** worker'lara ulaşmalı. Her worker yalnızca kendi bağlantılarını bilir; köprü pub/sub'tır. Bu kod tarayıcıda **çalışır**:
+
+<PyCell code={`# Her worker YALNIZCA kendine bagli kullanicilari bilir (yerel defter)
+worker_baglantilari = {
+    "worker-A": {"genel": ["ayse", "veli"]},
+    "worker-B": {"genel": ["can"], "spor": ["deniz"]},
+}
+
+# pub/sub: mesaj kanala YAYINLANIR, TUM worker'lar duyar,
+# her biri mesaji yalnizca kendi yerel baglantilarina yazar.
+def yayinla(oda, gonderen, mesaj):
+    teslimat = []
+    for worker, odalar in worker_baglantilari.items():
+        for kullanici in odalar.get(oda, []):
+            if kullanici == gonderen:
+                continue  # gonderene geri yazma
+            teslimat.append((worker, kullanici, f"{gonderen}: {mesaj}"))
+    return teslimat
+
+# ayse 'genel' odasina yaziyor: can (worker-B'de) bile alir -> pub/sub sayesinde
+for kayit in yayinla("genel", "ayse", "Merhaba!"):
+    print(kayit)`} />
+
+`ayse` worker-A'da, `can` worker-B'de olmasına rağmen mesajı alır — çünkü mesaj ortak kanaldan geçti. Pub/sub olmadan `can` hiçbir şey görmezdi.
+
+## 🧩 Parça 3: Presence önbelleği ve invalidation
+"Bu odada kimler çevrimiçi?" sorgusu her mesajda DB'ye gitmesin diye önbelleğe alınır. Ama biri katılıp ayrılınca önbellek **bayatlar**; çözüm: yazma anında o odanın önbelleğini silmek. Bu kod tarayıcıda **çalışır**:
+
+<PyCell code={`# "Gercek kaynak": odadaki uyeler (DB yerine bellek sozlugu)
+DB = {"genel": {"ayse", "veli"}, "spor": {"deniz"}}
+cache = {}          # oda -> uye listesi (onbellek)
+db_okuma = 0        # kac kez gercek kaynaga gidildi
+
+def uyeleri_getir(oda):
+    global db_okuma
+    if oda in cache:
+        return ("HIT", sorted(cache[oda]))     # onbellekten
+    db_okuma += 1
+    cache[oda] = set(DB.get(oda, set()))       # kaynaktan oku, onbellege koy
+    return ("MISS", sorted(cache[oda]))
+
+def katil(oda, kullanici):
+    DB.setdefault(oda, set()).add(kullanici)
+    cache.pop(oda, None)                       # INVALIDATE: bayat satiri sil
+
+def ayril(oda, kullanici):
+    DB.get(oda, set()).discard(kullanici)
+    cache.pop(oda, None)                       # INVALIDATE
+
+print(uyeleri_getir("genel"))   # MISS -> kaynaktan
+print(uyeleri_getir("genel"))   # HIT  -> onbellekten
+katil("genel", "can")           # can katildi -> onbellek gecersizlestirildi
+print(uyeleri_getir("genel"))   # MISS -> can dahil tazelendi
+print("DB okuma sayisi:", db_okuma)   # 2 (katilim arasinda yeniden okundu)`} />
+
+Eğer `katil`/`ayril` önbelleği silmeseydi, üçüncü sorgu hâlâ eski listeyi (can'sız) döndürürdü — kullanıcılar "yeni gireni göremiyorum" derdi. Bu, cache invalidation dersinin **write-time invalidation** kalıbıdır.
+
+## 🧩 Parça 4: Gerçek (Pro Mod) sürüm — FastAPI + Redis
+Yerelde gerçek sistem WebSocket, Redis pub/sub ve Redis rate limit ister (tarayıcıda **çalışmaz**, iskelet):
+
+```python
+# app.py  (statik — Pro Mod)
+import json
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import redis.asyncio as redis
+
+app = FastAPI()
+r = redis.Redis()
+yerel = {}   # oda -> WebSocket listesi (bu worker'in baglantilari)
+
+# --- Rate limit: Redis'te ATOMIK token-bucket (Lua) ---
+RATE_LUA = """
+local jeton = tonumber(redis.call('GET', KEYS[1]) or ARGV[1])
+if jeton <= 0 then return 0 end
+redis.call('SET', KEYS[1], jeton - 1, 'EX', ARGV[2])
+return 1
+"""
+async def izin_var(kullanici, kapasite=5, pencere=1):
+    izin = await r.eval(RATE_LUA, 1, f"rl:{kullanici}", kapasite, pencere)
+    return izin == 1
+
+@app.websocket("/ws/{oda}/{kullanici}")
+async def ws(websocket: WebSocket, oda: str, kullanici: str):
+    await websocket.accept()
+    yerel.setdefault(oda, []).append(websocket)
+    await r.sadd(f"presence:{oda}", kullanici)   # katildi
+    await r.delete(f"members:{oda}")             # presence cache INVALIDATE
+    try:
+        while True:
+            mesaj = await websocket.receive_text()
+            if not await izin_var(kullanici):
+                await websocket.send_text("rate limit: yavasla")
+                continue
+            # pub/sub: TUM worker'lar duysun
+            await r.publish(f"oda:{oda}", json.dumps({"k": kullanici, "m": mesaj}))
+    except WebSocketDisconnect:
+        yerel[oda].remove(websocket)
+        await r.srem(f"presence:{oda}", kullanici)
+        await r.delete(f"members:{oda}")         # ayrildi -> INVALIDATE
+
+# Her worker ayri bir gorevde kanali dinler, YALNIZCA yerel baglantilara yazar
+async def dinleyici(oda):
+    abone = r.pubsub()
+    await abone.subscribe(f"oda:{oda}")
+    async for olay in abone.listen():
+        if olay["type"] == "message":
+            for w in yerel.get(oda, []):
+                await w.send_text(olay["data"])
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi uvicorn "redis>=5" websockets
+docker run -p 6379:6379 redis
+uvicorn app:app --workers 4
+```
+
+İki tarayıcı sekmesi aç; yük dengeleyicide WebSocket için **sticky session** açık olsun (nginx `ip_hash`). Bir sekmeden gönderdiğin mesajın, farklı worker'a düşen öbür sekmede görünmesi pub/sub'ı kanıtlar. Aynı kullanıcıyla çok hızlı mesaj atıp rate limit reddini gözlemle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/proje-realtime-chat/ex1"
+  prompt="Bir mesajın teslim alıcılarını bul: 'oda_uyeleri' listesi ve 'gonderen' verili. Gönderen HARİÇ tüm üyeleri 'alicilar' listesine ata (sıra korunur). Böylece kişi kendi mesajını geri almaz."
+  starterCode={`oda_uyeleri = ["ayse", "veli", "can"]\ngonderen = "veli"\n# alicilar = ...`}
+  tests={`assert alicilar == ["ayse", "can"]`}
+  hintOnFail={`alicilar = [u for u in oda_uyeleri if u != gonderen]`}
+  solution={`oda_uyeleri = ["ayse", "veli", "can"]\ngonderen = "veli"\nalicilar = [u for u in oda_uyeleri if u != gonderen]`}
+/>
+
+## ✅ Kontrol Listesi
+- [ ] Her mesaj önce **rate limit kapısından** geçiyor (token-bucket); reddedilen mesaj kullanıcıya bildiriliyor.
+- [ ] Rate limit düşürme **atomik** (Redis `INCR`/Lua) — iki worker sayacı bozamaz.
+- [ ] Mesaj doğrudan yerele yazılmıyor; önce **pub/sub kanalına** publish ediliyor.
+- [ ] Her worker subscribe'tır ve mesajı **yalnızca kendi** yerel bağlantılarına yazıyor.
+- [ ] Katılma/ayrılmada presence önbelleği **geçersizleştiriliyor** (write-time invalidation).
+- [ ] WebSocket için **sticky session** açık; kopan bağlantı temizleniyor ve istemci yeniden bağlanıyor.
+- [ ] Gönderen kendi mesajını geri almıyor (echo süzme).
+
+## 📝 Özet
+- Gerçek-zamanlı chat üç dersi birleştirir: **ölçekli WebSocket/pub-sub**, **cache invalidation**, **dağıtık rate limiting**.
+- **Token-bucket** her kullanıcıyı sınırlar; burst'e izin verir ama dolum hızını aşmaya izin vermez — düşürme atomik olmalı.
+- Mesaj **pub/sub** ile tüm worker'lara dağılır; her worker yalnızca kendi yerel bağlantılarına yazar.
+- "Kim çevrimiçi" gibi okumalar **önbelleğe** alınır; katılma/ayrılmada o oda **invalidate** edilir ki bayat veri görünmesin.
+- Çekirdek mantık (rate limit + fan-out + invalidation) saf Python'la **canlandırılabilir**; gerçek sürüm FastAPI + Redis ister (Pro Mod).

@@ -1,0 +1,110 @@
+---
+title: Deployment Stratejileri
+description: "Sıfır kesintili dağıtım: rolling, blue-green, canary, otomatik rollback ve expand-contract DB migration"
+sidebar:
+  order: 3.93
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Sıfır kesintili dağıtımı** (zero-downtime deploy) öğreneceksin: yeni sürümü kullanıcı hiç fark etmeden yayına alma. Üç klasik stratejiyi göreceğiz — **rolling** (kademeli değişim), **blue-green** (iki ortam takası) ve **canary** (küçük dilimle deneme). Ayrıca bozulmayı erken yakalayıp dönen **otomatik rollback** (geri alma) ve şema değiştirirken kesinti yaratmayan **expand-contract DB migration** (genişlet-daralt göçü) desenini öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Köprüyü trafik akarken yenilemek:** Yoğun bir köprünün şeritlerini yenilemen gerekiyor ama köprüyü kapatamazsın. Akıllı yöntem: önce **tek şeridi** kapatıp yenile, araçları diğer şeritlerden akıt (rolling). Ya da yanına **ikinci bir köprü** kur, hazır olunca trafiği oraya al, eskiyi sök (blue-green). Ya da yeni şeridi **önce 10 araca** açıp gözle: sorun yoksa herkese aç, çatlak görürsen anında kapat (canary + rollback). Hiçbir durumda köprüyü tamamen kapatıp "5 saat trafik yok" demezsin. Deployment da böyledir: hizmet akarken yenilenir.
+</Callout>
+
+## 📖 Kavram
+
+### Rolling deployment (kademeli)
+Eski sürümün pod'larını **birer birer** yenisiyle değiştirirsin. Her an bir miktar eski + bir miktar yeni çalışır. Kaynak verimli, K8s'in varsayılanı. Ama eski ve yeni sürüm **aynı anda** çalıştığı için ikisi de aynı veritabanı/şema ile uyumlu olmalı (geri uyumluluk şart).
+
+### Blue-green deployment
+İki tam ortam tutarsın: **blue** (canlı) ve **green** (yeni sürüm). Green'i hazırlar, test eder, sonra yük dengeleyiciyi **bir anda** green'e çevirirsin. Sorun çıkarsa anında blue'ya dönersin (hızlı rollback). Dezavantaj: **iki kat kaynak** (iki ortam birden ayakta).
+
+### Canary deployment
+Yeni sürümü önce trafiğin **küçük bir dilimine** (%1 → %5 → %25 → %100) açarsın. Her adımda **hata oranı/gecikme** ölçülür; eşik aşılırsa otomatik geri al, iyiyse bir sonraki dilime çık. En güvenli ama en çok otomasyon ister. ("Canary" = kömür madeninde zehirli gazı erken sezen kanarya kuşu.)
+
+### Otomatik rollback
+Dağıtımdan sonra golden signal'lara (hata, gecikme) bak; eşik aşılırsa **insan beklemeden** önceki sürüme dön. Hız hayat kurtarır — gece 3'te kimse beklemez.
+
+### Expand-contract DB migration (genişlet-daralt)
+Şema değişikliğini **tek seferde** yapmak (örn. kolon adını değiştirmek) eski ve yeni kodu aynı anda çalıştıran rolling deploy'da kırılır. Çözüm üç fazlı:
+
+1. **Expand (genişlet):** Yeni kolonu **ekle** (eskiyi silme); yeni kod ikisine de yazsın. Geriye uyumlu.
+2. **Migrate (taşı):** Eski veriyi yeni kolona kopyala; tüm kod yeni sürüme geçsin.
+3. **Contract (daralt):** Artık kullanılmayan **eski kolonu sil**. Hiçbir adımda kesinti yok.
+
+Asla "kolonu yeniden adlandır + kodu aynı anda değiştir" yapma; eski pod'lar hâlâ ayakta.
+
+## 📄 Canlı Örnek (canary + otomatik rollback)
+
+Canary dilimleri arasında ilerleme/geri-alma kararını saf Python'la modelleyelim.
+
+<PyCell code={`def canary_ilerle(asamalar, mevcut_yuzde, hata_orani, esik):
+    if hata_orani > esik:
+        return -1                       # esik asildi -> ROLLBACK
+    i = asamalar.index(mevcut_yuzde)
+    if i == len(asamalar) - 1:
+        return mevcut_yuzde             # zaten %100 -> tamamlandi
+    return asamalar[i + 1]              # bir sonraki dilime yuksel
+
+asamalar = [5, 25, 50, 100]
+print("Saglikli ilerleme:")
+yuzde, esik = 5, 1.0
+for olculen_hata in [0.2, 0.3, 0.1, 0.0]:
+    yuzde = canary_ilerle(asamalar, yuzde, olculen_hata, esik)
+    print(f"  hata=%{olculen_hata}  -> trafik %{yuzde}")
+
+print("Esik asilinca:")
+print("  %25'te hata=%2.5 ->", canary_ilerle(asamalar, 25, 2.5, esik), "(rollback)")`} />
+
+Hata eşiğin altında kaldıkça trafik `5 → 25 → 50 → 100` diye yükselir. Bir adımda hata eşiği aşarsa fonksiyon `-1` döndürür → otomatik rollback tetiklenir.
+
+## 🔬 Adım adım
+1. **Geri uyumlu kal:** Eski ve yeni sürüm bir süre **birlikte** çalışacak; API ve DB şeması iki yönlü uyumlu olsun.
+2. **Strateji seç:** Kaynak kısıtlı → rolling; anında takas/rollback → blue-green; en güvenli kademeli → canary.
+3. **Sağlık kapısı koy:** Her dilim sonrası golden signal'ları ölç; eşik aşımında otomatik rollback.
+4. **DB'yi expand-contract ile göç ettir:** Önce ekle (expand), veriyi taşı, en son sil (contract); asla tek-adım rename.
+5. **Otomatikleştir:** Rollback'i insana bırakma; metrik tetiklesin.
+6. **Doğrula:** Deploy sonrası smoke test + canary metrikleri yeşilse tam yayına geç.
+
+<Callout type="ipucu">
+**Pro Mod:** K8s'te rolling deploy varsayılandır (`maxSurge`, `maxUnavailable` ile ayarlanır). Gelişmiş canary/blue-green için **Argo Rollouts** veya **Flagger** kullanılır: trafiği yüzdeyle böler, Prometheus metriğine bakıp otomatik ilerletir/geri alır. DB göçü için **Alembic** (Python) ile her adımı ayrı migration olarak yaz; expand ve contract'ı **ayrı** sürümlere koy.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Geriye uyumsuz şema göçü:** Kolonu tek seferde yeniden adlandırıp kodu aynı anda değiştirirsen, rolling deploy sırasında hâlâ ayakta olan **eski** pod'lar artık olmayan kolonu arar ve çöker. Her zaman **expand-contract**: önce ekle, taşı, en son sil.
+</Callout>
+
+<Callout type="uyari">
+**Rollback planı olmadan dağıtmak:** "Nasıl geri dönerim?" sorusunu deploy'dan **önce** cevaplamazsan, sorun çıkınca panikle saatler kaybedersin. Rollback'i otomatik ve **tek komut/tek tıkla** hazır tut; canary eşiğini önceden tanımla.
+</Callout>
+
+<Callout type="uyari">
+**Canary'yi metriksiz yapmak:** Trafiği %5'e açıp **hiçbir şey ölçmezsen**, canary'nin bir anlamı kalmaz — sorunu yine kullanıcı raporundan öğrenirsin. Her dilimde hata oranı/gecikmeyi otomatik karşılaştır; eşik aşımında ilerletme.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/deployment-stratejileri/ex1"
+  prompt="Canary ilerleme kararı yaz: 'canary_ilerle(asamalar, mevcut, hata_orani, esik)'. Eğer 'hata_orani > esik' ise -1 (rollback) döndür. Değilse 'mevcut' değerinin asamalar içindeki indeksini bul: son indeksteyse 'mevcut'u (tamamlandı), değilse bir sonraki aşama değerini döndür."
+  starterCode={`def canary_ilerle(asamalar, mevcut, hata_orani, esik):\n    # hata_orani > esik -> -1; degilse sonraki asama (son ise mevcut)\n    ...`}
+  tests={`a = [5, 25, 50, 100]\nassert canary_ilerle(a, 5, 0.1, 1.0) == 25\nassert canary_ilerle(a, 50, 0.2, 1.0) == 100\nassert canary_ilerle(a, 100, 0.0, 1.0) == 100\nassert canary_ilerle(a, 25, 2.5, 1.0) == -1`}
+  hintOnFail={`if hata_orani > esik: return -1; i = asamalar.index(mevcut); return mevcut if i == len(asamalar)-1 else asamalar[i+1]`}
+  solution={`def canary_ilerle(asamalar, mevcut, hata_orani, esik):\n    if hata_orani > esik:\n        return -1\n    i = asamalar.index(mevcut)\n    if i == len(asamalar) - 1:\n        return mevcut\n    return asamalar[i + 1]`}
+/>
+
+## 📝 Özet
+- **Rolling:** pod'ları birer birer değiştir; eski+yeni birlikte çalışır → geri uyumluluk şart
+- **Blue-green:** iki ortam, anlık takas + anlık rollback; bedeli iki kat kaynak
+- **Canary:** küçük dilimle başla, metrik yeşilse büyüt, eşik aşılırsa otomatik geri al
+- **Otomatik rollback:** golden signal'a göre insan beklemeden önceki sürüme dön
+- **Expand-contract DB migration:** önce ekle (expand) → veri taşı → en son sil (contract); asla tek-adım rename
+- Araçlar: K8s rolling (varsayılan), **Argo Rollouts/Flagger** (canary), **Alembic** (DB göçü)

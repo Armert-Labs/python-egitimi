@@ -1,0 +1,195 @@
+---
+title: "Proje: API'den Veri Çekip İşleyen Otomasyon Pipeline'ı"
+description: "REST API tüketme (pagination + auth), idempotent SQLite yazma ve watchdog/schedule tetikleme ile scraping'e başvurmadan veri toplayan pipeline"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede HTML kazımadan, doğrudan **resmî API'den** veri çeken bir otomasyon **pipeline'ı** (veriyi adım adım çekip-işleyip-yazan boru hattı) kuracaksın. Birleştirdiğin parçalar:
+
+- **REST API tüketme**: sayfalama (pagination) + kimlik doğrulama (auth) (Ders 3.3),
+- **idempotent SQLite yazma**: tekrar çalışsa da çift kayıt yapmama, değişeni güncelleme (Ders 3.2),
+- **watchdog/schedule** ile pipeline'ı **tetikleme** (Ders 4.2 / 4),
+- **rich** ile sonucu raporlama.
+
+Scraping'in kırılganlığı yok: API temiz JSON döndürür, pipeline her çalıştığında tutarlı kalır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Su deposunu dolduran otomatik sistem:** Bir su deposu düşün. Kaynaktan (API) su gelir, bir **boru hattı** (pipeline) onu süzüp depoya (SQLite) doldurur. Akıllı sistem aynı suyu iki kez doldurmaz; depo zaten doluysa **taşırmaz** (idempotency). Ve bu sistem ya saat başı kendiliğinden çalışır (schedule) ya da "yeni kaynak bağlandı" sinyali gelince tetiklenir (watchdog). Sen sadece kurarsın; sistem **tutarlı** ve **tekrarlanabilir** biçimde çalışır.
+</Callout>
+
+## 🗺️ Plan
+Pipeline'ı dört parçaya bölüyoruz:
+
+1. **API çekici** — auth'lu istek, tüm sayfaları (pagination) dolaşıp kayıtları topla.
+2. **Idempotent yazıcı** — SQLite'a "varsa güncelle, yoksa ekle" (upsert) ile yaz.
+3. **Tetikleyici** — `schedule` ile zamanlı veya `watchdog` ile olay-tabanlı çalıştır.
+4. **Raporcu** — `rich` ile kaç yeni/güncel kayıt işlendiğini göster.
+
+## 🧩 Parça 1 — API çekici: offset sayfalama (canlı)
+API binlerce kaydı tek seferde vermez; `offset`/`limit` ile **sayfalara** böler. İlk sayfayı "tüm veri" sanmak klasik hatadır. Sayfalama mantığını saf Python ile (sahte API üzerinde) canlandıralım:
+
+<PyCell code={`# Sahte offset/limit API: gercekte oturum.get(url, params={"offset":..,"limit":..}).json()
+TUM_VERI = [{"id": k, "ad": f"urun-{k}"} for k in range(1, 8)]   # 7 kayit
+
+def sayfa_getir(offset, limit):
+    dilim = TUM_VERI[offset:offset + limit]
+    return {"veri": dilim, "toplam": len(TUM_VERI)}
+
+def hepsini_cek(limit=3):
+    toplanan = []
+    offset = 0
+    while True:
+        cevap = sayfa_getir(offset, limit)
+        toplanan.extend(cevap["veri"])
+        offset += limit
+        if offset >= cevap["toplam"]:      # tum sayfalar bitti
+            break
+    return toplanan
+
+kayitlar = hepsini_cek(limit=3)
+print("Cekilen kayit sayisi:", len(kayitlar), "(7 olmali, sadece ilk sayfa degil)")
+for k in kayitlar:
+    print(k)`} />
+
+## 🧩 Parça 2 — Auth'lu gerçek istek (STATİK)
+Gerçek API çağrısı tarayıcıda çalışmaz. Anahtarı **ortam değişkeninde** tut, `429`'da `Retry-After` kadar bekle:
+
+```python
+# uv pip install requests
+import os
+import time
+import requests
+
+def tum_kayitlar(temel_url):
+    oturum = requests.Session()
+    oturum.headers["Authorization"] = f"Bearer {os.environ['API_TOKEN']}"
+    toplanan, offset, limit = [], 0, 100
+    while True:
+        yanit = oturum.get(temel_url,
+                           params={"offset": offset, "limit": limit}, timeout=10)
+        if yanit.status_code == 429:                  # rate limit
+            time.sleep(int(yanit.headers.get("Retry-After", "5")))
+            continue
+        yanit.raise_for_status()
+        veri = yanit.json()
+        toplanan.extend(veri["veri"])
+        offset += limit
+        if offset >= veri["toplam"]:
+            break
+    return toplanan
+```
+
+## 🧩 Parça 3 — Idempotent yazıcı (canlı)
+Pipeline'ın kalbi: aynı kayıt geldiğinde **çift satır** oluşturmamak, ama veri **değiştiyse güncellemek**. SQLite'ın `ON CONFLICT ... DO UPDATE` (upsert) deyimi bunu tek satırda halleder. Tarayıcıda gerçekten çalışır:
+
+<PyCell code={`import sqlite3
+
+baglanti = sqlite3.connect(":memory:")
+imlec = baglanti.cursor()
+imlec.execute("""
+    CREATE TABLE kayit (
+        id     INTEGER PRIMARY KEY,
+        ad     TEXT,
+        guncel TEXT
+    )
+""")
+
+def upsert(kayitlar):
+    # id varsa GUNCELLE, yoksa EKLE -> idempotent: tekrar calissa da tutarli
+    imlec.executemany("""
+        INSERT INTO kayit (id, ad, guncel) VALUES (:id, :ad, :guncel)
+        ON CONFLICT(id) DO UPDATE SET ad = excluded.ad, guncel = excluded.guncel
+    """, kayitlar)
+    baglanti.commit()
+
+# 1. calisma: ilk veri
+upsert([
+    {"id": 1, "ad": "Kalem",  "guncel": "09:00"},
+    {"id": 2, "ad": "Defter", "guncel": "09:00"},
+])
+
+# Pipeline TEKRAR calisti: id=2 GUNCELLENDI, id=3 YENI, id=1 ayni
+upsert([
+    {"id": 1, "ad": "Kalem",    "guncel": "09:00"},
+    {"id": 2, "ad": "Defter XL", "guncel": "10:00"},
+    {"id": 3, "ad": "Silgi",    "guncel": "10:00"},
+])
+
+imlec.execute("SELECT COUNT(*) FROM kayit")
+print("Satir sayisi:", imlec.fetchone()[0], "(4 degil, 3 olmali - cift kayit yok)")
+for satir in imlec.execute("SELECT id, ad, guncel FROM kayit ORDER BY id"):
+    print(satir)`} />
+
+## 🧩 Parça 4 — Tetikleyici + raporcu (STATİK)
+Pipeline ya **zamanlı** (schedule: her saat) ya da **olay-tabanlı** (watchdog: "tetik dosyası belirince çalış") tetiklenir. `rich` ile özet basarız:
+
+```python
+# uv pip install schedule rich
+import schedule, time
+from rich.console import Console
+from rich.table import Table
+
+console = Console()
+
+def pipeline_calistir():
+    kayitlar = tum_kayitlar("https://api.example/v1/urunler")
+    onceki = imlec.execute("SELECT COUNT(*) FROM kayit").fetchone()[0]
+    upsert(kayitlar)
+    sonraki = imlec.execute("SELECT COUNT(*) FROM kayit").fetchone()[0]
+
+    tablo = Table(title="Pipeline Raporu")
+    tablo.add_column("Olcut"); tablo.add_column("Deger", justify="right")
+    tablo.add_row("cekilen", str(len(kayitlar)))
+    tablo.add_row("yeni", str(sonraki - onceki))
+    tablo.add_row("guncellenen/ayni", str(len(kayitlar) - (sonraki - onceki)))
+    console.print(tablo)
+
+# Zamanli tetikleme
+schedule.every().hour.do(pipeline_calistir)
+pipeline_calistir()                 # ilk caliştirmayi hemen yap
+while True:
+    schedule.run_pending()
+    time.sleep(1)
+```
+
+Olay-tabanlı alternatif (watchdog): bir tetik klasörüne dosya düşünce `pipeline_calistir()` çağır. Ders 4.2'deki `FileSystemEventHandler` desenini kullan.
+
+## ✅ Kontrol Listesi
+- [ ] **Tüm sayfalar** dolaşılıyor mu? (ilk sayfa "her şey" sanılmıyor mu?)
+- [ ] API anahtarı **ortam değişkeninde**, koda gömülü değil mi?
+- [ ] `429`'da `Retry-After` kadar bekleyip tekrar deniyor mu?
+- [ ] Yazma **idempotent** mi? (`ON CONFLICT DO UPDATE` ile çift kayıt yok, değişen güncellenir)
+- [ ] Pipeline tekrar çalışınca satır sayısı **şişmiyor** mu?
+- [ ] Tetikleme net mi? (schedule = zamanlı, watchdog = olay-tabanlı)
+- [ ] Rapor kaç **yeni** ve kaç **güncel** kaydı doğru ayırıyor mu?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece ilk sayfayı almak:** `.json()` ile gelen ilk sayfayı tüm veri sanmak en yaygın hatadır. Cevapta `toplam`/`next`/cursor bilgisine bak ve **döngüyle** tüm sayfaları topla; yoksa verinin çoğunu kaçırırsın.
+</Callout>
+
+<Callout type="uyari">
+**Düz INSERT ile çift kayıt:** Kimlik kısıtı ve upsert olmadan `INSERT` kullanırsan, pipeline her çalıştığında aynı kayıtları yeniden ekler ve tablo şişer. `PRIMARY KEY` + `ON CONFLICT DO UPDATE` (veya `INSERT OR IGNORE`) ile **idempotent** yaz.
+</Callout>
+
+<Callout type="uyari">
+**API dururken HTML kazımak:** Çoğu sitenin verisi zaten bir API'den gelir. Önce dokümana / `Network` sekmesine bak; resmî API HTML kazımaktan **daha temiz, hızlı ve yasaldır**. Pipeline'ını kırılgan CSS seçicilerine değil, kararlı JSON sözleşmesine yasla.
+</Callout>
+
+## 📝 Özet
+- Bu proje track'i birleştirir: **API tüketme + idempotent SQLite + schedule/watchdog tetikleme + rich rapor**
+- **Pagination:** ilk sayfa "her şey" değil; `toplam`/cursor `None` olana kadar **döngüyle** topla
+- **Auth + rate limit:** token'ı **ortam değişkeninde** tut, `429`'da `Retry-After` bekle
+- **Idempotency:** `ON CONFLICT DO UPDATE` upsert → çift kayıt yok, değişen güncellenir
+- **Tetikleme:** `schedule` zamanlı, `watchdog` olay-tabanlı; pipeline her çalışmada tutarlı
+- **Rapor:** kaç yeni, kaç güncel kaydı ayır; kullanıcıya net özet ver
+- API; scraping'ten daha sağlam — kırılgan seçici yerine kararlı JSON sözleşmesi
+- Pro Mod: `uv pip install requests schedule rich watchdog`

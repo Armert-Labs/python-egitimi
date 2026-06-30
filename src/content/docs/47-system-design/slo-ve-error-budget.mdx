@@ -1,0 +1,119 @@
+---
+title: SLO ve Error Budget
+description: "Güvenilirlik dili: SLI/SLO/SLA, error budget, golden signals, semptom vs sebep uyarıları, on-call ve runbook"
+sidebar:
+  order: 3.9
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+**Güvenilirliği** (reliability) sayıyla konuşmayı öğreneceksin: **SLI** (ölçülen başarı sinyali), **SLO** (kendine koyduğun hedef), **SLA** (müşteriye verdiğin sözleşme) ve bunların arasındaki **error budget** (hata bütçesi). Ayrıca **golden signals** (dört altın sinyal), iyi bir **alerting** (uyarı) stratejisinin neden **semptom** üzerine kurulduğunu (sebep üzerine değil) ve **on-call** (nöbet) ile **runbook** (kurtarma kılavuzu) kavramlarını göreceksin. "Ne kadar hata kabul edilebilir?" sorusunun cevabı burada.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aylık harcama bütçesi:** Diyelim ay başında cebine 100 TL "hata parası" kondu. Sistem her bozulduğunda bu cüzdandan harcanıyor. Cüzdan doluyken cesurca yeni özellik deneyebilir, hızlı dağıtım yapabilirsin — küçük hatalar bütçeden çıkar. Ama cüzdan boşaldıysa, ayın geri kalanında **risk alamazsın**: yeni özellik dur, sadece istikrar. İşte **error budget** budur: "%100 kusursuz olma" hayalini bırakıp, "şu kadar hataya **izin var**, gerisi yok" diyen bir cep harçlığı. Mükemmellik değil, **bilinçli** risk yönetimi.
+</Callout>
+
+## 📖 Kavram
+Güvenilirliği üç katmanda tanımlarız:
+
+- **SLI (Service Level Indicator):** Ölçtüğün ham sinyal. Örnek: "başarılı isteklerin oranı", "p99 gecikme". Gerçeğin ölçümü.
+- **SLO (Service Level Objective):** SLI için **kendi koyduğun hedef**. Örnek: "30 günde isteklerin %99.9'u başarılı olsun". İç hedef.
+- **SLA (Service Level Agreement):** Müşteriyle **sözleşme** + ihlal halinde **ceza** (para iadesi). Genelde SLO'dan biraz **gevşektir** (SLO %99.9 ise SLA %99.5) ki kendine pay bırakasın.
+
+### Error budget (hata bütçesi)
+SLO %99.9 ise, geri kalan **%0.1 hata yapma iznin** vardır. Bu izin = error budget. 30 günde 5 milyon istekte:
+
+- İzin verilen hata = `(1 - 0.999) × 5.000.000 = 5.000` başarısız istek.
+- Bu bütçe **tükenirse**: yeni özellik dağıtımını durdur, tüm enerji istikrara. Bütçe **boldaysa**: hızlı dağıt, risk al, dene. Bütçe geliştirici ile operasyon arasındaki kavgayı sayıyla biter.
+
+### Golden signals (dört altın sinyal)
+Google SRE'nin "önce bunları izle" dediği dört sinyal:
+
+| Sinyal | Ne ölçer | Örnek |
+|--------|----------|-------|
+| **Latency** (gecikme) | İsteğin ne kadar sürdüğü | p50/p99 yanıt süresi |
+| **Traffic** (trafik) | Sisteme gelen yük | saniyedeki istek (RPS) |
+| **Errors** (hata) | Başarısız istek oranı | 5xx / toplam |
+| **Saturation** (doluluk) | Kaynak ne kadar dolu | CPU %, kuyruk uzunluğu |
+
+Gecikmeyi ölçerken **başarılı** ve **başarısız** istekleri ayır: hatalar bazen çok hızlı döner ve "ortalama hızlı" yalanını söyler.
+
+### Uyarı stratejisi: semptom mü, sebep mi?
+- **Sebep tabanlı (kötü):** "CPU %80'i geçti" → her küçük dalgalanmada telefon çalar, kimse uyumaz, alarm yorgunluğu (alert fatigue) başlar. Çoğu sebep zararsızdır.
+- **Semptom tabanlı (iyi):** "Kullanıcı **etkileniyor** mu?" → SLO **burn rate** (bütçe yakım hızı) uyarısı. Bütçeyi hızlı yakıyorsan (örn. saatte ayın bütçesinin %5'i) hemen uyar; yavaş yakıyorsan sabah bak. **Multi-window, multi-burn-rate** yaklaşımı: hem hızlı hem yavaş yakımı ayrı eşiklerle yakala.
+
+### On-call ve runbook
+- **On-call (nöbet):** Birinin telefonu açık, sırayla nöbet tutar. Her alarmın **eyleme dönük** olması şart — uyandıran her alarm gerçek olmalı.
+- **Runbook (kurtarma kılavuzu):** "Bu alarm çaldığında sırayla şunu yap" diyen adım adım belge. İyi runbook gece 3'te yarı uykulu birinin bile izleyebileceği kadar net olmalı. Her alarmın bir runbook linki olmalı.
+
+## 📄 Canlı Örnek (error budget yakımı)
+
+30 günlük pencerede hata bütçesinin ne kadarını yaktığımızı hesaplayalım (saf Python, gerçek metrik yok).
+
+<PyCell code={`def hata_butcesi_durumu(slo, toplam_istek, basarisiz):
+    izin_verilen = (1 - slo) * toplam_istek      # butce: izin verilen hata adedi
+    tuketilen_oran = basarisiz / izin_verilen    # 1.0 = butce bitti, >1 = asildi
+    kalan = izin_verilen - basarisiz
+    return izin_verilen, kalan, tuketilen_oran
+
+slo = 0.999                  # %99.9 hedef
+toplam = 5_000_000           # 30 gunde toplam istek
+basarisiz = 7_000            # gerceklesen hata
+
+izin, kalan, oran = hata_butcesi_durumu(slo, toplam, basarisiz)
+print(f"Izin verilen hata (butce): {izin:,.0f}")
+print(f"Gerceklesen hata        : {basarisiz:,}")
+print(f"Kalan butce             : {kalan:,.0f}")
+print(f"Tuketim                 : %{oran*100:.0f}")
+print("KARAR:", "DAGITIMI DURDUR (butce asildi)" if oran >= 1 else "Risk alabilirsin")`} />
+
+İzin 5.000 hataydı, 7.000 hata oldu → bütçe **%140** tüketildi, yani aşıldı. Karar nettir: yeni özelliği durdur, istikrara odaklan.
+
+## 🔬 Adım adım
+1. **SLI seç:** Kullanıcının hissettiği bir sinyal (başarı oranı, p99 gecikme). Sunucu içi değil, **kullanıcıya yakın** ölç.
+2. **SLO koy:** Gerçekçi bir hedef belirle (%99.9 ≈ ayda ~43 dk kesinti). %100 hedefleme — imkânsız ve pahalı.
+3. **SLA'yı gevşek bağla:** Müşteri sözleşmesini SLO'dan biraz altta tut; kendine tampon bırak.
+4. **Error budget hesapla:** `(1 − SLO) × toplam` = izin verilen hata. Bütçe dolu mu boş mu, sürekli bak.
+5. **Semptom uyarısı kur:** CPU'ya değil, **bütçe yakım hızına** uyar; hızlı yakımda hemen, yavaşta gündüz.
+6. **Runbook yaz:** Her uyaranın yanına adım adım kurtarma kılavuzu koy; on-call'ı eyleme dönük alarmlarla koru.
+
+<Callout type="ipucu">
+**Pro Mod:** Üretimde SLO'lar **Prometheus** + **Grafana** ile izlenir; burn-rate uyarıları Prometheus `alerting rules` ile yazılır. Google'ın ücretsiz "SRE Book" ve "SRE Workbook" kitapları (sre.google) bu konunun standardıdır. Çoklu pencere burn-rate örneği: 1 saatte bütçenin %2'si **ve** 5 dakikada %2'si yandıysa sayfayı çağır (page); sadece 6 saatte yavaş yanıyorsa ticket aç.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**%100 güvenilirlik hedeflemek:** Mükemmel uptime hem imkânsız hem de saçma derecede pahalıdır; üstelik kullanıcının interneti zaten %100 değildir. Doğru soru "sıfır hata" değil, "**ne kadar hata kabul edilebilir**"dir. Bir error budget tanımla ve onunla yaşa.
+</Callout>
+
+<Callout type="uyari">
+**Sebep üzerine alarm kurmak:** "CPU %80", "disk %70" gibi her metriğe alarm koymak telefonu sürekli çaldırır; ekip alarmları susturmaya başlar (alert fatigue) ve **gerçek** olayı kaçırır. Alarmı **kullanıcı etkisi** (SLO burn) üzerine kur; sebepler dashboard'da kalsın, sayfa çağırmasın.
+</Callout>
+
+<Callout type="uyari">
+**Ortalama gecikmeye bakmak:** Ortalama (mean) yanıltır; birkaç çok yavaş istek ortalamada kaybolur. Her zaman **yüzdelik dilim** (p95/p99) izle ve gecikmeyi başarılı/başarısız ayır — hızlı dönen hatalar "ortalama iyi" yalanı söyler.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="47-system-design/slo-ve-error-budget/ex1"
+  prompt="Kalan hata bütçesini hesapla: 'kalan_hata_butcesi(slo, toplam, basarisiz)' fonksiyonu, izin verilen hatayı 'round((1 - slo) * toplam)' ile bulsun ve 'izin - basarisiz' değerini döndürsün (negatif olabilir: bütçe aşıldı)."
+  starterCode={`def kalan_hata_butcesi(slo, toplam, basarisiz):\n    # izin = round((1 - slo) * toplam); kalan = izin - basarisiz\n    ...`}
+  tests={`assert kalan_hata_butcesi(0.99, 1000, 3) == 7\nassert kalan_hata_butcesi(0.99, 1000, 10) == 0\nassert kalan_hata_butcesi(0.99, 1000, 15) == -5\nassert kalan_hata_butcesi(0.999, 10000, 5) == 5`}
+  hintOnFail={`izin = round((1 - slo) * toplam); return izin - basarisiz`}
+  solution={`def kalan_hata_butcesi(slo, toplam, basarisiz):\n    izin = round((1 - slo) * toplam)\n    return izin - basarisiz`}
+/>
+
+## 📝 Özet
+- **SLI** = ölçülen sinyal, **SLO** = iç hedef, **SLA** = cezalı müşteri sözleşmesi (SLO'dan gevşek)
+- **Error budget** = `(1 − SLO) × toplam`: izin verilen hata; dolu → risk al, boş → dağıtımı durdur
+- **Golden signals:** latency, traffic, errors, saturation — önce bunları izle
+- Uyarıyı **semptom** (kullanıcı etkisi / burn rate) üzerine kur, **sebep** (CPU/disk) üzerine değil
+- Gecikmede **ortalama değil yüzdelik** (p99) izle; başarılı/başarısız isteği ayır
+- Her alarmın bir **runbook**'u olsun; **on-call**'ı yalnızca eyleme dönük alarmlarla uyandır

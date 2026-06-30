@@ -1,0 +1,142 @@
+---
+title: Django ORM Performans Tuzakları
+description: "Django ORM performans tuzakları: lazy QuerySet, N+1, select_related, prefetch_related"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+ORM'i "kolay" diye yüzeysel kullanmanın yol açtığı performans tuzaklarını öğreneceksin: QuerySet'in **tembel** (lazy) çalışması, sessizce ortaya çıkan **N+1 sorgu** problemi, `select_related` ile `prefetch_related` farkı, `count()` vs `len()` ve `annotate`/`aggregate` ile veritabanında toplama.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Markete her ürün için ayrı sefer:** Diyelim 10 yemek pişireceksin. Akıllı yol: bir kez markete gidip tüm malzemeyi alırsın (2 sefer: liste + alışveriş). Tuzak ise her malzeme aklına geldikçe markete tekrar gitmektir — un için bir sefer, yumurta için bir sefer, süt için bir sefer... 10 ürün = 11 sefer. Kod aynı görünür ama biri 2 sefer, diğeri 11 sefer yapar. İşte **N+1 problemi** budur: 1 ana sorgu + her satır için 1 ekstra sorgu. `select_related`/`prefetch_related` "hepsini tek seferde al" demektir.
+</Callout>
+
+## 📖 Kavram
+- **Lazy (tembel) QuerySet:** `Gonderi.objects.filter(...)` çağrısı **hemen** veritabanına gitmez. Sorgu, ancak sonucu gerçekten kullanınca (döngü, `list()`, dilimleme) çalışır. Bu güçlüdür ama "ne zaman SQL çalışıyor" bilmezsen sürpriz olur.
+- **N+1 problemi:** Bir döngüde her nesnenin **ilişkili** verisine eriştiğinde her erişim ayrı bir sorgu yapar. 1 ana sorgu + N ek sorgu = N+1. En yaygın sessiz performans katilidir.
+- **`select_related`:** **ForeignKey/OneToOne** ilişkilerini tek bir SQL JOIN ile çeker. Tek sorguda biter.
+- **`prefetch_related`:** **ManyToMany** ve **ters** ilişkileri ayrı bir sorguyla çekip Python'da birleştirir (2 sorgu).
+- **`count()` vs `len()`:** `qs.count()` veritabanına `SELECT COUNT(*)` yollar (verimli). `len(qs)` ise **tüm satırları** belleğe çeker, sonra sayar (sadece zaten çekeceksen mantıklı).
+- **`annotate`/`aggregate`:** Toplama işini (sayma, ortalama) Python yerine **veritabanında** yaptırır.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek veritabanı ister.
+
+```python
+# LAZY: QuerySet hemen calismaz; degerlendirilince SQL gider
+qs = Gonderi.objects.filter(yayinda=True)   # burada SQL YOK
+liste = list(qs)                            # ISTE SIMDI SQL calisir
+```
+
+```python
+# N+1 TUZAGI: dongude iliskili tabloya erismek
+for g in Gonderi.objects.all():     # 1 sorgu (gonderiler)
+    print(g.yazar.ad)               # HER tur icin +1 sorgu -> N+1
+
+# COZUM: ForeignKey icin select_related (tek JOIN)
+for g in Gonderi.objects.select_related("yazar"):   # toplam 1 sorgu
+    print(g.yazar.ad)
+
+# ManyToMany / ters iliski icin prefetch_related (2 sorgu)
+for y in Yazar.objects.prefetch_related("gonderiler"):
+    print(y.gonderiler.count())
+```
+
+```python
+# count vs len ve annotate/aggregate
+Gonderi.objects.filter(yayinda=True).count()    # SQL COUNT(*) — verimli
+
+from django.db.models import Count, Avg
+Yazar.objects.annotate(n=Count("gonderiler"))   # her yazara gonderi sayisi
+Gonderi.objects.aggregate(ort=Avg("okunma"))    # tek ozet deger
+```
+
+```python
+# Toplu islem: tek tek save() yerine bulk_create (cok daha hizli)
+Gonderi.objects.bulk_create([
+    Gonderi(baslik="A"), Gonderi(baslik="B"), Gonderi(baslik="C"),
+])
+```
+
+<Callout type="ipucu">
+**Pro Mod (ölçme):** Gerçek projede hangi sorgunun çalıştığını görmek için `django-debug-toolbar` veya `django.db.connection.queries` kullanılır. Geliştirme sırasında `len(connection.queries)` ile sorgu sayısını sayabilirsin.
+</Callout>
+
+## 🔬 Adım adım
+1. **Sorgu ne zaman çalışır?** QuerySet tembeldir; sonucu kullandığın an SQL gider. Aynı QuerySet'i iki kez kullanırsan iki kez sorgu olabilir (`list()` ile bir kez çekip sakla).
+2. **N+1'i fark et:** Döngü içinde `nesne.iliski.alan` görüyorsan alarm çal. Muhtemelen N+1 var.
+3. **Doğru aracı seç:** ForeignKey/OneToOne → `select_related`. ManyToMany/ters → `prefetch_related`.
+4. **Saymayı DB'ye yaptır:** Sadece sayı lazımsa `count()`; tüm nesneleri zaten çekiyorsan `len()`.
+5. **Toplu işlemde bulk kullan:** Çok sayıda satır ekleyeceksen `bulk_create`/`bulk_update`.
+
+Tarayıcıda DB yok, ama N+1'i bir **sorgu sayacı** ile somut olarak görebiliriz:
+
+<PyCell code={`# N+1 sorgu problemini bir "sorgu sayaci" ile gozlemle
+yazarlar = [{"id": 1}, {"id": 2}, {"id": 3}]
+kitaplar = [
+    {"yazar_id": 1}, {"yazar_id": 1},
+    {"yazar_id": 2},
+    {"yazar_id": 3}, {"yazar_id": 3},
+]
+
+def kitaplari_getir(yazar_id, sayac):
+    sayac[0] += 1   # her cagri = 1 veritabani sorgusu
+    return [k for k in kitaplar if k["yazar_id"] == yazar_id]
+
+def naif():
+    sayac = [1]            # yazarlari cekmek: 1 sorgu
+    for y in yazarlar:
+        kitaplari_getir(y["id"], sayac)   # HER yazar -> +1 sorgu
+    return sayac[0]
+
+def prefetch():
+    sayac = [1]            # yazarlar: 1 sorgu
+    sayac[0] += 1          # TUM kitaplar tek sorguda
+    return sayac[0]        # gruplama Python'da, ek sorgu YOK
+
+print("naif (N+1):", naif(), "sorgu")
+print("prefetch:  ", prefetch(), "sorgu")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**select_related'in sessizce N+1'e düşmesi:** `select_related("yazar")` yazıp döngüde **başka** bir ilişkiye (`g.etiketler.all()`) erişirsen o ilişki için yine N+1 başlar. `select_related` yalnızca **adını verdiğin** ilişkileri çeker; erişeceğin her ilişkiyi listelemen gerekir.
+</Callout>
+
+<Callout type="uyari">
+**`len(qs)` ile sadece saymak:** Yalnızca kaç kayıt olduğunu öğrenmek için `len(qs)` yazmak **tüm satırları** belleğe çeker. Sadece sayı lazımsa `qs.count()` kullan — veritabanı `COUNT(*)` ile çok daha hızlı döner.
+</Callout>
+
+<Callout type="uyari">
+**Aynı QuerySet'i tekrar tekrar değerlendirmek:** Şablonda veya döngüde aynı QuerySet'i defalarca kullanmak her seferinde sorguyu tekrar çalıştırabilir. Sonucu bir kez `list(qs)` ile çekip değişkende sakla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/django-orm-performans/ex1"
+  prompt="N+1 desenini formülle: naif_sorgu(n) yaz — n adet ana satır için toplam sorgu sayısını döndürsün (1 ana sorgu + n ek sorgu = 1 + n)."
+  starterCode={`def naif_sorgu(n):\n    # 1 ana sorgu + her satir icin 1 ek sorgu\n    pass\n\nprint(naif_sorgu(3))\nprint(naif_sorgu(0))`}
+  tests={`assert naif_sorgu(3) == 4
+assert naif_sorgu(0) == 1
+assert naif_sorgu(1) == 2
+assert naif_sorgu(100) == 101`}
+  hintOnFail={`return 1 + n`}
+  solution={`def naif_sorgu(n):\n    return 1 + n\n\nprint(naif_sorgu(3))\nprint(naif_sorgu(0))`}
+/>
+
+## 📝 Özet
+- **Lazy QuerySet:** sorgu kullanılana kadar çalışmaz; sonucu `list()` ile bir kez çek
+- **N+1:** döngüde ilişkiye erişmek = 1 + N sorgu; en yaygın sessiz performans tuzağı
+- **`select_related`:** ForeignKey/OneToOne → tek JOIN; **`prefetch_related`:** M2M/ters → 2 sorgu
+- select_related sadece **adını verdiğin** ilişkiyi çeker — başka ilişki erişimi yine N+1 olur
+- **`count()`** verimli (DB sayar), **`len()`** tüm satırları çeker
+- **`annotate`/`aggregate`** toplamayı DB'ye yaptırır; toplu ekleme için `bulk_create`
+- ORM kodu tarayıcıda çalışmaz; ölçüm için `django-debug-toolbar`

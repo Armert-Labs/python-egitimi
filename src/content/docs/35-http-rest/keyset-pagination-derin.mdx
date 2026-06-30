@@ -1,0 +1,128 @@
+---
+title: Keyset/Cursor Pagination Derinliği
+description: "Deep-pagination çöküşü, offset'in O(offset) maliyeti, kompozit cursor ve sıralama kararlılığı"
+sidebar:
+  order: 5.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Pagination ve Kimlik Doğrulama" dersinde offset ve cursor'ı tanıdın. Burada **gerçek ölçekte** ne olduğuna ineceğiz: neden offset pagination 100.000'inci sayfada **çöker** (deep-pagination collapse), veritabanının `OFFSET 100000`'da neden ilk 100.000 kaydı **sayıp atmak** zorunda kaldığı (O(offset) maliyet), ve keyset/cursor'ın bunu nasıl **sabit maliyetle** çözdüğü. Ayrıca **kompozit cursor** (sıralama anahtarı tekil değilse eşitlik bozucu) ve **sıralama kararlılığı** (araya kayıt girince satır atlamamak/tekrarlamamak) — gerçek ölçek bug'ları.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kalın sözlükte kelime aramak:** "1000. sayfayı aç" demek için sözlüğün başından **991 sayfa tek tek sayarak** ilerlersen, sayfa numarası büyüdükçe iş katlanır — bu **offset**'tir. Oysa kelimenin baş harfini bilirsen (örn. "S" bölümü) doğrudan oraya **parmağını atarsın**, kaç sayfa olduğu önemli değil — bu **keyset/cursor**'dır. "Neyden sonra?" diye sorarsın, "kaçıncı?" diye değil. Ama bir incelik var: sözlükte aynı kelime birden çok geçiyorsa (eş sesliler), "S'den sonrası"nı söylerken **hangi S** olduğunu da belirtmen gerekir — işte **kompozit cursor** budur.
+</Callout>
+
+## 📖 Kavram
+
+### Offset'in çöküşü
+`OFFSET 100000 LIMIT 20` veritabanına "ilk 100.000 satırı **üret, say ve at**, sonra 20 tanesini ver" der. İş, offset ile **doğru orantılı** büyür — O(offset). 1. sayfa anında gelir; 5000. sayfa veritabanını dize getirir. Buna **deep-pagination collapse** denir.
+
+### Keyset'in sabit maliyeti
+Keyset şöyle sorar: `WHERE id > :son_id ORDER BY id LIMIT 20`. Veritabanı **index** (sıralı ağaç) üzerinde doğrudan `son_id`'ye **atlar** ve oradan 20 satır okur. Sayfa ne kadar derinde olursa olsun maliyet **aynıdır** (kabaca O(log n) atlama + 20 okuma). Hız, derinlikten **bağımsızdır**.
+
+| | Offset | Keyset/Cursor |
+|---|--------|----------------|
+| 100.000. sayfa maliyeti | İlk 100.000'i sayar (çöker) | Sabit (index'e atlar) |
+| Sorgu | `OFFSET n LIMIT k` | `WHERE anahtar > son ORDER BY anahtar LIMIT k` |
+| Rastgele sayfaya gitme | Kolay | Zor (sadece ileri/geri) |
+
+### Kompozit cursor (eşitlik bozucu)
+Keyset'in tek tehlikesi: sıralama anahtarı **tekil değilse**. Diyelim `ORDER BY olusturma_tarihi` ile sıralıyorsun ama aynı saniyede 3 kayıt var. Sadece `tarih > son_tarih` dersen, o eşit-tarihli kayıtların bir kısmını **atlayabilir** ya da **tekrarlayabilirsin**. Çözüm: anahtarı bir **tekil** sütunla (genelde `id`) genişlet → `(tarih, id)`. Karşılaştırma da kompozit olur: `(tarih, id) > (son_tarih, son_id)`. Tuple karşılaştırması bu eşitlik-bozma işini doğal olarak yapar.
+
+### Sıralama kararlılığı ve opak cursor
+- Offset, sen sayfalar arasında gezerken araya kayıt eklenirse **kayar** (aynı kaydı iki kez görürsün ya da atlarsın). Keyset "son gördüğüm anahtardan sonrası" tanımıyla **kaymaz**.
+- Cursor'ı istemciye **opak** (base64 ile kodlanmış, anlamı gizli) ver. Ham `id`'yi açıkça sızdırmak hem bilgi sızıntısıdır hem de yarın sıralamayı değiştirdiğinde eski cursor'lar kırılır.
+
+<Callout type="ipucu">
+Sonsuz kaydırma (infinite scroll), bildirim akışı, dışa aktarma gibi **derin** ve **sürekli** akışlar için her zaman keyset/cursor kullan. Offset'i sadece **küçük**, sayfa-numaralı (örn. "1 2 3 ... 10") arayüzlerde tut.
+</Callout>
+
+## 📄 Statik Örnek (SQL: offset vs keyset)
+
+```sql
+-- OFFSET: derin sayfada ilk 100000 satiri uretip atar (yavas)
+SELECT * FROM olaylar
+ORDER BY olusturma, id
+LIMIT 20 OFFSET 100000;
+
+-- KEYSET (kompozit): son gordugun (olusturma, id)'den sonrasi (hizli, sabit)
+SELECT * FROM olaylar
+WHERE (olusturma, id) > (:son_olusturma, :son_id)
+ORDER BY olusturma, id
+LIMIT 20;
+```
+
+## 🔬 Canlı Örnek (offset işi derinlikle büyür, keyset sabit)
+İki yöntemin "kaç kayıt dokunduğunu" saf Python'la sayalım; tarayıcıda **çalışır**:
+
+<PyCell code={`def offset_is(offset, limit):
+    # DB ilk 'offset' kaydi uretip ATAR, sonra 'limit' okur
+    return offset + limit
+
+def keyset_is(limit):
+    # index ile dogrudan baslangica atlar, sadece 'limit' okur
+    return limit
+
+print(f"{'sayfa':>7} | {'offset isi':>11} | {'keyset isi':>10}")
+for sayfa in [1, 10, 100, 5000]:
+    offset = (sayfa - 1) * 20
+    print(f"{sayfa:>7} | {offset_is(offset, 20):>11} | {keyset_is(20):>10}")`} />
+
+Offset'in dokunduğu kayıt sayısı sayfa derinleştikçe **patlar** (5000. sayfada ~100.000), keyset ise hep **20**'de kalır. Gerçek bir veritabanında bu fark, milisaniyeler ile dakikalar arasındaki farktır.
+
+## 🔬 Adım adım (kompozit cursor — eşitlik bozucu)
+Tekil olmayan bir sıralama anahtarında kayıt atlamadan/tekrarlamadan ilerleyelim:
+
+<PyCell code={`# (deger, id)'ye gore SIRALI kayitlar. 'deger' tekil DEGIL (20 uc kez var).
+kayitlar = [(10, 1), (10, 2), (20, 3), (20, 4), (20, 5), (30, 6)]
+
+def keyset_sayfa(kayitlar, son_deger, son_id, limit):
+    # (deger, id) > (son_deger, son_id) olanlar -> tuple karsilastirmasi
+    # esit 'deger'leri id ile bozar; ne atlar ne tekrar eder.
+    sonraki = [k for k in kayitlar if (k[0], k[1]) > (son_deger, son_id)]
+    return sonraki[:limit]
+
+# En kucukten basla (-1, -1 her seyden kucuk)
+s1 = keyset_sayfa(kayitlar, -1, -1, 3)
+print("Sayfa 1:", s1)                 # [(10,1),(10,2),(20,3)]
+son = s1[-1]                          # imlec = son satir
+s2 = keyset_sayfa(kayitlar, son[0], son[1], 3)
+print("Sayfa 2:", s2)                 # [(20,4),(20,5),(30,6)]
+# Dikkat: deger=20 olan kayitlar iki sayfaya bolunebildi AMA hicbiri atlanmadi/tekrarlanmadi`} />
+
+1. Cursor olarak tek başına `deger` değil, `(deger, id)` **kompozit** anahtarı taşınır.
+2. `(deger, id) > (son_deger, son_id)` tuple karşılaştırması, eşit `deger`'leri `id` ile bozar.
+3. `deger=20` olan üç kayıt iki sayfaya bölünse bile **hiçbiri atlanmaz, hiçbiri tekrarlanmaz** — sıralama kararlı.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tekil olmayan sütunda eşitlik bozucusuz keyset:** Sadece `WHERE olusturma > son_tarih` ile ilerlemek, aynı `olusturma` değerine sahip kayıtlarda satır **atlar veya tekrarlar**. Sıralama anahtarına her zaman **tekil bir eşitlik bozucu** (genelde `id`) ekle ve karşılaştırmayı kompozit yap: `(olusturma, id) > (son_tarih, son_id)`.
+</Callout>
+
+<Callout type="uyari">
+**Derin sayfalama için offset + ham id'li cursor:** Sonsuz kaydırma veya büyük dışa aktarmada offset kullanmak veritabanını çökertir; ayrıca cursor'a **ham `id`** koymak bilgi sızdırır ve sıralama değişince eski cursor'ları kırar. Derin akışta **keyset** kullan ve cursor'ı **opak** (base64) tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/keyset-pagination-derin/ex1"
+  prompt="keyset_sayfa(kayitlar, son_deger, son_id, limit) yaz: (deger,id) ikilisi (son_deger,son_id)'den BUYUK olan ilk 'limit' kaydi liste dondur. kayitlar (deger,id) tuple listesi, sirali."
+  starterCode={`def keyset_sayfa(kayitlar, son_deger, son_id, limit):\n    # (k[0], k[1]) > (son_deger, son_id) olanlarin ilk 'limit' tanesi\n    pass\n\nk = [(10,1),(10,2),(20,3),(20,4),(20,5),(30,6)]\nprint(keyset_sayfa(k, -1, -1, 3))\nprint(keyset_sayfa(k, 20, 3, 3))`}
+  tests={`k = [(10,1),(10,2),(20,3),(20,4),(20,5),(30,6)]\nassert keyset_sayfa(k, -1, -1, 3) == [(10,1),(10,2),(20,3)]\nassert keyset_sayfa(k, 20, 3, 3) == [(20,4),(20,5),(30,6)]\nassert keyset_sayfa(k, 30, 6, 3) == []\nassert keyset_sayfa(k, 10, 1, 2) == [(10,2),(20,3)]`}
+  hintOnFail={`return [x for x in kayitlar if (x[0], x[1]) > (son_deger, son_id)][:limit]`}
+  solution={`def keyset_sayfa(kayitlar, son_deger, son_id, limit):\n    sonraki = [x for x in kayitlar if (x[0], x[1]) > (son_deger, son_id)]\n    return sonraki[:limit]\n\nk = [(10,1),(10,2),(20,3),(20,4),(20,5),(30,6)]\nprint(keyset_sayfa(k, -1, -1, 3))\nprint(keyset_sayfa(k, 20, 3, 3))`}
+/>
+
+## 📝 Özet
+- **Offset çöküşü:** `OFFSET n` ilk n kaydı sayıp atar — maliyet O(offset), derin sayfada çöker.
+- **Keyset sabit:** `WHERE anahtar > son ORDER BY anahtar LIMIT k` index'e atlar; maliyet derinlikten **bağımsız**.
+- **Kompozit cursor:** sıralama anahtarı tekil değilse `(sütun, id)` kullan; tuple karşılaştırması eşitliği bozar — satır atlamaz/tekrarlamaz.
+- **Kararlılık + opak cursor:** keyset araya kayıt girince kaymaz; cursor'ı base64 ile **opak** ver, ham `id` sızdırma.
+- Derin/sürekli akışta keyset; offset'i sadece küçük, sayfa-numaralı arayüzlerde kullan.

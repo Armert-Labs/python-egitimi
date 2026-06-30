@@ -1,0 +1,106 @@
+---
+title: "Veri Modelleme ve Normalizasyon"
+description: "1NF-BCNF, OLTP vs OLAP, surrogate vs natural key, audit/soft delete ve jsonb"
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şema (tablo yapısı) tasarımının temelini öğreneceksin: **normalizasyon** (veriyi tekrarsız parçalara bölme — 1NF, 2NF, 3NF, BCNF), ne zaman bilinçli **denormalize** edileceği, **surrogate** (yapay) vs **natural** (doğal) anahtar seçimi, **audit/soft delete** ve **jsonb** (yarı-yapılı veri) kullanımı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Adres defteri:** Bir arkadaşının telefonunu her not aldığın yere adını, soyadını, şehrini de tekrar tekrar yazsan, taşındığında **onlarca yeri** elle düzeltmen gerekir; birini unutursan veri çelişir. Bunun yerine kişiyi **tek bir kartta** tutar, başka her yerde sadece kartın numarasını yazarsın. Şehri değişince **tek kartı** güncellersin. **Normalizasyon** budur: her bilgi **tek bir yerde** dursun (single source of truth), gerisi ona referans versin.
+</Callout>
+
+## 📖 Kavram
+**Normalizasyon**, veriyi tekrarı (redundancy) ve çelişki riskini (anomaly) azaltacak biçimde tablolara bölmektir.
+
+| Form | Kabaca kuralı |
+|---|---|
+| **1NF** | Her hücre **atomik** (tek değer); tekrar eden grup yok (virgülle ayrılmış "etiketler" sütunu olmaz). |
+| **2NF** | 1NF + her sütun **tüm** birincil anahtara bağımlı (bileşik anahtarın yarısına değil). |
+| **3NF** | 2NF + anahtar-dışı sütun başka anahtar-dışı sütuna bağımlı değil (geçişli bağımlılık yok). |
+| **BCNF** | 3NF'in biraz katı hâli: her belirleyen (determinant) bir adaydır. |
+
+Pratikte hedef genelde **3NF**'tir. Diğer kavramlar:
+
+- **Surrogate key** (yapay anahtar): anlamı olmayan `id INTEGER` (otomatik artan/UUID). **Natural key** (doğal anahtar): gerçek dünyada anlamlı alan (TCKN, e-posta). Surrogate genelde tercih edilir — doğal değerler **değişebilir**, anahtarın değişmesi felakettir.
+- **OLTP vs OLAP:** OLTP (işlem) sistemleri çok küçük yazma/okumaya optimize, **normalize** olur. OLAP (analitik/raporlama) sistemleri büyük taramalara optimize, sıklıkla **denormalize** (yıldız şeması) olur.
+- **Soft delete:** satırı silmek yerine `silindi_mi`/`deleted_at` işaretlemek (geçmişi korur). **Audit:** `created_at`, `updated_at`, "kim değiştirdi" kayıtları.
+- **jsonb:** PostgreSQL'de şeması esnek/seyrek alanları tek sütunda tutmak. Esnektir ama **ilişki ve doğrulama zayıflar** — çekirdek veriyi normal sütunlarda tut, sadece gerçekten değişken kısmı `jsonb`'ye koy.
+
+## 📄 Canlı Örnek — tekrarı kaldırmak
+Aşağıda müşteri bilgisini her siparişte tekrar etmek yerine ayrı tabloya alıyoruz; şehir **tek yerde** durur:
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+
+# NORMALIZE: musteri ve siparis AYRI tablo; iliski musteri_id ile kurulur
+cur.execute("CREATE TABLE musteri (id INTEGER PRIMARY KEY, ad TEXT, sehir TEXT)")
+cur.execute("""CREATE TABLE siparis (
+    id INTEGER PRIMARY KEY,
+    musteri_id INTEGER REFERENCES musteri(id),   -- foreign key
+    tutar INTEGER
+)""")
+cur.execute("INSERT INTO musteri VALUES (1, 'Ayse', 'Izmir'), (2, 'Mehmet', 'Ankara')")
+cur.executemany("INSERT INTO siparis (musteri_id, tutar) VALUES (?, ?)",
+                [(1, 100), (1, 250), (2, 70)])
+conn.commit()
+
+# Ayse 3 siparis verse de sehri TEK satirda. Tasinirsa tek UPDATE yeter:
+cur.execute("UPDATE musteri SET sehir = 'Bursa' WHERE id = 1")
+conn.commit()
+
+cur.execute("""SELECT m.ad, m.sehir, COUNT(s.id) AS siparis, SUM(s.tutar) AS toplam
+               FROM musteri m JOIN siparis s ON s.musteri_id = m.id
+               GROUP BY m.id ORDER BY m.id""")
+for ad, sehir, adet, toplam in cur.fetchall():
+    print(f"{ad:7s} {sehir:7s} siparis={adet} toplam={toplam}")
+cur.close(); conn.close()`} />
+
+## 🔬 Adım adım
+1. **Tekrarı bul:** Aynı bilgi birden çok satırda mı yazılıyor? (örn. her siparişte şehir.) → ayrı tabloya çıkar.
+2. **Anahtar seç:** Çoğu tabloya **surrogate** `id` ver. Doğal alan (e-posta) için ayrıca `UNIQUE` koy ama anahtar yapma.
+3. **İlişki kur:** Çocuğa `foreign key` (`musteri_id REFERENCES musteri(id)`) ekle — bütünlüğü veritabanı korur.
+4. **3NF'e kadar git, sonra dur:** Aşırı bölme okuma sorgularını yorabilir; hedef 3NF.
+5. **Bilinçli denormalize:** Sadece ölçülmüş bir performans sorunu varsa (ağır rapor), kasıtlı tekrar ekle ve **güncel tutmayı** (trigger/iş mantığı) planla.
+
+<Callout type="ipucu">
+**Pro Mod:** Audit alanlarını her tabloya eklemek iyi alışkanlıktır: `created_at TIMESTAMPTZ DEFAULT now()`, `updated_at`, ve silme yerine `deleted_at TIMESTAMPTZ NULL` (soft delete). Esnek/seyrek alanlar için PostgreSQL'de `jsonb` kullan ama indekslenebilir, doğrulanan çekirdek alanları normal sütun tut.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Doğal anahtarı birincil anahtar yapmak:** E-posta veya TCKN'yi `PRIMARY KEY` yapıp tüm tablolarda ona referans vermek — değer değişince (e-posta güncellenince) **zincirleme** güncelleme ve kırık ilişki doğurur. Değişmez bir **surrogate** `id` kullan; doğal alanı `UNIQUE` ile koru.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi jsonb'ye atmak:** "Şema esnek olsun" diye tüm veriyi tek bir `jsonb` sütununa koymak; ilişki, tip doğrulama ve verimli indeksleme kaybolur, sorgular yavaş ve hataya açık olur. `jsonb`'yi sadece gerçekten değişken/seyrek kısım için kullan, çekirdeği normalize et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/veri-modelleme/ex1"
+  prompt="Denormalize satirlarda sehir tekrar ediyor. normalize_musteri(satirlar): her musteri_id icin {id: sehir} sozlugu uretsin (tekrari kaldir). sonuc = normalize_musteri(satirlar)."
+  starterCode={`satirlar = [\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 100},\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 250},\n    {"musteri_id": 2, "sehir": "Ankara", "tutar": 70},\n]\n\ndef normalize_musteri(satirlar):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc == {1: "Izmir", 2: "Ankara"}`}
+  hintOnFail={`d = {}\nfor s in satirlar:\n    d[s["musteri_id"]] = s["sehir"]\nreturn d`}
+  solution={`satirlar = [\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 100},\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 250},\n    {"musteri_id": 2, "sehir": "Ankara", "tutar": 70},\n]\n\ndef normalize_musteri(satirlar):\n    d = {}\n    for s in satirlar:\n        d[s["musteri_id"]] = s["sehir"]\n    return d\n\nsonuc = normalize_musteri(satirlar)`}
+/>
+
+## 📝 Özet
+- **Normalizasyon:** her bilgi tek yerde (1NF atomik, 2NF/3NF bağımlılıkları temizler)
+- Pratik hedef **3NF**; aşırı bölme okuma sorgularını yorabilir
+- **Surrogate `id`** tercih et; doğal alanı (e-posta) `UNIQUE` ile koru, anahtar yapma
+- **OLTP** normalize (işlem), **OLAP** denormalize (rapor/yıldız şeması)
+- **Soft delete** (`deleted_at`) ve **audit** (`created_at/updated_at`) geçmişi korur
+- **jsonb** sadece değişken/seyrek kısım için; çekirdeği normalize tut
+- Bilinçli denormalizasyon ancak ölçülmüş performans sorunu için

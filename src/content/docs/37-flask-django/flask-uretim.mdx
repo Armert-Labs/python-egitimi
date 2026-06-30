@@ -1,0 +1,187 @@
+---
+title: Flask Üretim Desenleri
+description: "Flask üretim desenleri: blueprint, application factory, uzantılar ve hata yönetimi"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek dosyalık küçük Flask örneğinden çıkıp **gerçek bir uygulamanın** nasıl düzenlendiğini öğreneceksin: kodu modüllere bölen **blueprint** (mavi kopya), uygulamayı bir fonksiyon içinde kuran **application factory** (uygulama fabrikası), hazır **uzantı** (extension) ekosistemi, Jinja2'nin otomatik HTML kaçışı ve düzenli **hata yönetimi**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir mağazayı reyonlara bölmek:** Küçük bir büfede her şey tek tezgâhtadır. Ama büyük bir market açtığında ürünleri reyonlara ayırırsın: meyve reyonu, kırtasiye reyonu, kasa. Her reyonun kendi tabelası (URL ön-eki) ve kendi düzeni vardır. **Blueprint** tam olarak bir reyondur: ilgili sayfaları bir arada tutar. **Application factory** ise marketi açan ekiptir — her sabah aynı tarifi izleyip (reyonları yerleştir, kasayı kur) marketi sıfırdan, temiz bir şekilde kurar. Aynı tarifle bir "deneme mağazası" (test) da bir "gerçek mağaza" (üretim) da açabilirsin.
+</Callout>
+
+## 📖 Kavram
+Flask "sihir yok" felsefesindedir: sana yapı dayatmaz, yapıyı sen kurarsın. Üretimde dört temel desen kullanılır:
+
+- **Blueprint** (mavi kopya): Birbiriyle ilgili route'ları (yolları) tek bir modülde gruplayan yapı. Örneğin `/blog` altındaki tüm sayfalar bir blueprint olur. Her blueprint bir `url_prefix` (URL ön-eki) ile bağlanır.
+- **Application factory** (uygulama fabrikası): Uygulamayı global olarak değil, bir `create_app()` fonksiyonu **içinde** oluşturup döndürme deseni. Bu sayede test için ayrı, üretim için ayrı yapılandırmayla temiz uygulamalar üretebilirsin (global durum / döngüsel import sorunlarından kaçınırsın).
+- **Uzantı** (extension): Flask'in çekirdeğinde olmayan ama ekosistemden gelen parçalar — veritabanı için `Flask-SQLAlchemy`, giriş için `Flask-Login` gibi. `db.init_app(app)` deseniyle uygulamaya sonradan bağlanır.
+- **Jinja2 auto-escaping:** Şablon motoru, `{{ degisken }}` içine koyduğun değerdeki tehlikeli HTML karakterlerini (`<`, `>`, `&`) otomatik kaçışlar. Bu, XSS (cross-site scripting — zararlı script enjeksiyonu) saldırılarına karşı yerleşik korumadır.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek bir sunucu ister. Ama üretim Flask'inin iskeleti budur.
+
+Bir **blueprint** (modül):
+
+```python
+# blog/routes.py
+from flask import Blueprint, jsonify
+
+blog_bp = Blueprint("blog", __name__, url_prefix="/blog")
+
+@blog_bp.get("/")
+def liste():
+    return jsonify([{"id": 1, "baslik": "Merhaba"}])
+
+@blog_bp.get("/<int:yazi_id>")
+def detay(yazi_id):
+    return jsonify({"id": yazi_id})
+```
+
+**Application factory** + blueprint kaydı + hata yönetimi:
+
+```python
+# app/__init__.py
+from flask import Flask
+from blog.routes import blog_bp
+
+def create_app(config=None):
+    app = Flask(__name__)
+    if config:
+        app.config.update(config)        # test/uretim ayri config
+    app.register_blueprint(blog_bp)      # reyonu market'e ekle
+
+    @app.errorhandler(404)
+    def bulunamadi(e):
+        return {"hata": "kaynak bulunamadi"}, 404
+
+    @app.errorhandler(500)
+    def sunucu_hatasi(e):
+        return {"hata": "sunucu hatasi"}, 500
+
+    return app
+```
+
+Bir **uzantı** bağlamak (örnek: veritabanı):
+
+```python
+# uzantiyi once tanimla, sonra factory icinde bagla
+from flask_sqlalchemy import SQLAlchemy
+db = SQLAlchemy()
+
+def create_app():
+    app = Flask(__name__)
+    db.init_app(app)     # uzantiyi bu uygulamaya bagla
+    return app
+```
+
+Sunucuyu çalıştırmak (terminalde):
+
+```bash
+flask --app "app:create_app" run --debug
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bu yapıyı kendi bilgisayarında denemek için:
+
+```bash
+uv pip install flask flask-sqlalchemy
+```
+
+Klasör düzenini (`app/__init__.py`, `blog/routes.py`) oluştur, sonra `flask --app "app:create_app" run --debug` ile başlat. Üretimde geliştirme sunucusu yerine `gunicorn "app:create_app()"` kullanılır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Blueprint tanımla:** `Blueprint("blog", __name__, url_prefix="/blog")` → ilgili route'ları bir grup yapar; hepsi otomatik `/blog` altında.
+2. **Route'ları blueprint'e bağla:** `@blog_bp.get("/")` → bu yol gerçekte `/blog/` olur.
+3. **Factory yaz:** `create_app()` içinde `Flask(__name__)` oluştur, config uygula, blueprint'leri `register_blueprint` ile ekle.
+4. **Hata yönetimi:** `@app.errorhandler(404)` → tüm 404'ler için ortak, düzgün bir JSON yanıt döndür (kullanıcıya çirkin yığın izi gösterme).
+5. **Uzantıyı bağla:** Uzantıyı dışarıda `db = SQLAlchemy()` ile oluştur, factory içinde `db.init_app(app)` ile o uygulamaya bağla.
+6. **Çalıştır:** `flask --app "app:create_app"` → Flask fabrikayı çağırıp uygulamayı kurar.
+
+Tarayıcıda gerçek sunucu yok, ama blueprint + factory'nin **iç fikrini** (route'ları ön-ekle toplayıp tek URL haritasına birleştirme) saf Python'la canlandırabiliriz:
+
+<PyCell code={`# Blueprint: bir grup route'u bir on-ek (prefix) altinda toplar
+class Blueprint:
+    def __init__(self, ad, prefix):
+        self.ad = ad
+        self.prefix = prefix
+        self.rotalar = {}
+
+    def route(self, yol):
+        def kaydet(fn):
+            self.rotalar[yol] = fn
+            return fn
+        return kaydet
+
+blog = Blueprint("blog", "/blog")
+
+@blog.route("/")
+def blog_ana():
+    return "blog ana sayfa"
+
+@blog.route("/yazi")
+def blog_yazi():
+    return "tek yazi"
+
+api = Blueprint("api", "/api")
+
+@api.route("/saglik")
+def saglik():
+    return "ok"
+
+def create_app(blueprintler):
+    # application factory: uygulamayi bir fonksiyon icinde kurup dondur
+    url_haritasi = {}
+    for bp in blueprintler:
+        for yol, fn in bp.rotalar.items():
+            url_haritasi[bp.prefix + yol] = fn
+    return url_haritasi
+
+app = create_app([blog, api])
+for yol in sorted(app):
+    print(yol, "->", app[yol]())`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Uygulamayı global oluşturmak (factory'siz):** Modülün en üstünde `app = Flask(__name__)` yazıp her yerden import edersen, test sırasında farklı yapılandırmayla taze bir uygulama kuramaz ve döngüsel import (circular import) tuzaklarına düşersin. Üretimde `create_app()` deseni tercih edilir.
+</Callout>
+
+<Callout type="uyari">
+**Otomatik kaçışı `| safe` ile kapatmak:** Jinja2 senin için HTML'i kaçışlar. Şablonda `{{ kullanici_girdisi | safe }}` yazarsan bu korumayı kapatırsın; kullanıcıdan gelen veriyi `safe` ile işaretlersen XSS açığı açarsın. `safe` yalnızca **senin ürettiğin**, güvendiğin HTML için kullanılır.
+</Callout>
+
+<Callout type="uyari">
+**Blueprint'i kaydetmeyi unutmak:** Blueprint tanımlayıp `app.register_blueprint(...)` çağırmazsan o route'lar hiç var olmaz; her istek 404 döner. Yeni bir modül eklediğinde factory içinde kaydetmeyi unutma.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/flask-uretim/ex1"
+  prompt={`Jinja2'nin otomatik kaçışını taklit eden html_kacis(metin) yaz: önce '&' karakterini '&amp;' yap, sonra '<' karakterini '&lt;', '>' karakterini '&gt;' yap. (Sıra önemli: '&' ilk olmalı.)`}
+  starterCode={`def html_kacis(metin):\n    # once & , sonra < ve >\n    pass\n\nprint(html_kacis("a<b"))\nprint(html_kacis("<&>"))`}
+  tests={`assert html_kacis("a<b") == "a&lt;b"
+assert html_kacis("x>y") == "x&gt;y"
+assert html_kacis("a&b") == "a&amp;b"
+assert html_kacis("<&>") == "&lt;&amp;&gt;"`}
+  hintOnFail={`metin = metin.replace("&", "&amp;"); metin = metin.replace("<", "&lt;"); metin = metin.replace(">", "&gt;"); return metin`}
+  solution={`def html_kacis(metin):\n    metin = metin.replace("&", "&amp;")\n    metin = metin.replace("<", "&lt;")\n    metin = metin.replace(">", "&gt;")\n    return metin\n\nprint(html_kacis("a<b"))\nprint(html_kacis("<&>"))`}
+/>
+
+## 📝 Özet
+- **Blueprint:** ilgili route'ları bir `url_prefix` altında gruplayan modül
+- **Application factory:** uygulamayı `create_app()` içinde kurar → test/üretim için temiz, ayrı yapılandırma
+- **Uzantı ekosistemi:** `db = SQLAlchemy()` + `db.init_app(app)` deseniyle bağlanır
+- **Jinja2 auto-escaping:** `{{ }}` içindeki `<`, `>`, `&` otomatik kaçışlanır → yerleşik XSS koruması; `| safe`'i dikkatli kullan
+- **Hata yönetimi:** `@app.errorhandler(404)` ile ortak, düzgün yanıtlar
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install flask flask-sqlalchemy`, üretimde `gunicorn`

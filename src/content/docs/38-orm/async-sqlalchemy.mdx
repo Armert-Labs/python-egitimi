@@ -1,0 +1,124 @@
+---
+title: "Async SQLAlchemy ve asyncpg"
+description: "asyncpg pool, async session ve FastAPI ile yüksek-throughput entegrasyon"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+FastAPI gibi async-first bir backend'in veri katmanını öğreneceksin: **async SQLAlchemy** (`create_async_engine`, `AsyncSession`), **asyncpg** sürücüsü ve bağlantı havuzu, ve bunların FastAPI ile dependency olarak nasıl bağlandığı. Amaç: bir worker'ın, I/O beklerken **boş durmayıp** başka istekleri işleyerek throughput'u yükseltmesi.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Garson ve mutfak:** Senkron garson bir masanın yemeğini sipariş edip **mutfakta dikilerek bekler**; o beklerken diğer masalar aç kalır. Async garson siparişi mutfağa verir (veritabanına sorgu), **beklerken** gider başka masaların siparişini alır, yemek hazır olunca geri döner. Tek garson (tek thread) çok daha fazla masaya yetişir — çünkü asıl zaman **beklemekle** geçiyordu. **Async veritabanı** tam olarak budur: sorgu cevabını beklerken CPU başka isteklere bakar.
+</Callout>
+
+## 📖 Kavram
+- **asyncpg:** PostgreSQL için yüksek performanslı **async** sürücü. SQLAlchemy URL'i: `postgresql+asyncpg://...`.
+- **create_async_engine:** async engine; içinde **async connection pool** vardır (`pool_size`, `max_overflow` yine geçerli).
+- **AsyncSession:** ORM'in async sürümü. Tüm I/O `await` ile çağrılır: `await session.execute(...)`, `await session.commit()`.
+- **Önemli kural:** async'te **lazy loading yoktur** (await edilemez). İlişkileri **önceden** `selectinload` ile yükle, yoksa hata alırsın.
+- Async, **CPU-bound** işi hızlandırmaz; faydası **I/O-bound** (veritabanı/ağ bekleme) yükte aynı worker'la daha çok eşzamanlı istek işleyebilmektir.
+
+## 📄 Örnek — async engine + FastAPI (statik kod)
+Async kod tarayıcıda canlı çalıştırılamaz; gerçek iskelet şudur:
+
+```python
+# db.py
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+
+engine = create_async_engine(
+    "postgresql+asyncpg://u:p@localhost/app",
+    pool_size=5, max_overflow=10, pool_pre_ping=True,
+)
+SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+# FastAPI dependency: istek basina bir async session
+async def get_session() -> AsyncSession:
+    async with SessionLocal() as session:
+        yield session
+```
+
+```python
+# main.py
+from fastapi import FastAPI, Depends
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+
+app = FastAPI()
+
+@app.get("/kullanicilar")
+async def kullanicilar(session: AsyncSession = Depends(get_session)):
+    # Iliskiyi ONCEDEN yukle: async'te lazy loading yok!
+    sorgu = select(Kullanici).options(selectinload(Kullanici.siparisler))
+    sonuc = await session.scalars(sorgu)
+    return [{"ad": k.ad, "siparis": len(k.siparisler)} for k in sonuc]
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install "sqlalchemy[asyncio]" asyncpg fastapi uvicorn
+```
+
+`uvicorn main:app --reload` ile çalıştır. Tüm zincir async olmalı: sync bir sürücüyü (psycopg2) async engine'de kullanırsan ya da bir `await` unutursan event loop **bloklanır** ve async'in tüm faydası kaybolur. CPU-ağır işi (rapor, görüntü işleme) async handler içinde **doğrudan** yapma — `run_in_executor`/ayrı worker'a taşı.
+</Callout>
+
+## 🔬 Adım adım
+1. **URL'i async yap:** `postgresql+asyncpg://...` ve `create_async_engine`.
+2. **Session factory:** `async_sessionmaker(engine, expire_on_commit=False)`.
+3. **Dependency:** `async with SessionLocal() as session: yield session` — istek başına bir session.
+4. **Sorguları await et:** `await session.execute(...)`, `await session.commit()`.
+5. **İlişkileri önceden yükle:** `selectinload`/`joinedload` — async'te lazy loading çalışmaz.
+
+Aşağıda async'in **neden** throughput artırdığını saf-Python aritmetiğiyle görelim (gerçek async değil, sezgi): bir istek 10 ms CPU + 90 ms veritabanı bekleme ise, async tek worker'la beklemeleri **örtüştürür**:
+
+<PyCell code={`cpu_ms = 10        # her istegin gercek CPU isi
+bekleme_ms = 90    # her istegin veritabani bekleme suresi
+toplam_ms = cpu_ms + bekleme_ms
+
+# Senkron tek worker: istekleri SIRAYLA, beklerken bos durur
+senkron_saniyede = 1000 / toplam_ms
+
+# Async tek worker: beklerken baska istegin CPU'sunu isler
+# darbogaz artik sadece CPU: ~ 1000 / cpu_ms (kabaca)
+async_saniyede = 1000 / cpu_ms
+
+print(f"Senkron : ~{senkron_saniyede:.0f} istek/sn")
+print(f"Async   : ~{async_saniyede:.0f} istek/sn")
+print(f"Kazanc  : ~{async_saniyede / senkron_saniyede:.0f}x (I/O-bound oldugu icin)")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Async zincirinde senkron sürücü/await unutmak:** `postgresql+asyncpg` yerine sync sürücü kullanmak ya da bir `await`'i atlamak event loop'u bloklar; tüm istekler sıraya girer ve async hiçbir kazanç vermez. Tüm veritabanı çağrıları `await session...` olmalı.
+</Callout>
+
+<Callout type="uyari">
+**Async'te lazy loading beklemek:** `k.siparisler`'e handler içinde erişince async'te lazy yükleme **çalışmaz** (await edilemez, hata/boş). İlişkiyi sorguda `selectinload` ile **önceden** yükle. Ayrıca CPU-ağır işi async handler içinde çalıştırmak loop'u kilitler — ayrı executor/worker'a taşı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/async-sqlalchemy/ex1"
+  prompt="I/O-bound throughput sezgisi: throughput(cpu_ms, bekleme_ms) -> (senkron, async) istek/sn ikilisi. Senkron = 1000/(cpu+bekleme), async = 1000/cpu. sonuc = throughput(10, 90)."
+  starterCode={`def throughput(cpu_ms, bekleme_ms):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc == (10.0, 100.0)\nassert throughput(20, 0) == (50.0, 50.0)`}
+  hintOnFail={`senkron = 1000 / (cpu_ms + bekleme_ms)\nasync_ = 1000 / cpu_ms\nreturn (senkron, async_)`}
+  solution={`def throughput(cpu_ms, bekleme_ms):\n    senkron = 1000 / (cpu_ms + bekleme_ms)\n    async_ = 1000 / cpu_ms\n    return (senkron, async_)\n\nsonuc = throughput(10, 90)`}
+/>
+
+## 📝 Özet
+- **asyncpg** + `create_async_engine` + `AsyncSession` = FastAPI'nin async veri katmanı
+- Tüm I/O `await`'lenir; zincirin tamamı async olmalı (sync sürücü loop'u bloklar)
+- Async **I/O-bound** yükte throughput artırır; CPU-bound işi hızlandırmaz
+- Async'te **lazy loading yok** → ilişkileri `selectinload` ile önceden yükle
+- İstek başına bir `AsyncSession` (FastAPI dependency), `expire_on_commit=False`
+- Pro Mod: `uv pip install "sqlalchemy[asyncio]" asyncpg fastapi uvicorn`

@@ -1,0 +1,125 @@
+---
+title: "Dağıtık Rate Limiting — Token Bucket ve Atomiklik"
+description: "Token bucket/sliding window, Redis Lua ile atomik ve yarış-koşulsuz sayım, distributed lock/Redlock"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Rate limiting'in (önceki ders) **birden çok sunucuda** doğru çalışan halini öğreneceksin. Konular: **token bucket** ve **sliding window** algoritmaları, **race condition** (yarış koşulu — iki istek aynı sayacı aynı anda okuyup bozması) ve çözümü **atomik işlem** (Redis **Lua script** ile bölünemez sayım), bir de **distributed lock** ve **Redlock** (birden çok sunucunun aynı kaynağı aynı anda değiştirmesini engelleyen dağıtık kilit). Bu, brute-force ve API kötüye kullanımına karşı sağlam savunmanın temelidir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**İki kasiyer, tek son bilet (race condition):** Bir konserin son bileti var. İki kasiyer aynı anda stoğa bakar, ikisi de "1 tane var" görür, ikisi de satar — sonuçta 2 bilet satılır ama stok 1'di. Hata: "oku, karar ver, yaz" üç ayrı adım ve araya başkası giriyor. Çözüm: bu üç adımı **bölünemez tek işlem** (atomik) yapmak — biri stoğu kontrol edip düşürürken kimse araya giremez. Redis'te bunu **Lua script** sağlar: script çalışırken Redis başka komut işlemez.
+
+**Damlayan musluk ve kova (token bucket):** Her kullanıcının bir kovası var; musluk sabit hızla damlatıp kovayı doldurur (jeton ekler). Her istek kovadan bir bardak su (jeton) alır. Kova boşsa istek reddedilir. Ani bir patlamayı kova kapasitesi kadar karşılar, sürekli yüksek hızı musluk hızına indirir.
+</Callout>
+
+## 📖 Kavram
+
+İki yaygın algoritma:
+
+- **Token bucket (jeton kovası):** Her kullanıcının `kapasite` boyutlu bir kovası vardır; saniyede `dolum_hızı` kadar jeton eklenir (kapasiteyi aşmadan). Her istek 1 jeton harcar; jeton yoksa reddedilir (429). Ani patlamalara (burst) izin verir, ortalamayı sınırlar.
+- **Sliding window (kayan pencere):** Son N saniyedeki istek sayısını gerçek zaman damgalarıyla sayar; sabit pencerelerin sınır anındaki çift sayım hatasını önler, ama daha çok bellek ister.
+
+**Asıl problem — atomiklik:** Tek makinede sayaç tutmak kolaydır. Ama 4 worker varsa hepsi *aynı* Redis sayacını paylaşır. Eğer mantığın "`GET` ile oku → Python'da kontrol et → `SET` ile yaz" şeklindeyse, iki worker aynı anda okuyup ikisi de izin verebilir: **race condition**. Sonuç: limit sızar, brute-force savunması delinir.
+
+**Çözüm — Redis Lua script:** Tüm "oku-hesapla-yaz" mantığını sunucu tarafında tek bir Lua script'e koyarsın. Redis script'i **atomik** çalıştırır (çalışırken başka komut araya giremez). Böylece sayım yarış-koşulsuz olur. Alternatif olarak `INCR`+`EXPIRE` gibi tek-komut atomik operasyonlar kullanılır.
+
+**Distributed lock / Redlock:** Bazen rate limit değil, "aynı kaynağı aynı anda yalnızca bir worker değiştirsin" gerekir (örn. bir kullanıcının cüzdanı). Tek Redis'te `SET NX EX` ile dağıtık kilit kurulur; birden çok Redis düğümüyle daha sağlam ama tartışmalı bir yöntem **Redlock**'tır.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Atomik token bucket, Redis Lua ister; **tarayıcıda çalışmaz**. İskeleti (statik):
+
+```python
+LUA = """
+local jeton = tonumber(redis.call('GET', KEYS[1]) or ARGV[1])
+local simdi = tonumber(ARGV[3])
+-- (gercekte gecen sureye gore dolum hesabi da yapilir)
+if jeton >= 1 then
+  redis.call('SET', KEYS[1], jeton - 1, 'EX', 60)
+  return 1            -- izin
+else
+  return 0            -- RED 429
+end
+"""
+# script Redis'te ATOMIK calisir; iki worker ayni anda calistirsa bile
+# biri bitmeden digeri baslamaz -> race condition yok.
+izin = r.eval(LUA, 1, f"rl:{kullanici}", kapasite, dolum, time.time())
+```
+
+Yarış-koşullu (YANLIŞ) yaklaşım — neden kötü:
+
+```python
+# YANLIS: oku-kontrol-yaz uc ayri adim; arada baska worker girebilir!
+sayi = int(r.get(anahtar) or 0)
+if sayi < limit:
+    r.set(anahtar, sayi + 1)   # iki worker ayni 'sayi'yi okuyup ezer
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install "redis>=5"`. Atomik sayım için en kolayı `INCR` + ilk istekte `EXPIRE`; daha gelişmişi `r.register_script(LUA)` ile bir Lua token-bucket'tır. Yarış koşulunu görmek için yanlış sürümü çok worker'la (`uvicorn --workers 8`) yükle ve limitin sızdığını gözlemle; Lua sürümünde sızmadığını gör. Distributed lock için `redis-py`'ın `r.lock(...)` yardımcısına bak.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Algoritmayı seç:** Patlamaya izin + ortalama sınır istiyorsan token bucket; kesin pencere doğruluğu istiyorsan sliding window.
+2. **Tek paylaşılan sayaç:** Tüm worker'lar aynı Redis anahtarını kullanır (kullanıcı/IP/anahtar başına).
+3. **Atomik yap:** "Oku-hesapla-yaz" mantığını tek bir atomik işleme (Lua script veya `INCR`) koy.
+4. **Karar dön:** İzin varsa devam; yoksa HTTP 429 + `Retry-After` başlığı.
+5. **Kritik kaynakta kilit:** Tek bir kaynağı aynı anda tek worker değiştirsin istiyorsan `SET NX EX` (gerekiyorsa Redlock) ile dağıtık kilit kullan.
+
+Token bucket'ın *iç mantığı* (zamanla dolum + harcama) saf Python'la canlandırılabilir:
+
+<PyCell code={`# Token bucket: kova zamanla dolar, her istek 1 jeton harcar.
+def token_bucket(istek_zamanlari, kapasite, dolum_hizi):
+    jeton = kapasite          # kova dolu baslar
+    son = 0.0
+    sonuc = []
+    for t in istek_zamanlari:
+        # gecen sureye gore jeton ekle, kapasiteyi asma
+        jeton = min(kapasite, jeton + (t - son) * dolum_hizi)
+        son = t
+        if jeton >= 1:
+            jeton -= 1
+            sonuc.append((t, "izin"))
+        else:
+            sonuc.append((t, "RED 429"))
+    return sonuc
+
+# kapasite 3, saniyede 1 jeton dolum; istekler cok hizli gelirse 4.'su reddedilir
+for kayit in token_bucket([0, 0.1, 0.2, 0.3], 3, 1):
+    print(kayit)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sayacı atomik olmadan güncellemek:** "`GET` ile oku, Python'da `+1` yap, `SET` ile yaz" çok worker'da yarış koşulu üretir; iki istek aynı değeri okuyup limiti sızdırır. Sayımı mutlaka atomik yap: tek-komut `INCR` veya tüm mantığı kapsayan bir Lua script. Brute-force/credential-stuffing savunmasının çalışması buna bağlıdır.
+</Callout>
+
+<Callout type="uyari">
+**Distributed lock'u TTL'siz veya sahip kontrolsüz kurmak:** `SET NX` ile kilit alıp süre (EX) koymazsan, kilidi alan worker çökerse kilit sonsuza dek kalır (deadlock). Ayrıca kilidi yalnızca *sahibi* açabilmeli (rastgele bir değerle damgala), yoksa biri başkasının kilidini açar. Redlock bile tartışmalıdır; kilit yerine mümkünse atomik işlemleri tercih et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/distributed-rate-limit/ex1"
+  prompt="Token bucket dolumu hesapla: 'mevcut_jeton', 'gecen_saniye' ve 'dolum_hizi' (saniyede jeton) verili. Jetonu doldur ama 'kapasite'yi AŞMA. Sonucu 'yeni_jeton' değişkenine ata (min kullan)."
+  starterCode={`mevcut_jeton = 1.0\ngecen_saniye = 2.0\ndolum_hizi = 1.0\nkapasite = 3.0\n# yeni_jeton = ...`}
+  tests={`assert yeni_jeton == 3.0`}
+  hintOnFail={`yeni_jeton = min(kapasite, mevcut_jeton + gecen_saniye * dolum_hizi)`}
+  solution={`mevcut_jeton = 1.0\ngecen_saniye = 2.0\ndolum_hizi = 1.0\nkapasite = 3.0\nyeni_jeton = min(kapasite, mevcut_jeton + gecen_saniye * dolum_hizi)`}
+/>
+
+## 📝 Özet
+- **Token bucket:** kova zamanla dolar, her istek jeton harcar; patlamaya izin, ortalamayı sınırlar
+- **Sliding window:** son N saniyeyi gerçek zaman damgalarıyla sayar; sınır anı hatasını önler
+- **Race condition:** "oku-kontrol-yaz" ayrı adımlar olunca çok worker'da limit sızar
+- **Atomiklik:** Redis **Lua script** veya tek-komut `INCR` ile bölünemez sayım — yarış koşulu biter
+- **Distributed lock / Redlock:** `SET NX EX` + sahip damgası; deadlock'a karşı TTL şart
+- Redis Lua kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install redis`

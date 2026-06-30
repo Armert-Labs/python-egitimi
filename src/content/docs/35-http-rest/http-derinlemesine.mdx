@@ -1,0 +1,135 @@
+---
+title: HTTP Protokol Derinliği
+description: HTTP/1.1, HTTP/2 ve HTTP/3 farkları, multiplexing, head-of-line blocking, TLS handshake ve bağlantı yaşam döngüsü
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+HTTP'nin **kaputunun altını** açacağız. "HTTP Temelleri" dersinde istek/yanıt mantığını gördün; burada o mesajların telde **nasıl** taşındığına bakacağız: **HTTP/1.1**, **HTTP/2** ve **HTTP/3** arasındaki farklar, **multiplexing** (tek bağlantıda çok istek), **head-of-line blocking** (öndeki yavaşın arkadakileri bekletmesi), **TLS handshake** (şifreli bağlantının el sıkışması) ve bir bağlantının doğumdan ölüme **yaşam döngüsü**. Bir hatanın kaynağı çoğu zaman tam da bu seviyededir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Süpermarket kasası:** HTTP/1.1 **tek kasalı** bir markettir — herkes tek sıraya girer. Önündeki müşterinin sepeti çok doluysa (yavaş istek), arkadaki herkes bekler. Buna **head-of-line blocking** (sıra başı tıkanması) denir. HTTP/2 ise **çok kasalı** bir markettir: bir bağlantı içinde birçok "şerit" (stream) açılır, herkes kendi kasasına gider, kimse kimseyi beklemez — işte **multiplexing** budur. HTTP/3 ise kasaları **birbirinden tamamen bağımsız** yapar: bir kasada kağıt rulosu biterse (paket kaybı) diğer kasalar etkilenmez. **TLS handshake** ise markete girmeden önceki güvenlik kontrolüdür: bir kez kimlik/anahtar değişimi yaparsın, sonra rahatça alışveriş edersin.
+</Callout>
+
+## 📖 Kavram
+Bir HTTP isteği havada uçmaz; önce iki bilgisayar arasında bir **bağlantı** kurulur. Bu bağlantının kurulma ve veri taşıma biçimi HTTP sürümüne göre değişir.
+
+### Sürümler
+| Sürüm | Taşıyıcı | Aynı anda kaç istek? | Head-of-line blocking |
+|-------|----------|----------------------|------------------------|
+| **HTTP/1.1** | TCP | Bağlantı başına **1** (sırayla) | Var (HTTP seviyesinde) |
+| **HTTP/2** | TCP | Tek bağlantıda **çok** (multiplexing) | TCP seviyesinde **hâlâ var** |
+| **HTTP/3** | QUIC (UDP üzeri) | Tek bağlantıda çok, **bağımsız** | Yok (her stream ayrı) |
+
+- **HTTP/1.1:** Bağlantı tekrar kullanılır (keep-alive) ama bir bağlantıda istekler **sıra** beklemek zorundadır. Tarayıcılar bu yüzden 6 paralel bağlantı açar.
+- **HTTP/2:** Tek TCP bağlantısı içinde onlarca **stream** (akış) paralel ilerler — multiplexing. Başlıklar **HPACK** ile sıkıştırılır. Ama altta tek bir TCP borusu olduğu için, bir TCP paketi kaybolursa **bütün** streamler beklemek zorunda kalır (TCP head-of-line blocking).
+- **HTTP/3:** TCP yerine **QUIC** (UDP üstüne kurulu modern protokol) kullanır. Her stream bağımsız olduğu için bir paket kaybı sadece **kendi** streamini etkiler. Bağlantı kurulumu da daha hızlıdır (TLS, QUIC'in içine gömülüdür).
+
+### TLS handshake (şifreli el sıkışması)
+`https://` adreslerinde veri **TLS** ile şifrelenir. Veri akmadan önce taraflar bir **el sıkışması** yapar: "merhaba, hangi şifreleme? işte sertifikam, işte anahtar". Bu, ağ gidiş-dönüşü (RTT — round-trip time) maliyetidir. **TLS 1.3** bunu tek RTT'ye indirir; tanıdık sunucuya **0-RTT** ile anında bağlanabilir.
+
+### Bağlantı yaşam döngüsü
+Bir `https://api.ornek.com/v1/users` isteğinin tam yolculuğu:
+1. **DNS çözümü:** `api.ornek.com` → IP adresi.
+2. **TCP el sıkışması:** SYN → SYN-ACK → ACK (3 adım).
+3. **TLS el sıkışması:** şifreleme anahtarları üzerinde anlaşma.
+4. **İstek/yanıt:** asıl HTTP mesajı gider, yanıt gelir.
+5. **Keep-alive:** bağlantı bir süre **açık** tutulur, sonraki istekler 2-3. adımları atlar.
+6. **Kapanış:** boşta kalınca kapatılır.
+
+<Callout type="ipucu">
+İlk 2-3 adım (DNS + TCP + TLS) **pahalıdır**. Bu yüzden bağlantıyı **yeniden kullanmak** (connection pooling) performansın kalbidir — her istek için yeni bağlantı açmak, her seferinde baştan el sıkışmak demektir.
+</Callout>
+
+## 🔬 Canlı Örnek (head-of-line blocking sezgisi)
+HTTP/1.1'de istekler sırayla işlenir; HTTP/2'de aynı anda akar. Aynı 4 isteğin (sürelerini ms verdik) iki dünyada ne zaman bittiğini saf Python'la canlandıralım — tarayıcıda **çalışır**:
+
+<PyCell code={`# 4 istek; ilk istek YAVAS (200ms), digerleri hizli (50ms).
+istek_sureleri = [200, 50, 50, 50]
+
+# HTTP/1.1: tek sira. Her istek bir oncekinin bitisini bekler.
+# Yavas ilk istek arkadakileri BEKLETIR -> head-of-line blocking.
+def http1_bitis(sureler):
+    gecen = 0
+    bitisler = []
+    for s in sureler:
+        gecen += s
+        bitisler.append(gecen)
+    return bitisler
+
+# HTTP/2: multiplexing. Hepsi 0 aninda baslar, kendi suresinde biter.
+def http2_bitis(sureler):
+    return list(sureler)
+
+b1 = http1_bitis(istek_sureleri)
+b2 = http2_bitis(istek_sureleri)
+print("HTTP/1.1 bitis anlari:", b1, "-> son:", max(b1), "ms")
+print("HTTP/2  bitis anlari:", b2, "-> son:", max(b2), "ms")
+print("Kazanc:", max(b1) - max(b2), "ms")`} />
+
+HTTP/1.1'de yavaş ilk istek (200ms) arkadaki üçünü beklettiği için son istek **350ms**'de biter. HTTP/2'de hepsi paralel aktığından son istek sadece **200ms**'de biter. Multiplexing'in kazancı tam da budur.
+
+## 📄 Statik Örnek (bir bağlantıyı ölçmek)
+Gerçek protokol detaylarını görmek **ağ erişimi** ister; tarayıcıda çalışmaz. Ama yerel makinede `curl` ile her aşamanın süresini ölçebilirsin:
+
+```bash
+# Her asamanin saniyesini yazdirir: DNS, TCP, TLS, ilk byte...
+curl -w "dns:%{time_namelookup} tcp:%{time_connect} tls:%{time_appconnect} ilk_byte:%{time_starttransfer} toplam:%{time_total}\n" \
+     -o /dev/null -s https://example.com
+
+# Hangi HTTP surumunun konusuldugunu gor (HTTP/2 icin --http2)
+curl -I --http2 https://example.com
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Python'dan modern protokolleri denemek için `httpx` HTTP/2 destekler:
+
+```bash
+uv pip install "httpx[http2]"
+```
+
+`httpx.Client(http2=True)` ile bir istek atıp `yanit.http_version` değerine bak — `"HTTP/2"` görmelisin. `curl` ile karşılaştır.
+</Callout>
+
+## 🔬 Adım adım
+1. **DNS:** Alan adı IP'ye çevrilir (önbelleğe alınabilir).
+2. **TCP:** 3 adımlı el sıkışma ile boru kurulur (1 RTT).
+3. **TLS:** Şifreleme üzerinde anlaşılır (TLS 1.3 ile 1 RTT, tanıdıksa 0-RTT).
+4. **HTTP:** İstek gider, yanıt gelir. HTTP/2 ise birçok istek aynı borudan paralel akar.
+5. **Yeniden kullan:** Keep-alive ile bağlantı açık kalır; sonraki istekler el sıkışmayı atlar.
+6. **Sorun anı:** Yavaşlık görürsen "hangi aşama?" diye sor — DNS mi, TLS mi, sunucu mu (ilk byte gecikmesi)?
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"HTTP/2 her şeyi çözer" sanmak:** HTTP/2 *uygulama* seviyesindeki sıra tıkanmasını çözer ama altta **tek TCP borusu** olduğu için bir paket kaybında **bütün** streamler beklemek zorunda kalır (TCP head-of-line blocking). Bunu yalnızca HTTP/3 (QUIC) gerçekten çözer. "HTTP/2 açtık, artık hiç beklenmez" varsayımı yanlıştır.
+</Callout>
+
+<Callout type="uyari">
+**Bağlantıyı her istekte yeniden kurmak:** Her HTTP isteği için yeni bir bağlantı açmak (pooling yapmamak), her seferinde DNS + TCP + TLS el sıkışması ödemek demektir — yüzlerce ms boşa gider. Bir `Client` nesnesini **bir kez** oluştur, tekrar tekrar kullan. (Sonraki "İstemci Tarafı Dayanıklılık" dersinde derinleşeceğiz.)
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/http-derinlemesine/ex1"
+  prompt="hol_kazanci(sureler) yaz: HTTP/1.1'de son istegin bitisi tum surelerin TOPLAMI, HTTP/2'de en BUYUK suredir. Multiplexing'in kazancini (fark) dondur. Bos liste -> 0."
+  starterCode={`def hol_kazanci(sureler):\n    # http1_son = toplam, http2_son = maksimum\n    # kazanc = http1_son - http2_son  (bos liste -> 0)\n    pass\n\nprint(hol_kazanci([200, 50, 50, 50]))\nprint(hol_kazanci([100]))`}
+  tests={`assert hol_kazanci([200, 50, 50, 50]) == 150\nassert hol_kazanci([100]) == 0\nassert hol_kazanci([10, 20, 30]) == 30\nassert hol_kazanci([]) == 0`}
+  hintOnFail={`if not sureler: return 0  /  return sum(sureler) - max(sureler)`}
+  solution={`def hol_kazanci(sureler):\n    if not sureler:\n        return 0\n    return sum(sureler) - max(sureler)\n\nprint(hol_kazanci([200, 50, 50, 50]))\nprint(hol_kazanci([100]))`}
+/>
+
+## 📝 Özet
+- **HTTP/1.1:** bağlantı başına tek istek (sıra); yavaş istek arkadakileri bekletir (head-of-line blocking).
+- **HTTP/2:** tek bağlantıda **multiplexing** + başlık sıkıştırma; ama TCP seviyesinde tıkanma **hâlâ vardır**.
+- **HTTP/3 (QUIC):** streamler bağımsız; paket kaybı sadece kendi streamini etkiler. Bağlantı kurulumu daha hızlı.
+- **TLS handshake:** veri akmadan önceki şifreli el sıkışma; bir RTT maliyetidir. TLS 1.3 hızlıdır (0/1-RTT).
+- **Bağlantı yaşam döngüsü:** DNS → TCP → TLS → istek/yanıt → keep-alive → kapanış. İlk üç adım pahalıdır; bağlantıyı **yeniden kullan**.
+- Yavaşlık avlarken "hangi aşama?" diye sor — sorun çoğu zaman protokol seviyesindedir.

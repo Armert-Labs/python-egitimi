@@ -1,0 +1,150 @@
+---
+title: İstemci Tarafı Dayanıklılık
+description: "httpx ile timeout, retry, exponential backoff + jitter ve connection pool — kırılgan entegrasyonlardan kaçınma"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Şimdiye dek "sunucu nasıl davranmalı?" diye baktık. Bu derste **istemci** tarafına geçiyoruz: dış bir API'yi tüketirken nasıl **dayanıklı** olunur? Dört temel araç: **timeout** (zaman aşımı — sonsuza dek bekleme), **retry** (yeniden deneme), **exponential backoff** (üssel geri çekilme — her denemede daha uzun bekle) + **jitter** (rastgele serpiştirme) ve **connection pool** (bağlantı havuzu — bağlantıları yeniden kullan). Bunlar olmadan yazılan entegrasyon, dış servis bir an aksadığında **çöken** kırılgan bir entegrasyondur.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Meşgul birini aramak:** Bir arkadaşını arıyorsun, meşgul çalıyor. Akıllı davranış: hemen tekrar tekrar **saniyede on kez** aramak değil (hattı kilitlersin, herkes aynı anda ararsa santral çöker). Önce 1 saniye bekle, sonra 2, sonra 4 — yani **giderek artan aralıklarla** (exponential backoff). Üstüne herkes tam aynı anda aramasın diye birazcık **rastgele** bekle (jitter). Bir de sonsuza dek çalmasını bekleme; 30 saniye sonra "açmıyor" deyip vazgeç (**timeout**). Ve her arama için yeni bir telefon hattı kurma; aynı hattı **tekrar kullan** (connection pool). İşte dayanıklı bir istemci tam böyle davranır.
+</Callout>
+
+## 📖 Kavram
+
+### Timeout
+Bir isteğin **sonsuza dek** beklemesine asla izin verme. Sunucu donduysa, timeout olmadan senin uygulaman da donar. İki ayrı süre vardır:
+- **connect timeout:** bağlantı kurulması için bekleme.
+- **read timeout:** ilk byte / yanıt için bekleme.
+
+### Retry — neyi, ne zaman?
+Her hata tekrar denemeye değmez:
+| Durum | Tekrar dene? |
+|-------|--------------|
+| Timeout, bağlantı kesilmesi | **Evet** (geçici olabilir) |
+| `503 Service Unavailable`, `429 Too Many Requests` | **Evet** (sunucu "sonra gel" diyor) |
+| `500` (bazen) | Dikkatli evet |
+| `400`, `401`, `404`, `422` | **Hayır** (istek senin hatan; tekrar aynı sonuç) |
+
+Ve **çok önemli:** Yalnızca **idempotent** istekleri (GET/PUT/DELETE) ya da **Idempotency-Key** taşıyan POST'ları tekrar dene. Anahtarsız bir POST'u körlemesine tekrarlamak **çift işlem** yaratır (önceki ders!).
+
+### Exponential backoff + jitter
+Tekrarlar arası bekleme süresi **üssel** büyür: `1s, 2s, 4s, 8s...` Bu, çöken bir sunucuya nefes aldırır. Ama bütün istemciler **tam aynı anda** denerse "thundering herd" (gürleyen sürü) oluşur ve sunucu yine çöker. Çözüm: süreye biraz **rastgelelik** (jitter) ekle, böylece denemeler zamana yayılır.
+
+### Connection pool (bağlantı havuzu)
+Her istek için yeni bağlantı = her seferinde DNS + TCP + TLS el sıkışması (hatırla: "HTTP Protokol Derinliği"). Bir **istemci nesnesini bir kez** oluştur ve tekrar kullan; o, bağlantıları bir havuzda **canlı tutup** yeniden kullanır. Havuzun bir **sınırı** olmalı (max bağlantı), yoksa soket tükenir.
+
+<Callout type="ipucu">
+**`unbounded` her şey kötüdür:** Sınırsız timeout (sonsuz bekleme), sınırsız retry (asla pes etmeme) ve sınırsız bağlantı (soket tükenmesi) — üçü de production'da maliyet ve çökme üretir. Dayanıklılık = **sınırlar koymaktır**.
+</Callout>
+
+## 📄 Statik Örnek (httpx ile dayanıklı istemci)
+`httpx` ağ erişimi ister; tarayıcıda **çalışmaz**. Ama dayanıklı bir istemcinin kalıbı şudur:
+
+```python
+import time
+import random
+import httpx
+
+# Timeout ve havuz SINIRLARI ile TEK bir client (tekrar kullanilir)
+limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+timeout = httpx.Timeout(connect=3.0, read=10.0, write=10.0, pool=5.0)
+client = httpx.Client(timeout=timeout, limits=limits)
+
+GECICI_KODLAR = {429, 502, 503, 504}
+
+def dayanikli_get(url, max_deneme=5):
+    for deneme in range(max_deneme):
+        try:
+            yanit = client.get(url)
+        except (httpx.ConnectError, httpx.ReadTimeout):
+            pass  # gecici ag hatasi -> tekrar denenebilir
+        else:
+            if yanit.status_code not in GECICI_KODLAR:
+                return yanit  # basari ya da KIRICI hata (4xx) -> tekrar deneme
+        # exponential backoff + jitter
+        bekle = min(2 ** deneme, 30) + random.uniform(0, 1)
+        time.sleep(bekle)
+    raise RuntimeError("max deneme asildi")
+
+# Uygulama kapanirken: client.close()
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Bunu kendi makinende denemek için:
+
+```bash
+uv pip install httpx
+```
+
+`httpx.Client(...)`'ı bir kez kur, `dayanikli_get("https://httpbin.org/status/503")` ile 503 davranışını gör — backoff ile birkaç kez deneyip pes etmeli. `https://httpbin.org/delay/5` ile read timeout'u tetikle.
+</Callout>
+
+## 🔬 Adım adım (backoff zamanlaması ve retry kararı)
+İki çekirdek mantığı saf Python'la canlandıralım; tarayıcıda **çalışır**. `random` yerine sabit jitter kullanarak tekrar üretilebilir (deterministik) tutuyoruz:
+
+<PyCell code={`# 1) Exponential backoff zamanlamasi (jitter'siz, deterministik)
+def backoff_suresi(deneme, taban=1, tavan=30):
+    # 0,1,2,3... denemede taban*2^deneme, ama tavani gecmez
+    return min(taban * (2 ** deneme), tavan)
+
+print("Bekleme planlari (sn):", [backoff_suresi(d) for d in range(7)])
+# -> [1, 2, 4, 8, 16, 30, 30]  (tavan 30'da sabitlenir)
+
+# 2) Bu durumu tekrar denemeli miyim?
+GECICI = {429, 502, 503, 504}
+def tekrar_denenmeli(status, deneme, max_deneme):
+    if deneme >= max_deneme:
+        return False                 # deneme hakki bitti
+    if status in GECICI:
+        return True                  # gecici -> dene
+    return False                     # 2xx basari veya 4xx kirici -> deneme
+
+print(tekrar_denenmeli(503, 0, 5))   # True (gecici)
+print(tekrar_denenmeli(404, 0, 5))   # False (senin hatan, tekrar fayda etmez)
+print(tekrar_denenmeli(200, 0, 5))   # False (zaten basarili)
+print(tekrar_denenmeli(503, 5, 5))   # False (deneme hakki bitti)`} />
+
+1. `backoff_suresi` her denemede **iki katına** çıkan ama `tavan`'ı geçmeyen bir bekleme verir — sunucuya nefes aldırır.
+2. Gerçekte buna küçük bir **jitter** (örn. `+ random.uniform(0, 1)`) eklenir ki istemciler aynı ana yığılmasın.
+3. `tekrar_denenmeli` sadece **geçici** kodlarda ve deneme hakkı varken `True` döner; `4xx` ve başarıda `False`.
+4. Bu iki fonksiyon, yukarıdaki `httpx` döngüsünün **karar beynidir**.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Timeout koymamak:** Varsayılan olarak birçok istemci **çok uzun** ya da sonsuz bekler. Dış servis donduğunda, timeout'suz istemci senin uygulamandaki bütün thread/işçileri kilitler — bir servisin yavaşlığı seninkini de **çökertir**. Her isteğe makul bir timeout koy.
+</Callout>
+
+<Callout type="uyari">
+**Anahtarsız POST'u tekrar denemek + jitter'sız backoff:** İdempotent olmayan bir POST'u körlemesine tekrarlamak **çift işlem** yaratır — önce Idempotency-Key ekle. Ayrıca jitter'sız sabit backoff'ta bütün istemciler aynı saniyede tekrar dener (thundering herd) ve sunucuyu yeniden devirir. Hem **idempotentlik** hem **jitter** şarttır.
+</Callout>
+
+<Callout type="uyari">
+**Her istek için yeni client kurmak:** İstek başına yeni `Client()` açmak bağlantı havuzunu yok eder; her seferinde el sıkışma maliyeti ödenir ve açık soketler birikip tükenir. Client'ı **bir kez** oluştur, paylaş, kapanışta `close()` et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/client-dayaniklilik/ex1"
+  prompt="backoff_suresi(deneme, taban=1, tavan=30) yaz: taban*2^deneme dondur ama tavani gecmesin. (deneme 0->taban, 5->tavanda sabit)"
+  starterCode={`def backoff_suresi(deneme, taban=1, tavan=30):\n    # taban * 2^deneme, ama en fazla tavan\n    pass\n\nprint([backoff_suresi(d) for d in range(7)])`}
+  tests={`assert backoff_suresi(0) == 1\nassert backoff_suresi(1) == 2\nassert backoff_suresi(2) == 4\nassert backoff_suresi(5) == 30\nassert backoff_suresi(5, taban=2) == 30\nassert backoff_suresi(3, taban=1, tavan=100) == 8`}
+  hintOnFail={`return min(taban * (2 ** deneme), tavan)`}
+  solution={`def backoff_suresi(deneme, taban=1, tavan=30):\n    return min(taban * (2 ** deneme), tavan)\n\nprint([backoff_suresi(d) for d in range(7)])`}
+/>
+
+## 📝 Özet
+- **Timeout:** asla sonsuza bekleme (connect + read); yoksa dış servisin donması seni de çökertir.
+- **Retry — seçici:** geçici hataları (timeout, 429, 503) tekrar dene; `4xx`'i deneme. Yalnızca idempotent istekleri / Idempotency-Key'li POST'ları.
+- **Exponential backoff + jitter:** bekleme süresini üssel büyüt (`1,2,4,8...`) ve rastgelelik ekle (thundering herd'ü önle).
+- **Connection pool:** istemci nesnesini **bir kez** oluştur, yeniden kullan; havuz sınırı koy; kapanışta kapat.
+- Dayanıklılık = **sınırlar koymaktır**. Pro Mod: `uv pip install httpx`.

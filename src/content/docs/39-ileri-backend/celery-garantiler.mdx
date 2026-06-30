@@ -1,0 +1,129 @@
+---
+title: "Celery Teslimat Garantileri ve İş Akışı"
+description: "At-least-once, idempotent task, retry/backoff, chain/group/chord, dead-letter, Flower ve RQ/Dramatiq/arq kıyası"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Celery'nin (önceki ders) bir görevi kuyruğa atmanın ötesinde, **production'da dayanıklı** olmasını sağlayan konuları öğreneceksin: **at-least-once** teslimat (görev *en az bir kez*, yani bazen birden fazla çalışır), **idempotent task** (iki kez çalışsa bile zarar vermeyen görev), **retry/backoff** (başarısız görevi artan gecikmeyle tekrar deneme), iş akışı kalıpları (**chain/group/chord**), **dead-letter** (sürekli başarısız görevlerin gittiği özel kuyruk), **Flower** (izleme paneli) ve alternatifler (**RQ/Dramatiq/arq**).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kargocu kapıyı iki kez çalar (at-least-once):** Kargocu paketi teslim ettiğine emin olmak ister; bazen aynı paket için iki kez gelebilir (worker tam işi bitirip onay vermeden çökerse, görev tekrar çalışır). Eğer "paket = bankadan para çek" ise, iki teslimat seni iki kez borçlandırır! Çözüm: her paketin üstünde bir **takip numarası** (idempotency key) vardır; aynı numarayı ikinci kez görünce "bunu zaten işledim" deyip atlarsın. Böylece kargocu iki kez gelse bile sonuç tek olur.
+</Callout>
+
+## 📖 Kavram
+
+**Teslimat garantileri:** Çoğu kuyruk sistemi **at-least-once** garanti verir: bir görev kaybolmaz ama bazen *birden fazla* çalışabilir (worker görevi alıp işledi ama "tamam" onayını gönderemeden çöktü → kuyruk görevi başka worker'a verir). Bu yüzden:
+
+- **Idempotency:** Görev, aynı girdiyle iki kez çalışsa bile sonucu değiştirmemeli. Yöntem: her göreve bir **idempotency key** ver, işlenmiş anahtarları bir yerde tut (Redis/veritabanı), tekrarı atla. "Sadece bir kez çalışır" varsayımı yanlıştır.
+
+**Retry/backoff:** Geçici hatalar (ağ, geçici 503) olur. Görevi hemen tekrar denemek yerine **exponential backoff** kullan: 1s, 2s, 4s, 8s... (üst sınırlı), tercihen küçük rastgele **jitter** ekleyerek. Belirli bir deneme sayısından sonra pes et.
+
+**İş akışı kalıpları:**
+- **chain:** Görevleri sırayla zincirle; birinin çıktısı diğerinin girdisi.
+- **group:** Görevleri paralel çalıştır.
+- **chord:** Bir group bitince bir "toplayıcı" görev çalıştır (paralel işlerin sonuçlarını birleştir).
+
+**Dead-letter queue (DLQ):** Sürekli başarısız olan (zehirli) görevler, sonsuz döngüye girmesin diye ayrı bir **ölü-mektup kuyruğuna** atılır; orada incelenir/elle düzeltilir.
+
+**İzleme — Flower:** Celery için web tabanlı izleme paneli; görev durumları, başarısızlıklar, worker sağlığı görülür.
+
+**Alternatifler:** **RQ** (basit, Redis tabanlı), **Dramatiq** (sade, sağlam), **arq** (asyncio tabanlı). Celery güçlü ama karmaşıktır; küçük projelerde RQ/Dramatiq çoğu zaman yeter.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Celery gerçek broker + worker ister; **tarayıcıda çalışmaz**. İdempotent + retry'li görev (statik):
+
+```python
+@app.task(bind=True, max_retries=5)
+def odeme_isle(self, idempotency_key, tutar):
+    if r.get(f"islendi:{idempotency_key}"):
+        return "zaten islendi"              # DUPLICATE -> atla (idempotent)
+    try:
+        kart_cek(tutar)
+        r.set(f"islendi:{idempotency_key}", "1", ex=86400)
+        return "ok"
+    except GeciciHata as e:
+        # exponential backoff ile tekrar dene: 2, 4, 8, ... saniye
+        raise self.retry(exc=e, countdown=2 ** self.request.retries)
+```
+
+İş akışı (chain/group/chord, statik):
+
+```python
+from celery import chain, group, chord
+
+chain(indir.s(url), donustur.s(), yukle.s())()        # sirayla
+group(kucult.s(f) for f in dosyalar)()                # paralel
+chord((isle.s(p) for p in parcalar), birlestir.s())() # paralel + toplayici
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install celery redis flower`. Worker'ı `celery -A tasks worker -l info`, izleme panelini `celery -A tasks flower` ile başlat ve `http://localhost:5555` adresinden görevleri canlı izle. Duplicate çalışmayı görmek için bir görevi `time.sleep` ile uzat ve worker'ı ortasında öldür; görevin tekrar çalıştığını gözlemle — idempotency key'in onu nasıl koruduğunu test et.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **At-least-once'ı kabul et:** Görevin *birden fazla* çalışabileceğini varsay.
+2. **Idempotent yaz:** Her göreve bir anahtar ver; işlenmişleri tut, tekrarı atla.
+3. **Akıllı tekrar dene:** Geçici hatada exponential backoff + jitter ile retry; üst sınır koy.
+4. **Akışı kur:** Bağımlı işleri `chain`, paralel işleri `group`, "hepsi bitince" için `chord` kullan.
+5. **Zehirliyi ayır + izle:** Sürekli patlayanı dead-letter'a yolla; Flower ile sağlığı izle.
+
+İdempotent işleme ve exponential backoff saf Python'la görülebilir:
+
+<PyCell code={`# at-least-once: ayni gorev iki kez gelebilir. Idempotency key ile ikincisi ATLANIR.
+islenmis = set()
+kart_cekme = 0
+
+def odeme_isle(idempotency_key, tutar):
+    global kart_cekme
+    if idempotency_key in islenmis:
+        return "zaten islendi (atlandi)"
+    islenmis.add(idempotency_key)
+    kart_cekme += 1
+    return str(tutar) + " TL cekildi"
+
+print(odeme_isle("siparis-42", 100))   # cekilir
+print(odeme_isle("siparis-42", 100))   # DUPLICATE -> atlanir
+print("Toplam kart cekme:", kart_cekme)  # 1, 2 degil!
+
+# Exponential backoff: her denemede bekleme katlanir, ust sinirla kapanir
+def backoff(deneme, taban=1, ust=30):
+    return min(taban * 2 ** deneme, ust)
+
+print("Backoff saniyeleri:", [backoff(d) for d in range(7)])  # 1,2,4,8,16,30,30`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Görevi idempotent yazmamak:** "Kuyruğa attım, kesin bir kez çalışır" varsayımı yanlıştır — at-least-once teslimatta görev tekrar çalışabilir. Para çekme, e-posta, stok düşme gibi yan etkili görevleri idempotency key olmadan yazarsan duplicate işleme (çift tahsilat, çift e-posta) kaçınılmazdır. Her yan etkili göreve benzersiz bir anahtar ver ve işlenmişleri kalıcı tut.
+</Callout>
+
+<Callout type="uyari">
+**Sınırsız/anında retry ve dead-letter'sız çalışmak:** Hatada görevi hemen ve sonsuza dek tekrar denemek, çöken bir bağımlılığı (DB/SMTP) daha da boğar (retry fırtınası) ve zehirli görev kuyruğu sonsuza dek tıkar. Mutlaka exponential backoff + jitter, sonlu deneme sayısı ve kalıcı başarısızlar için bir dead-letter kuyruğu kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/celery-garantiler/ex1"
+  prompt="Exponential backoff (üst sınırlı) hesapla: 'deneme', 'taban' ve 'ust_sinir' verili. Bekleme süresi taban*2^deneme olsun ama ust_sinir'i AŞMASIN. Sonucu 'bekleme' değişkenine ata (min kullan)."
+  starterCode={`deneme = 5\ntaban = 1\nust_sinir = 30\n# bekleme = ...`}
+  tests={`assert bekleme == 30`}
+  hintOnFail={`bekleme = min(taban * 2 ** deneme, ust_sinir)`}
+  solution={`deneme = 5\ntaban = 1\nust_sinir = 30\nbekleme = min(taban * 2 ** deneme, ust_sinir)`}
+/>
+
+## 📝 Özet
+- **At-least-once:** görev kaybolmaz ama birden fazla çalışabilir → tasarımı buna göre yap
+- **Idempotency:** her yan etkili göreve anahtar ver, işlenmişi tut, tekrarı atla
+- **Retry/backoff:** geçici hatada exponential backoff + jitter, sonlu deneme
+- **chain/group/chord:** sırayla / paralel / paralel+toplayıcı iş akışları
+- **Dead-letter + Flower:** zehirli görevi ayır, sağlığı panelden izle; alternatif: RQ/Dramatiq/arq
+- Celery kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install celery redis flower`

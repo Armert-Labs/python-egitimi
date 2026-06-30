@@ -1,0 +1,130 @@
+---
+title: API Versiyonlama ve Geriye Uyumluluk
+description: "URL, header ve media type ile versiyonlama; kırıcı vs uyumlu değişiklikler ve deprecation politikası"
+sidebar:
+  order: 2.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir API yayına çıktıktan sonra onu **bozmadan** nasıl değiştireceğini öğreneceğiz. Bir kez binlerce istemci sana bağlandığında, yanlış bir değişiklik geri dönülemez şekilde onları kırar. **Versiyonlama** yöntemlerini (URL yolu, header, media type), hangi değişikliğin **kırıcı** (breaking) hangisinin **geriye uyumlu** (backward compatible) olduğunu ve eski sürümleri nazikçe emekliye ayıran **deprecation politikasını** (kullanımdan kaldırma süreci) göreceğiz. Bu, senior'ın en ağır sorumluluklarından biridir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Priz ve fiş:** API'n bir **prizdir**, istemciler ise ona takılı **fişlerdir**. Prizin şeklini bir gün aniden değiştirirsen (kırıcı değişiklik), takılı **bütün** cihazlar çalışmaz olur — ve onları sen kontrol etmiyorsun. Akıllıca olan: yeni şekli ister yapanlar için **ikinci bir priz** (v2) açmak, eskisini (v1) bir süre **çalışır** tutmak, duvara "v1 prizi 6 ay sonra kapanacak" diye **uyarı** asmaktır (deprecation). Yeni priz eklemek kimseyi kırmaz; var olan prizin şeklini değiştirmek herkesi kırar. Geriye uyumluluk, "yeni şeyler **eklerken** eski cihazların hâlâ çalışmasını" garanti etmektir.
+</Callout>
+
+## 📖 Kavram
+
+### Versiyonlama yöntemleri
+| Yöntem | Örnek | Artı / Eksi |
+|--------|-------|-------------|
+| **URL yolu** | `/v2/users` | En görünür, en yaygın; tarayıcı/cache dostu |
+| **Sorgu parametresi** | `/users?version=2` | Basit ama gözden kaçar, cache'i karıştırır |
+| **Özel header** | `API-Version: 2` | URL temiz kalır ama "görünmez", denemesi zor |
+| **Media type** | `Accept: application/vnd.ornek.v2+json` | "Doğru REST" sayılır (içerik pazarlığı) ama karmaşık |
+
+Pratikte **URL yolu** (`/v1`, `/v2`) en sık tercih edilendir: açık, test edilebilir ve herkesçe anlaşılır.
+
+### Kırıcı mı, uyumlu mu?
+| Geriye uyumlu (versiyon gerektirmez) | Kırıcı (yeni versiyon gerekir) |
+|--------------------------------------|--------------------------------|
+| Yeni **opsiyonel** alan eklemek | Var olan alanı **kaldırmak** |
+| Yeni endpoint eklemek | Alanı **yeniden adlandırmak** |
+| Yanıta yeni alan eklemek | Alanın **tipini** değiştirmek (`"5"` → `5`) |
+| Yeni opsiyonel sorgu parametresi | Alanın **anlamını** değiştirmek |
+| | Zorunlu yeni alan **istemek** |
+
+**Altın kural:** **Eklemek** genelde güvenlidir; **kaldırmak / değiştirmek** kırıcıdır. İstemciler bilmediği alanları yok sayabilmeli (tolerant reader); sen de var olanı koruyabilmelisin.
+
+### Deprecation politikası
+Bir sürümü bir anda kapatamazsın. Süreç:
+1. **Duyur:** "v1 emekliye ayrılıyor" — dokümanda ve `Deprecation: true` başlığında.
+2. **Tarih ver:** `Sunset: Wed, 31 Dec 2026 23:59:59 GMT` başlığı ile kapanış tarihini bildir.
+3. **Paralel çalıştır:** v1 ve v2 bir süre **birlikte** yaşar; istemciler taşınma zamanı bulur.
+4. **Kapat:** Tarih gelince v1 kaldırılır (ya da `410 Gone` döndürmeye başlar).
+
+<Callout type="ipucu">
+**Erken ve aşırı versiyonlama tuzağı:** Her küçük değişiklik için yeni sürüm açma — `v7`'ye gelirsen yedi kopyayı bakım yükü altında ezilirsin. Çoğu değişikliği **uyumlu** (additive) tasarla; sürüm bumpını gerçekten **kırıcı** bir değişiklik gerektiğinde sakla.
+</Callout>
+
+## 📄 Statik Örnek (üç yöntem)
+
+```http
+# 1) URL yolu (en yaygin)
+GET /v2/users/5 HTTP/1.1
+
+# 2) Ozel header
+GET /users/5 HTTP/1.1
+API-Version: 2
+
+# 3) Media type (icerik pazarligi)
+GET /users/5 HTTP/1.1
+Accept: application/vnd.ornek.v2+json
+```
+
+Bir sürümü emekliye ayırırken sunucu yanıtı:
+
+```http
+HTTP/1.1 200 OK
+Deprecation: true
+Sunset: Wed, 31 Dec 2026 23:59:59 GMT
+Link: </v2/users/5>; rel="successor-version"
+```
+
+## 🔬 Adım adım (sürüm çözümleme ve kırıcılık kararı)
+İki mantığı saf Python'la kuralım; tarayıcıda **çalışır**. Önce URL'den sürüm çıkarma, sonra bir değişikliğin kırıcı olup olmadığını kararı:
+
+<PyCell code={`def surum_coz(yol):
+    # "/v2/users" -> 2 ; "/users" -> 1 (varsayilan)
+    parcalar = [p for p in yol.split("/") if p]
+    if parcalar and parcalar[0].startswith("v") and parcalar[0][1:].isdigit():
+        return int(parcalar[0][1:])
+    return 1
+
+print(surum_coz("/v2/users/5"))   # 2
+print(surum_coz("/users/5"))      # 1 (varsayilan)
+print(surum_coz("/v10/orders"))   # 10
+
+# Bir degisiklik kirici mi? (additive = uyumlu, kaldirma/degistirme = kirici)
+def kirici_mi(degisiklik):
+    kirici_olanlar = {"alan_kaldir", "alan_adi_degistir", "tip_degistir", "zorunlu_alan_ekle"}
+    return degisiklik in kirici_olanlar
+
+for d in ["opsiyonel_alan_ekle", "alan_kaldir", "yeni_endpoint", "tip_degistir"]:
+    print(d, "->", "KIRICI" if kirici_mi(d) else "uyumlu")`} />
+
+1. `surum_coz`, URL'in ilk parçası `v` + sayı ise sürümü çıkarır; yoksa varsayılan `1` döner.
+2. `kirici_mi`, değişiklik türüne bakar: **ekleme** uyumlu, **kaldırma/yeniden adlandırma/tip değiştirme** kırıcı.
+3. Kırıcı bir değişiklik tespit edilirse → yeni sürüm (`/v2`) gerekir; uyumlu ise mevcut sürümde yapılabilir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Kırıcı değişikliği sessizce v1'e gömmek:** "Sadece bir alanın adını düzelttim" deyip yayınlamak, o alanı okuyan **bütün** istemcileri anında kırar — ve sen kimin bağlı olduğunu bilmezsin. Kırıcı her değişiklik **yeni sürüm** ister. Şüphedeysen "bunu okuyan eski bir istemci bozulur mu?" diye sor.
+</Callout>
+
+<Callout type="uyari">
+**Eski sürümü uyarısız kapatmak:** v1'i bir gece aniden kaldırmak, taşınmaya zaman bulamamış istemcileri yıkar. Önce **duyur** (`Deprecation`), **tarih ver** (`Sunset`), bir süre **paralel** çalıştır, sonra kapat. Deprecation bir olay değil, bir **süreçtir**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/api-versiyonlama/ex1"
+  prompt="surum_coz(yol) yaz: URL yolunun ilk parcasi 'v'+sayi ise o sayiyi dondur, degilse 1 dondur. ('/v3/x' -> 3, '/users' -> 1, '/' -> 1)"
+  starterCode={`def surum_coz(yol):\n    # ilk parca 'v' ile baslayip kalani sayi ise int dondur, yoksa 1\n    pass\n\nprint(surum_coz(\"/v3/x\"))\nprint(surum_coz(\"/users\"))`}
+  tests={`assert surum_coz("/v3/x") == 3\nassert surum_coz("/users") == 1\nassert surum_coz("/v10/orders") == 10\nassert surum_coz("/") == 1\nassert surum_coz("/v2/users/5") == 2`}
+  hintOnFail={`parcalar = [p for p in yol.split("/") if p]  /  if parcalar and parcalar[0].startswith("v") and parcalar[0][1:].isdigit(): return int(parcalar[0][1:])  /  return 1`}
+  solution={`def surum_coz(yol):\n    parcalar = [p for p in yol.split("/") if p]\n    if parcalar and parcalar[0].startswith("v") and parcalar[0][1:].isdigit():\n        return int(parcalar[0][1:])\n    return 1\n\nprint(surum_coz("/v3/x"))\nprint(surum_coz("/users"))`}
+/>
+
+## 📝 Özet
+- **Yöntemler:** URL yolu (`/v2`, en yaygın), sorgu parametresi, özel header, media type. Çoğunlukla URL yolu seçilir.
+- **Uyumlu (additive):** yeni opsiyonel alan/endpoint **eklemek** — versiyon gerektirmez.
+- **Kırıcı:** alan kaldırmak/yeniden adlandırmak, tip/anlam değiştirmek, zorunlu alan istemek — **yeni sürüm** ister.
+- **Deprecation süreci:** duyur (`Deprecation`) → tarih ver (`Sunset`) → paralel çalıştır → kapat.
+- Aşırı erken versiyonlamadan kaçın; çoğu değişikliği uyumlu tasarla. Geriye uyumluluk senior sorumluluğudur.

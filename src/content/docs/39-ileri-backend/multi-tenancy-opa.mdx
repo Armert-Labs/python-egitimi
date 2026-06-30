@@ -1,0 +1,116 @@
+---
+title: "Multi-Tenancy İzolasyonu ve Policy Engine (OPA)"
+description: "Tenant izolasyon stratejileri, OPA ile authorization ve row-level security"
+sidebar:
+  order: 4.8
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek bir uygulamanın birçok müşteriye (şirkete) aynı anda hizmet verdiği **multi-tenancy** (çok-kiracılı SaaS) mimarisinde, bir müşterinin verisinin başka müşteriye **sızmamasını** nasıl garanti edeceğini öğreneceksin. Konular: **tenant** (kiracı — sistemi kullanan bağımsız müşteri/şirket), **izolasyon stratejileri** (ayrı DB / ayrı şema / paylaşımlı tablo), **row-level security** (satır seviyesi güvenlik — her sorgunun otomatik tenant filtresi) ve **policy engine / OPA** (Open Policy Agent — yetkilendirme kurallarını koddan ayıran bir motor).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı binada ayrı daireler (multi-tenancy):** Bir apartmanda (uygulama) birçok aile (tenant) oturur. Üç güvenlik düzeni vardır: her aileye **ayrı bina** (ayrı veritabanı — en izole, en pahalı), aynı bina ama **ayrı kat ve kilit** (ayrı şema), ya da **aynı salonu paylaşıp eşyaları etiketlemek** (paylaşımlı tablo + tenant_id). Sonuncusu en ucuz ama en tehlikelidir: bir kapıcı (sorgu) etiketi kontrol etmeyi unutursa, komşunun eşyasını yanlış aileye verir. **Row-level security** her kapıcıya "etiketi kontrol etmeden hiçbir şey verme" kuralını *otomatik* dayatmaktır. **OPA** ise "kim neye erişebilir" kurallarını her kapıcının kafasına dağıtmak yerine tek bir **kural kitabına** koymaktır.
+</Callout>
+
+## 📖 Kavram
+
+**İzolasyon stratejileri** (en izoleden en ucuza):
+- **Ayrı veritabanı (database-per-tenant):** Her tenant'ın kendi DB'si. En güçlü izolasyon, kolay yedek/silme; ama yüzlerce tenant'ta yönetim ve maliyet ağır.
+- **Ayrı şema (schema-per-tenant):** Tek DB, tenant başına şema. Orta yol.
+- **Paylaşımlı tablo + `tenant_id`:** Tüm tenant'lar aynı tabloda, her satırda bir `tenant_id`. En ucuz ve ölçeklenebilir ama **her sorgu mutlaka `tenant_id` ile filtrelenmeli** — en sık ve en pahalı SaaS güvenlik bug'ı buradan çıkar (tek bir filtresiz sorgu tüm müşterilerin verisini sızdırır).
+
+**Row-level security (RLS):** "Her sorguya elle `WHERE tenant_id = ?` eklemeyi unuturum" riskini ortadan kaldırmak için filtreyi *veritabanı/altyapı seviyesinde otomatik* dayatmak. PostgreSQL'in `ROW LEVEL SECURITY` özelliği veya uygulamada zorunlu bir tenant-scope katmanı bunu sağlar.
+
+**Authentication vs Authorization:** Authentication "sen kimsin?" (giriş); authorization "buna iznin var mı?". Multi-tenancy'de ikisi de gerekir: kullanıcı doğru tenant'a ait mi, *ve* o tenant içinde bu işe yetkili mi?
+
+**Policy engine / OPA:** Yetkilendirme kurallarını uygulama koduna `if`'lerle dağıtmak yerine, kuralları ayrı bir motorda (OPA) **Rego** adında bir kural diliyle yazarsın. Uygulama "şu kullanıcı şu kaynağa şu işlemi yapabilir mi?" diye OPA'ya sorar, OPA izin/ret döner. Kurallar tek yerde, denetlenebilir ve dağıtık servislerde tutarlı olur.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Her isteğe tenant kapsamı dayatan bir bağımlılık (FastAPI, statik):
+
+```python
+def aktif_tenant(token=Depends(jwt_coz)) -> str:
+    return token["tenant_id"]               # kullanicinin tenant'i token'dan
+
+@app.get("/notlar")
+def notlar(tenant: str = Depends(aktif_tenant)):
+    # tenant filtresi HER sorguda zorunlu; elle unutulamaz
+    return db.query("SELECT * FROM notlar WHERE tenant_id = ?", (tenant,))
+```
+
+OPA politikası (Rego, statik) — yetki kuralı koddan ayrı:
+
+```rego
+package authz
+default izin = false
+# kullanici, kaynagin sahibi olan tenant ile ayni tenant'taysa izin ver
+izin {
+  input.kullanici.tenant == input.kaynak.tenant
+  input.eylem == "oku"
+}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** PostgreSQL'de gerçek **Row Level Security** dene: `ALTER TABLE notlar ENABLE ROW LEVEL SECURITY;` ve bir `CREATE POLICY ... USING (tenant_id = current_setting('app.tenant'))`. Her bağlantıda `SET app.tenant = '...'` yaparsın; DB filtreyi otomatik uygular. Authorization için OPA'yı `opa run -s` ile ayağa kaldırıp uygulamandan HTTP ile sorgula. Python tarafında politika için `oso` kütüphanesine de bakabilirsin.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Stratejiyi seç:** İzolasyon ihtiyacı yüksekse ayrı DB/şema; ölçek/maliyet öncelikse paylaşımlı tablo + `tenant_id`.
+2. **Tenant'ı taşı:** Aktif tenant'ı güvenli kaynaktan (token) al, isteğe ekle.
+3. **Filtreyi zorunlu kıl:** Her sorguya tenant filtresini *otomatik* uygula (RLS veya zorunlu scope katmanı) — elle unutulamasın.
+4. **Yetkiyi ayır:** Kim neye erişebilir kurallarını koddan ayır (OPA/policy engine), tek yerde tut.
+5. **Sızıntıyı test et:** Bir tenant'ın diğerinin verisine erişemediğini otomatik testlerle sürekli doğrula.
+
+Row-level izolasyonun "filtre unutulursa veri sızar" gerçeği saf Python'la görülebilir:
+
+<PyCell code={`# Row-level isolation: her sorgu MUTLAKA aktif tenant'a filtrelenmeli.
+kayitlar = [
+    {"id": 1, "tenant": "acme",   "metin": "Acme notu"},
+    {"id": 2, "tenant": "globex", "metin": "Globex notu"},
+    {"id": 3, "tenant": "acme",   "metin": "Acme notu 2"},
+]
+
+def guvenli_sorgu(aktif_tenant):
+    return [k for k in kayitlar if k["tenant"] == aktif_tenant]
+
+def sizdiran_sorgu():
+    return kayitlar          # tenant filtresi YOK -> baska tenant'in verisi sizar!
+
+print("acme gorur  :", [k["id"] for k in guvenli_sorgu("acme")])
+print("globex gorur:", [k["id"] for k in guvenli_sorgu("globex")])
+print("BUG-filtresiz:", [k["id"] for k in sizdiran_sorgu()])  # 1,2,3 -> sizinti!`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Tenant filtresini elle ve her seferinde eklemeye güvenmek:** Paylaşımlı tabloda yüzlerce sorgudan *birinde* `WHERE tenant_id = ?` unutmak tüm müşterilerin verisini sızdırır — bu en pahalı SaaS güvenlik bug'larından biridir. Filtreyi elle değil, altyapı seviyesinde otomatik dayat (PostgreSQL RLS veya zorunlu tenant-scope katmanı) ve çapraz-tenant erişimi test et.
+</Callout>
+
+<Callout type="uyari">
+**Yetki kurallarını koda `if`'lerle saçmak:** Authorization mantığını her endpoint'e dağıtırsan kurallar tutarsızlaşır, denetlenemez ve bir serviste güncellenip diğerinde unutulur. Kuralları bir policy engine'de (OPA/Rego veya oso) tek yerde topla; uygulama sadece "izin var mı?" diye sorsun. Ayrıca tenant'ı asla istemciden gelen bir parametreden değil, doğrulanmış token'dan al.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/multi-tenancy-opa/ex1"
+  prompt="Row-level tenant filtresi uygula: 'kayitlar' (her biri 'tenant' alanlı sözlük) ve 'aktif' tenant verili. Yalnızca aktif tenant'a ait kayıtları içeren listeyi 'benim_kayitlarim' değişkenine ata."
+  starterCode={`kayitlar = [{"tenant": "a", "v": 1}, {"tenant": "b", "v": 2}, {"tenant": "a", "v": 3}]\naktif = "a"\n# benim_kayitlarim = ...`}
+  tests={`assert benim_kayitlarim == [{"tenant": "a", "v": 1}, {"tenant": "a", "v": 3}]`}
+  hintOnFail={`benim_kayitlarim = [k for k in kayitlar if k["tenant"] == aktif]`}
+  solution={`kayitlar = [{"tenant": "a", "v": 1}, {"tenant": "b", "v": 2}, {"tenant": "a", "v": 3}]\naktif = "a"\nbenim_kayitlarim = [k for k in kayitlar if k["tenant"] == aktif]`}
+/>
+
+## 📝 Özet
+- **Multi-tenancy:** tek uygulama, çok müşteri (tenant); veri sızıntısı en kritik risk
+- **İzolasyon stratejileri:** ayrı DB / ayrı şema / paylaşımlı tablo + `tenant_id` (izolasyon ↓, ucuzluk ↑)
+- **Row-level security:** tenant filtresini elle değil, altyapı seviyesinde **otomatik** dayat
+- **Policy engine / OPA:** yetki kurallarını koddan ayır, tek yerde (Rego) topla, "izin var mı?" diye sor
+- **Tenant'ı token'dan al**, istemci parametresinden asla; çapraz-tenant erişimi test et
+- RLS/OPA kodu tarayıcıda çalışmaz; Pro Mod: PostgreSQL RLS + `opa run -s`

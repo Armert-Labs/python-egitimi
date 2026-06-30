@@ -1,0 +1,123 @@
+---
+title: "DB Idempotency ve Outbox Pattern"
+description: "Unique constraint + upsert, dual-write problemi ve transactional outbox ile güvenli mesajlaşma"
+sidebar:
+  order: 2.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Dağıtık sistemlerin bir numaralı veri-bütünlüğü tuzaklarını çözmeyi öğreneceksin: **idempotency** (aynı isteği iki kez işleyince **çift** etki olmaması) — `UNIQUE constraint` + **upsert** ile veritabanı seviyesinde zorlamak; ve **dual-write problemi** ile çözümü **transactional outbox** (mesajı, veriyle **aynı** transaction'da yazıp sonra ayrı gönderici ile yollamak).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Konser bileti gişesi:** İnternet koptu, ödeme tuşuna iki kez bastın. İyi tasarlanmış gişe seni **iki kez** ücretlendirmemeli. Her isteğe bir **bilet numarası** (idempotency key) verilir; gişe "bu numarayı daha önce gördüm mü?" diye **tek bir deftere** (UNIQUE constraint) bakar. Görmüşse "zaten yaptım, işte aynı sonuç" der; görmemişse işler ve deftere yazar. Defteri tutan **veritabanının kendisidir** — uygulamanın "acaba yaptım mı?" diye tahmin etmesine güvenmeyiz, çünkü iki kopya aynı anda çalışıyor olabilir.
+</Callout>
+
+## 📖 Kavram
+**Idempotency'yi DB'ye zorlamak:** İstemci her isteğe benzersiz bir **idempotency key** üretir. Sunucu bunu `UNIQUE` bir sütuna yazmaya çalışır:
+- **INSERT OR IGNORE / ON CONFLICT DO NOTHING:** ikinci kez gelen aynı anahtar sessizce atlanır → çift işlem yok.
+- **Upsert (`INSERT ... ON CONFLICT DO UPDATE`):** "varsa güncelle, yoksa ekle" — tek atomik ifade.
+
+Neden uygulama mantığıyla (`if SELECT bulduysa atla`) değil de **constraint** ile? Çünkü iki istek aynı anda gelirse ikisi de `SELECT`'te "yok" görüp ikisi de yazar (yarış). `UNIQUE` constraint kararı **veritabanına** verir; ikinciyi **veritabanı** reddeder.
+
+**Dual-write problemi:** Bir işlemde hem veritabanına yazıp (sipariş oluştur) hem de ayrı bir sisteme mesaj göndermek (kuyruğa "sipariş oluştu" at) istersin. İkisi **ayrı** sistemler olduğu için ya biri olur biri olmaz: DB commit oldu ama mesaj gitmedi (veya tersi) → **tutarsızlık**.
+
+**Transactional outbox** çözümü:
+1. Sipariş satırını **ve** "gönderilecek mesaj"ı bir `outbox` tablosuna **aynı** transaction'da yaz (ikisi de ya olur ya olmaz — atomik).
+2. Ayrı bir **gönderici** (relay/poller) `outbox`'tan henüz gönderilmemiş mesajları okuyup kuyruğa basar, sonra "gönderildi" işaretler.
+3. Gönderici çökse bile mesaj `outbox`'ta durur, tekrar denenir → **en az bir kez** teslim; tüketici idempotent olduğu için çift de sorun değil.
+
+## 📄 Canlı Örnek — UNIQUE ile çift işlemi engellemek
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("""CREATE TABLE odeme (
+    id INTEGER PRIMARY KEY,
+    idem_key TEXT UNIQUE,        -- ayni anahtar ikinci kez giremez
+    tutar INTEGER
+)""")
+conn.commit()
+
+def odeme_al(idem_key, tutar):
+    # INSERT OR IGNORE: UNIQUE catisirsa SESSIZCE atla (cift cekim yok)
+    cur.execute("INSERT OR IGNORE INTO odeme (idem_key, tutar) VALUES (?, ?)",
+                (idem_key, tutar))
+    conn.commit()
+    return "ISLENDI" if cur.rowcount == 1 else "ZATEN VARDI (idempotent)"
+
+print("1. istek        :", odeme_al("k-123", 50))   # ISLENDI
+print("2. istek (retry):", odeme_al("k-123", 50))   # ZATEN VARDI -> cift yok
+print("farkli anahtar  :", odeme_al("k-999", 50))   # ISLENDI
+
+cur.execute("SELECT idem_key, tutar FROM odeme ORDER BY id")
+print("Tablo (cift degil):", cur.fetchall())        # iki kayit
+cur.close(); conn.close()`} />
+
+## 🔬 Adım adım — outbox akışı (canlı emülasyon)
+Veriyi ve mesajı **aynı** transaction'da yazıp, gönderiyi ayrı bir adımda yapan outbox'ı canlandıralım:
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE siparis (id INTEGER PRIMARY KEY, urun TEXT)")
+cur.execute("""CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY, olay TEXT, gonderildi INTEGER DEFAULT 0
+)""")
+conn.commit()
+
+# 1) Siparis + olay AYNI transaction'da (dual-write yok: ya ikisi ya hicbiri)
+def siparis_olustur(urun):
+    try:
+        cur.execute("INSERT INTO siparis (urun) VALUES (?)", (urun,))
+        cur.execute("INSERT INTO outbox (olay) VALUES (?)", (f"siparis_olustu:{urun}",))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+
+siparis_olustur("kitap")
+siparis_olustur("kalem")
+
+# 2) Ayri GONDERICI: outbox'tan gonderilmemisleri yollar, sonra isaretler
+def gonderici_calistir():
+    cur.execute("SELECT id, olay FROM outbox WHERE gonderildi = 0")
+    for oid, olay in cur.fetchall():
+        print("kuyruga basildi:", olay)          # gercekte Kafka/RabbitMQ
+        cur.execute("UPDATE outbox SET gonderildi = 1 WHERE id = ?", (oid,))
+    conn.commit()
+
+gonderici_calistir()
+gonderici_calistir()   # ikinci kez: gonderilecek yeni mesaj yok (tekrar basmaz)
+cur.close(); conn.close()`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Idempotency'yi `SELECT sonra INSERT` ile yapmak:** "Önce var mı diye bak, yoksa ekle" iki eşzamanlı istekte **ikisi de** "yok" görüp **ikisi de** ekler (yarış → çift kayıt/çift çekim). Kararı veritabanına bırak: `UNIQUE constraint` + `ON CONFLICT`. Anahtarı **istemci** üretmeli ve retry'larda **aynı** kalmalı.
+</Callout>
+
+<Callout type="uyari">
+**Dual-write: önce commit, sonra mesaj göndermek:** `db.commit()` başarılı olup hemen ardından `kuyruga_gonder()` çökerse, sipariş var ama "sipariş oluştu" olayı **hiç gitmez** → downstream tutarsız. Çözüm: olayı veriyle aynı transaction'da `outbox`'a yaz; gönderimi ayrı, tekrar denenebilir bir relay yapsın. Tüketiciyi de idempotent tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/idempotency-db/ex1"
+  prompt="UNIQUE constraint emulasyonu: islenmis bir set; isle(islenmis, key) -> key zaten varsa 'ZATEN VARDI' dondur (ekleme); yoksa ekle ve 'ISLENDI' dondur. sonuc = isle(islenmis, 'k-1') ikinci cagri."
+  starterCode={`islenmis = set()\n\ndef isle(islenmis, key):\n    ...\n\n# ilk = isle(islenmis, "k-1")\n# sonuc = isle(islenmis, "k-1")`}
+  tests={`assert ilk == "ISLENDI"\nassert sonuc == "ZATEN VARDI"\nassert islenmis == {"k-1"}\nassert isle(islenmis, "k-2") == "ISLENDI"`}
+  hintOnFail={`if key in islenmis:\n    return "ZATEN VARDI"\nislenmis.add(key)\nreturn "ISLENDI"`}
+  solution={`islenmis = set()\n\ndef isle(islenmis, key):\n    if key in islenmis:\n        return "ZATEN VARDI"\n    islenmis.add(key)\n    return "ISLENDI"\n\nilk = isle(islenmis, "k-1")\nsonuc = isle(islenmis, "k-1")`}
+/>
+
+## 📝 Özet
+- **Idempotency:** aynı isteği iki kez işleyince çift etki olmaması
+- DB'ye zorla: **idempotency key** + `UNIQUE constraint` + `INSERT OR IGNORE`/`ON CONFLICT`
+- `SELECT sonra INSERT` yarışa açık — kararı **veritabanına** bırak
+- **Dual-write problemi:** DB ile mesaj kuyruğu ayrı → biri olur biri olmaz (tutarsızlık)
+- **Transactional outbox:** olayı veriyle **aynı** transaction'da `outbox`'a yaz; ayrı relay gönderir
+- Anahtar istemci tarafından üretilir, retry'da aynı kalır; tüketici idempotent olsun

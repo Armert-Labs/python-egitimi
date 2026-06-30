@@ -1,0 +1,118 @@
+---
+title: "Ham DB Katmanı (DB-API 2.0)"
+description: "Parametre binding ile SQL injection önleme, connection/cursor yaşam döngüsü, executemany"
+sidebar:
+  order: 1.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+ORM'in **altındaki** katmanı öğreneceksin: **DB-API 2.0** (Python'ın standart veritabanı arayüzü — `sqlite3`, `psycopg` hepsi bunu uygular). **Connection** (bağlantı) ve **cursor** (imleç) yaşam döngüsünü, **parametre binding** (değeri `?` yer tutucu ile güvenli yerleştirme) ile **SQL injection** (kötü niyetli SQL eklenmesi) önlemeyi ve `executemany` ile toplu yazmayı göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bankoda fiş doldurmak:** Veritabanına "şu adı bul" demek, bankoya bir fiş uzatmak gibidir. Fişte **iki ayrı kutu** var: bir kutu "ne yapılacak" (sorgu metni), bir kutu da "hangi değerle" (kullanıcının yazdığı ad). Güvenli yöntem bu iki kutuyu **ayrı** tutar — değer kutusuna ne yazılırsa yazılsın, görevli onu hep "sadece bir değer" sayar. Tehlikeli yöntem ise değeri doğrudan sorgu cümlesinin **içine yapıştırır**; o zaman kurnaz biri değer kutusuna gizli komut sızdırabilir. **Parametre binding** = iki kutuyu ayrı tutmak.
+</Callout>
+
+## 📖 Kavram
+**DB-API 2.0** Python'da tüm veritabanı sürücülerinin uyduğu ortak sözleşmedir. Üç temel parça:
+
+- **Connection** (bağlantı): veritabanına açılan oturum. `sqlite3.connect(...)` ile açılır, `commit()` ile kalıcı kaydeder, `close()` ile kapanır.
+- **Cursor** (imleç): sorguyu çalıştırıp sonuç satırları arasında gezen nesne. `execute(...)`, `fetchone()`, `fetchall()`, `executemany(...)` onun üstündedir.
+- **Parametre binding:** sorguda değer yerine `?` (SQLite) ya da `%s` (psycopg) yer tutucu koyup gerçek değeri **ayrı** verirsin: `execute("... WHERE ad = ?", (ad,))`. Sürücü değeri güvenli biçimde yerleştirir.
+
+`executemany(sql, [...])` ise aynı sorguyu bir değer listesiyle **tek seferde** çalıştırır — döngüde tek tek `execute` etmekten çok hızlıdır.
+
+## 📄 Canlı Örnek — güvenli vs tehlikeli
+Aşağıda `sqlite3` (Python yerleşiği) ile bellekteki (`:memory:`) geçici bir veritabanı kurup parametre binding'in saldırıyı nasıl etkisizleştirdiğini görüyoruz:
+
+<PyCell code={`import sqlite3
+
+# 1) Baglanti (connection) — :memory: diske degil RAM'de gecici DB
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()              # cursor: sorgu calistirip sonucta gezen imlec
+
+cur.execute("CREATE TABLE kullanici (id INTEGER PRIMARY KEY, ad TEXT, rol TEXT)")
+
+# executemany: tek cagrida toplu INSERT (dongude tek tek execute'tan hizli)
+cur.executemany(
+    "INSERT INTO kullanici (ad, rol) VALUES (?, ?)",
+    [("ayse", "user"), ("mehmet", "user"), ("admin", "admin")],
+)
+conn.commit()                    # kalici kaydet
+
+saldiri = "ayse' OR '1'='1"      # kotu niyetli girdi
+
+# GUVENLI: parametre binding (? yer tutucu) — deger ASLA SQL'e karismaz
+def giris_guvenli(ad):
+    cur.execute("SELECT ad, rol FROM kullanici WHERE ad = ?", (ad,))
+    return cur.fetchall()
+
+print("Guvenli normal :", giris_guvenli("ayse"))
+print("Guvenli saldiri:", giris_guvenli(saldiri))   # -> [] (eslesmez, sadece metin)
+
+# TEHLIKELI: string birlestirme (ASLA YAPMA — sadece gosterim)
+def giris_tehlikeli(ad):
+    sql = "SELECT ad, rol FROM kullanici WHERE ad = '" + ad + "'"
+    cur.execute(sql)
+    return cur.fetchall()
+
+print("Tehlikeli saldiri:", giris_tehlikeli(saldiri))  # -> TUM tabloyu doker!
+
+cur.close()                      # cursor'i kapat
+conn.close()                     # baglantiyi kapat`} />
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `sqlite3` Python ile gelir, kurulum gerekmez. PostgreSQL için sürücü `psycopg`'dir:
+
+```bash
+uv pip install "psycopg[binary]"
+```
+
+`psycopg`'de yer tutucu `?` değil `%s`'tir: `cur.execute("... WHERE ad = %s", (ad,))`. **Asla** `%` ile string biçimleme (`"... = '%s'" % ad`) kullanma — bu yine injection açar. Yer tutucuyu hep sürücüye bırak.
+</Callout>
+
+## 🔬 Adım adım
+1. **connect:** `sqlite3.connect(":memory:")` bir Connection açar.
+2. **cursor:** `conn.cursor()` sorguları çalıştıracak imleci verir.
+3. **execute:** sorgu metni + değer demeti ayrı verilir (`execute(sql, (deger,))`). Tek değerde bile demet: `(deger,)` (sondaki virgül şart).
+4. **fetch:** `fetchone()` bir satır, `fetchall()` tüm satırlar, `fetchmany(n)` n satır döndürür.
+5. **commit:** yazma işlemleri (`INSERT/UPDATE/DELETE`) `conn.commit()` çağrılana kadar **kalıcı değildir**.
+6. **close:** önce `cursor.close()`, sonra `conn.close()`. (`with` bloğu da kullanılabilir.)
+
+<Callout type="uyari">
+**`?` kaç tane, değer kaç tane?** Yer tutucu sayısı ile verilen değer sayısı **eşit** olmalı; yoksa sürücü hata verir. Bu kasıtlı bir korumadır: değerleri sayıyla bağlar, metne yapıştırmaz.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**String biçimleme ile sorgu kurmak:** `f"SELECT * FROM t WHERE ad='{ad}'"` ya da `"... = '" + ad + "'"` **SQL injection** açar. Kullanıcı `ad` yerine `' OR '1'='1` yazınca tüm tablo dökülür. Değeri **her zaman** `?`/`%s` ile parametre olarak ver.
+</Callout>
+
+<Callout type="uyari">
+**commit'i unutmak / bağlantıyı sızdırmak:** `commit()` çağırmazsan yazdıkların kaybolur. `close()` çağırmazsan bağlantı havuzda **sızar** (leak) ve zamanla "too many connections" hatası gelir. İş bitince mutlaka kapat (ya da `with` kullan).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/db-api-ham/ex1"
+  prompt="Parametre binding'i taklit et: guvenli_bul(satirlar, ad) -> 'ad' alani TAM eslesen satirlari dondursun (string icindeki SQL'i yorumlamadan). sonuc = guvenli_bul(satirlar, saldiri) bos liste olmali."
+  starterCode={`satirlar = [{"ad": "ayse"}, {"ad": "mehmet"}, {"ad": "admin"}]\nsaldiri = "ayse' OR '1'='1"\n\ndef guvenli_bul(satirlar, ad):\n    ...\n\n# sonuc = ...`}
+  tests={`assert guvenli_bul(satirlar, "ayse") == [{"ad": "ayse"}]\nassert sonuc == []`}
+  hintOnFail={`return [s for s in satirlar if s["ad"] == ad]  # tam esitlik = binding mantigi`}
+  solution={`satirlar = [{"ad": "ayse"}, {"ad": "mehmet"}, {"ad": "admin"}]\nsaldiri = "ayse' OR '1'='1"\n\ndef guvenli_bul(satirlar, ad):\n    return [s for s in satirlar if s["ad"] == ad]\n\nsonuc = guvenli_bul(satirlar, saldiri)`}
+/>
+
+## 📝 Özet
+- **DB-API 2.0:** Python'da tüm sürücülerin ortak arayüzü (`sqlite3`, `psycopg`)
+- **Connection** açar/`commit`/`close`; **cursor** sorgu çalıştırıp satırda gezer
+- **Parametre binding** (`?` / `%s`) değeri ayrı verir → **SQL injection**'ı önler
+- String biçimleme/birleştirme ile **asla** sorgu kurma
+- **executemany** toplu yazmada tek tek `execute`'tan çok hızlı
+- `commit`'i unutma, bağlantıyı `close` et (sızıntı yapma)
+- Pro Mod: `sqlite3` yerleşik; PostgreSQL için `uv pip install "psycopg[binary]"`

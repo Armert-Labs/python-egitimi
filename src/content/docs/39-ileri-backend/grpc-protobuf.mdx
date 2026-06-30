@@ -1,0 +1,118 @@
+---
+title: "gRPC ve Protobuf — Servisler Arası RPC"
+description: "Schema-first RPC, Protobuf ile ikili serileştirme, streaming ve REST ile kıyas"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Mikroservislerin birbiriyle konuşmasında REST dışındaki standart yolu öğreneceksin: **gRPC** (servisler arası uzak fonksiyon çağrısı — Remote Procedure Call) ve onun veri dili **Protobuf** (Protocol Buffers — kompakt, şema-temelli ikili biçim). Konular: **schema-first** (önce sözleşmeyi tanımla), **ikili serileştirme** (binary, JSON'a göre küçük ve hızlı), **streaming** (akış) ve **REST ile kıyas**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uzaktaki arkadaşına "şunu yap" demek (RPC):** REST'te garsona adres tarif eder gibi konuşursun ("şu kaynağı getir"). gRPC'de ise sanki yanındaki bir nesnenin fonksiyonunu çağırır gibi konuşursun: `kullanici_getir(5)` — ama o fonksiyon başka bir makinede çalışır. Arada konuşulan "dil" Protobuf'tır: konuşmadan önce **iki taraf da ortak bir sözlük** (`.proto` dosyası) üstünde anlaşır. Bu sözlük sayesinde mesajlar uzun cümleler (JSON) yerine kısa kodlarla (alan numaraları) gönderilir — telgraf gibi: kısa, net, ucuz.
+</Callout>
+
+## 📖 Kavram
+
+**RPC (Remote Procedure Call):** Uzaktaki bir servisin fonksiyonunu, sanki yerel bir fonksiyonmuş gibi çağırma fikri. gRPC bunu modern, hızlı (HTTP/2 üstünde) ve çok dilli yapan bir çatıdır.
+
+**Protobuf (schema-first):** Önce bir `.proto` dosyasında mesajların ve servislerin **şemasını** yazarsın. Bir kod üreteci bu şemadan her dil için istemci/sunucu kodu üretir. İki fayda:
+- **Sözleşme net:** İstemci ve sunucu aynı şemayı paylaşır; alan tipleri derleme zamanında bellidir (REST'in serbest JSON'ına göre çok daha az "yanlış alan" hatası).
+- **İkili ve kompakt:** Veriyi `{"id": 12345}` gibi metin yerine, alan numarası + ikili değerle gönderir. Çok daha küçük ve hızlı (parse maliyeti düşük).
+
+**Streaming:** gRPC dört çağrı tipi sunar: tekil (unary), sunucu-akışı (server streaming — sunucu çok mesaj yollar), istemci-akışı (client streaming) ve çift yönlü akış (bidirectional). REST'in tek istek/tek yanıt modeline göre canlı veri için doğal.
+
+**REST ile kıyas:**
+- gRPC: dahili servisler arası iletişim, düşük gecikme, kesin sözleşme, ikili (insan okuyamaz), tarayıcıdan doğrudan zor (gRPC-Web gerekir).
+- REST/JSON: dış/genel API, insan-okur, tarayıcı dostu, esnek ama daha büyük/yavaş.
+- Kural: dış dünyaya REST/GraphQL, **servisler arasında** gRPC sık tercih edilir.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Şema önce gelir (`servis.proto`, statik):
+
+```protobuf
+syntax = "proto3";
+
+message KullaniciIstek { int32 id = 1; }
+message Kullanici { int32 id = 1; string ad = 2; string eposta = 3; }
+
+service KullaniciServisi {
+  rpc Getir(KullaniciIstek) returns (Kullanici);            // tekil
+  rpc Akis(KullaniciIstek) returns (stream Kullanici);      // sunucu-akisi
+}
+```
+
+`.proto`'dan kod üretilir, sonra sunucu/istemci yazılır (Python, statik):
+
+```python
+# python -m grpc_tools.protoc ... servis.proto  ->  servis_pb2*.py uretir
+class KullaniciServisi(servis_pb2_grpc.KullaniciServisiServicer):
+    def Getir(self, istek, context):
+        return servis_pb2.Kullanici(id=istek.id, ad="Ayse", eposta="ayse@ornek.com")
+
+# Istemci tarafi: uzaktaki fonksiyonu YEREL gibi cagirir
+kanal = grpc.insecure_channel("localhost:50051")
+stub = servis_pb2_grpc.KullaniciServisiStub(kanal)
+yanit = stub.Getir(servis_pb2.KullaniciIstek(id=5))
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install grpcio grpcio-tools`. Önce `python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. servis.proto` ile kodu üret, sonra sunucuyu çalıştır. Aynı `.proto`'yu Go/Java gibi başka bir dilde de derleyip aynı servise bağlanabildiğini görmek gRPC'nin gücünü iyi gösterir.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Şemayı yaz:** Mesajları ve servis metotlarını `.proto`'da tanımla; her alana bir **numara** ver.
+2. **Kod üret:** `protoc` ile her dil için istemci/sunucu iskeletini üret.
+3. **Sunucuyu doldur:** Üretilen servis sınıfının metotlarını gerçek mantıkla yaz.
+4. **İstemciden çağır:** Uzaktaki metodu *yerel fonksiyon gibi* çağır; gRPC ağı/serileştirmeyi halleder.
+5. **Akış gerekiyorsa stream kullan:** Canlı/çok-parçalı veride server/bidi streaming seç.
+
+Protobuf'ın "neden küçük/hızlı" olduğu (ikili vs metin boyutu) saf Python'la görülebilir:
+
+<PyCell code={`# Protobuf benzeri IKILI serilestirme vs JSON metin - boyut kiyasi
+import json, struct
+
+mesaj = {"id": 12345, "aktif": 1, "puan": 9876}
+
+metin = json.dumps(mesaj)                       # JSON: insan-okur, buyuk
+# ">iBi" = big-endian int(4) + unsigned char(1) + int(4) = 9 byte
+ikili = struct.pack(">iBi", 12345, 1, 9876)     # Protobuf benzeri kompakt
+
+print("JSON  :", len(metin), "byte ->", metin)
+print("Ikili :", len(ikili), "byte")
+print("Tasarruf: yuzde", round((1 - len(ikili) / len(metin)) * 100))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Mevcut alan numaralarını değiştirmek/yeniden kullanmak:** Protobuf'ta alanlar isimle değil **numarayla** tanınır. Yayınlanmış bir alanın numarasını değiştirir veya silinmiş bir numarayı yeni bir alana verirsen, eski istemciler veriyi yanlış çözer (sessiz veri bozulması). Kural: numaraları asla değiştirme, eski alanları silmek yerine `reserved` işaretle; yeni alanlara yeni numara ver.
+</Callout>
+
+<Callout type="uyari">
+**gRPC'yi tarayıcıdan doğrudan kullanmaya çalışmak:** gRPC HTTP/2 ikili çerçevelerine dayanır; tarayıcı bunu doğrudan konuşamaz, **gRPC-Web** + bir proxy gerekir. Genel/dış API'lerini REST veya GraphQL ile sun, gRPC'yi servisler arası dahili iletişimde kullan.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/grpc-protobuf/ex1"
+  prompt="Protobuf alan tablosu kur: 'alanlar' bir (numara, ad) ikilileri listesi. Bunu numara->ad eşleyen bir sözlüğe çevir ve 'numara_ad' değişkenine ata."
+  starterCode={`alanlar = [(1, "id"), (2, "ad"), (3, "eposta")]\n# numara_ad = ...`}
+  tests={`assert numara_ad == {1: "id", 2: "ad", 3: "eposta"}`}
+  hintOnFail={`numara_ad = {n: a for n, a in alanlar}`}
+  solution={`alanlar = [(1, "id"), (2, "ad"), (3, "eposta")]\nnumara_ad = {n: a for n, a in alanlar}`}
+/>
+
+## 📝 Özet
+- **gRPC:** uzaktaki servisin fonksiyonunu yerel gibi çağırma (RPC), HTTP/2 üstünde, çok dilli
+- **Protobuf:** schema-first, alan numaralı, kompakt **ikili** biçim — JSON'dan küçük ve hızlı
+- **Streaming:** unary / server / client / bidirectional — canlı ve çok-parçalı veriye uygun
+- **REST kıyası:** dışa REST/GraphQL, **servisler arasına** gRPC; gRPC insan-okur değil, tarayıcı için gRPC-Web gerekir
+- Alan numaralarını asla değiştirme; silineni `reserved` yap
+- gRPC kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install grpcio grpcio-tools`

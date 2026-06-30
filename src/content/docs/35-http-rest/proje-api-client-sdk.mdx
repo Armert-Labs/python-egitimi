@@ -1,0 +1,164 @@
+---
+title: "Proje: Dayanıklı API Client SDK"
+description: "Retry/backoff'lu, tipli ve cache-aware bir API istemcisi: timeout, ETag önbelleği ve Pydantic modelleri birleşir"
+sidebar:
+  order: 5.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bu projede bu track'in istemci tarafı derslerini **tek bir SDK'da** (Software Development Kit — bir API'yi tüketmeyi kolaylaştıran hazır kütüphane) birleştireceğiz. Üreteceğimiz client:
+- **Dayanıklı:** timeout + retry + exponential backoff (İstemci Tarafı Dayanıklılık dersi).
+- **Cache-aware:** ETag ile koşullu istek, 304'te önbellekten oku (Cache Header dersi).
+- **Tipli:** yanıtı Pydantic modeline doğrula (Pydantic v2 dersi).
+- **Protokol-bilinçli:** tek client nesnesi → bağlantı havuzu (HTTP Protokol Derinliği dersi).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Deneyimli kurye:** Acemi kurye kapı açılmazsa pes eder, her seferinde haritayı sıfırdan açar ve paketin içine bakmadan teslim eder. **Deneyimli** kurye ise: kapı açılmazsa **artan aralıklarla** tekrar çalar (backoff), aynı rotayı **ezberler** (connection pool), "bu paketi zaten getirmiştim, değişti mi?" diye sorar (ETag/304) ve paketi açıp **içeriğin doğru** olduğunu kontrol eder (tipli doğrulama). SDK'mız bu deneyimli kuryedir.
+</Callout>
+
+## 🗺️ Plan (parçalar)
+1. **Tipli modeller:** request ve response için ayrı Pydantic modelleri.
+2. **Önbellek katmanı:** `url → (etag, veri)` saklayan bir sözlük; istekte `If-None-Match` gönder, `304`'te önbellekten dön.
+3. **Dayanıklı transport:** timeout, geçici hatada retry, exponential backoff + jitter.
+4. **Client sınıfı:** hepsini birleştiren tek nesne (havuzu paylaşır).
+
+## 🧩 Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
+Gerçek `httpx`/`pydantic` tarayıcıda çalışmaz; ama SDK'nın **karar beynini** sahte (fake) bir transport ile saf Python'da **canlı** kurabiliriz. Aşağıdaki kod tarayıcıda **çalışır** ve retry + ETag önbelleğini birlikte gösterir:
+
+<PyCell code={`import random
+random.seed(7)  # tekrar uretilebilir olsun
+
+# --- Sahte sunucu: bazen 503 doner, ETag destekler ---
+SUNUCU = {"/users/5": {"etag": "v1", "govde": {"id": 5, "ad": "Ayse"}}}
+
+class SahteTransport:
+    def __init__(self, kararsizlik=0.5):
+        self.kararsizlik = kararsizlik
+        self.cagri = 0
+    def istek(self, yol, if_none_match=None):
+        self.cagri += 1
+        # Bazen gecici 503 (ag dalgalanmasi taklidi)
+        if random.random() < self.kararsizlik:
+            return 503, None, None
+        kayit = SUNUCU.get(yol)
+        if kayit is None:
+            return 404, None, None
+        if if_none_match == kayit["etag"]:
+            return 304, kayit["etag"], None    # degismedi -> govde YOK
+        return 200, kayit["etag"], kayit["govde"]
+
+GECICI = {429, 502, 503, 504}
+
+class ApiClient:
+    def __init__(self, transport, max_deneme=5, taban=1, tavan=30):
+        self.t = transport
+        self.max_deneme = max_deneme
+        self.taban, self.tavan = taban, tavan
+        self.onbellek = {}   # yol -> (etag, govde)
+
+    def _backoff(self, deneme):
+        return min(self.taban * (2 ** deneme), self.tavan) + random.uniform(0, 0.1)
+
+    def get(self, yol):
+        onceki = self.onbellek.get(yol)
+        if_none_match = onceki[0] if onceki else None
+        for deneme in range(self.max_deneme):
+            kod, etag, govde = self.t.istek(yol, if_none_match)
+            if kod == 304:
+                return {"kaynak": "onbellek", "veri": onceki[1]}
+            if kod == 200:
+                self.onbellek[yol] = (etag, govde)   # tazele
+                return {"kaynak": "ag", "veri": govde}
+            if kod not in GECICI:
+                raise RuntimeError(f"kirici hata {kod}")  # 4xx -> tekrar deneme
+            _ = self._backoff(deneme)   # gercekte time.sleep(_) olurdu
+        raise RuntimeError("max deneme asildi")
+
+client = ApiClient(SahteTransport(kararsizlik=0.5))
+
+# 1) Ilk cagri: 503'lerden sonra 200 -> agdan gelir, onbellege yazilir
+print("1. istek:", client.get("/users/5"))
+# 2) Ikinci cagri: ETag gonderilir; degismediyse 304 -> ONBELLEKTEN
+print("2. istek:", client.get("/users/5"))
+print("Transport cagri sayisi:", client.t.cagri, "(retry'ler dahil)")`} />
+
+Dikkat: ilk `get` birkaç `503`'ü backoff ile yutup `200` alır ve önbelleğe yazar. İkinci `get`, `If-None-Match` gönderdiği için sunucu `304` döndürür ve veri **ağdan değil önbellekten** gelir — bant genişliği tasarrufu. `4xx` gelseydi tekrar denemeden hata fırlatırdı.
+
+## 🧩 Parça 4: Gerçek (Pro Mod) sürüm — httpx + Pydantic
+Yerelde gerçek SDK şöyle görünür (ağ ister, tarayıcıda çalışmaz):
+
+```python
+import time, random, httpx
+from pydantic import BaseModel
+
+class KullaniciYanit(BaseModel):   # tipli response modeli
+    id: int
+    ad: str
+
+class ApiClient:
+    GECICI = {429, 502, 503, 504}
+    def __init__(self, base_url, max_deneme=5):
+        # TEK client -> baglanti havuzu + timeout (protokol dersinden)
+        self.http = httpx.Client(
+            base_url=base_url,
+            timeout=httpx.Timeout(connect=3.0, read=10.0),
+            limits=httpx.Limits(max_connections=20),
+        )
+        self.max_deneme = max_deneme
+        self.onbellek = {}   # yol -> (etag, model)
+
+    def get_user(self, user_id):
+        yol = f"/users/{user_id}"
+        onceki = self.onbellek.get(yol)
+        basliklar = {"If-None-Match": onceki[0]} if onceki else {}
+        for deneme in range(self.max_deneme):
+            try:
+                y = self.http.get(yol, headers=basliklar)
+            except (httpx.ConnectError, httpx.ReadTimeout):
+                pass
+            else:
+                if y.status_code == 304:
+                    return onceki[1]                       # onbellek
+                if y.status_code == 200:
+                    model = KullaniciYanit.model_validate(y.json())
+                    self.onbellek[yol] = (y.headers.get("ETag"), model)
+                    return model
+                if y.status_code not in self.GECICI:
+                    y.raise_for_status()                   # 4xx -> kirici
+            time.sleep(min(2 ** deneme, 30) + random.uniform(0, 1))
+        raise RuntimeError("max deneme asildi")
+
+    def close(self):
+        self.http.close()
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install "httpx[http2]" pydantic
+```
+
+`ApiClient("https://jsonplaceholder.typicode.com")` ile `get_user(1)`'i iki kez çağır; ikinci çağrıda ETag varsa `304` ve önbellek davranışını gözlemle. `httpbin.org/status/503` ile retry/backoff'u tetikle.
+</Callout>
+
+## ✅ Kontrol Listesi
+- [ ] Timeout (connect + read) tanımlı — sonsuz bekleme yok.
+- [ ] Retry yalnızca **geçici** kodlarda (429/5xx); `4xx`'te anında hata.
+- [ ] Exponential backoff + **jitter** var (thundering herd yok).
+- [ ] Tek client nesnesi → bağlantı havuzu paylaşılıyor; kapanışta `close()`.
+- [ ] İstek `If-None-Match` gönderiyor; `304`'te önbellekten okunuyor.
+- [ ] Yanıt **tipli modele** doğrulanıyor (response şeması), gizli alanlar dışarıda.
+- [ ] POST tüketiyorsan Idempotency-Key ile retry güvenli (çift işlem yok).
+
+## 📝 Özet
+- Dayanıklı bir SDK dört dersi birleştirir: **timeout + retry + backoff** (dayanıklılık), **ETag/304** (cache), **tipli doğrulama** (Pydantic), **tek client/havuz** (protokol).
+- Çekirdek karar mantığı (retry + önbellek) saf Python'la **canlandırılabilir**; sahte transport ile test edilir.
+- Geçici hatada tekrar dene, kırıcı (`4xx`) hatada anında dur; backoff'a jitter ekle.
+- ETag ile değişmeyen kaynağı ağdan tekrar çekme; önbellekten ver.
+- Gerçek sürüm `httpx` + `pydantic` ister (Pro Mod); tarayıcıda mantık taklidi yeterlidir.

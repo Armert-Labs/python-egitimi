@@ -1,0 +1,122 @@
+---
+title: "Webhook Tasarımı — İmzalama, Retry ve Idempotent Alıcı"
+description: "Webhook signing/doğrulama (HMAC), retry, idempotent receiver ve replay önleme"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Üçüncü-parti entegrasyonların temeli olan **webhook**'ları (bir olay olduğunda dış servisin senin URL'ine HTTP isteği yollaması) güvenli ve dayanıklı kurmayı öğreneceksin. Konular: **signing/doğrulama** (HMAC ile imza — gelen isteğin gerçekten o servisten geldiğini ispatlamak), **retry** (gönderen tekrar dener — yani aynı olay birden çok gelebilir), **idempotent receiver** (aynı olayı iki kez işlemeyen alıcı) ve **replay önleme** (eski bir isteğin tekrar oynatılmasını engellemek).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mektubu mühürlü zarfla ve seri numarayla yollamak:** Bir banka sana "ödeme alındı" mektubu yolluyor. İki tehlike var: (1) biri sahte mektup yazıp bankanın ağzından konuşabilir → çözüm **mum mühür** (HMAC imzası): yalnızca bankanın ve senin bildiğin gizli kalıpla basılır, sahtesi tutmaz. (2) Postacı mektubu teslim ettiğinden emin olamayıp aynı mektubu iki kez getirebilir → çözüm her mektupta bir **seri numara** (event id): aynı numarayı ikinci görünce "bunu zaten işledim" deyip atarsın. Bir de mühürün üstünde **tarih** vardır; çok eski bir mektup tekrar gelirse (replay) reddedersin.
+</Callout>
+
+## 📖 Kavram
+
+Webhook, "sen sorma, ben olay olunca sana haber veririm" modelidir (polling'in tersi). Gönderen senin endpoint'ine POST atar. Dört tasarım kuralı:
+
+**1) İmzalama (signing) — HMAC:** Gönderen, gövdeyi (payload) ortak bir **gizli anahtarla** HMAC-SHA256 üzerinden imzalar ve imzayı bir başlıkta (örn. `X-Signature`) yollar. Sen aynı gizliyle aynı imzayı hesaplar ve karşılaştırırsın. Tutuyorsa istek gerçekten o servistendir. Karşılaştırmayı **zaman-sabit** (`hmac.compare_digest`) yap; normal `==` karşılaştırma süresinden anahtarı sızdırabilir (timing attack).
+
+**2) Retry — at-least-once:** Gönderen, senin `2xx` yanıtını alamazsa (timeout, 500) **aynı olayı tekrar yollar**. Yani webhook'lar at-least-once'tır: aynı olay birden çok kez gelebilir. Sen 2xx'i ancak güvenle işledikten *sonra* dön.
+
+**3) Idempotent receiver:** Her olayın benzersiz bir `id`'si vardır. İşlediğin id'leri sakla; aynı id tekrar gelirse işi *yeniden yapma*, sadece 2xx dön. Böylece retry'ler çift işleme yol açmaz.
+
+**4) Replay önleme:** İmza geçerli olsa bile saldırgan eski bir isteği yakalayıp *tekrar* gönderebilir. İmzaya bir **zaman damgası** dahil et ve "şu kadar saniyeden eski istekleri reddet" (örn. 5 dakika). İsteğe bağlı olarak `id`'leri kısa süre saklayıp nonce (tek-kullanımlık) kontrolü ekle.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Webhook alıcısı bir web sunucusu ister; **tarayıcıda çalışmaz**. FastAPI iskeleti (statik):
+
+```python
+import hmac, hashlib, time
+
+GIZLI = b"webhook-gizli-anahtari"
+
+@app.post("/webhook")
+async def webhook(istek: Request):
+    govde = await istek.body()
+    imza = istek.headers.get("X-Signature", "")
+    zaman = int(istek.headers.get("X-Timestamp", "0"))
+
+    # 1) Replay: cok eski istegi reddet
+    if abs(time.time() - zaman) > 300:
+        return Response(status_code=400)
+    # 2) Imza dogrula (zaman-sabit karsilastirma)
+    beklenen = hmac.new(GIZLI, govde, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(beklenen, imza):
+        return Response(status_code=401)
+    # 3) Idempotent: ayni olayi iki kez isleme
+    olay_id = (await istek.json())["id"]
+    if r.get(f"webhook:{olay_id}"):
+        return Response(status_code=200)      # zaten islendi
+    isle(olay_id)
+    r.set(f"webhook:{olay_id}", "1", ex=86400)
+    return Response(status_code=200)          # 2xx ANCAK islendikten sonra
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install fastapi uvicorn`. Yerelde test için isteği imzalayan küçük bir istemci yaz (aynı `hmac` mantığıyla) ve `curl`/`httpx` ile gönder. Gerçek sağlayıcıların (Stripe, GitHub) imza başlığı biçimini dokümanlarından kontrol et — çoğu `t=...,v1=...` gibi zaman damgalı imza kullanır. Yerelde dış servisin sana ulaşması için `ngrok` gibi bir tünel gerekir.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Gizliyi paylaş:** Gönderenle ortak bir webhook secret belirle.
+2. **İmzayı doğrula:** Gövdeyi aynı gizliyle HMAC'le, gelen imzayla **zaman-sabit** karşılaştır.
+3. **Tazeliği kontrol et:** Zaman damgası penceresinin dışındaki (eski) isteği reddet (replay önleme).
+4. **Idempotent işle:** Olay id'sini daha önce gördüysen yeniden işleme; sadece 2xx dön.
+5. **Sonra onayla:** 2xx'i ancak işi güvenle bitirdikten sonra dön; uzun işi kuyruğa atıp hızlı 2xx dönmek iyidir.
+
+HMAC imzalama/doğrulama saf Python (builtin) ile çalışır:
+
+<PyCell code={`# Webhook imzalama + dogrulama (HMAC-SHA256) - saf Python
+import hmac, hashlib
+
+GIZLI = b"sunucu-gizli-anahtari"
+
+def imzala(govde):
+    return hmac.new(GIZLI, govde, hashlib.sha256).hexdigest()
+
+def dogrula(govde, gelen_imza):
+    beklenen = imzala(govde)
+    # compare_digest: zaman-sabit karsilastirma (timing attack savunmasi)
+    return hmac.compare_digest(beklenen, gelen_imza)
+
+govde = b'{"olay": "odeme.basarili", "tutar": 100}'
+imza = imzala(govde)
+print("Imza (ilk 16):", imza[:16], "...")
+print("Dogru imza :", dogrula(govde, imza))
+print("Sahte imza :", dogrula(govde, "0000sahte"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Webhook'u hiç doğrulamadan işlemek:** İmza kontrolü yoksa, senin endpoint URL'ini öğrenen herkes sahte olaylar ("ödeme alındı", "abonelik aktif") yollayıp sistemini kandırabilir. Her gelen webhook'u HMAC imzasıyla doğrula ve karşılaştırmayı `hmac.compare_digest` ile zaman-sabit yap.
+</Callout>
+
+<Callout type="uyari">
+**Alıcıyı idempotent yapmamak ve replay'i görmezden gelmek:** Gönderen 2xx alamayınca aynı olayı tekrar yollar; idempotency yoksa aynı sipariş iki kez işlenir, müşteriye iki kez mail gider. Ayrıca zaman damgası kontrolü olmadan saldırgan eski geçerli bir isteği tekrar oynatabilir. Olay id'siyle tekrarı engelle, zaman penceresiyle eski istekleri reddet.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/webhook-tasarimi/ex1"
+  prompt="Replay önleme penceresi yaz: 'simdi' ve 'istek_zamani' (saniye) ile 'tolerans' verili. İstek geçerli sayılsın ANCAK fark (simdi - istek_zamani) 0 ile tolerans arasında (dahil) ise. Sonucu 'gecerli' değişkenine ata."
+  starterCode={`simdi = 1000\nistek_zamani = 970\ntolerans = 60\n# gecerli = ...`}
+  tests={`assert gecerli == True`}
+  hintOnFail={`fark = simdi - istek_zamani\ngecerli = 0 <= fark <= tolerans`}
+  solution={`simdi = 1000\nistek_zamani = 970\ntolerans = 60\nfark = simdi - istek_zamani\ngecerli = 0 <= fark <= tolerans`}
+/>
+
+## 📝 Özet
+- **Webhook:** olay olunca dış servisin senin URL'ine POST atması (polling'in tersi)
+- **Signing (HMAC):** gizli anahtarla imza; doğrulamayı `hmac.compare_digest` ile zaman-sabit yap
+- **Retry / at-least-once:** aynı olay birden çok gelebilir; 2xx'i işten *sonra* dön
+- **Idempotent receiver:** olay id'siyle tekrarı sakla, ikinci kez işleme
+- **Replay önleme:** zaman damgası penceresi + (gerekirse) nonce ile eski istekleri reddet
+- Webhook sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn`

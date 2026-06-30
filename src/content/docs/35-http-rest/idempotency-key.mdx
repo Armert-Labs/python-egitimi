@@ -1,0 +1,116 @@
+---
+title: Idempotency-Key ve Güvenli POST Tekrarı
+description: "Ağ hatasında tekrarlanan POST'un çift işlem yaratmaması — Idempotency-Key deseni ve ödeme senaryosu"
+sidebar:
+  order: 2.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İnternetin en sinsi sorunlarından birini çözeceğiz: **ağ hatasında tekrarlanan POST'un çift işlem yaratması**. "REST API Tasarımı" dersinde POST'un idempotent **olmadığını** (her POST yeni kayıt oluşturur) öğrendin. Peki istek gitti ama yanıt yolda kaybolduysa, istemci güvenle tekrar deneyebilir mi? **Idempotency-Key** (idempotentlik anahtarı — her mantıksal işleme verilen tekil etiket) deseniyle, ödeme gibi tehlikeli işlemlerde **çift çekim** olmadan güvenli tekrar nasıl tasarlanır, onu göreceğiz.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Vestiyer fişi:** Tiyatroda paltonu vestiyere bırakırsın ve sana bir **numaralı fiş** verirler. Salonda "acaba paltomu bıraktım mı?" diye paniğe kapılıp tekrar gidersen, görevli fişe bakar: "Bu numara zaten var, paltonuz içeride — **yenisini almıyorum**." Aynı fişle on kez gelsen de tek palto vardır. **Idempotency-Key** işte bu fiştir: istemci her işleme bir tekil anahtar üretir; sunucu o anahtarı görünce "bunu zaten yaptım" der ve **aynı sonucu** döndürür, işlemi **tekrar yapmaz**. Fiş olmasaydı, her panikte bir palto daha asılırdı — yani her tekrar denemede bir ödeme daha çekilirdi.
+</Callout>
+
+## 📖 Kavram
+Sorun şu sırayla oluşur:
+1. İstemci `POST /payments` ile 100 TL çekim isteği gönderir.
+2. Sunucu çekimi **yapar** ve "başarılı" yanıtı yollar.
+3. Ama yanıt **ağda kaybolur** — istemci yanıtı hiç görmez.
+4. İstemci "acaba gitti mi?" diye **tekrar** dener → ikinci bir 100 TL çekim! Müşteri iki kez ödedi.
+
+**Çözüm — Idempotency-Key:**
+- İstemci, mantıksal işlem başına **bir** tekil anahtar üretir (örn. bir UUID) ve `Idempotency-Key: <anahtar>` başlığında gönderir.
+- Sunucu bu anahtarı bir **depoda** saklar: `anahtar → sonuç`.
+- Aynı anahtarla yeni istek gelirse, sunucu işlemi **tekrar yapmaz**; ilk seferki **kaydedilmiş sonucu** döndürür.
+- Böylece istemci, ağ koptuğunda **gönül rahatlığıyla** aynı anahtarla tekrar deneyebilir.
+
+Dikkat edilecek noktalar:
+- Anahtarı **istemci** üretir (sunucu değil) — çünkü "bu benim aynı işlemim" bilgisi istemcide.
+- Aynı anahtar **farklı** gövdeyle gelirse bu bir hatadır; sunucu `422`/`409` döndürmeli (anahtar yanlış kullanılıyor).
+- Anahtarların bir **ömrü** olmalı (örn. 24 saat); sonsuza dek saklanmaz.
+
+<Callout type="ipucu">
+Hangi metotlar bu deseni ister? **GET/PUT/DELETE zaten idempotenttir** — tekrar etmek zarar vermez. Tehlike, **POST** gibi "her seferinde yeni şey yaratan" işlemlerdedir. Idempotency-Key, POST'a "güvenli tekrar" gücünü dışarıdan ekler.
+</Callout>
+
+## 📄 Statik Örnek (istek başlığı)
+
+```http
+POST /v1/payments HTTP/1.1
+Host: api.ornek.com
+Authorization: Bearer ...
+Idempotency-Key: 7b2c-9f01-aa45-1de2
+Content-Type: application/json
+
+{"tutar": 100, "para_birimi": "TRY", "kart": "..."}
+```
+
+Aynı `Idempotency-Key` ile ikinci kez gelindiğinde, sunucu yeni çekim yapmaz; ilk yanıtı (aynı `payment_id` ile) tekrar döndürür. Müşteri tek kez ödenmiş olur.
+
+## 🔬 Adım adım (idempotent ödeme deposu)
+Mantık saf Python'la canlandırılabilir; tarayıcıda **çalışır**. Bir "ödeme işlemcisi" yazalım — aynı anahtarla iki kez çağrılırsa **tek** çekim yapsın:
+
+<PyCell code={`# Sunucu tarafi: anahtar -> kaydedilmis sonuc
+idempotent_depo = {}
+toplam_cekim = {"tutar": 0}   # gercekten kac TL cekildigini izleyelim
+
+def odeme_yap(anahtar, tutar):
+    # 1) Bu anahtari daha once gorduk mu?
+    if anahtar in idempotent_depo:
+        # Evet -> ISLEMI TEKRARLAMA, kayitli sonucu dondur
+        return idempotent_depo[anahtar], "onbellekten (tekrar yok)"
+    # 2) Yeni anahtar -> gercekten cek
+    toplam_cekim["tutar"] += tutar
+    sonuc = {"payment_id": len(idempotent_depo) + 1, "tutar": tutar, "durum": "basarili"}
+    idempotent_depo[anahtar] = sonuc
+    return sonuc, "yeni cekim yapildi"
+
+anahtar = "7b2c-9f01"
+
+# Ilk istek -> gercek cekim
+print(odeme_yap(anahtar, 100))
+# Yanit kayboldu, istemci AYNI anahtarla tekrar denedi -> cekim YOK
+print(odeme_yap(anahtar, 100))
+# Bir kez daha tekrar -> yine cekim YOK
+print(odeme_yap(anahtar, 100))
+
+# Toplamda yalnizca 100 TL cekilmis olmali (3 istege ragmen)
+print("Gercekte cekilen toplam:", toplam_cekim["tutar"], "TL")`} />
+
+1. İlk çağrı yeni anahtar görür → **gerçek** çekim yapar ve sonucu depoya kaydeder.
+2. İkinci ve üçüncü çağrılar **aynı** anahtarı görür → işlemi tekrar etmez, kayıtlı sonucu döndürür.
+3. Üç isteğe rağmen `toplam_cekim` **100 TL**'de kalır — çift çekim önlendi.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Sadece anahtarı saklamak, sonucu saklamamak:** Anahtarı "gördüm" diye işaretleyip ama ilk yanıtın içeriğini saklamazsan, tekrar isteğinde istemciye **ne döndüreceğini** bilemezsin. Doğru desen `anahtar → tam sonuç` saklamaktır; tekrar geldiğinde ilk seferki yanıtın **birebir aynısını** ver.
+</Callout>
+
+<Callout type="uyari">
+**Aynı anahtarı farklı işlemler için kullanmak:** Idempotency-Key **işleme** özgüdür, isteğe değil. "100 TL çek" ve "200 TL çek" için aynı anahtarı kullanırsan, sunucu ikincisini ilkin tekrarı sanıp **yanlış sonucu** döndürür. Her yeni mantıksal işlem için **yeni** anahtar üret; gövde değiştiğinde sunucu uyuşmazlığı fark edip `409`/`422` döndürmeli.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/idempotency-key/ex1"
+  prompt="idempotent_calistir(anahtar, depo, sonuc) yaz: anahtar depoda varsa MEVCUT sonucu dondur (depoyu degistirme); yoksa depo[anahtar]=sonuc yapip sonucu dondur."
+  starterCode={`def idempotent_calistir(anahtar, depo, sonuc):\n    # anahtar varsa -> depo[anahtar] dondur (tekrar yapma)\n    # yoksa -> kaydet ve sonucu dondur\n    pass\n\ndepo = {}\nprint(idempotent_calistir(\"k1\", depo, 100))\nprint(idempotent_calistir(\"k1\", depo, 999))  # 100 donmeli`}
+  tests={`depo = {}\nassert idempotent_calistir("k1", depo, 100) == 100\nassert depo["k1"] == 100\n# ayni anahtar, FARKLI sonuc istense bile ESKI sonuc doner, depo degismez\nassert idempotent_calistir("k1", depo, 999) == 100\nassert depo["k1"] == 100\n# yeni anahtar -> yeni kayit\nassert idempotent_calistir("k2", depo, 50) == 50\nassert depo["k2"] == 50`}
+  hintOnFail={`if anahtar in depo: return depo[anahtar]  /  depo[anahtar] = sonuc; return sonuc`}
+  solution={`def idempotent_calistir(anahtar, depo, sonuc):\n    if anahtar in depo:\n        return depo[anahtar]\n    depo[anahtar] = sonuc\n    return sonuc\n\ndepo = {}\nprint(idempotent_calistir("k1", depo, 100))\nprint(idempotent_calistir("k1", depo, 999))`}
+/>
+
+## 📝 Özet
+- **Sorun:** POST gidip yanıtı kaybolunca istemci tekrar dener → **çift işlem** (örn. çift çekim).
+- **Idempotency-Key:** istemci her mantıksal işleme tekil bir anahtar üretir; `Idempotency-Key` başlığında gönderir.
+- Sunucu `anahtar → sonuç` saklar; aynı anahtar gelince işlemi **tekrar etmez**, kayıtlı sonucu döndürür.
+- Anahtarı **istemci** üretir, **sonucu** sakla (sadece anahtarı değil), bir **ömür** ver, gövde uyuşmazlığında `409`/`422` dön.
+- GET/PUT/DELETE zaten idempotent; bu desen **POST**'a güvenli tekrar gücü ekler — senior'ın tasarıma gömdüğü dayanıklılık.

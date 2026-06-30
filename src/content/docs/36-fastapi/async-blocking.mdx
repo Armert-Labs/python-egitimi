@@ -1,0 +1,134 @@
+---
+title: Async Event Loop ve Blocking Çağrı Tuzağı
+description: "def vs async def endpoint, blocking çağrının event loop'u kilitlemesi ve run_in_executor ile çözüm"
+sidebar:
+  order: 1.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+FastAPI'nin isteklerini nasıl çalıştırdığını öğreneceksin: **event loop** (olay döngüsü — tek iş parçacığında sırayla işleri çeviren motor), **async def** ve normal **def** endpoint farkı, ve production'da en sık çökme sebebi olan **blocking çağrı** (bekleten/tıkayan çağrı) tuzağı. Sonunda `run_in_executor` ile bu tuzaktan nasıl kaçılacağını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek garsonlu restoran:** Salonda tek bir garson var (event loop). Garson çok hızlıdır: bir masaya siparişi sorar, mutfağa iletir ve **mutfak yemeği pişirirken** hemen başka masaya koşar. Böylece tek garson onlarca masaya yetişir. Ama bir gün garson kendi mutfağa girip 10 dakika yemek pişirmeye kalkarsa (blocking çağrı), o 10 dakika boyunca **bütün salon** öylece bekler — kimse sipariş veremez. `async def` + `await`, garsonun "bekleme anlarında başka işe koşması"dır. Blocking bir çağrı ise garsonu mutfağa kilitler.
+</Callout>
+
+## 📖 Kavram
+FastAPI iki tür endpoint çalıştırır:
+
+| Yazım | Nerede çalışır | Ne zaman kullan |
+|-------|----------------|------------------|
+| `async def` | **Event loop** üzerinde | İçinde `await` edilebilen async IO varsa (`httpx`, async DB) |
+| `def` | **Threadpool** (ayrı iş parçacığı havuzu) | İçinde **blocking** sync çağrı varsa (`requests`, `time.sleep`, sync DB) |
+
+Kritik kural: **`async def` bir endpoint'in içinde asla blocking çağrı yapma.** Çünkü `async def` event loop'ta koşar ve blocking çağrı (örneğin `time.sleep(5)`, `requests.get(...)`, ağır CPU döngüsü) event loop'u **kilitler** — o an gelen tüm diğer istekler bekler.
+
+İki güvenli yol var:
+1. **Blocking iş yapıyorsan endpoint'i `def` yaz** → FastAPI onu otomatik threadpool'da çalıştırır, event loop serbest kalır.
+2. **`async def` içinde mecbur blocking çağrı varsa** → onu `await loop.run_in_executor(...)` ile ayrı iş parçacığına gönder.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+Aşağıdaki kod gerçek bir web sunucusu ister, tarayıcıda çalışmaz:
+
+```python
+# app.py
+import time
+import asyncio
+import anyio
+from fastapi import FastAPI
+
+app = FastAPI()
+
+# YANLIS: async def icinde blocking time.sleep -> event loop kilitlenir
+@app.get("/yanlis")
+async def yanlis():
+    time.sleep(3)            # 3 sn boyunca TUM istekler bekler!
+    return {"durum": "kotu"}
+
+# DOGRU 1: blocking is varsa endpoint'i normal 'def' yap
+# FastAPI bunu otomatik threadpool'da calistirir, loop serbest kalir
+@app.get("/dogru-def")
+def dogru_def():
+    time.sleep(3)            # ayri thread'de, diger istekler etkilenmez
+    return {"durum": "iyi"}
+
+# DOGRU 2: async def icinde mecbur blocking varsa -> executor'a gonder
+@app.get("/dogru-executor")
+async def dogru_executor():
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, time.sleep, 3)   # thread havuzuna at
+    return {"durum": "iyi"}
+
+# DOGRU 3: gercek async IO varsa await et (ornek: anyio ile)
+@app.get("/gercek-async")
+async def gercek_async():
+    await anyio.sleep(3)     # event loop bos zamanda baskasina kosar
+    return {"durum": "en iyi"}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Tuzağı kendi gözünle görmek için kur:
+
+```bash
+uv pip install fastapi uvicorn httpx
+```
+
+`uvicorn app:app --reload` ile başlat. İki terminalden aynı anda `/yanlis` ucuna istek at — ikincinin de beklediğini görürsün (loop kilitli). Aynısını `/dogru-def` ile dene; ikisi de ~3 sn'de paralel biter. Network IO için `requests` yerine **`httpx.AsyncClient`** kullan ve `await client.get(...)` yaz.
+</Callout>
+
+## 🔬 Adım adım
+1. FastAPI bir istek alır, endpoint'in `async def` mi yoksa `def` mi olduğuna bakar.
+2. `def` ise → onu **threadpool**'a gönderir; event loop boşta kalır, başka isteklere bakar.
+3. `async def` ise → **event loop** üzerinde çalıştırır. Sen `await` dedikçe loop o anı başka isteğe ayırır.
+4. `async def` içinde `time.sleep`/`requests`/ağır CPU gibi blocking bir çağrı olursa, loop o çağrı bitene dek **hiçbir şey yapamaz** — bütün sunucu donar.
+5. Çözüm: ya endpoint'i `def` yap, ya da blocking parçayı `run_in_executor` ile thread havuzuna at.
+
+Aşağıda tek iş parçacıklı bir motorun davranışını basit bir zaman modeliyle canlandıralım:
+
+<PyCell code={`# Tek is parcacikli (event loop) model: 5 istek, her biri 100 ms IO bekliyor
+istek = 5
+io_ms = 100
+
+# async + await: loop beklerken digerlerine kosar -> ust uste biner
+async_toplam = io_ms + (istek - 1) * 1      # ilk bekleme + minik gecisler
+# blocking (time.sleep async def icinde): loop kilitli -> sirayla
+blocking_toplam = istek * io_ms
+
+print("async (dogru)   :", async_toplam, "ms")
+print("blocking (yanlis):", blocking_toplam, "ms")
+print("kac kat yavas    :", round(blocking_toplam / async_toplam, 1))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`async def` içinde senkron kütüphane çağırmak:** `requests.get(...)`, `time.sleep(...)`, `psycopg2` (sync DB), ağır `for` döngüleri — hepsi event loop'u kilitler. "async yazdım, demek ki hızlı" yanılgısı tam tersini yapar: tek blocking çağrı **tüm sunucuyu** yavaşlatır. Async kütüphane yoksa endpoint'i düz `def` yaz.
+</Callout>
+
+<Callout type="uyari">
+**Ağır CPU işini thread'e atıp rahatlamak:** `run_in_executor` thread havuzu IO için harikadır ama **CPU-yoğun** iş (büyük hesap, resim işleme) için thread, Python'un GIL'i (Global Interpreter Lock) yüzünden yeterince paralelleşmez. Ağır CPU işini ayrı **process** havuzuna (`ProcessPoolExecutor`) ya da ayrı bir worker servise (Celery vb.) gönder.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/async-blocking/ex1"
+  prompt={`endpoint_secimi(await_var) fonksiyonu yaz: await edilebilen async kutuphane varsa (await_var True) "async def", yoksa (sadece blocking/sync kutuphane var) "def" dondursun. Kural: blocking is icin def yazilir ki FastAPI threadpool'da calistirsin.`}
+  starterCode={`def endpoint_secimi(await_var):\n    pass`}
+  tests={`assert endpoint_secimi(True) == "async def"\nassert endpoint_secimi(False) == "def"`}
+  hintOnFail={`await_var True ise "async def", degilse "def" dondur. Tek satir: return "async def" if await_var else "def"`}
+  solution={`def endpoint_secimi(await_var):\n    return "async def" if await_var else "def"`}
+/>
+
+## 📝 Özet
+- FastAPI tek bir **event loop** üzerinde çalışır; `await` anlarında başka isteklere koşar
+- **`async def`** → event loop'ta çalışır; içinde **mutlaka** `await` edilebilen async IO olmalı
+- **`def`** → otomatik **threadpool**'da çalışır; blocking (sync) iş için doğru seçim
+- `async def` içinde `time.sleep`/`requests`/ağır CPU = event loop kilitlenir = production'da #1 çökme
+- Çözüm: endpoint'i `def` yap **veya** `await loop.run_in_executor(None, ...)` ile thread'e at
+- CPU-yoğun iş thread değil **process** havuzuna ya da ayrı worker'a gider
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn httpx`

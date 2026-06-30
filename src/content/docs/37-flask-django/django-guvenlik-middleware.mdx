@@ -1,0 +1,153 @@
+---
+title: Django Güvenlik, Middleware ve Signals
+description: Django güvenlik defaultları, middleware yaşam döngüsü ve signal antipattern
+sidebar:
+  order: 3.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Django'nun "bataryalar dahil" güvenlik defaultlarını (CSRF, XSS, SQL injection korumaları), her isteğin geçtiği **middleware** (ara katman) zincirinin yaşam döngüsünü ve model olaylarına bağlanan **signal** (sinyal) mekanizmasını — ve signal'in ne zaman bir **antipattern** (kötü desen) olduğunu öğreneceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir binanın güvenlik katmanları:** Bir isteğin Django'ya girişi, bir binaya girmek gibidir. Önce **turnikeler** (middleware) vardır: kimlik kartı okutma, çanta kontrolü, ısı ölçer... Her ziyaretçi sırayla bunlardan geçer (giriş), işini görür, sonra **ters sırayla** çıkışta da bazılarından geçer (çıkış damgası). Bu "soğan" (onion) düzenidir: en dış katman ilk girilir, son çıkılır. **Signal** ise binadaki yangın alarmı gibidir: "bir model kaydedildi" olayında otomatik tetiklenen gizli bir tepki. Yararlıdır ama her şeye alarm bağlarsan, bir gün neyin neden tetiklendiğini kimse bilemez.
+</Callout>
+
+## 📖 Kavram
+**Yerleşik güvenlik defaultları:**
+
+- **CSRF** (Cross-Site Request Forgery) koruması: Formlarda gizli bir token ister; başka sitenin senin adına istek göndermesini engeller. Django bunu varsayılan açık tutar.
+- **XSS** (Cross-Site Scripting) koruması: Şablon motoru (Django Templates) `{{ }}` içindeki değerleri otomatik kaçışlar → zararlı script enjeksiyonunu engeller.
+- **SQL injection** koruması: ORM, sorguları **parametreli** çalıştırır; kullanıcı girdisini SQL'e karıştırmaz.
+
+**Middleware:** Her isteğin **view'den önce** ve **yanıtın view'den sonra** geçtiği katmanlar. Kimlik, oturum, CSRF, güvenlik başlıkları hep middleware'dir. Soğan modeliyle çalışır: giriş sırasına göre işlenir, çıkışta **ters** sırayla.
+
+**Signal:** Bir olay (örn. `post_save` — bir model kaydedildi) gerçekleşince otomatik çalışan fonksiyon. Gönderen ile alıcıyı gevşek bağlar. Güçlüdür ama **gizli yan etki** ürettiği için aşırı kullanımı kodu takip edilemez yapar.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — Django ortamı ister.
+
+**Özel middleware** (yeni stil — çağrılabilir sınıf):
+
+```python
+# middleware.py
+class ZamanMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response   # kurulumda bir kez calisir
+
+    def __call__(self, request):
+        # --- view'den ONCE (giris) ---
+        request._baslangic = "..."
+        response = self.get_response(request)   # sonraki katman + view
+        # --- view'den SONRA (cikis) ---
+        response["X-Sure"] = "olculen-sure"
+        return response
+```
+
+```python
+# settings.py — sira ONEMLI (sogan katmanlari)
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",     # CSRF korumasi
+    "myapp.middleware.ZamanMiddleware",
+]
+```
+
+**Signal** (model kaydedilince otomatik iş):
+
+```python
+# signals.py
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from .models import Gonderi
+
+@receiver(post_save, sender=Gonderi)
+def gonderi_kaydedildi(sender, instance, created, **kwargs):
+    if created:
+        ...   # ornek: indeksleme / bildirim
+```
+
+<Callout type="ipucu">
+**Pro Mod:** Güvenlik defaultlarını **kapatmak** çoğu zaman hatadır. Üretimde `python manage.py check --deploy` komutu, güvenlik ayarlarındaki eksikleri (HTTPS yönlendirme, güvenli çerez, HSTS) tek tek söyler. Önce bunu çalıştır.
+</Callout>
+
+## 🔬 Adım adım
+1. **Defaultları bırak:** CSRF/XSS/SQLi korumaları varsayılan açıktır; "çalışmıyor" diye kapatma, sebebi araştır.
+2. **Middleware sırası:** `MIDDLEWARE` listesindeki **sıra** davranışı belirler. Giriş yukarıdan aşağı, çıkış aşağıdan yukarı işlenir.
+3. **Özel middleware yaz:** `__init__(get_response)` kurulumda bir kez; `__call__(request)` her istekte. `get_response(request)` çağrısının **önü** ve **sonrası** giriş/çıkış mantığıdır.
+4. **Signal'i ölçülü kullan:** Gerçekten "olay tabanlı" ve gönderenden bağımsız bir tepki için kullan. Aynı view içinde yapabileceğin işi signal'e taşıma.
+
+Tarayıcıda Django yok, ama middleware'in **soğan modelini** saf Python'la canlandırabiliriz:
+
+<PyCell code={`# Middleware "sogan" modeli:
+# istek -> M_dis.giris -> M_ic.giris -> VIEW -> M_ic.cikis -> M_dis.cikis
+iz = []
+
+def m_log(view):
+    def sar(istek):
+        iz.append("log: istek geldi (giris)")
+        yanit = view(istek)
+        iz.append("log: yanit gidiyor (cikis)")
+        return yanit
+    return sar
+
+def m_guvenlik(view):
+    def sar(istek):
+        iz.append("guvenlik: CSRF kontrol (giris)")
+        yanit = view(istek)
+        iz.append("guvenlik: X-Frame-Options eklendi (cikis)")
+        return yanit
+    return sar
+
+def view(istek):
+    iz.append("VIEW: " + istek + " islendi")
+    return "200 OK"
+
+# Zincir: m_log( m_guvenlik( view ) ) -> en dis ilk girer, son cikar
+zincir = m_log(m_guvenlik(view))
+sonuc = zincir("GET /")
+for satir in iz:
+    print(satir)
+print("->", sonuc)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**CSRF korumasını topluca kapatmak:** "Form çalışmıyor" diye view'lere `@csrf_exempt` serpiştirmek veya CSRF middleware'ini kaldırmak, siteyi CSRF saldırılarına açar. Doğru çözüm: formda `{% csrf_token %}` kullanmak; API'lerde token tabanlı kimlik doğrulama.
+</Callout>
+
+<Callout type="uyari">
+**Her şeyi signal'e bağlamak (antipattern):** İş mantığını signal'lere dağıtmak "büyü" yaratır: bir kaydı `save()` ettiğinde nelerin tetiklendiğini kimse izleyemez, test zorlaşır, sıralama belirsizleşir. **Net, doğrudan** çağrılabilen iş için view/servis fonksiyonu yaz; signal'i yalnızca gerçek gevşek-bağlı olaylar için sakla.
+</Callout>
+
+<Callout type="uyari">
+**Middleware sırasını önemsiz sanmak:** `MIDDLEWARE` listesindeki sıra yanlışsa (örn. CSRF, oturum middleware'inden önce gelirse) koruma beklendiği gibi çalışmaz. Sıra bir liste değil, bir **akış**tır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/django-guvenlik-middleware/ex1"
+  prompt="CSRF token kontrolü yaz: csrf_gecerli(oturum_token, form_token). İki token birebir eşitse True; eşit değilse VEYA biri boş ('') ise False döndür."
+  starterCode={`def csrf_gecerli(oturum_token, form_token):\n    # ikisi de dolu VE esitse True, aksi False\n    pass\n\nprint(csrf_gecerli("abc123", "abc123"))\nprint(csrf_gecerli("abc123", "xyz"))\nprint(csrf_gecerli("", ""))`}
+  tests={`assert csrf_gecerli("abc123", "abc123") is True
+assert csrf_gecerli("abc123", "xyz") is False
+assert csrf_gecerli("", "") is False
+assert csrf_gecerli("tok", "") is False`}
+  hintOnFail={`if not oturum_token or not form_token: return False; return oturum_token == form_token`}
+  solution={`def csrf_gecerli(oturum_token, form_token):\n    if not oturum_token or not form_token:\n        return False\n    return oturum_token == form_token\n\nprint(csrf_gecerli("abc123", "abc123"))\nprint(csrf_gecerli("abc123", "xyz"))\nprint(csrf_gecerli("", ""))`}
+/>
+
+## 📝 Özet
+- Django **defaultları** CSRF, XSS, SQL injection korumalarını açık getirir → kapatmadan önce iki kez düşün
+- **Middleware:** her isteğin geçtiği soğan katmanları; giriş yukarıdan, çıkış aşağıdan — **sıra önemli**
+- Özel middleware: `__init__(get_response)` bir kez, `__call__(request)` her istekte; `get_response` öncesi/sonrası giriş/çıkış
+- **Signal:** model olaylarına otomatik tepki; gevşek-bağlı gerçek olaylar için iyi, iş mantığı dağıtmak için **antipattern**
+- Üretimde `manage.py check --deploy` ile güvenlik açıklarını tara
+- Django kodu tarayıcıda çalışmaz; iç mantık saf Python'la canlandırılabilir

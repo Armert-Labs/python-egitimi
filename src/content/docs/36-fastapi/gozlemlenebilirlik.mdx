@@ -1,0 +1,155 @@
+---
+title: FastAPI Gözlemlenebilirlik
+description: "Yapılandırılmış JSON log, correlation/request ID, Prometheus metrics, OpenTelemetry tracing, Sentry"
+sidebar:
+  order: 4.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Sistemini **gözlemlenebilir** (observable — içinde ne olduğunu dışarıdan anlayabildiğin) kılacaksın. Üç sütunu öğreneceksin: **yapılandırılmış JSON log**, **metrics** (Prometheus), **tracing** (OpenTelemetry); bunları birbirine bağlayan **correlation/request ID** ve hataları toplayan **Sentry**. Amaç: "neden yavaş / neden patladı" sorusunu **tahmin değil veriyle** yanıtlamak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Hastane takibi:** Bir hastanın durumunu üç şekilde izlersin. **Loglar** hasta dosyasındaki notlardır: "saat 14:03'te ateş çıktı, ilaç verildi" — tek tek olaylar. **Metrics** monitördeki sayılardır: nabız, tansiyon, oksijen — sürekli ölçülen, grafiğe dökülen değerler. **Tracing** ise hastanın hastane içindeki yolculuğudur: acil → röntgen → laboratuvar → ameliyat; her durakta ne kadar bekledi. **Correlation ID** hastanın bileğindeki bilekliktir: tüm notları, ölçümleri ve durakları **tek bir kişiye** bağlar. Bileklik olmadan binlerce notun hangi hastaya ait olduğunu bilemezsin.
+</Callout>
+
+## 📖 Kavram
+Gözlemlenebilirliğin **üç sütunu**:
+
+| Sütun | Soruyu yanıtlar | Araç |
+|-------|-----------------|------|
+| **Logs** | "Tam olarak ne oldu?" | Yapılandırılmış JSON log |
+| **Metrics** | "Genel durum nasıl, ne kadar?" | Prometheus (counter, histogram) |
+| **Traces** | "İstek nerede yavaşladı?" | OpenTelemetry (span'ler) |
+
+**Yapılandırılmış log (structured logging):** `print("hata oldu")` aranamaz, filtrelenemez. Bunun yerine her log satırını bir **JSON nesnesi** yaparsın: `{"seviye": "error", "mesaj": "...", "request_id": "...", "sure_ms": 250}`. Log toplama araçları (Loki, ELK) bu alanlara göre arama/filtreleme yapar.
+
+**Correlation/Request ID:** Her gelen isteğe benzersiz bir kimlik atarsın (middleware'de üretilir ya da gelen `X-Request-ID` başlığından alınır). O isteğin ürettiği **tüm** loglara bu ID eklenir. Böylece bir kullanıcının tek isteğine ait tüm satırları tek aramayla bulursun. ID'yi `contextvar` ile taşırsın ki her log fonksiyonuna elle geçirmek zorunda kalma.
+
+**Metrics:** Sayısal ölçümler. **Counter** sürekli artar (toplam istek sayısı), **histogram** dağılım tutar (yanıt sürelerinin p50/p95/p99'u). Prometheus bunları periyodik toplar, Grafana grafikler.
+
+**Tracing:** Bir istek birçok adımdan geçer (DB, cache, dış API). OpenTelemetry her adımı bir **span** olarak kaydeder; toplam **trace** isteğin uçtan uca yolculuğunu ve her adımın süresini gösterir. Dağıtık sistemde "hangi servis yavaşlattı" sorusunu yanıtlar.
+
+**Sentry:** Hataları (exception + stack trace + bağlam) otomatik toplar, gruplar ve uyarı gönderir.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+import json, logging, time, uuid
+from contextvars import ContextVar
+from fastapi import FastAPI, Request
+
+app = FastAPI()
+request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+
+# JSON log formatlayici
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        return json.dumps({
+            "seviye": record.levelname,
+            "mesaj": record.getMessage(),
+            "request_id": request_id_var.get(),
+        }, ensure_ascii=False)
+
+handler = logging.StreamHandler()
+handler.setFormatter(JsonFormatter())
+log = logging.getLogger("app")
+log.addHandler(handler)
+log.setLevel(logging.INFO)
+
+# Middleware: her istege request ID ata + sure olc
+@app.middleware("http")
+async def izle(request: Request, call_next):
+    rid = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request_id_var.set(rid)
+    bas = time.perf_counter()
+    log.info("istek basladi")
+    yanit = await call_next(request)
+    sure = round((time.perf_counter() - bas) * 1000)
+    log.info(f"istek bitti sure_ms={sure}")
+    yanit.headers["X-Request-ID"] = rid     # ID'yi istemciye de don
+    return yanit
+```
+
+Prometheus metrics ve OpenTelemetry (kurulum, sözde):
+
+```python
+# Metrics: prometheus-fastapi-instrumentator tek satirla baglar
+from prometheus_fastapi_instrumentator import Instrumentator
+Instrumentator().instrument(app).expose(app)   # /metrics ucu acilir
+
+# Tracing: OpenTelemetry FastAPI'yi otomatik enstrumante eder
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+FastAPIInstrumentor.instrument_app(app)
+
+# Hata toplama: Sentry
+import sentry_sdk
+sentry_sdk.init(dsn="https://...@sentry.io/...", traces_sample_rate=0.1)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install prometheus-fastapi-instrumentator opentelemetry-instrumentation-fastapi sentry-sdk
+```
+
+`/metrics` ucunu Prometheus'a, trace'leri bir OTLP collector'a (Jaeger/Tempo) yönlendir. Log'larını JSON yap ki Loki/ELK alanlara göre arasın. Altın kural: **log + metric + trace aynı `request_id`'yi taşısın**; o zaman bir grafikte anormal bir tepe gördüğünde, ilgili log ve trace'e tek tıkla geçebilirsin. `print` ile değil `logging` ile çalış.
+</Callout>
+
+## 🔬 Adım adım
+1. Her isteğe bir **request ID** ata (üret ya da `X-Request-ID` başlığından al), `contextvar`'a koy.
+2. Log'ları **JSON** yap; her satıra `request_id`, seviye, mesaj ve ölçülen süreyi ekle.
+3. **Metrics** bağla: toplam istek (counter) ve yanıt süresi (histogram); `/metrics` ucundan Prometheus toplar.
+4. **Tracing** ekle: OpenTelemetry her adımı span olarak kaydeder; yavaş adımı görürsün.
+5. **Sentry** ile exception'ları otomatik topla, grupla, uyarı al.
+6. Üçünü aynı `request_id` ile bağla: metric'teki tepeden log'a, log'dan trace'e zıpla.
+
+Bir JSON log satırının nasıl kurulduğunu — correlation ID ile — saf Python'la görelim:
+
+<PyCell code={`import json
+
+def log_satiri(seviye, mesaj, request_id, **alanlar):
+    kayit = {"seviye": seviye, "mesaj": mesaj, "request_id": request_id}
+    kayit.update(alanlar)                # ek alanlar: yol, sure_ms, vb.
+    return json.dumps(kayit, ensure_ascii=False)
+
+rid = "req-7f3a"
+print(log_satiri("info", "istek alindi", rid, yol="/urun/5"))
+print(log_satiri("error", "db zaman asimi", rid, sure_ms=2500))
+# Ayni request_id sayesinde bu iki satir tek istege baglanir`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`print` ile loglamak ve düz metin:** `print("kullanici 7 giris yapamadi")` aranamaz, seviyesi yoktur, request'e bağlanamaz. Production'da **`logging`** kullan, çıktıyı **JSON** yap, her satıra `request_id` ekle. Düz metin loglar, sorun anında binlerce satır arasında işe yaramaz.
+</Callout>
+
+<Callout type="uyari">
+**Loga hassas veri yazmak:** Parola, token, kart numarası, kişisel veri (PII) log'a düşerse, log toplama sistemin bir sızıntı kaynağına döner. Log'lara yazmadan önce hassas alanları **maskele/çıkar**. Ayrıca trace `sample_rate`'i production'da %100 yapma — maliyet ve performans için örnekle (ör. %1-10).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/gozlemlenebilirlik/ex1"
+  prompt={`Yapilandirilmis log uret: yapilandirilmis_log(seviye, mesaj, request_id) fonksiyonu, bu uc alani iceren bir JSON metni (string) dondursun. json.dumps kullan.`}
+  starterCode={`import json\n\ndef yapilandirilmis_log(seviye, mesaj, request_id):\n    pass`}
+  tests={`import json\nciktilar = yapilandirilmis_log("info", "ok", "r1")\nassert isinstance(ciktilar, str)\nassert json.loads(ciktilar) == {"seviye": "info", "mesaj": "ok", "request_id": "r1"}`}
+  hintOnFail={`Bir sozluk kur: {"seviye": seviye, "mesaj": mesaj, "request_id": request_id}, sonra json.dumps(...) ile metne cevir.`}
+  solution={`import json\n\ndef yapilandirilmis_log(seviye, mesaj, request_id):\n    return json.dumps({"seviye": seviye, "mesaj": mesaj, "request_id": request_id})`}
+/>
+
+## 📝 Özet
+- Gözlemlenebilirliğin **üç sütunu**: logs (ne oldu), metrics (ne kadar), traces (nerede yavaşladı)
+- **Yapılandırılmış JSON log** aranabilir/filtrelenebilir; `print` ve düz metin değil `logging`
+- **Correlation/Request ID** tüm log/metric/trace'i tek isteğe bağlar; `contextvar` ile taşı
+- **Prometheus**: counter (toplam) + histogram (p50/p95/p99); `/metrics` ucundan toplanır
+- **OpenTelemetry**: her adım bir span; dağıtık sistemde darboğazı gösterir
+- **Sentry**: exception'ları otomatik toplar, gruplar, uyarır
+- Hassas veriyi (parola/token/PII) **loglama**; trace'i örnekle (sample_rate)
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install prometheus-fastapi-instrumentator sentry-sdk`

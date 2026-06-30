@@ -1,0 +1,162 @@
+---
+title: DRF Derinliği
+description: "DRF derinliği: serializer, viewset, router, permission ve throttling"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Django REST Framework'ün (DRF) omurgasını oluşturan katmanları derinlemesine öğreneceksin: **Serializer vs ModelSerializer**, **APIView vs GenericView vs ViewSet** farkı, route'ları otomatik kuran **router**, isteği kimin yapabileceğini belirleyen **permission** (izin) sınıfları ve istek sıklığını sınırlayan **throttling** (kısıtlama).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bir gümrük kapısı:** Bir API isteği, ülkeye giren bir yolcu gibidir. Önce **kimlik kontrolü** (authentication — "sen kimsin?") yapılır. Sonra **izin kapısı** (permission — "bu kapıdan geçebilir misin?") gelir. Yoğun günlerde bir de **sıra sınırı** (throttling — "saatte en fazla şu kadar kişi") vardır. İçeri girince eşyaların **beyan formuna** çevrilir (serializer — Python nesnesi ↔ JSON). DRF bu kapıların hepsini hazır verir; sen sadece hangi kuralın hangi kapıda geçerli olduğunu seçersin.
+</Callout>
+
+## 📖 Kavram
+DRF'i bir katman yığını olarak düşün:
+
+- **Serializer:** Python nesnesi ↔ JSON çeviren ve gelen veriyi **doğrulayan** katman. `serializers.Serializer` ile alanları **elle** tanımlarsın; `serializers.ModelSerializer` ise alanları doğrudan **modelden** üretir (daha az kod). ModelSerializer kolaydır ama hangi alanların açıldığını sıkı tutman gerekir.
+- **APIView vs GenericView vs ViewSet:** Üç farklı soyutlama seviyesi. `APIView` → her HTTP metodunu (`get`, `post`) **elle** yazarsın, tam kontrol. `generics.ListCreateAPIView` → liste/oluştur gibi sık desenler **hazır** gelir. `viewsets.ModelViewSet` → tüm CRUD (oluştur-oku-güncelle-sil) **tek sınıfta**.
+- **Router:** Bir `ViewSet`'i ilgili URL'lere **otomatik** bağlar; `path(...)` satırlarını elle yazmaktan kurtarır.
+- **Permission** (izin) sınıfı: İsteğin yapılıp yapılamayacağına karar verir (`IsAuthenticated`, `IsAuthenticatedOrReadOnly` veya kendi yazdığın sınıf).
+- **Throttling** (kısıtlama): Bir kullanıcının/IP'nin belli sürede kaç istek atabileceğini sınırlar (kötüye kullanım ve DoS'a karşı).
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — Django + DRF ortamı ister.
+
+**Serializer vs ModelSerializer:**
+
+```python
+from rest_framework import serializers
+from .models import Gonderi
+
+# Elle: her alani sen yazarsin (tam kontrol)
+class ElleSerializer(serializers.Serializer):
+    baslik = serializers.CharField(max_length=200)
+    def create(self, dogrulanmis):
+        return Gonderi.objects.create(**dogrulanmis)
+
+# Otomatik: alanlari modelden uretir (az kod)
+class OtoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Gonderi
+        fields = ["id", "baslik"]    # acilan alanlari acikca yaz
+```
+
+**APIView vs GenericView vs ViewSet:**
+
+```python
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import generics, viewsets
+
+class ElleView(APIView):                       # tam kontrol
+    def get(self, request):
+        return Response({"selam": "dunya"})
+
+class ListeView(generics.ListCreateAPIView):   # liste + olustur hazir
+    queryset = Gonderi.objects.all()
+    serializer_class = OtoSerializer
+
+class GonderiViewSet(viewsets.ModelViewSet):    # tum CRUD tek sinif
+    queryset = Gonderi.objects.all()
+    serializer_class = OtoSerializer
+```
+
+**Router + permission + throttling:**
+
+```python
+from rest_framework.routers import DefaultRouter
+from rest_framework.permissions import IsAuthenticatedOrReadOnly
+from rest_framework.throttling import UserRateThrottle
+
+class GonderiViewSet(viewsets.ModelViewSet):
+    queryset = Gonderi.objects.all()
+    serializer_class = OtoSerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]   # okuma herkese, yazma girise
+    throttle_classes = [UserRateThrottle]              # sik istegi sinirla
+
+router = DefaultRouter()
+router.register("gonderiler", GonderiViewSet)
+urlpatterns = router.urls    # /gonderiler/ ve /gonderiler/<id>/ otomatik
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install djangorestframework`. Throttle oranlarını `settings.py` içinde belirlersin:
+
+```python
+REST_FRAMEWORK = {
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {"user": "100/hour"},
+}
+```
+</Callout>
+
+## 🔬 Adım adım
+1. **Serializer seç:** Model verisini sunuyorsan `ModelSerializer` ile başla; özel doğrulama/şekil gerekiyorsa `Serializer`.
+2. **View seviyesini seç:** Tek özel uç nokta → `APIView`. Standart liste/CRUD → `GenericView` veya `ViewSet`.
+3. **Router bağla:** `ViewSet` için `router.register("ad", ViewSet)` → URL'ler otomatik üretilir.
+4. **Permission ekle:** `permission_classes = [...]` → kim ne yapabilir? Okuma herkese, yazma giriş yapana gibi.
+5. **Throttle ekle:** `throttle_classes = [...]` + `settings.py`'de oran → istek seli engellenir.
+
+Tarayıcıda DRF yok, ama throttling'in **iç fikrini** (sabit pencerede istek sayma) saf Python'la canlandırabiliriz:
+
+<PyCell code={`# DRF throttling: belli surede izinli istek sayisini sinirla (sabit pencere)
+def throttle_olustur(limit, pencere):
+    durum = {}   # kullanici -> [pencere_baslangici, sayac]
+    def izin_var(kullanici, simdi):
+        bas, sayac = durum.get(kullanici, [simdi, 0])
+        if simdi - bas >= pencere:    # yeni pencere basladi -> sifirla
+            bas, sayac = simdi, 0
+        sayac += 1
+        durum[kullanici] = [bas, sayac]
+        return sayac <= limit
+    return izin_var
+
+# limit=3 istek / 10 saniye
+izin_var = throttle_olustur(limit=3, pencere=10)
+for t in [0, 1, 2, 3, 11]:
+    print("t=", t, "->", izin_var("ayse", t))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**ModelSerializer'da `fields = "__all__"` kullanmak:** Bu tüm alanları (parola hash'i, gizli notlar dahil) dışarı açar. Yeni bir alan eklediğinde sessizce API'ye sızar. Alanları her zaman **açıkça listele** (`fields = ["id", "baslik"]`).
+</Callout>
+
+<Callout type="uyari">
+**Permission'ı view yerine serializer'da aramak:** İzin kontrolü `permission_classes` ile **view** katmanında yapılır, serializer'da değil. Serializer veriyi doğrular ve çevirir; "kim erişebilir" sorusu permission sınıfının işidir.
+</Callout>
+
+<Callout type="uyari">
+**Throttle'ı yapılandırmadan eklemek:** `throttle_classes = [UserRateThrottle]` yazıp `settings.py`'de `DEFAULT_THROTTLE_RATES` belirlemezsen DRF hata verir veya kısıtlama uygulanmaz. Sınıf ile oran birlikte tanımlanmalı.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/drf-derin/ex1"
+  prompt="Bir permission fonksiyonu yaz: izin_var(rol, eylem). rol 'admin' ise her eyleme True; rol 'okuyucu' ise SADECE eylem 'oku' iken True; diğer her durumda False döndür."
+  starterCode={`def izin_var(rol, eylem):\n    # admin -> her sey, okuyucu -> sadece "oku", digerleri -> False\n    pass\n\nprint(izin_var("admin", "sil"))\nprint(izin_var("okuyucu", "oku"))\nprint(izin_var("okuyucu", "sil"))`}
+  tests={`assert izin_var("admin", "sil") is True
+assert izin_var("admin", "oku") is True
+assert izin_var("okuyucu", "oku") is True
+assert izin_var("okuyucu", "sil") is False
+assert izin_var("misafir", "oku") is False`}
+  hintOnFail={`if rol == "admin": return True; if rol == "okuyucu": return eylem == "oku"; return False`}
+  solution={`def izin_var(rol, eylem):\n    if rol == "admin":\n        return True\n    if rol == "okuyucu":\n        return eylem == "oku"\n    return False\n\nprint(izin_var("admin", "sil"))\nprint(izin_var("okuyucu", "oku"))\nprint(izin_var("okuyucu", "sil"))`}
+/>
+
+## 📝 Özet
+- **Serializer:** elle alan tanımı + tam kontrol; **ModelSerializer:** alanları modelden üretir, az kod ama `fields`'i açıkça yaz
+- **APIView:** tam kontrol; **GenericView:** sık desenler hazır; **ViewSet:** tüm CRUD tek sınıf
+- **Router:** ViewSet'i URL'lere otomatik bağlar (`router.register`)
+- **Permission:** "kim erişebilir" — view katmanında (`permission_classes`)
+- **Throttling:** istek sıklığını sınırlar — sınıf + `settings.py` oranı birlikte
+- DRF kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install djangorestframework`

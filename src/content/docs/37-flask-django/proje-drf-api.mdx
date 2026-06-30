@@ -1,0 +1,192 @@
+---
+title: Proje — Çok-Kullanıcılı DRF API
+description: "Proje: serializer, permission ve throttling ile N+1-optimize çok-kullanıcılı REST API"
+sidebar:
+  order: 3.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önceki üç dersi (DRF derinliği + ORM performans + güvenlik) birleştiren gerçek bir proje kuracaksın: **çok-kullanıcılı** bir "gönderiler" REST API'si. Her kullanıcı kendi gönderisini düzenleyebilecek (permission), istek seli sınırlanacak (throttling), gizli alanlar dışarı sızmayacak (serializer) ve liste uçları **N+1'siz** (select_related) çalışacak.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Ortak bir pano (ilan tahtası):** Bir mahalle ilan panosu düşün. Herkes ilanları **okuyabilir** (herkese açık liste), ama yalnızca ilanı **asan kişi** kendi ilanını değiştirip kaldırabilir (permission). Panoya saat başı çok fazla ilan asan olmasın diye bir sınır vardır (throttling). İlanın arkasındaki kişisel notlar (telefon, adres) panoda görünmez (serializer gizler). Görevli, her ilanın sahibinin adını **tek seferde** bir listeden bakar, her ilan için ayrı deftere koşmaz (N+1 yok). Bu proje, o panonun dijital ve güvenli hâlidir.
+</Callout>
+
+## 🗺️ Plan
+1. **Modeller:** `Yazar` ve `Gonderi` (ForeignKey ile bağlı). Gönderide bir de `gizli_not` alanı (dışarı sızmamalı).
+2. **Serializer:** `gizli_not` hariç alanları açan `ModelSerializer`.
+3. **Permission:** Okuma herkese; yazma/silme yalnızca **sahibine**.
+4. **Throttling:** Kullanıcı başına saatlik istek sınırı.
+5. **N+1 optimizasyonu:** Liste sorgusunda `select_related("yazar")`.
+6. **Router:** ViewSet'i URL'lere otomatik bağla.
+
+## 🧩 Parçalar (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — Django + DRF ortamı ister.
+
+**1) Modeller:**
+
+```python
+# models.py
+from django.db import models
+
+class Yazar(models.Model):
+    ad = models.CharField(max_length=100)
+
+class Gonderi(models.Model):
+    yazar = models.ForeignKey(Yazar, on_delete=models.CASCADE, related_name="gonderiler")
+    baslik = models.CharField(max_length=200)
+    icerik = models.TextField()
+    gizli_not = models.TextField(blank=True)   # DISARI ACILMAYACAK
+```
+
+**2) Serializer (gizli alanı dışarıda bırak):**
+
+```python
+# serializers.py
+from rest_framework import serializers
+from .models import Gonderi
+
+class GonderiSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Gonderi
+        fields = ["id", "baslik", "icerik", "yazar"]   # gizli_not YOK
+```
+
+**3) Permission (sahibi ya da salt-okunur):**
+
+```python
+# permissions.py
+from rest_framework import permissions
+
+class SahibiYaDaSaltOkunur(permissions.BasePermission):
+    def has_object_permission(self, request, view, obj):
+        if request.method in permissions.SAFE_METHODS:   # GET/HEAD/OPTIONS
+            return True
+        return obj.yazar_id == request.user.id           # yazma -> sadece sahip
+```
+
+**4) ViewSet (N+1 optimizasyonu + permission + throttle):**
+
+```python
+# views.py
+from rest_framework import viewsets
+from rest_framework.throttling import UserRateThrottle
+from .models import Gonderi
+from .serializers import GonderiSerializer
+from .permissions import SahibiYaDaSaltOkunur
+
+class GonderiViewSet(viewsets.ModelViewSet):
+    queryset = Gonderi.objects.select_related("yazar").all()   # tek JOIN, N+1 yok
+    serializer_class = GonderiSerializer
+    permission_classes = [SahibiYaDaSaltOkunur]
+    throttle_classes = [UserRateThrottle]
+```
+
+**5) Router + throttle oranı:**
+
+```python
+# urls.py
+from rest_framework.routers import DefaultRouter
+from .views import GonderiViewSet
+
+router = DefaultRouter()
+router.register("gonderiler", GonderiViewSet)
+urlpatterns = router.urls
+```
+
+```python
+# settings.py
+REST_FRAMEWORK = {
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {"user": "100/hour"},
+}
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel çalıştırma):** `uv pip install django djangorestframework`. Modelleri yazıp `python manage.py makemigrations && migrate`, sonra `createsuperuser` ile kullanıcı aç ve `runserver` ile başlat. `http://127.0.0.1:8000/gonderiler/` adresinde DRF'in gezilebilir API arayüzünü görürsün.
+</Callout>
+
+## 🔬 Adım adım — API isteği yaşam döngüsü
+Tarayıcıda Django yok, ama API'nin **omurgasını** (kimlik → throttle → N+1-güvenli veri → serialize) saf Python'la uçtan uca canlandırabiliriz:
+
+<PyCell code={`# DRF API isteminin omurgasi: kimlik -> throttle -> veri -> serialize
+kullanicilar = {
+    "tok-ayse":  {"ad": "ayse",  "rol": "yazar"},
+    "tok-admin": {"ad": "admin", "rol": "admin"},
+}
+gonderiler = [
+    {"id": 1, "sahip": "ayse",  "baslik": "Merhaba", "gizli_not": "x"},
+    {"id": 2, "sahip": "admin", "baslik": "Duyuru",  "gizli_not": "y"},
+]
+
+def serialize(g):
+    # gizli_not'u DISARI ACMA
+    return {"id": g["id"], "sahip": g["sahip"], "baslik": g["baslik"]}
+
+def basit_throttle(limit):
+    sayac = {}
+    def izin(ad):
+        sayac[ad] = sayac.get(ad, 0) + 1
+        return sayac[ad] <= limit
+    return izin
+
+def api_list(token, throttle):
+    if token not in kullanicilar:              # 1) kimlik
+        return 401, "kimlik yok"
+    user = kullanicilar[token]
+    if not throttle(user["ad"]):               # 2) throttle
+        return 429, "cok fazla istek"
+    return 200, [serialize(g) for g in gonderiler]   # 3) veri + serialize
+
+th = basit_throttle(limit=2)
+print(api_list("yok-token", th))   # 401
+print(api_list("tok-ayse", th))    # 200
+print(api_list("tok-ayse", th))    # 200
+print(api_list("tok-ayse", th))    # 3. istek -> 429`} />
+
+## ✅ Kontrol Listesi
+- [ ] `Gonderi` modelinde `yazar` ForeignKey ve `gizli_not` alanı var
+- [ ] Serializer `fields` listesinde `gizli_not` **yok**
+- [ ] Permission: okuma herkese, yazma/silme sahibine
+- [ ] ViewSet queryset'inde `select_related("yazar")` var (N+1 yok)
+- [ ] `settings.py`'de throttle sınıfı **ve** oranı tanımlı
+- [ ] Router ile `/gonderiler/` URL'leri otomatik üretiliyor
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Object-level permission'ı unutmak:** Yalnızca `IsAuthenticated` koymak "giriş yapan herkes herkesin gönderisini silebilir" demektir. Sahiplik kontrolü `has_object_permission` ile **nesne düzeyinde** yapılmalı.
+</Callout>
+
+<Callout type="uyari">
+**Serializer'a `gizli_not` sızdırmak:** `fields = "__all__"` veya listeye `gizli_not` eklemek, gizli veriyi tüm API kullanıcılarına açar. Alanları daima **açıkça** ve dar tut.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/proje-drf-api/ex1"
+  prompt="Güvenli serileştirme yaz: guvenli_serialize(kayit, acik_alanlar). kayıt sözlüğünden SADECE acik_alanlar listesindeki (ve kayıtta var olan) anahtarları içeren yeni sözlük döndür. Gizli alanlar sızmasın."
+  starterCode={`def guvenli_serialize(kayit, acik_alanlar):\n    # sadece acik_alanlar listesindeki anahtarlari dondur\n    pass\n\nprint(guvenli_serialize({"id": 1, "ad": "a", "parola": "p"}, ["id", "ad"]))`}
+  tests={`assert guvenli_serialize({"id": 1, "ad": "a", "parola": "p"}, ["id", "ad"]) == {"id": 1, "ad": "a"}
+assert guvenli_serialize({"x": 1, "y": 2}, ["x"]) == {"x": 1}
+assert "parola" not in guvenli_serialize({"id": 1, "parola": "p"}, ["id"])
+assert guvenli_serialize({"id": 1}, ["id", "yok"]) == {"id": 1}`}
+  hintOnFail={`return {a: kayit[a] for a in acik_alanlar if a in kayit}`}
+  solution={`def guvenli_serialize(kayit, acik_alanlar):\n    return {a: kayit[a] for a in acik_alanlar if a in kayit}\n\nprint(guvenli_serialize({"id": 1, "ad": "a", "parola": "p"}, ["id", "ad"]))`}
+/>
+
+## 📝 Özet
+- **Çok-kullanıcılı REST API:** DRF + ORM + güvenlik tek projede birleşti
+- **Serializer:** `gizli_not` hariç alanları açar → gizli veri sızmaz
+- **Permission:** okuma herkese, yazma/silme **sahibine** (`has_object_permission`)
+- **Throttling:** kullanıcı başına saatlik sınır (`settings.py`'de sınıf + oran)
+- **N+1 optimizasyonu:** liste sorgusunda `select_related("yazar")`
+- **Router:** ViewSet'i URL'lere otomatik bağlar
+- Kod tarayıcıda çalışmaz; Pro Mod: `uv pip install django djangorestframework`

@@ -1,0 +1,156 @@
+---
+title: Cache Header'ları ve CORS
+description: "Cache-Control, ETag ve 304 ile koşullu istekler; CORS, preflight (OPTIONS) ve SameSite çerezleri"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+İki "görünmez" ama kritik HTTP konusunu öğreneceğiz. **Önbellekleme (caching) başlıkları**: `Cache-Control`, `ETag` ve `304 Not Modified` ile aynı veriyi tekrar tekrar indirmemek. Ve **CORS** (Cross-Origin Resource Sharing — kökenler arası kaynak paylaşımı): tarayıcının "bu site başka bir sitenin API'sine erişebilir mi?" kararını nasıl verdiği, **preflight** (ön uçuş) isteği ve **SameSite** çerez kuralı. Eksik bir `Cache-Control` ya da yanlış bir CORS ayarı, production'da **sessizce** hata üretir — junior'ın en sık atladığı alandır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Buzdolabındaki son kullanma tarihi:** Bir veriyi önbelleğe almak, marketten alıp **buzdolabına** koymak gibidir. `Cache-Control: max-age=3600` etiketi "bu 1 saat tazedir, tekrar markete gitme" der. **ETag** ise ürünün üstündeki bir **parmak izidir** (sürüm imzası): markete varmadan telefonla sorarsın "elimdekinin parmak izi `abc`, değişti mi?" — değişmediyse market "Aynısı, gelme!" der (**304**), boşuna taşımazsın. **CORS** ise apartman güvenliğidir: başka bir binadan gelen biri senin daireye girmek isterse, görevli önce bir **ön kontrol** (preflight) yapar — "bu kişiye izin var mı?" diye sorar; izin yoksa kapıdan çevirir.
+</Callout>
+
+## 📖 Kavram
+
+### Cache-Control
+Sunucu, yanıtına bir `Cache-Control` başlığı koyarak "bu yanıtı ne kadar saklayabilirsin?" der:
+
+| Direktif | Anlamı |
+|----------|--------|
+| `max-age=3600` | 3600 saniye taze say, tekrar sorma |
+| `no-cache` | Sakla ama **kullanmadan önce sor** (doğrula) |
+| `no-store` | Hiç saklama (hassas veri) |
+| `private` | Sadece tarayıcı saklasın (paylaşımlı önbellek/CDN değil) |
+| `public` | CDN dâhil herkes saklayabilir |
+| `must-revalidate` | Süre dolunca **mutlaka** doğrula, eskisini körlemesine kullanma |
+
+### ETag ve 304
+`ETag`, bir kaynağın o anki sürümünün **kısa imzasıdır**. Akış şöyle:
+1. İlk yanıt: `ETag: "abc123"` başlığıyla gelir, tarayıcı saklar.
+2. Sonraki istek: tarayıcı `If-None-Match: "abc123"` gönderir — "elimdeki bu, değişti mi?".
+3. Değişmediyse sunucu **gövde göndermez**, sadece `304 Not Modified` der. Tarayıcı önbellekteki kopyayı kullanır. Bant genişliği tasarrufu!
+
+(`Last-Modified` + `If-Modified-Since` aynı işi tarih ile yapar.)
+
+### CORS ve preflight
+Tarayıcının **same-origin policy** (aynı köken kuralı) güvenlik kuralı vardır: `site-a.com`'daki JavaScript, varsayılan olarak `api-b.com`'a istek atamaz. **CORS**, sunucunun "bana şu kökenden erişilebilir" demesinin yoludur.
+
+- **Basit istek** (GET, basit POST): tarayıcı isteği atar; sunucu yanıtında `Access-Control-Allow-Origin` yoksa tarayıcı **yanıtı JS'ten saklar** (istek gitse bile sonuç okunamaz).
+- **Preflight (ön uçuş):** Özel başlık (`Authorization` gibi) ya da PUT/DELETE/PATCH varsa, tarayıcı **asıl istekten önce** otomatik bir `OPTIONS` isteği atar: "şu metoda, şu başlıkla izin var mı?". Sunucu `Access-Control-Allow-Methods` / `Access-Control-Allow-Headers` ile yanıtlar. İzin varsa asıl istek gider.
+
+### SameSite çerezleri
+Çerezlerin `SameSite` özelliği, çerezin **çapraz site** isteklerde gönderilip gönderilmeyeceğini belirler: `Strict` (asla çapraz), `Lax` (üst-düzey gezinmede gönder — bugünkü tarayıcı varsayılanı), `None` (her zaman gönder ama `Secure` zorunlu). CSRF saldırılarına karşı önemli bir savunmadır.
+
+<Callout type="ipucu">
+**Authentication vs caching ayrımı:** Kullanıcıya özel (kişisel) veriyi `Cache-Control: private` ya da `no-store` ile işaretle. Yoksa paylaşımlı bir CDN, bir kullanıcının verisini başkasına servis edebilir — sessiz ve tehlikeli bir veri sızıntısı.
+</Callout>
+
+## 📄 Statik Örnek (başlık alışverişi)
+ETag ile koşullu istek, telde şöyle görünür:
+
+```http
+# 1) Ilk yanit — sunucu ETag verir
+HTTP/1.1 200 OK
+Cache-Control: max-age=60, private
+ETag: "abc123"
+
+{"id": 5, "ad": "Ayse"}
+
+# 2) Sonraki istek — tarayici elindekini sorar
+GET /users/5 HTTP/1.1
+If-None-Match: "abc123"
+
+# 3) Degismediyse — govde YOK, sadece 304
+HTTP/1.1 304 Not Modified
+ETag: "abc123"
+```
+
+Bir CORS preflight ise şöyle akar:
+
+```http
+# Tarayici ASIL istekten once otomatik OPTIONS atar
+OPTIONS /v1/orders HTTP/1.1
+Origin: https://site-a.com
+Access-Control-Request-Method: POST
+Access-Control-Request-Headers: Authorization
+
+# Sunucu izin verirse
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: https://site-a.com
+Access-Control-Allow-Methods: POST, GET, OPTIONS
+Access-Control-Allow-Headers: Authorization
+Access-Control-Max-Age: 600
+```
+
+## 🔬 Adım adım (ETag doğrulama mantığı)
+Sunucunun "304 mü, 200 mü?" kararı saf Python'la canlandırılabilir; tarayıcıda **çalışır**:
+
+<PyCell code={`import hashlib
+
+# Sunucudaki guncel kaynak
+kaynak = {"id": 5, "ad": "Ayse"}
+
+def etag_uret(veri):
+    # Icerikten kisa bir imza (parmak izi) uret
+    metin = repr(sorted(veri.items()))
+    return '"' + hashlib.md5(metin.encode()).hexdigest()[:8] + '"'
+
+def sunucu_yanit(istemci_etag):
+    guncel = etag_uret(kaynak)
+    if istemci_etag == guncel:
+        # Istemcideki kopya guncel -> govde GONDERME
+        return 304, None, guncel
+    # Farkli/yok -> tam veriyi ve yeni ETag'i ver
+    return 200, kaynak, guncel
+
+# 1) Istemcide hic kopya yok -> 200 + ETag
+kod, govde, etag = sunucu_yanit(None)
+print("Ilk istek:", kod, govde, "ETag:", etag)
+
+# 2) Istemci ayni ETag ile soruyor -> 304, bant genisligi tasarrufu
+kod2, govde2, _ = sunucu_yanit(etag)
+print("Kosullu istek:", kod2, "govde:", govde2)
+
+# 3) Kaynak degisti -> eski ETag artik tutmaz -> 200
+kaynak["ad"] = "Zeynep"
+kod3, govde3, etag3 = sunucu_yanit(etag)
+print("Degisince:", kod3, govde3, "yeni ETag:", etag3)`} />
+
+1. İlk istekte istemcide kopya yok → `200` + gövde + `ETag`.
+2. İstemci aynı `ETag` ile sorunca, içerik değişmediği için `304` döner — **gövde gönderilmez**.
+3. Kaynak değişince ETag de değişir; eski ETag artık tutmaz, sunucu `200` ile yeni veriyi yollar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Cache-Control'ü hiç koymamak:** Başlık yoksa, araya giren her önbellek (tarayıcı, CDN, proxy) **kendi kafasına göre** davranır — biri saklar, biri saklamaz. Sonuç: "bende eski veri görünüyor ama sende yeni" tarzı, yeniden üretilemeyen hayalet hatalar. Her yanıtta niyetini **açıkça** belirt: ya `no-store`, ya `max-age`, ya `private`.
+</Callout>
+
+<Callout type="uyari">
+**`Access-Control-Allow-Origin: *` ile kimlik bilgisi göndermek:** Yıldız (`*`) "herkese açık" demektir ve `credentials` (çerez/Authorization) ile **birlikte kullanılamaz** — tarayıcı reddeder. Kimlikli isteklerde joker yerine **belirli kökeni** yansıt. Ayrıca CORS bir **tarayıcı** kuralıdır, sunucu güvenliği değil: `curl` veya bir backend, CORS'a takılmadan API'ne erişebilir. CORS yetkilendirme yerine geçmez.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/cache-header-cors/ex1"
+  prompt="etag_yanit(istemci_etag, sunucu_etag) yaz: ikisi esitse 304, degilse 200 dondur. (istemci_etag None ise de 200)"
+  starterCode={`def etag_yanit(istemci_etag, sunucu_etag):\n    # esit -> 304 (Not Modified), degil -> 200\n    pass\n\nprint(etag_yanit(\"abc\", \"abc\"))\nprint(etag_yanit(\"eski\", \"yeni\"))\nprint(etag_yanit(None, \"x\"))`}
+  tests={`assert etag_yanit("abc", "abc") == 304\nassert etag_yanit("eski", "yeni") == 200\nassert etag_yanit(None, "x") == 200\nassert etag_yanit("z", "z") == 304`}
+  hintOnFail={`return 304 if istemci_etag == sunucu_etag else 200`}
+  solution={`def etag_yanit(istemci_etag, sunucu_etag):\n    return 304 if istemci_etag == sunucu_etag else 200\n\nprint(etag_yanit("abc", "abc"))\nprint(etag_yanit("eski", "yeni"))\nprint(etag_yanit(None, "x"))`}
+/>
+
+## 📝 Özet
+- **Cache-Control:** her yanıtta niyetini belirt — `max-age`, `no-store`, `private`/`public`, `must-revalidate`. Başlıksız önbellek = hayalet hatalar.
+- **ETag + If-None-Match → 304:** değişmediyse gövde göndermeden "aynısı" de; bant genişliği tasarrufu.
+- **CORS:** tarayıcının kökenler arası erişim kuralı. Özel başlık/metot varsa tarayıcı önce otomatik `OPTIONS` **preflight** atar.
+- `Allow-Origin: *` ile kimlik bilgisi **birlikte gitmez**; CORS bir tarayıcı kuralıdır, sunucu güvenliği değildir.
+- **SameSite** çerez kuralı (Strict/Lax/None) CSRF'e karşı savunmadır; varsayılan `Lax`'tır.

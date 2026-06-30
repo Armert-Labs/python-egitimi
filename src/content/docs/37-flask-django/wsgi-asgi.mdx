@@ -1,0 +1,117 @@
+---
+title: WSGI vs ASGI ve Sunucu Modeli
+description: "WSGI vs ASGI: senkron/asenkron sunucu modeli ve request context tuzakları"
+sidebar:
+  order: 3.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir Python web uygulamasının "altında ne döndüğünü" öğreneceksin: **WSGI** (senkron) ile **ASGI** (asenkron) arasındaki fark, senkron bir worker'ın neden istekte **bloke** olduğu, asenkron bir event loop'un beklemeleri nasıl **üst üste bindirdiği**, ve Flask'in **app/request context**'inin (thread-local) hangi tuzakları barındırdığı. Bunu bilmeden Flask/FastAPI/Django karşılaştırması ezbere kalır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Tek garson vs çok masaya bakan garson:** **WSGI** (senkron) bir garsonun bir masaya oturup yemek pişene kadar mutfakta **beklemesi** gibidir — o masanın yemeği gelene dek başka masaya bakamaz. Çok müşteri varsa çok garson (worker) tutarsın. **ASGI** (asenkron) ise akıllı garsondur: bir masanın siparişini mutfağa verir, yemek pişerken (I/O beklerken) gidip başka masanın siparişini alır. Tek garson, beklemeleri üst üste bindirerek çok masaya yetişir. Ama yemeği **kesmek** (CPU işi) hâlâ tek tek yapılır — orada akıllı garson da hızlanmaz.
+</Callout>
+
+## 📖 Kavram
+- **WSGI** (Web Server Gateway Interface): Python'un klasik **senkron** sunucu arayüzü. Uygulama `(environ, start_response)` alan bir fonksiyondur. Bir istek I/O'da beklerken o **worker bloke** olur; eşzamanlılık için çok sayıda worker/thread gerekir. Sunucu: `gunicorn`, `uWSGI`. Flask ve klasik Django bu modeldedir.
+- **ASGI** (Asynchronous Server Gateway Interface): Modern **asenkron** arayüz. Uygulama `(scope, receive, send)` alan bir `async` fonksiyondur. Tek bir event loop, I/O beklemelerini üst üste bindirir → az kaynakla çok eşzamanlı bağlantı. Sunucu: `uvicorn`, `hypercorn`. FastAPI ve async Django bu modeldedir. WebSocket gibi uzun-ömürlü bağlantıları da destekler.
+- **Senkron vs asenkron kazanç:** Async, **I/O-ağırlıklı** işte (DB/ağ beklemesi) parlar. Saf **CPU-ağırlıklı** işte fayda etmez (hesap yine sırayla yapılır).
+- **App/request context (Flask):** Flask, `request` ve `g` gibi nesneleri **thread-local** (her iş parçacığına özel) bir "context" üzerinden sunar. Bu nesnelere yalnızca bir istek işlenirken erişebilirsin; context dışında erişmek "working outside of request context" hatası verir.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek sunucu ister; ama her iki arayüzün iskeleti budur.
+
+**WSGI uygulaması (senkron):**
+
+```python
+# wsgi_app.py — (environ, start_response) alir, BLOKE calisir
+def wsgi_app(environ, start_response):
+    start_response("200 OK", [("Content-Type", "text/plain")])
+    return [b"Merhaba WSGI"]
+```
+
+**ASGI uygulaması (asenkron):**
+
+```python
+# asgi_app.py — async; scope/receive/send ile calisir
+async def asgi_app(scope, receive, send):
+    await send({"type": "http.response.start", "status": 200,
+                "headers": [(b"content-type", b"text/plain")]})
+    await send({"type": "http.response.body", "body": b"Merhaba ASGI"})
+```
+
+Çalıştırma (terminalde):
+
+```bash
+gunicorn wsgi_app:wsgi_app      # WSGI sunucusu (senkron)
+uvicorn asgi_app:asgi_app       # ASGI sunucusu (asenkron)
+```
+
+<Callout type="uyari">
+**Flask context tuzağı:** Flask'te `request` nesnesine yalnızca bir istek işlenirken erişebilirsin. Bir arka plan thread'inden veya istek dışı bir koddan `request.args` okumaya çalışırsan `RuntimeError: Working outside of request context` alırsın. Veriyi context içindeyken **kopyalayıp** geçir.
+</Callout>
+
+## 🔬 Adım adım
+1. **Modeli tanı:** Uygulaman senkron mu (WSGI) async mı (ASGI)? Flask → WSGI; FastAPI → ASGI; Django → ikisi de (klasik WSGI, async için ASGI).
+2. **Sunucuyu eşle:** WSGI uygulamasını `gunicorn`, ASGI uygulamasını `uvicorn` ile çalıştır. Yanlış eşleme (`gunicorn` ile saf async app) çalışmaz.
+3. **İş profilini gör:** Çok sayıda eşzamanlı, I/O-bekleyen istek mi? → ASGI/async kazandırır. Ağır CPU hesabı mı? → async fayda etmez, daha çok worker/işlem gerekir.
+4. **Context'e dikkat (Flask):** `request`/`g` thread-local'dir; istek dışında erişme. Async kodda da context'in doğru taşındığından emin ol.
+
+Tarayıcıda gerçek sunucu yok, ama senkron vs asenkron sürenin **iç fikrini** kaba bir zaman modeliyle görebiliriz:
+
+<PyCell code={`# Her istek: biraz CPU isi + biraz I/O bekleme.
+# BASITLESTIRME: tek worker varsayimi.
+def sync_sure(istekler):
+    # WSGI: bir istek I/O'da beklerken worker BLOKE -> sirayla
+    return sum(cpu + io for cpu, io in istekler)
+
+def async_sure(istekler):
+    # ASGI: CPU sirayla AMA I/O beklemeleri ust uste biner
+    toplam_cpu = sum(cpu for cpu, io in istekler)
+    en_uzun_io = max(io for cpu, io in istekler)
+    return toplam_cpu + en_uzun_io
+
+# (cpu_ms, io_ms) — cogu istek I/O agirlikli (DB/ag bekler)
+istekler = [(5, 100), (5, 120), (5, 90), (5, 110)]
+print("senkron (WSGI): ", sync_sure(istekler), "ms")
+print("asenkron (ASGI):", async_sure(istekler), "ms")`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Async her zaman hızlıdır" yanılgısı:** Async yalnızca **I/O beklemesi** üst üste binebildiğinde kazandırır. CPU-ağırlıklı işte (büyük hesap, görüntü işleme) async hiçbir şey hızlandırmaz; hatta tek event loop'u bloke edip her şeyi yavaşlatabilir. Önce işin profilini çıkar.
+</Callout>
+
+<Callout type="uyari">
+**WSGI uygulamasını ASGI sunucusuna (veya tersine) yanlış bağlamak:** Senkron bir WSGI uygulamasını saf async beklentisiyle çalıştırmak veya async bir uygulamayı `gunicorn`'un senkron worker'ıyla koşmak sorun çıkarır. Arayüz ile sunucuyu eşle (gerekirse `gunicorn -k uvicorn.workers.UvicornWorker` gibi köprü worker'lar kullan).
+</Callout>
+
+<Callout type="uyari">
+**Thread-local context'e istek dışından erişmek:** Flask'te `request`/`g`'yi bir thread havuzundan, zamanlanmış işten veya istek bittikten sonra okumaya çalışmak context hatası verir. Gerekli değerleri context içindeyken sade değişkenlere kopyala.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/wsgi-asgi/ex1"
+  prompt="ASGI modelinin toplam süresini hesapla: async_sure(istekler). istekler = [(cpu, io), ...] listesidir. Sonuç = tüm cpu'ların toplamı + en uzun io."
+  starterCode={`def async_sure(istekler):\n    # toplam cpu + en uzun io\n    pass\n\nprint(async_sure([(5, 100), (5, 120)]))`}
+  tests={`assert async_sure([(5, 100), (5, 120)]) == 130
+assert async_sure([(10, 50)]) == 60
+assert async_sure([(1, 1), (1, 1), (1, 1)]) == 4`}
+  hintOnFail={`toplam_cpu = sum(c for c, io in istekler); en_uzun = max(io for c, io in istekler); return toplam_cpu + en_uzun`}
+  solution={`def async_sure(istekler):\n    toplam_cpu = sum(cpu for cpu, io in istekler)\n    en_uzun_io = max(io for cpu, io in istekler)\n    return toplam_cpu + en_uzun_io\n\nprint(async_sure([(5, 100), (5, 120)]))`}
+/>
+
+## 📝 Özet
+- **WSGI:** senkron arayüz (`environ, start_response`); worker istekte **bloke** olur → eşzamanlılık için çok worker. Sunucu: `gunicorn`. Flask, klasik Django.
+- **ASGI:** asenkron arayüz (`scope, receive, send`); event loop I/O beklemelerini **üst üste bindirir** → az kaynakla çok bağlantı + WebSocket. Sunucu: `uvicorn`. FastAPI, async Django.
+- Async kazancı **I/O-ağırlıklı** işte; saf CPU işinde fayda yok
+- **Flask context:** `request`/`g` thread-local'dir; istek dışında erişmek "working outside of request context" hatası verir
+- Arayüz ile sunucuyu **eşle**; sunucu kodu tarayıcıda çalışmaz

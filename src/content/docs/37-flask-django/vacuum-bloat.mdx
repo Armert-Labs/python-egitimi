@@ -1,0 +1,110 @@
+---
+title: PostgreSQL VACUUM, Bloat ve Uzun Transaction
+description: PostgreSQL'de VACUUM, tablo bloat ve uzun transaction'ın tabloyu nasıl şişirdiği
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Veritabanım neden durduk yere şişiyor?" sorusunun cevabını öğreneceksin: PostgreSQL'in **MVCC** (çok sürümlü eşzamanlılık) modeli, her güncellemenin nasıl **ölü satır** (dead tuple) bıraktığı, **VACUUM**'un bu ölüleri nasıl temizlediği ve **uzun süren bir transaction**'ın bu temizliği nasıl engelleyerek **bloat**'a (şişme) yol açtığı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Defterde silmeden üstünü çizmek:** PostgreSQL bir satırı güncellerken eski hâli **silmez** — üstünü çizip (ölü işaretler) bir alt satıra yenisini yazar. Bunu yapmasının sebebi: o an o satırı okuyan başkaları eski hâli görmeye devam edebilsin (kimse yarım veri görmesin). Zamanla defter, üstü çizili satırlarla dolar = **bloat**. **VACUUM**, "artık kimsenin bakmadığı çizili satırların yerini boşalt, tekrar kullanılabilir yap" diyen temizlikçidir. Ama biri defteri **saatlerce açık tutup okuyorsa** (uzun transaction), temizlikçi o satırlara dokunamaz — "belki hâlâ lazım" der. Sonuç: defter şişmeye devam eder.
+</Callout>
+
+## 📖 Kavram
+- **MVCC** (Multi-Version Concurrency Control): Aynı satırın birden çok **sürümü** olabilir. Okuyucular kilitlenmeden tutarlı veri görür çünkü herkes kendi **anlık görüntüsündeki** (snapshot) sürümü okur.
+- **Ölü satır** (dead tuple): Bir `UPDATE` veya `DELETE` sonrası artık kimsenin görmediği eski sürüm. Yer kaplar ama veri taşımaz.
+- **Bloat** (şişme): Tablonun/indexin, içindeki canlı veriden **çok daha büyük** olması. Ölü satırlar temizlenmediğinde birikir; disk ve sorgu maliyeti artar.
+- **VACUUM:** Ölü satırların yerini geri kazanan bakım işlemi. **Autovacuum** bunu otomatik, arka planda yapar. (`VACUUM FULL` ise tabloyu tamamen yeniden yazar ama tabloyu kilitler — dikkatli kullanılır.)
+- **Uzun transaction tuzağı:** VACUUM, **en eski açık transaction**'ın görebileceği hiçbir ölü satırı temizleyemez ("belki o işlem hâlâ görüyor"). Saatlerce açık kalan bir transaction, kendisinden sonra üretilen tüm ölülerin temizlenmesini bloke eder → bloat birikir.
+
+## 📄 Örnek (komutlar — referans)
+
+Aşağıdaki komutlar PostgreSQL ortamında çalışır (**tarayıcıda değil**):
+
+```sql
+-- Tabloyu elle temizle ve istatistik guncelle
+VACUUM ANALYZE gonderi;
+
+-- En eski calisan/acik islemleri gor (uzun transaction avi)
+SELECT pid, state, now() - xact_start AS sure
+FROM pg_stat_activity
+ORDER BY xact_start;
+
+-- Olu satir sayisi ve son autovacuum zamani
+SELECT relname, n_live_tup, n_dead_tup, last_autovacuum
+FROM pg_stat_user_tables
+ORDER BY n_dead_tup DESC;
+```
+
+<Callout type="ipucu">
+**Pro Mod (gerçek ölçüm):** Bloat'ı düşürmenin ilk adımı **uzun transaction avlamaktır**. `idle in transaction` durumunda saatlerce bekleyen bir bağlantı çoğu bloat'ın sebebidir. `idle_in_transaction_session_timeout` ayarıyla bu bağlantılar otomatik kapatılabilir. Yoğun güncellenen tablolarda autovacuum'u **daha agresif** ayarlamak (`autovacuum_vacuum_scale_factor` düşür) gerekebilir.
+</Callout>
+
+## 🔬 Adım adım
+1. **Güncelleme ölü üretir:** Her `UPDATE`, eski sürümü ölü bırakır, yeni sürüm ekler. Çok güncellenen tabloda ölüler hızla birikir.
+2. **Autovacuum devreye girer:** Ölü oranı eşiği geçince autovacuum tabloyu temizler, yeri tekrar kullanılabilir yapar.
+3. **Uzun transaction engeller:** Açık bir transaction varsa, VACUUM onun görebileceği ölüleri **atlamak** zorundadır → temizlenemeyen ölüler birikir.
+4. **Bloat büyür:** Temizlenemeyen ölüler tablo boyutunu şişirir; sorgular daha çok sayfa okur, yavaşlar.
+5. **Çözüm:** Uzun/atıl transaction'ları bul ve kapat; autovacuum'u yoğun tablolara göre ayarla; aşırı durumda planlı `VACUUM FULL`.
+
+Bu mekanizmayı saf Python'la canlandıralım — uzun transaction'ın bloat'ı nasıl kilitlediğini görelim:
+
+<PyCell code={`# Her UPDATE 1 olu surum birakir. VACUUM olu surumleri geri kazanir.
+# AMA acik bir uzun transaction varsa, olulerin bir kismi temizlenemez.
+def tablo_durumu(canli, guncelleme, vacuum, uzun_islem):
+    olu = guncelleme
+    if vacuum and not uzun_islem:
+        olu = 0                  # vacuum hepsini geri kazanir
+    elif vacuum and uzun_islem:
+        olu = guncelleme // 2    # bir kismi hala "gorunur" -> temizlenemez
+    toplam = canli + olu
+    bloat = round(toplam / canli, 2)
+    return {"canli": canli, "olu": olu, "boyut": toplam, "bloat_orani": bloat}
+
+# 100 canli satir, 80 guncelleme
+print("vacuum yok:          ", tablo_durumu(100, 80, False, False))
+print("vacuum var:          ", tablo_durumu(100, 80, True,  False))
+print("vacuum + uzun islem: ", tablo_durumu(100, 80, True,  True))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`idle in transaction` bağlantıları unutmak:** Bir transaction açıp `COMMIT`/`ROLLBACK` yapmadan saatlerce bekleyen kod (örneğin kullanıcı girdisini transaction içinde beklemek), tüm autovacuum'u bloke eder. Transaction'ları **kısa tut**; kullanıcı beklerken transaction açık tutma.
+</Callout>
+
+<Callout type="uyari">
+**`VACUUM FULL`'ü canlı sistemde rastgele çalıştırmak:** `VACUUM FULL` tabloyu yeniden yazar ve süresince **tabloyu kilitler** (kimse yazamaz/okuyamaz). Yoğun saatte çalıştırmak kesintiye yol açar. Normal `VACUUM` (veya autovacuum) çoğu durumda yeterlidir.
+</Callout>
+
+<Callout type="uyari">
+**Autovacuum'u kapatmak:** "Yavaşlatıyor" diye autovacuum'u kapatmak felakettir; ölüler sonsuza dek birikir, tablo şişer ve sonunda çok daha pahalı bir temizlik gerekir. Çözüm kapatmak değil, **doğru ayarlamaktır**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/vacuum-bloat/ex1"
+  prompt="bloat_orani(canli, olu) yaz: (canli + olu) / canli oranını 2 ondalığa yuvarlayarak döndür. canli 0 ise 0.0 döndür (sıfıra bölme yok)."
+  starterCode={`def bloat_orani(canli, olu):\n    # canli 0 ise 0.0; degilse (canli+olu)/canli, 2 ondalik\n    pass\n\nprint(bloat_orani(100, 0))\nprint(bloat_orani(100, 100))`}
+  tests={`assert bloat_orani(100, 0) == 1.0
+assert bloat_orani(100, 100) == 2.0
+assert bloat_orani(100, 50) == 1.5
+assert bloat_orani(0, 5) == 0.0`}
+  hintOnFail={`if canli == 0: return 0.0; return round((canli + olu) / canli, 2)`}
+  solution={`def bloat_orani(canli, olu):\n    if canli == 0:\n        return 0.0\n    return round((canli + olu) / canli, 2)\n\nprint(bloat_orani(100, 0))\nprint(bloat_orani(100, 100))`}
+/>
+
+## 📝 Özet
+- **MVCC:** her satırın birden çok sürümü olabilir; okuyucular kilitlenmeden tutarlı veri görür
+- Her `UPDATE`/`DELETE` bir **ölü satır** bırakır; temizlenmezse **bloat** birikir
+- **VACUUM/autovacuum** ölü satırların yerini geri kazanır
+- **Uzun/atıl transaction**, görebileceği ölülerin temizlenmesini bloke eder → bloat'ın bir numaralı sebebi
+- Çözüm: transaction'ları kısa tut, `idle in transaction`'ları avla, autovacuum'u doğru ayarla
+- Komutlar tarayıcıda çalışmaz; ölçüm için `pg_stat_activity` ve `pg_stat_user_tables`

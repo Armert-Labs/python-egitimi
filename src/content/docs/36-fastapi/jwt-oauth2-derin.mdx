@@ -1,0 +1,152 @@
+---
+title: "JWT ve OAuth2 Derinliği: alg:none, exp ve Refresh Rotation"
+description: "alg none tuzağı, imza ve exp doğrulama, refresh token rotation, Authorization Code + PKCE"
+sidebar:
+  order: 3.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+JWT ve OAuth2'yi **güvenli** kullanmayı öğreneceksin: en meşhur açık olan **`alg:none` tuzağı**, imza ve **`exp`** (son kullanma) doğrulamasının neden zorunlu olduğu, **refresh token rotation** (yenileme jetonunu her kullanımda değiştirme) ve modern tarayıcı/mobil akışı olan **Authorization Code + PKCE**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Mühürlü davetiye ve vestiyer fişi:** JWT, üzerine adın yazılı **mühürlü bir davetiyedir**. Kapıdaki görevli mührün gerçek olup olmadığına bakar. Ama bazı görevliler tembeldir: davetiyenin üstünde "mühür tipi: yok" yazıyorsa mühüre hiç bakmadan içeri alır — işte `alg:none` tuzağı budur, saldırgan davetiyeyi kendi yazar. **Refresh token** ise vestiyer fişin gibidir: kısa ömürlü davetiyen (access token) bitince onu uzatmaya yarar. Akıllı vestiyer, fişi her kullandığında **eskisini yırtıp yenisini verir** (rotation) — böylece fişin kopyalandıysa, ikinci kullanan yakalanır.
+</Callout>
+
+## 📖 Kavram
+**JWT iki türde imzalanabilir:** simetrik (`HS256`, tek gizli anahtar) veya asimetrik (`RS256`, özel anahtarla imzala / açık anahtarla doğrula). Doğrulama yaparken **mutlaka** algoritmayı sen belirlersin:
+
+- **`alg:none` tuzağı:** Saldırgan token'ın header'ındaki `alg` alanını `none` yapar ve imzayı siler. Kütüphane "algoritma yok demiş, o halde imzayı kontrol etmeyeyim" derse, saldırgan istediği kullanıcı adına token üretir. **Çözüm:** `decode(..., algorithms=["HS256"])` diye **izin verilen listeyi sen ver**; `none` asla listede olmasın.
+- **`exp` doğrulama:** Token'a son kullanma koymazsan, çalınan bir token sonsuza dek geçerlidir. `exp` koy ve doğrulayıcı süreyi kontrol etsin.
+- **`aud` / `iss`:** Token kimin için (`aud`) ve kim tarafından (`iss`) üretildi — yanlış servise ait token'ı reddetmek için doğrula.
+
+**İki jetonlu yapı:**
+
+| Jeton | Ömür | İş |
+|-------|------|----|
+| **Access token** | Kısa (5-15 dk) | Her istekte gönderilir, kaynağa erişir |
+| **Refresh token** | Uzun (gün/hafta) | Access bitince yenisini almak için |
+
+**Refresh token rotation:** Her yenilemede eski refresh iptal edilir, yeni bir tane verilir. Eğer iptal edilmiş bir refresh tekrar kullanılırsa = çalınmış demektir → o kullanıcının tüm oturumlarını kapat (revocation).
+
+**Authorization Code + PKCE:** Tarayıcı/mobil uygulamalar gizli anahtar saklayamaz. PKCE (Proof Key for Code Exchange) bunu çözer: istemci rastgele bir `code_verifier` üretir, onun **hash'ini** (`code_challenge`) gönderir; token alırken ham `verifier`'ı gösterir. Araya giren biri kodu çalsa bile `verifier`'ı bilemez.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+from datetime import datetime, timezone, timedelta
+from jose import jwt, JWTError
+
+GIZLI = "ortam-degiskeninden-gelir"   # asla koda gomme
+ALGO = "HS256"
+
+def access_uret(kullanici):
+    payload = {
+        "sub": kullanici,
+        "type": "access",
+        "iss": "benim-servis",
+        "aud": "benim-istemci",
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+    }
+    return jwt.encode(payload, GIZLI, algorithm=ALGO)
+
+def dogrula(token):
+    try:
+        # KRITIK: algorithms listesini SEN ver -> alg:none reddedilir
+        veri = jwt.decode(
+            token, GIZLI,
+            algorithms=[ALGO],            # 'none' burada YOK
+            audience="benim-istemci",     # aud dogrulanir
+            issuer="benim-servis",        # iss dogrulanir
+            options={"require": ["exp", "sub"]},  # exp zorunlu
+        )
+        return veri["sub"]
+    except JWTError:
+        return None   # FastAPI'de HTTPException(401) firlatilir
+```
+
+Refresh rotation mantığı (sözde kod):
+
+```python
+# Veritabaninda her refresh token'in bir kaydi ve 'iptal' bayragi var
+def refresh_kullan(refresh_token, db):
+    kayit = db.refresh_bul(refresh_token)
+    if kayit is None or kayit.iptal:
+        # iptal edilmis token tekrar kullanildi -> CALINMIS!
+        db.kullanicinin_tum_oturumlarini_kapat(kayit.kullanici)
+        raise PermissionError("Refresh token yeniden kullanildi")
+    db.iptal_et(refresh_token)                    # eskiyi yak
+    return access_uret(kayit.kullanici), db.yeni_refresh(kayit.kullanici)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install "python-jose[cryptography]" fastapi uvicorn
+```
+
+Test için kendi token'ını üret, sonra header'ını elle `none` yapıp tekrar göndererek doğrulayıcının **reddettiğini** doğrula. Asimetrik (`RS256`) kullanıyorsan: imzayı **özel** anahtarla at, doğrulamayı **açık** anahtarla yap; açık anahtarı paylaşmak güvenlidir. Gizli anahtarı `.env` veya bir secret manager'da tut.
+</Callout>
+
+## 🔬 Adım adım
+1. Token'ı doğrularken `algorithms=[...]` listesini **sen** belirle; `none` asla içinde olmasın → `alg:none` tuzağı kapanır.
+2. `exp`'i zorunlu kıl ve kontrol et → çalınan token kısa sürede ölür.
+3. `aud`/`iss` doğrula → başka servise ait token kabul edilmez.
+4. Access kısa, refresh uzun ömürlü olsun; access her istekte, refresh sadece yenilemede gönderilsin.
+5. Her yenilemede refresh'i **döndür** (rotation) ve eskisini iptal et.
+6. İptal edilmiş bir refresh tekrar gelirse = hırsızlık → kullanıcının tüm oturumlarını kapat.
+7. Tarayıcı/mobil için **Authorization Code + PKCE** kullan; gizli anahtar istemcide durmaz.
+
+Doğrulayıcının karar mantığını saf Python'la canlandıralım:
+
+<PyCell code={`# JWT dogrulama karari (kutuphane yok, sadece mantik)
+def jwt_dogrula(token, simdi):
+    # token: {"alg":..., "imza_gecerli":bool, "exp":int}
+    if token["alg"] == "none":
+        return "reddet: alg none tuzagi"
+    if not token["imza_gecerli"]:
+        return "reddet: imza tutmuyor"
+    if token["exp"] <= simdi:
+        return "reddet: suresi gecmis"
+    return "kabul"
+
+print(jwt_dogrula({"alg": "none", "imza_gecerli": True, "exp": 100}, simdi=50))
+print(jwt_dogrula({"alg": "HS256", "imza_gecerli": False, "exp": 100}, simdi=50))
+print(jwt_dogrula({"alg": "HS256", "imza_gecerli": True, "exp": 30}, simdi=50))
+print(jwt_dogrula({"alg": "HS256", "imza_gecerli": True, "exp": 100}, simdi=50))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`decode` çağrısında `algorithms` vermemek veya `verify=False`:** Bazı kütüphanelerde algoritma listesi vermezsen token'ın kendi `alg`'ına güvenilir — bu da `alg:none` saldırısının kapısıdır. Her zaman izin verilen algoritmaları açıkça sayar, asla `none` koymazsın. İmza/`exp` doğrulamasını "geçici olarak" kapatma; o "geçici" production'a sızar.
+</Callout>
+
+<Callout type="uyari">
+**JWT'yi `localStorage`'da tutmak:** Tarayıcıda token'ı `localStorage`'a koyarsan bir XSS açığı tüm token'ları çalar. Mümkünse access token'ı bellekte, refresh token'ı **`HttpOnly` + `Secure` + `SameSite`** cookie'de tut. Ayrıca JWT'yi sunucu tarafında **iptal edemezsin** (imza geçerli oldukça geçerlidir) — bu yüzden access ömrü kısa olmalı; gerçek iptal refresh/oturum katmanında yapılır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/jwt-oauth2-derin/ex1"
+  prompt={`token_karari(token, simdi) yaz. token bir sozluk: {"alg", "imza_gecerli", "exp"}. Sirayla kontrol et: alg "none" ise "reddet: alg", imza_gecerli False ise "reddet: imza", exp <= simdi ise "reddet: sure", hepsi gecerse "kabul" dondur.`}
+  starterCode={`def token_karari(token, simdi):\n    pass`}
+  tests={`assert token_karari({"alg": "none", "imza_gecerli": True, "exp": 100}, 50) == "reddet: alg"\nassert token_karari({"alg": "HS256", "imza_gecerli": False, "exp": 100}, 50) == "reddet: imza"\nassert token_karari({"alg": "HS256", "imza_gecerli": True, "exp": 40}, 50) == "reddet: sure"\nassert token_karari({"alg": "HS256", "imza_gecerli": True, "exp": 100}, 50) == "kabul"`}
+  hintOnFail={`Kontrolleri sirayla yap: once alg none mi, sonra imza, sonra exp <= simdi. Hepsi gecerse "kabul".`}
+  solution={`def token_karari(token, simdi):\n    if token["alg"] == "none":\n        return "reddet: alg"\n    if not token["imza_gecerli"]:\n        return "reddet: imza"\n    if token["exp"] <= simdi:\n        return "reddet: sure"\n    return "kabul"`}
+/>
+
+## 📝 Özet
+- **`alg:none` tuzağı:** doğrularken `algorithms=[...]` listesini sen ver, `none` asla içinde olmasın
+- **`exp` zorunlu**, `aud`/`iss` doğrula; imza/`exp` kontrolünü asla kapatma
+- **Access** kısa ömürlü (5-15 dk), **refresh** uzun ömürlü; rolleri ayrı
+- **Refresh rotation:** her yenilemede eski refresh'i iptal et, yeni ver
+- İptal edilmiş refresh tekrar gelirse = çalınmış → tüm oturumları kapat (revocation)
+- Tarayıcı/mobil için **Authorization Code + PKCE**; gizli anahtar istemcide durmaz
+- JWT'yi `localStorage` yerine `HttpOnly` cookie'de tut; gizli anahtar `.env`/secret manager'da
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install "python-jose[cryptography]" fastapi uvicorn`

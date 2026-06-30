@@ -1,0 +1,95 @@
+---
+title: "Index, Sorgu Planı ve EXPLAIN"
+description: "B-tree, composite leftmost-prefix, covering/partial index ve EXPLAIN ile plan okuma"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yavaş sorguyu teşhis edip hızlandırmayı öğreneceksin: **index** nedir (B-tree), **composite index** (çok sütunlu) ve **leftmost-prefix** kuralı, **covering** ve **partial** index, ve en önemlisi **EXPLAIN** (sorgu planını okuma) ile veritabanının tabloyu **tarayacağını mı (SCAN)** yoksa indexle **arayacağını mı (SEARCH)** görmek.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kitabın arkasındaki dizin:** 800 sayfalık bir kitapta "MVCC" kelimesini arıyorsun. Index yoksa **her sayfayı** baştan sona okursun (full table scan). Kitabın arkasındaki **dizin** (index) ise harf sırasına dizilmiştir: "M" harfine atlarsın, "MVCC: s. 412" yazar, doğrudan o sayfaya gidersin. **B-tree index** veritabanının bu sıralı dizinidir. Ama dikkat: her yeni kelime eklendiğinde dizini de güncellemek gerekir — yani index okumayı hızlandırır, **yazmayı biraz yavaşlatır** ve yer kaplar. O yüzden "her şeye index" değil, **doğru** index.
+</Callout>
+
+## 📖 Kavram
+- **B-tree index:** değerleri **sıralı** tutan ağaç yapısı. Eşitlik (`=`), aralık (`<`, `>`, `BETWEEN`) ve `ORDER BY` için kullanılır.
+- **SCAN vs SEARCH:** `EXPLAIN`'de **SCAN** = tüm tabloyu okur (yavaş, büyük tabloda felaket); **SEARCH ... USING INDEX** = doğrudan ilgili satırlara gider (hızlı).
+- **Composite index (çok sütunlu)** ve **leftmost-prefix:** `(a, b)` indexi `WHERE a = ?`, `WHERE a = ? AND b = ?` için işe yarar; ama **sadece** `WHERE b = ?` için **yaramaz** (soldan başlamak zorundasın — telefon rehberi soyada göre değil ada göre dizilidir).
+- **Covering index:** sorgunun ihtiyacı olan **tüm** sütunlar indexte varsa, veritabanı asıl tabloya hiç gitmez — sadece indexten okur (çok hızlı).
+- **Partial index:** sadece bir koşulu sağlayan satırları indeksler (`WHERE aktif = true`) — daha küçük, daha hızlı.
+
+## 📄 Canlı Örnek — EXPLAIN ile SCAN → SEARCH
+Aşağıda `sqlite3`'te `EXPLAIN QUERY PLAN` ile index'ten **önce** ve **sonra** planın nasıl değiştiğini canlı görüyoruz:
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE siparis (id INTEGER PRIMARY KEY, musteri_id INTEGER, tutar REAL)")
+cur.executemany("INSERT INTO siparis (musteri_id, tutar) VALUES (?, ?)",
+                [(i % 100, i * 1.5) for i in range(5000)])
+conn.commit()
+
+def plan(sql):
+    cur.execute("EXPLAIN QUERY PLAN " + sql)
+    return " | ".join(row[-1] for row in cur.fetchall())  # son sutun: plan acikla
+
+sorgu = "SELECT * FROM siparis WHERE musteri_id = 42"
+print("Index YOK:", plan(sorgu))          # SCAN siparis  (tum tabloyu okur)
+
+cur.execute("CREATE INDEX ix_musteri ON siparis (musteri_id)")
+print("Index VAR:", plan(sorgu))          # SEARCH ... USING INDEX ix_musteri
+
+# Covering index: sorgunun istedigi sutunlar (musteri_id, tutar) indexte
+cur.execute("CREATE INDEX ix_kapsayan ON siparis (musteri_id, tutar)")
+print("Covering :", plan("SELECT tutar FROM siparis WHERE musteri_id = 42"))
+
+# Leftmost-prefix: (musteri_id, tutar) indexi SADECE tutar icin ise YARAMAZ
+print("Yalniz tutar:", plan("SELECT * FROM siparis WHERE tutar = 63.0"))  # tekrar SCAN
+cur.close(); conn.close()`} />
+
+## 🔬 Adım adım
+1. **Yavaş sorguyu bul:** Üretimde log/`pg_stat_statements` ya da uygulama metriği ile en yavaş sorguları tespit et.
+2. **EXPLAIN çek:** `EXPLAIN ANALYZE SELECT ...` (PostgreSQL) gerçek süreyi ve satır sayısını gösterir. **SCAN** görüyorsan büyük tabloda alarm.
+3. **`WHERE`/`JOIN`/`ORDER BY` sütunlarına bak:** Filtreleme ve birleştirme yaptığın sütunlar index adayıdır.
+4. **Composite sırasını doğru kur:** En seçici / en çok eşitlikle filtrelenen sütun **başa**. Leftmost-prefix kuralını hatırla.
+5. **Tekrar EXPLAIN:** Index sonrası **SEARCH** görmelisin. Görmüyorsan index kullanılmıyordur (tip uyuşmazlığı, fonksiyon sarması vb.).
+
+<Callout type="ipucu">
+**Pro Mod:** PostgreSQL'de `EXPLAIN (ANALYZE, BUFFERS) SELECT ...` gerçek çalıştırıp süre + okunan blok verir. `WHERE lower(email) = ?` gibi sütunu **fonksiyona sarmak** normal index'i devre dışı bırakır — bunun için **functional index** (`CREATE INDEX ... ON t (lower(email))`) gerekir. Sık ama küçük bir alt küme sorguluyorsan **partial index** (`... WHERE aktif`) hem küçük hem hızlıdır.
+</Callout>
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Her şeye index" anti-pattern:** Her sütuna index koymak yazmayı (`INSERT/UPDATE/DELETE`) yavaşlatır, disk ve bellek yer, ve planlayıcıyı şaşırtabilir. Index, **okuma kazancı** ile **yazma maliyeti** arasında bir takastır. Sadece gerçekten filtrelenen/birleştirilen/sıralanan sütunlara, ölçerek koy.
+</Callout>
+
+<Callout type="uyari">
+**Composite index'i yanlış sırayla kurmak:** `(a, b)` indexi `WHERE b = ?` (tek başına `b`) için **kullanılmaz** — leftmost-prefix. Sorgularını incele: en sık birlikte ve eşitlikle filtrelenen sütunu başa koy. Ayrıca sütunu `WHERE`'de fonksiyona sararsan (`date(col)`, `lower(col)`) düz index devre dışı kalır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/index-explain/ex1"
+  prompt="Leftmost-prefix kurali: index_kullanir_mi(index_sutunlari, sorgu_sutunlari) -> sorgu, index'in SOLDAN baslayan bir on-ekini kullaniyorsa True. sonuc = index_kullanir_mi(['a','b'], ['b'])."
+  starterCode={`def index_kullanir_mi(index_sutunlari, sorgu_sutunlari):\n    # sorgu_sutunlari, index_sutunlari'nin bastan gelen bir on-eki olmali\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc is False\nassert index_kullanir_mi(["a","b"], ["a"]) is True\nassert index_kullanir_mi(["a","b"], ["a","b"]) is True\nassert index_kullanir_mi(["a","b","c"], ["a","b"]) is True`}
+  hintOnFail={`n = len(sorgu_sutunlari)\nreturn list(index_sutunlari[:n]) == list(sorgu_sutunlari)`}
+  solution={`def index_kullanir_mi(index_sutunlari, sorgu_sutunlari):\n    n = len(sorgu_sutunlari)\n    return list(index_sutunlari[:n]) == list(sorgu_sutunlari)\n\nsonuc = index_kullanir_mi(["a","b"], ["b"])`}
+/>
+
+## 📝 Özet
+- **Index** (B-tree) sıralı dizindir: okumayı hızlandırır, yazmayı yavaşlatır, yer kaplar
+- **EXPLAIN**'de **SCAN** = tüm tablo (yavaş), **SEARCH USING INDEX** = hedefli (hızlı)
+- **Composite index** + **leftmost-prefix:** `(a,b)` indexi soldan başlamayan sorguya yaramaz
+- **Covering index:** istenen tüm sütunlar indexte → tabloya hiç gidilmez
+- **Partial/functional index:** alt küme / fonksiyonlu sütun için
+- "Her şeye index" anti-pattern; ölçerek (`EXPLAIN ANALYZE`) doğru index koy
+- Sütunu `WHERE`'de fonksiyona sarmak düz index'i devre dışı bırakır

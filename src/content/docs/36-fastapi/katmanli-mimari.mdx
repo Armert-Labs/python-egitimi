@@ -1,0 +1,184 @@
+---
+title: Katmanlı FastAPI Mimarisi
+description: "APIRouter ile router/service/repository katmanları, lifespan, middleware ve exception handler"
+sidebar:
+  order: 2.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Tek dosyalık `main.py`'den **katmanlı** (layered — sorumlulukları katlara ayıran) production yapısına geçeceksin: `APIRouter` ile uçları modüllere bölmek, **router / service / repository** katmanları, uygulama açılış-kapanış işleri için **lifespan**, her isteği saran **middleware** ve hataları tek yerden çeviren **exception handler**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoran mutfağı:** Küçük bir büfede tek kişi hem sipariş alır, hem pişirir, hem bulaşık yıkar. İş büyüdükçe bu dağılır: **garson** (router) müşteriyle konuşur ve siparişi alır; **aşçı** (service) yemeği pişiren kuralları bilir; **depocu** (repository) malzemeyi nereden alacağını bilir. Garson buzdolabının markasını bilmez, aşçı masaların düzenini bilmez — herkes kendi işine bakar. Bir gün buzdolabını değiştirirsen sadece depocu etkilenir, garson hiç fark etmez. Katmanlı mimari tam olarak budur: **değişim tek katmanda kalır.**
+</Callout>
+
+## 📖 Kavram
+Production bir FastAPI servisinde sorumluluklar üç katmana ayrılır:
+
+| Katman | Sorumluluk | Bilmemesi gereken |
+|--------|------------|-------------------|
+| **Router** (`APIRouter`) | HTTP: yol, status code, request/response | İş kuralları, SQL |
+| **Service** | İş kuralları, doğrulama, akış | HTTP, hangi DB |
+| **Repository** | Veriye erişim (DB/cache) | İş kuralları, HTTP |
+
+Ek olarak FastAPI üç önemli mekanizma sunar:
+
+- **`APIRouter`**: uçları ayrı dosyalara böler; `app.include_router(...)` ile birleştirirsin.
+- **lifespan**: uygulama **açılırken** (DB bağlantısı kur) ve **kapanırken** (bağlantıyı kapat) çalışacak kod.
+- **middleware**: her isteğin **öncesinde/sonrasında** çalışan ortak kod (log, süre ölçümü, request ID).
+- **exception handler**: belirli bir hata tipini yakalayıp standart JSON yanıta çeviren tek nokta.
+
+Tipik klasör yapısı:
+
+```text
+app/
+├── main.py            # app + router'lari birlestir + lifespan
+├── routers/
+│   └── urunler.py     # APIRouter: HTTP uclari
+├── services/
+│   └── urun_servis.py # is kurallari
+├── repositories/
+│   └── urun_repo.py   # DB erisimi
+└── core/
+    ├── middleware.py
+    └── hatalar.py
+```
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+# routers/urunler.py  --- sadece HTTP bilir
+from fastapi import APIRouter, Depends, HTTPException
+from services.urun_servis import UrunServis, urun_servis_ver
+
+router = APIRouter(prefix="/urunler", tags=["urunler"])
+
+@router.get("/{urun_id}")
+def urun_getir(urun_id: int, servis: UrunServis = Depends(urun_servis_ver)):
+    urun = servis.getir(urun_id)
+    if urun is None:
+        raise HTTPException(status_code=404, detail="Urun bulunamadi")
+    return urun
+```
+
+```python
+# services/urun_servis.py  --- is kurallari; HTTP/SQL bilmez
+class UrunServis:
+    def __init__(self, repo):
+        self.repo = repo                 # repository disaridan enjekte edilir
+
+    def getir(self, urun_id):
+        urun = self.repo.id_ile_getir(urun_id)
+        if urun and urun["stok"] <= 0:   # is kurali burada
+            urun["durum"] = "tukendi"
+        return urun
+```
+
+```python
+# main.py  --- lifespan + middleware + exception handler + router
+from contextlib import asynccontextmanager
+import time
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from routers import urunler
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.db = "DB baglantisi acildi"   # acilis
+    yield
+    print("DB baglantisi kapatildi")         # kapanis
+
+app = FastAPI(lifespan=lifespan)
+
+@app.middleware("http")
+async def sure_olc(request: Request, call_next):
+    bas = time.perf_counter()
+    yanit = await call_next(request)
+    yanit.headers["X-Sure-ms"] = str(round((time.perf_counter() - bas) * 1000))
+    return yanit
+
+class StokYok(Exception):
+    pass
+
+@app.exception_handler(StokYok)
+async def stok_yok_handler(request: Request, exc: StokYok):
+    return JSONResponse(status_code=409, content={"detail": "Stok yetersiz"})
+
+app.include_router(urunler.router)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi uvicorn
+```
+
+Yukarıdaki klasör yapısını kur, `uvicorn app.main:app --reload` ile başlat. Önce her şeyi tek `main.py`'de yazıp **sonra** katmanlara böl — erken bölme de karmaşa yapar. Kural: bir dosya 200-300 satırı geçtiyse ya da bir fonksiyon hem HTTP hem SQL biliyorsa, bölme zamanı gelmiştir.
+</Callout>
+
+## 🔬 Adım adım
+1. `APIRouter(prefix="/urunler")` → o dosyadaki tüm uçlar `/urunler` ile başlar; `main.py` onları `include_router` ile toplar.
+2. Router sadece HTTP yapar: parametre al, service'i çağır, status code/`HTTPException` döndür.
+3. Service iş kurallarını uygular ve veriyi **repository'den** ister — ama hangi DB olduğunu bilmez.
+4. Repository veriyi getirir; yarın SQLite'tan PostgreSQL'e geçersen **sadece** repository değişir.
+5. `lifespan` açılışta bağlantı kurar, kapanışta temizler — `yield`'in öncesi açılış, sonrası kapanış.
+6. `middleware` her isteği sarar; `exception_handler` belirli hataları standart JSON'a çevirir.
+
+Katmanların birbirini nasıl çağırdığını saf Python'la canlandıralım:
+
+<PyCell code={`# repository -> service -> router zinciri (FastAPI olmadan)
+def repo_getir(urun_id):
+    veri = {1: {"ad": "kalem", "stok": 0}, 2: {"ad": "defter", "stok": 5}}
+    return veri.get(urun_id)
+
+def servis_getir(urun_id):           # is kurali: stok 0 ise 'tukendi'
+    urun = repo_getir(urun_id)
+    if urun and urun["stok"] <= 0:
+        urun = {**urun, "durum": "tukendi"}
+    return urun
+
+def router_getir(urun_id):           # HTTP: yoksa 404
+    urun = servis_getir(urun_id)
+    if urun is None:
+        return {"status": 404, "detail": "bulunamadi"}
+    return {"status": 200, "urun": urun}
+
+print(router_getir(1))   # stok 0 -> tukendi
+print(router_getir(2))
+print(router_getir(99))  # 404`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**SQL'i router'a yazmak:** Endpoint fonksiyonunun içinde doğrudan `db.execute("SELECT ...")` görüyorsan katmanlar karışmış demektir. O zaman DB'yi değiştirmek için onlarca endpoint'i elden geçirmen gerekir ve service'i HTTP olmadan test edemezsin. Veri erişimi **repository'de**, kurallar **service'te** kalmalı.
+</Callout>
+
+<Callout type="uyari">
+**Açılış işini global koda yazmak:** DB bağlantısını dosyanın en üstünde modül seviyesinde açarsan, testler import anında gerçek DB'ye bağlanmaya çalışır ve worker'lar arası paylaşımda sorun çıkar. Açılış/kapanış işleri **`lifespan`** içine girer.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/katmanli-mimari/ex1"
+  prompt={`Service katmanini yaz: kullanici_getir(repo, kid) fonksiyonu repo'yu (bir fonksiyon) cagirip kullaniciyi alsin. repo None dondururse {"hata": "bulunamadi"}, aksi halde {"ad": deger} dondursun. Service, repo'nun ic detayini bilmez.`}
+  starterCode={`def kullanici_getir(repo, kid):\n    pass`}
+  tests={`r = lambda k: {1: "ayse", 2: "veli"}.get(k)\nassert kullanici_getir(r, 1) == {"ad": "ayse"}\nassert kullanici_getir(r, 9) == {"hata": "bulunamadi"}`}
+  hintOnFail={`Once k = repo(kid) cagir. k None ise {"hata": "bulunamadi"}, degilse {"ad": k} dondur.`}
+  solution={`def kullanici_getir(repo, kid):\n    k = repo(kid)\n    if k is None:\n        return {"hata": "bulunamadi"}\n    return {"ad": k}`}
+/>
+
+## 📝 Özet
+- **Router / service / repository** = HTTP / iş kuralı / veri erişimi; her katman kendi işine bakar
+- **`APIRouter` + `include_router`** uçları modüllere böler; `prefix` ortak ön ek verir
+- **lifespan**: `yield` öncesi açılış (DB bağla), sonrası kapanış (temizle)
+- **middleware** her isteği sarar (log, süre, request ID); **exception handler** hataları tek yerden JSON'a çevirir
+- Değişim tek katmanda kalır: DB değişirse sadece repository, kural değişirse sadece service güncellenir
+- Erken bölme de geç bölme de zararlı; dosya 200-300 satırı geçince böl
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn`

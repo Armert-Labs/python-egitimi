@@ -1,0 +1,150 @@
+---
+title: Streaming Response, Server-Sent Events ve Dosya Yükleme
+description: "StreamingResponse ile büyük yanıt akıtma, SSE ile canlı veri ve UploadFile ile parçalı yükleme"
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Belleği patlatmadan büyük veri göndermeyi ve almayı öğreneceksin: **StreamingResponse** ile büyük yanıtları parça parça akıtma, **SSE** (Server-Sent Events — sunucudan istemciye tek yönlü canlı veri) ile WebSocket'e gerek kalmadan canlı akış, ve **UploadFile** ile büyük dosyaları parçalı yükleme.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Bardakla mı, hortumla mı?** Birine 100 litre su vereceksin. Tüm suyu önce dev bir kovaya doldurup (belleğe) sonra uzatırsan, kovayı taşıyamayabilirsin — bellek patlar. Bunun yerine **hortumu** açar, su sürekli akar; ne sende ne karşıda büyük bir kova gerekir. **Streaming** budur: veriyi biriktirmeden, ürettikçe akıtırsın. **SSE** ise hortumun sürekli açık kalıp her yeni damlada (olayda) karşıya bir "haber" göndermesidir — borsa fiyatı, ilerleme yüzdesi, canlı log gibi.
+</Callout>
+
+## 📖 Kavram
+Üç farklı ihtiyaç, üç araç:
+
+| İhtiyaç | Araç | Anahtar nokta |
+|---------|------|---------------|
+| Büyük yanıt göndermek | `StreamingResponse` + generator | Hepsini belleğe almazsın |
+| Canlı tek yönlü veri | **SSE** (`text/event-stream`) | Tarayıcı `EventSource` ile dinler |
+| Büyük dosya almak | `UploadFile` | `.read()` yerine **parça parça** oku |
+
+**StreamingResponse:** Bir **generator** (her seferinde bir parça `yield` eden fonksiyon) verirsin; FastAPI parçaları üretildikçe gönderir. 2 GB'lık bir CSV'yi belleğe almadan akıtabilirsin.
+
+**SSE** formatı çok basit bir metin protokolüdür: her olay `data: ...` satırı ve **iki** satır sonu (`\n\n`) ile biter. İçerik tipi `text/event-stream`'dir. Tarayıcı tarafında `new EventSource("/akis")` ile dinlenir. WebSocket'in aksine tek yönlüdür (sunucu → istemci), kurulumu çok daha kolaydır ve otomatik yeniden bağlanır.
+
+**UploadFile:** Yüklenen dosyayı `file.read()` ile tek seferde okursan büyük dosyada bellek patlar. Bunun yerine `while chunk := await file.read(1MB)` ile **parça parça** okuyup diske yazarsın.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+import asyncio, json
+from fastapi import FastAPI, UploadFile
+from fastapi.responses import StreamingResponse
+
+app = FastAPI()
+
+# 1) Buyuk yaniti akit: hepsini bellege alma
+@app.get("/buyuk-csv")
+def buyuk_csv():
+    def satir_uret():
+        yield "id,deger\n"
+        for i in range(1_000_000):       # milyon satir, bellekte degil
+            yield f"{i},{i * i}\n"
+    return StreamingResponse(satir_uret(), media_type="text/csv")
+
+# 2) SSE: canli veri akisi (text/event-stream)
+@app.get("/ilerleme")
+async def ilerleme():
+    async def olay_uret():
+        for yuzde in range(0, 101, 20):
+            veri = json.dumps({"yuzde": yuzde})
+            yield f"data: {veri}\n\n"     # her olay 'data: ...' + bos satir
+            await asyncio.sleep(1)
+    return StreamingResponse(olay_uret(), media_type="text/event-stream")
+
+# 3) Buyuk dosya yukleme: parca parca oku, .read() ile hepsini degil
+@app.post("/yukle")
+async def yukle(dosya: UploadFile):
+    boyut = 0
+    with open(f"/tmp/{dosya.filename}", "wb") as cikti:
+        while parca := await dosya.read(1024 * 1024):   # 1 MB'lik parcalar
+            boyut += len(parca)
+            cikti.write(parca)
+    return {"ad": dosya.filename, "byte": boyut}
+```
+
+Tarayıcı tarafında SSE dinlemek (statik JS):
+
+```javascript
+const akis = new EventSource("/ilerleme");
+akis.onmessage = (olay) => {
+  const veri = JSON.parse(olay.data);
+  console.log("ilerleme:", veri.yuzde);
+  if (veri.yuzde === 100) akis.close();
+};
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi uvicorn python-multipart
+```
+
+`UploadFile` ve form verisi için **`python-multipart`** şarttır, yoksa FastAPI hata verir. SSE'yi `curl -N http://127.0.0.1:8000/ilerleme` ile dinleyebilirsin (`-N` tamponu kapatır, olayları anında görürsün). Büyük dosya yüklemede yükleme boyutu sınırını (reverse proxy/nginx `client_max_body_size`) ayarlamayı unutma. İki yönlü (chat gibi) iletişim gerekiyorsa SSE değil **WebSocket** kullan.
+</Callout>
+
+## 🔬 Adım adım
+1. Büyük yanıt için bir **generator** yaz: her parçayı `yield` et, hepsini listede biriktirme.
+2. `StreamingResponse(generator, media_type=...)` döndür; FastAPI parçaları üretildikçe gönderir.
+3. SSE için `media_type="text/event-stream"` kullan ve her olayı `data: ...\n\n` biçiminde üret.
+4. İstemci SSE'yi `EventSource` ile dinler; bağlantı kopunca tarayıcı otomatik yeniden bağlanır.
+5. Dosya yüklemede `await file.read(parca_boyutu)` ile **parça parça** oku, diske yaz; `.read()` ile hepsini birden alma.
+6. `await file.read(0)` boş dönene kadar döngü; toplam boyutu sayarak sınır da uygulayabilirsin.
+
+SSE'nin temel olduğu "data: ... boş satır" formatını ve streaming'in bellek mantığını canlandıralım:
+
+<PyCell code={`# Streaming: parca parca uret, hepsini bellekte tutma
+def parca_uret(n):
+    for i in range(n):
+        yield f"satir-{i}\n"
+
+toplam_byte = 0
+for parca in parca_uret(4):       # tuketici tek tek alir, liste yok
+    toplam_byte += len(parca)
+    print(parca.strip())
+print("toplam byte:", toplam_byte)
+
+# SSE olay bicimi: 'data: <icerik>' + bos satir (\\n\\n)
+def sse_olay(veri):
+    return f"data: {veri}\n\n"
+
+print(repr(sse_olay("yuzde-40")))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Streaming sanıp önce her şeyi belleğe almak:** `StreamingResponse(list(buyuk_uretici()))` yazarsan generator'ı **tüketip** koca bir listeyi belleğe alırsın — streaming'in tüm faydası kaybolur. Generator'ı **çağırmadan** (parantezle çalıştırılmış haliyle, ama `list()`'e sokmadan) ver. Aynı şekilde dosyada `await file.read()` (argümansız) tüm dosyayı belleğe okur.
+</Callout>
+
+<Callout type="uyari">
+**SSE olayında `\n\n` unutmak:** Her SSE olayı **iki** satır sonuyla (`\n\n`) bitmelidir; tek `\n` ile tarayıcı olayı tamamlanmış saymaz ve hiçbir şey görmezsin. Ayrıca araya giren proxy/nginx tamponlaması olayları geciktirebilir — gerekirse `X-Accel-Buffering: no` başlığı ekle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/streaming-sse-upload/ex1"
+  prompt={`SSE olay bicimleyici yaz: sse_format(veri) fonksiyonu "data: " on eki, veri ve sonunda iki satir sonu (bos satir) ile metin dondursun. Ornek: sse_format("merhaba") -> "data: merhaba" ve ardindan \\n\\n.`}
+  starterCode={`def sse_format(veri):\n    pass`}
+  tests={`assert sse_format("merhaba") == "data: merhaba\\n\\n"\nassert sse_format("42") == "data: 42\\n\\n"`}
+  hintOnFail={`Tek satir: return "data: " + veri + "\\n\\n"  (iki satir sonu olayi bitirir).`}
+  solution={`def sse_format(veri):\n    return "data: " + veri + "\\n\\n"`}
+/>
+
+## 📝 Özet
+- **StreamingResponse + generator:** büyük yanıtı belleğe almadan parça parça akıt
+- **SSE** (`text/event-stream`): sunucudan istemciye **tek yönlü** canlı veri; her olay `data: ...\n\n`
+- İstemci SSE'yi `EventSource` ile dinler, kopunca otomatik yeniden bağlanır
+- **UploadFile:** büyük dosyayı `await file.read(parca)` ile **parça parça** oku, `.read()` ile hepsini alma
+- SSE tek yönlü ve basit; **iki yönlü** iletişim için WebSocket kullan
+- `list(generator)` yapmak streaming'i bozar; `python-multipart` upload için şarttır
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn python-multipart`

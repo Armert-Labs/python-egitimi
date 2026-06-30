@@ -1,0 +1,154 @@
+---
+title: API Test Stratejisi
+description: "dependency_overrides, test DB izolasyonu, respx/responses mock, factory_boy ve güvenlik testi"
+sidebar:
+  order: 4.1
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Yüzeysel "200 döndü mü" testinin ötesine geçip **refactor korkusunu yenen** bir test stratejisi kuracaksın: `dependency_overrides` ile gerçek bağımlılıkları sahteyle değiştirme, **test DB izolasyonu**, dış HTTP çağrılarını **respx/responses** ile mock'lama, **factory_boy** ile veri üretme ve güvenlik/regresyon testleri.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Uçuş simülatörü:** Bir pilotu gerçek uçakla, gerçek yolcularla, gerçek fırtınada eğitmezsin — bir **simülatör** kurarsın. Motoru, havayı, arızayı sen kontrol edersin; pilot her senaryoyu güvenle dener. API testinde de gerçek veritabanına, gerçek ödeme servisine, gerçek e-postaya bağlanmazsın. **dependency_overrides** uçağın motorunu simülatör motoruyla değiştirmektir: kod aynı kalır, ama altındaki bağımlılık senin kontrolündeki sahtedir. Böylece "ödeme başarısız olursa ne olur?" senaryosunu gerçek para harcamadan test edersin.
+</Callout>
+
+## 📖 Kavram
+İyi bir API testi şu beş ayağa dayanır:
+
+| Ayak | Araç | Amaç |
+|------|------|------|
+| Bağımlılık değiştirme | `app.dependency_overrides` | Gerçek DB/auth yerine sahte |
+| Test DB izolasyonu | Transaction rollback / `:memory:` | Testler birbirini kirletmesin |
+| Dış servis mock'u | `respx` (httpx), `responses` (requests) | Ağa çıkmadan dış API taklidi |
+| Veri üretimi | `factory_boy` | Tekrarsız, geçerli test verisi |
+| Güvenlik/regresyon | Çapraz erişim, sınır testleri | BOLA vb. tekrar açılmasın |
+
+**`dependency_overrides`:** FastAPI'de her `Depends(...)` bir bağımlılıktır. Testte `app.dependency_overrides[gercek_db] = sahte_db` dersen, FastAPI o uçta gerçek yerine sahteyi enjekte eder. Tek satırla auth'u atlar, DB'yi belleğe alır, ödeme servisini sahteler.
+
+**Test DB izolasyonu:** Her test temiz bir durumla başlamalı. İki yaygın yol: (1) her test bir transaction içinde çalışır, test bitince **rollback** yapılır; (2) her test için ayrı bir `sqlite:///:memory:` veritabanı kurulur. Aksi halde testler birbirinin verisini görür ve sıraya göre rastgele kırılır ("flaky").
+
+**Dış servis mock'u:** Kodun bir ödeme/e-posta API'sine çıkıyorsa, testte gerçekten ağa çıkmamalı (yavaş, kararsız, ücretli). `respx` `httpx` çağrılarını, `responses` `requests` çağrılarını taklit eder.
+
+**factory_boy:** Her testte elle `User(ad="a", eposta="...", ...)` yazmak yerine bir fabrika tanımlar, `UserFactory()` ile geçerli veri üretirsin.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+# conftest.py — pytest fixture'lari
+import pytest
+from fastapi.testclient import TestClient
+from app.main import app
+from app.deps import veritabani, aktif_kullanici
+
+# Sahte bagimliliklar
+def sahte_db():
+    return {"urunler": {1: {"ad": "kalem"}}}   # bellekte, gercek DB degil
+
+def sahte_kullanici():
+    return {"id": 7, "rol": "user"}            # auth'u atla
+
+@pytest.fixture
+def istemci():
+    app.dependency_overrides[veritabani] = sahte_db
+    app.dependency_overrides[aktif_kullanici] = sahte_kullanici
+    yield TestClient(app)
+    app.dependency_overrides.clear()           # KRITIK: temizle
+
+def test_urun_getir(istemci):
+    yanit = istemci.get("/urunler/1")
+    assert yanit.status_code == 200
+    assert yanit.json()["ad"] == "kalem"
+
+# Guvenlik regresyon testi: BOLA tekrar acilmasin
+def test_baskasinin_kaynagina_erisim_engellenir(istemci):
+    yanit = istemci.get("/fatura/999")   # baskasinin faturasi
+    assert yanit.status_code in (403, 404)
+```
+
+Dış HTTP çağrısını mock'lamak (respx):
+
+```python
+import respx, httpx
+
+@respx.mock
+def test_odeme_basarisiz(istemci):
+    # Gercek odeme servisine CIKMADAN, 500 donduren sahte kur
+    respx.post("https://odeme.example/charge").mock(
+        return_value=httpx.Response(500)
+    )
+    yanit = istemci.post("/siparis", json={"tutar": 100})
+    assert yanit.status_code == 502   # odeme patlayinca servis ne yapiyor?
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install pytest httpx respx factory_boy
+```
+
+`pytest -q` ile çalıştır. Testleri **paralel** koşmak için `pytest-xdist` (`pytest -n auto`) — ama bu ancak test DB izolasyonu sağlamsa güvenlidir. Coverage için `pytest --cov=app`. Kritik kural: `dependency_overrides`'ı her testten sonra **`.clear()`** ile temizle, yoksa override bir sonraki teste sızar ve hayalet hatalar doğar.
+</Callout>
+
+## 🔬 Adım adım
+1. Gerçek bağımlılıkları (DB, auth, ödeme) `Depends(...)` ile yaz ki testte değiştirilebilsin.
+2. Testte `app.dependency_overrides[gercek] = sahte` ile bunları kontrol ettiğin sahtelerle değiştir.
+3. Her test izole bir DB durumuyla başlasın: transaction rollback ya da `:memory:`.
+4. Dış servisleri `respx`/`responses` ile mock'la; testler asla gerçek ağa çıkmasın.
+5. Veriyi `factory_boy` ile üret; her testte elle nesne kurma.
+6. Güvenlik senaryolarını test et: çapraz erişim (BOLA), yetkisiz işlem, hatalı girdi.
+7. Her testten sonra `dependency_overrides.clear()` ile durumu temizle.
+
+`dependency_overrides`'ın kalbindeki "sahteyle değiştir" mantığını saf Python'la canlandıralım:
+
+<PyCell code={`# dependency_overrides mantigi: gercek bagimliligi sahte ile degistir
+def gercek_db():
+    return "PRODUCTION_DB"      # teste asla baglanmasin
+
+def sahte_db():
+    return ":memory:"
+
+overrides = {}
+
+def coz(bagimlilik):
+    # override varsa onu, yoksa gercegini calistir
+    return overrides.get(bagimlilik, bagimlilik)()
+
+print("override yok:", coz(gercek_db))     # PRODUCTION_DB
+overrides[gercek_db] = sahte_db
+print("override var:", coz(gercek_db))     # :memory: -> teste guvenli`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Testlerin gerçek DB/servise bağlanması:** Test paketin gerçek veritabanına ya da gerçek ödeme API'sine çıkıyorsa; yavaş, pahalı ve kararsız olur, hatta production verisini bozabilir. Bağımlılıkları **override** et, dış çağrıları **mock**'la. Bir test ağ/disk olmadan koşamıyorsa, o bir birim testi değildir.
+</Callout>
+
+<Callout type="uyari">
+**Override'ı temizlememek (test sızması):** `dependency_overrides`'ı bir testte set edip `.clear()` etmezsen, sonraki testler de o sahteyi kullanır. Testler tek başına geçer ama birlikte koşunca rastgele kırılır — en sinir bozucu "flaky" hata türü. Fixture'da `yield`'den sonra mutlaka temizle.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/api-test-stratejisi/ex1"
+  prompt={`dependency override cozucusu yaz: coz(fn, overrides) fonksiyonu, overrides sozlugunde fn icin bir degisim varsa onu, yoksa fn'in kendisini cagirip sonucunu dondursun.`}
+  starterCode={`def coz(fn, overrides):\n    pass`}
+  tests={`def gercek():\n    return "prod"\ndef sahte():\n    return "test"\nassert coz(gercek, {}) == "prod"\nassert coz(gercek, {gercek: sahte}) == "test"`}
+  hintOnFail={`overrides.get(fn, fn) ile dogru fonksiyonu sec, sonra () ile cagir: return overrides.get(fn, fn)().`}
+  solution={`def coz(fn, overrides):\n    return overrides.get(fn, fn)()`}
+/>
+
+## 📝 Özet
+- **`dependency_overrides`:** gerçek DB/auth/ödeme bağımlılıklarını testte sahteyle değiştir
+- **Test DB izolasyonu:** her test temiz başlasın (transaction rollback ya da `:memory:`); yoksa "flaky"
+- **respx/responses:** dış HTTP çağrılarını mock'la, testler asla gerçek ağa çıkmasın
+- **factory_boy:** geçerli test verisini fabrikayla üret, elle kurma
+- **Güvenlik/regresyon testleri:** BOLA, yetkisiz işlem, sınır girdileri tekrar açılmasın
+- Her testten sonra **`dependency_overrides.clear()`** — override sızması en sinsi hatadır
+- Sağlam test = korkusuz refactor; Pro Mod: `uv pip install pytest httpx respx factory_boy`

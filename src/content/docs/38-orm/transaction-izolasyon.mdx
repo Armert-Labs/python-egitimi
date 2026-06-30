@@ -1,0 +1,117 @@
+---
+title: "Transaction, ACID ve İzolasyon"
+description: "Dirty/non-repeatable/phantom read, MVCC, deadlock ve optimistic/pessimistic lock"
+sidebar:
+  order: 1.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Para, stok ve rezervasyon gibi sistemlerin kalbini öğreneceksin: **transaction** (ya hep ya hiç çalışan iş birimi), **ACID** garantileri, **izolasyon seviyeleri** ve buralarda çıkan eşzamanlılık (concurrency) sorunları — **dirty read**, **non-repeatable read**, **phantom read**, **MVCC**, **deadlock**, ve **optimistic** vs **pessimistic** kilitleme.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Para transferi:** Hesabından arkadaşına 30 TL gönderiyorsun. Bu **iki işlem**dir: seninkinden 30 düş, onunkine 30 ekle. Tam ortada elektrik kesilse? İlki olmuş, ikincisi olmamış olursa **para buharlaşır**. **Transaction** der ki: "Bu ikisi tek bir paket; ya **ikisi de** olur (commit), ya **hiçbiri** olmaz (rollback)." Banka kasası gibi: işlem yarım kalırsa kasa sanki hiç açılmamış gibi kapanır. **Atomiklik** (ya hep ya hiç) budur.
+</Callout>
+
+## 📖 Kavram
+**ACID** bir transaction'ın dört garantisidir:
+- **A**tomicity (atomiklik): ya hepsi ya hiçbiri.
+- **C**onsistency (tutarlılık): kurallar (constraint) hep korunur.
+- **I**solation (yalıtım): eşzamanlı transaction'lar birbirini bozmaz.
+- **D**urability (kalıcılık): commit edilen kaybolmaz (güç kesilse bile).
+
+Yalıtım gevşedikçe ortaya çıkan **okuma anomalileri**:
+- **Dirty read:** başka bir transaction'ın **henüz commit etmediği** (belki geri alınacak) veriyi okumak.
+- **Non-repeatable read:** aynı satırı iki kez okuyup **farklı** değer görmek (arada başkası commit etti).
+- **Phantom read:** aynı `WHERE`'i iki kez çalıştırıp **yeni satırlar** belirmesi.
+
+**İzolasyon seviyeleri** (zayıftan güçlüye): `READ UNCOMMITTED` → `READ COMMITTED` → `REPEATABLE READ` → `SERIALIZABLE`. Güçlü seviye daha çok anomali engeller ama daha çok kilit/çakışma ve daha az eşzamanlılık demektir. PostgreSQL varsayılanı `READ COMMITTED`'tır.
+
+- **MVCC** (Multi-Version Concurrency Control): PostgreSQL "okuyucu yazıcıyı, yazıcı okuyucuyu **bloklamaz**" için her satırın **birden çok sürümünü** tutar; her transaction tutarlı bir anlık görüntü görür.
+- **Pessimistic lock** (kötümser): "çakışma olacak" varsayıp satırı önceden **kilitler** (`SELECT ... FOR UPDATE`). **Optimistic lock** (iyimser): kilit tutmaz; yazarken bir **versiyon** sütununu kontrol eder, değişmişse işlemi reddedip tekrar dener.
+- **Deadlock:** iki transaction birbirinin kilidini bekler (A, B'yi; B, A'yı). Veritabanı birini seçip iptal eder — uygulaman bu hatayı yakalayıp yeniden denemeli.
+
+## 📄 Canlı Örnek — commit / rollback (atomiklik)
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE hesap (id INTEGER PRIMARY KEY, bakiye INTEGER)")
+cur.execute("INSERT INTO hesap VALUES (1, 100), (2, 0)")
+conn.commit()
+
+def transfer(kaynak, hedef, miktar):
+    try:
+        cur.execute("UPDATE hesap SET bakiye = bakiye - ? WHERE id = ?", (miktar, kaynak))
+        # Yetersiz bakiye kuralini transaction ICINDE dogrula:
+        cur.execute("SELECT bakiye FROM hesap WHERE id = ?", (kaynak,))
+        if cur.fetchone()[0] < 0:
+            raise ValueError("yetersiz bakiye")
+        cur.execute("UPDATE hesap SET bakiye = bakiye + ? WHERE id = ?", (miktar, hedef))
+        conn.commit()                 # COMMIT: iki UPDATE birlikte kalici
+        return "OK"
+    except Exception as e:
+        conn.rollback()               # ROLLBACK: ikisi de geri alinir
+        return f"iptal ({e})"
+
+print("transfer 30 :", transfer(1, 2, 30))
+cur.execute("SELECT id, bakiye FROM hesap ORDER BY id")
+print("  bakiyeler :", cur.fetchall())   # [(1, 70), (2, 30)]
+
+print("transfer 999:", transfer(1, 2, 999))   # kural ihlali -> rollback
+cur.execute("SELECT id, bakiye FROM hesap ORDER BY id")
+print("  bakiyeler :", cur.fetchall())   # degismedi: [(1, 70), (2, 30)]
+cur.close(); conn.close()`} />
+
+## 🔬 Adım adım — optimistic lock (versiyon kontrolü)
+İki kullanıcı aynı satırı aynı anda güncellemeye çalışırsa, optimistic lock versiyonu kontrol eder; eskiyse reddeder:
+
+<PyCell code={`# Satir: {"stok": 5, "versiyon": 1}
+satir = {"stok": 5, "versiyon": 1}
+
+def guncelle(beklenen_versiyon, yeni_stok):
+    # UPDATE ... SET stok=?, versiyon=versiyon+1 WHERE versiyon = beklenen_versiyon
+    if satir["versiyon"] != beklenen_versiyon:
+        return "CAKISMA - tekrar dene"     # arada baskasi degistirmis
+    satir["stok"] = yeni_stok
+    satir["versiyon"] += 1
+    return "OK"
+
+# Iki kullanici da versiyon 1'i okudu
+print("Kullanici A:", guncelle(1, 4))   # OK -> versiyon 2
+print("Kullanici B:", guncelle(1, 3))   # CAKISMA (versiyon artik 2)
+print("Son durum  :", satir)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Transaction sınırını yanlış çizmek:** İlişkili yazmaları (stok düş + sipariş oluştur + ödeme kaydet) **ayrı** transaction'lara bölmek, ortada hata olunca veriyi **yarım/bozuk** bırakır. Tutarlı kalması gereken her şey **tek** transaction'da olmalı. Ama transaction'ı gereğinden **uzun** tutmak da (içinde ağ çağrısı, dış API beklemek) kilitleri uzatır ve deadlock üretir — kısa ve odaklı tut.
+</Callout>
+
+<Callout type="uyari">
+**"Read-modify-write" yarışı:** `SELECT stok` → Python'da `stok - 1` → `UPDATE stok = ?` deseni iki istek aynı anda gelince **oversell** yapar (ikisi de 5 okur, ikisi de 4 yazar). Çözüm: tek atomik ifade (`UPDATE stok = stok - 1 WHERE stok > 0`), `SELECT ... FOR UPDATE` (pessimistic) ya da versiyon kontrolü (optimistic). Deadlock'ları yakalayıp **yeniden dene**.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/transaction-izolasyon/ex1"
+  prompt="Optimistic lock: guncelle(satir, beklenen_versiyon, yeni_stok) -> versiyon eslesirse stok'u yaz, versiyonu +1 yap, True dondur; eslesmezse hic dokunma, False dondur. sonuc = guncelle(satir, 1, 4)."
+  starterCode={`satir = {"stok": 5, "versiyon": 1}\n\ndef guncelle(satir, beklenen_versiyon, yeni_stok):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc is True\nassert satir == {"stok": 4, "versiyon": 2}\nassert guncelle(satir, 1, 3) is False\nassert satir == {"stok": 4, "versiyon": 2}`}
+  hintOnFail={`if satir["versiyon"] != beklenen_versiyon:\n    return False\nsatir["stok"] = yeni_stok\nsatir["versiyon"] += 1\nreturn True`}
+  solution={`satir = {"stok": 5, "versiyon": 1}\n\ndef guncelle(satir, beklenen_versiyon, yeni_stok):\n    if satir["versiyon"] != beklenen_versiyon:\n        return False\n    satir["stok"] = yeni_stok\n    satir["versiyon"] += 1\n    return True\n\nsonuc = guncelle(satir, 1, 4)`}
+/>
+
+## 📝 Özet
+- **Transaction:** ya hep ya hiç (atomiklik); `commit` kalıcılar, `rollback` geri alır
+- **ACID:** Atomicity, Consistency, Isolation, Durability
+- Anomaliler: **dirty / non-repeatable / phantom read** (yalıtım gevşedikçe artar)
+- İzolasyon: `READ COMMITTED` (PostgreSQL varsayılanı) → `SERIALIZABLE` (en güçlü, en pahalı)
+- **MVCC:** sürümlerle okuyucu-yazıcı birbirini bloklamaz
+- **Pessimistic** (`FOR UPDATE`) kilitler; **optimistic** versiyon kontrol eder
+- Tutarlı kalması gerekenleri tek transaction'da tut, ama kısa tut; **deadlock**'ı yakalayıp yeniden dene
+- "Read-modify-write" yarışını atomik `UPDATE ... WHERE` ile çöz

@@ -1,0 +1,149 @@
+---
+title: Django Settings Yönetimi ve Async Django
+description: Ortam bazlı settings yönetimi (12-factor) ve async Django (ASGI) view'ler
+sidebar:
+  order: 3.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Modern Django üretiminin sık atlanan ama kritik iki parçasını öğreneceksin: **ortam bazlı settings** (geliştirme/üretim için ayrı yapılandırma, gizli değerlerin ortam değişkeninden gelmesi — 12-factor ilkesi) ve **async Django** (ASGI ile eşzamansız view ve ORM).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Aynı tarif, farklı mutfak:** Bir aşçının tek bir yemek tarifi vardır (uygulama kodu), ama bunu hem evdeki küçük mutfakta (geliştirme) hem de restoranın büyük mutfağında (üretim) pişirir. Tuz miktarı, ocak gücü gibi **ayarlar** mutfağa göre değişir — ama tarif aynı kalır. Akıllı aşçı tarifin içine "restoran tuzu" yazmaz; tuzu **dışarıdan** (ortam değişkeni) alır. Gizli kasa şifresini (SECRET_KEY) ise tarif kâğıdına asla yazmaz — onu güvenli bir yerden okur. İşte 12-factor yapılandırma budur: kod sabit, ayar ortamdan.
+</Callout>
+
+## 📖 Kavram
+**Ortam bazlı settings:**
+
+- Tek dev `settings.py` yerine `settings/` paketi: ortak ayarlar `base.py`, geliştirme `dev.py`, üretim `prod.py`.
+- **Gizli değerler** (SECRET_KEY, veritabanı şifresi) **koda yazılmaz**; ortam değişkeninden (`os.environ`) okunur. Bu, 12-factor uygulamanın "config in the environment" ilkesidir.
+- Hangi ayar dosyasının kullanılacağını `DJANGO_SETTINGS_MODULE` ortam değişkeni söyler.
+
+**Async Django:**
+
+- Django 3.1+ ile **ASGI** (Asynchronous Server Gateway Interface) üzerinden eşzamansız view yazabilirsin: `async def view(request)`.
+- Async, çok sayıda **I/O-beklemeli** işte (dış API çağrısı, yavaş ağ) performans kazandırır; saf CPU işinde fayda etmez.
+- Django 4.1+ ile ORM'in async sürümleri gelir: `async for`, `aget`, `acreate`. Üretimde ASGI sunucusu (örn. `uvicorn`) ile çalıştırılır.
+
+## 📄 Örnek (statik kod — çalıştırılamaz)
+
+Aşağıdaki kod **tarayıcıda çalışmaz** — Django ortamı ister.
+
+**Bölünmüş settings + ortamdan gizli okuma:**
+
+```python
+# settings/base.py
+import os
+
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]          # gizli: ortamdan, zorunlu
+DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"    # varsayilan kapali
+INSTALLED_APPS = ["django.contrib.admin", "blog"]
+```
+
+```python
+# settings/prod.py
+from .base import *           # ortak ayarlari al
+
+DEBUG = False
+ALLOWED_HOSTS = ["ornek.com"]
+SECURE_SSL_REDIRECT = True    # HTTP -> HTTPS
+```
+
+```bash
+# Hangi ayar kullanilacak? Ortam degiskeni soyler:
+export DJANGO_SETTINGS_MODULE=settings.prod
+export DJANGO_SECRET_KEY="..."
+python manage.py runserver
+```
+
+**Async view + async ORM:**
+
+```python
+# views.py
+from django.http import JsonResponse
+from .models import Gonderi
+
+async def gonderiler(request):
+    # async ORM: satirlari beklemeden, akarak topla
+    veriler = [g.baslik async for g in Gonderi.objects.all()]
+    return JsonResponse({"adet": len(veriler)})
+```
+
+```bash
+# Uretimde ASGI sunucusuyla calistir
+uvicorn proje.asgi:application
+```
+
+<Callout type="ipucu">
+**Pro Mod (gizli yönetimi):** Geliştirmede gizli değerleri bir `.env` dosyasında tut ve `python-dotenv` veya `django-environ` ile yükle. `.env` dosyasını **asla** git'e ekleme (`.gitignore`'a koy). Üretimde değerler gerçek ortam değişkeni veya bir gizli yöneticisinden (secret manager) gelir.
+</Callout>
+
+## 🔬 Adım adım
+1. **settings'i böl:** `base.py` (ortak) + `dev.py`/`prod.py` (`from .base import *` ile genişlet).
+2. **Gizliyi dışarı çıkar:** Koddaki her gizli sabiti `os.environ[...]` ile değiştir. Zorunluysa köşeli erişim (`[...]`), opsiyonelse `.get(..., varsayilan)`.
+3. **Ortamı seç:** `DJANGO_SETTINGS_MODULE` ile hangi dosyanın yükleneceğini belirt.
+4. **Async view yaz:** I/O-ağırlıklı uçlarda `async def` + `await`/`async for` kullan.
+5. **ASGI ile çalıştır:** Üretimde `uvicorn proje.asgi:application` ile async desteğini gerçekten al.
+
+Tarayıcıda Django yok, ama ortam bazlı yapılandırmanın **iç fikrini** (base + ortam ezme + ortamdan gizli) saf Python'la canlandırabiliriz:
+
+<PyCell code={`# 12-factor: yapilandirma ORTAMDAN gelir; base'i ortam ezer
+BASE = {"DEBUG": False, "DB": "sqlite", "CACHE": "locmem"}
+
+ORTAMLAR = {
+    "dev":  {"DEBUG": True,  "DB": "sqlite"},
+    "prod": {"DEBUG": False, "DB": "postgres", "CACHE": "redis"},
+}
+
+def ayarlari_coz(ortam_adi, env=None):
+    env = env or {}
+    ayar = dict(BASE)                          # base'ten kopyala
+    ayar.update(ORTAMLAR.get(ortam_adi, {}))   # ortam ezer
+    if "SECRET_KEY" in env:                    # gizli: ortamdan, asla kodda degil
+        ayar["SECRET_KEY"] = env["SECRET_KEY"]
+    return ayar
+
+print(ayarlari_coz("dev"))
+print(ayarlari_coz("prod", {"SECRET_KEY": "s3cr3t"}))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**SECRET_KEY'i koda gömmek:** `SECRET_KEY = "abc123..."` diye koda yazmak ve git'e göndermek, anahtarı herkese açar. Gizli değerler **her zaman** ortam değişkeninden gelir; kod deposunda gizli olmaz.
+</Callout>
+
+<Callout type="uyari">
+**Üretimde `DEBUG = True` bırakmak:** Üretimde DEBUG açıkken Django, hata sayfalarında **kaynak kodu, ayarları ve gizli değerleri** gösterir. Üretimde `DEBUG` **mutlaka** `False` olmalı; varsayılanı kapalı tut.
+</Callout>
+
+<Callout type="uyari">
+**Async view içinde senkron/bloke kod çağırmak:** `async def` bir view içinde bloke eden senkron bir işi (`time.sleep`, senkron ORM çağrısı) doğrudan çağırırsan tüm event loop'u kilitlersin — async'in faydası kaybolur. Async bağlamda async araçları (`async for`, `aget`, `await`) kullan veya işi `sync_to_async` ile sar.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="37-flask-django/django-ayarlar-async/ex1"
+  prompt="Ortam bazlı ayar birleştir: ayar_birlestir(base, ortam) yaz. base sözlüğünü kopyala, ortam sözlüğüyle ez (ortam öncelikli) ve YENİ sözlük döndür. base'i değiştirme (bozma)."
+  starterCode={`def ayar_birlestir(base, ortam):\n    # base'i kopyala, ortam ile ez, base'i bozma\n    pass\n\nprint(ayar_birlestir({"a": 1, "b": 2}, {"b": 9}))`}
+  tests={`assert ayar_birlestir({"a": 1, "b": 2}, {"b": 9}) == {"a": 1, "b": 9}
+temel = {"x": 1}
+ayar_birlestir(temel, {"x": 5})
+assert temel == {"x": 1}
+assert ayar_birlestir({}, {"k": 3}) == {"k": 3}`}
+  hintOnFail={`sonuc = dict(base); sonuc.update(ortam); return sonuc`}
+  solution={`def ayar_birlestir(base, ortam):\n    sonuc = dict(base)\n    sonuc.update(ortam)\n    return sonuc\n\nprint(ayar_birlestir({"a": 1, "b": 2}, {"b": 9}))`}
+/>
+
+## 📝 Özet
+- **Ortam bazlı settings:** `base.py` + `dev.py`/`prod.py`; ortam dosyası `from .base import *` ile genişler
+- **12-factor:** gizli değerler (SECRET_KEY, DB şifresi) koda değil **ortam değişkenine**; `.env` git'e girmez
+- `DJANGO_SETTINGS_MODULE` hangi ayar dosyasının yükleneceğini söyler
+- **Async Django:** `async def` view + async ORM (`async for`, `aget`); I/O-ağırlıklı işte hızlandırır
+- Üretimde async için **ASGI** sunucusu (`uvicorn`); async içinde bloke senkron kod çağırma
+- `DEBUG` üretimde **mutlaka False**; Django kodu tarayıcıda çalışmaz

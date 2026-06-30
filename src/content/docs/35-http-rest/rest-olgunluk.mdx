@@ -1,0 +1,153 @@
+---
+title: REST Olgunluk ve Hata Sözleşmesi
+description: "Richardson Maturity Model seviyeleri, HATEOAS ve RFC 7807 problem+json ile tutarlı hata sözleşmesi"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir API'nin ne kadar "olgun REST" olduğunu ölçen **Richardson Maturity Model**'i (Richardson Olgunluk Modeli — 0'dan 3'e kadar seviyeler), yanıtların içine "sıradaki yapılabilecek işlerin" bağlantılarını koyan **HATEOAS**'ı ve en önemlisi **tutarlı bir hata sözleşmesini** öğreneceğiz: **RFC 7807 problem+json** (hataları standart bir JSON biçiminde anlatan resmî kural). Bir API bir **sözleşmedir**; hatalar bile tutarlı bir biçimde dönmeli ki binlerce istemci kırılmadan evrilebilsin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Restoranın olgunluğu:** Seviye 0, garsonun olmadığı, her şeyi tek bir mutfak penceresinden bağırarak istediğin bir yerdir. Seviye 1, **masaların numaralandığı** (kaynaklar/URL'ler) bir düzendir. Seviye 2, **menüde net fiillerin** olduğu ("sipariş ver", "iptal et" = HTTP metotları + doğru durum kodları) bir restorandır. Seviye 3 (**HATEOAS**) ise menünün altında "yanında şunları da isteyebilirsiniz" **önerilerinin** olmasıdır — bir sonraki adımı sana yanıt söyler. **Hata sözleşmesi** ise şikâyet formudur: her şube **aynı standart formu** (problem+json) kullanırsa, merkez şikâyetleri otomatik işleyebilir; her şube kendi kağıdına yazarsa kimse anlamaz.
+</Callout>
+
+## 📖 Kavram
+
+### Richardson Maturity Model
+Bir API'nin REST olgunluğunu 4 basamakta anlatır:
+
+| Seviye | Adı | Ne yapar? |
+|--------|-----|-----------|
+| **0** | "HTTP üstünde RPC" | Tek URL, her şey POST; HTTP sadece taşıyıcı |
+| **1** | Kaynaklar | Ayrı URL'ler var (`/users`, `/orders`) ama metot/kod kullanılmaz |
+| **2** | HTTP fiilleri + kodları | GET/POST/PUT/DELETE doğru, 200/201/404/400 anlamlı (**çoğu iyi API burada**) |
+| **3** | HATEOAS | Yanıtlar, sıradaki işlemlerin **bağlantılarını** içerir |
+
+Çoğu "iyi" API **Seviye 2**'dedir ve bu çoğu zaman yeterlidir. Seviye 3, istemcinin URL'leri elle kurmak yerine yanıttaki bağlantıları takip etmesini sağlar.
+
+### HATEOAS
+**HATEOAS** (Hypermedia As The Engine Of Application State): yanıt, sadece veriyi değil, o veriyle **ne yapabileceğinin** bağlantılarını da taşır. Örneğin bir sipariş yanıtı "iptal et" ve "öde" bağlantılarını içerir; istemci adresleri ezberlemez, yanıtı takip eder.
+
+### RFC 7807 — problem+json
+Hata yanıtları için resmî standart. Her hata, `Content-Type: application/problem+json` ile, şu alanları olan bir JSON nesnesidir:
+
+| Alan | Anlamı |
+|------|--------|
+| `type` | Hata tipini anlatan URI (varsayılan `"about:blank"`) |
+| `title` | Kısa, insan-okur başlık ("Bulunamadı") |
+| `status` | HTTP durum kodu (404) |
+| `detail` | Bu özel duruma dair açıklama ("id=5 yok") |
+| `instance` | Bu hatanın oluştuğu özel adres/iz (opsiyonel) |
+
+Tek standart şekil sayesinde **bütün** istemciler hatayı aynı kodla işleyebilir.
+
+<Callout type="ipucu">
+**API bir sözleşmedir:** İstemciler senin yanıt biçimine göre kod yazar. Bugün hatayı bazen `{"error": "..."}`, yarın `{"message": "..."}`, öbür gün düz metin döndürürsen, her değişiklikte binlerce istemci kırılır. Tutarlılık, "şıklık" değil **dayanıklılıktır**.
+</Callout>
+
+## 📄 Statik Örnek (kötü vs. iyi hata)
+
+```text
+❌ KÖTÜ — her uçta farkli sekil, 200 ile hata gizlenmis
+HTTP/1.1 200 OK
+{"success": false, "error": "user not found"}
+
+❌ KÖTÜ — bambaska bir sekil, dis metin
+HTTP/1.1 200 OK
+Hata: kullanici yok
+
+✅ IYI — RFC 7807, dogru durum kodu, standart alanlar
+HTTP/1.1 404 Not Found
+Content-Type: application/problem+json
+
+{
+  "type": "https://api.ornek.com/hatalar/kullanici-yok",
+  "title": "Kullanici bulunamadi",
+  "status": 404,
+  "detail": "id=5 olan kullanici yok",
+  "instance": "/users/5"
+}
+```
+
+Seviye 3 (HATEOAS) bir yanıt, sıradaki işlemleri taşır:
+
+```json
+{
+  "id": 12,
+  "durum": "bekliyor",
+  "tutar": 250,
+  "_links": {
+    "self":  { "href": "/orders/12" },
+    "iptal": { "href": "/orders/12/cancel", "method": "POST" },
+    "ode":   { "href": "/orders/12/pay",    "method": "POST" }
+  }
+}
+```
+
+## 🔬 Adım adım (problem+json üreteci)
+Tutarlı hata üretmenin mantığı saf Python'la kurulabilir; tarayıcıda **çalışır**:
+
+<PyCell code={`def problem(status, title, detail, type_uri="about:blank", instance=None):
+    # RFC 7807: her hata AYNI sekle uyar.
+    govde = {
+        "type": type_uri,
+        "title": title,
+        "status": status,
+        "detail": detail,
+    }
+    if instance is not None:
+        govde["instance"] = instance
+    return status, "application/problem+json", govde
+
+# Bir kaynak bulunamadi
+print(problem(404, "Kullanici bulunamadi", "id=5 yok", instance="/users/5"))
+
+# Dogrulama hatasi (tipli URI ile)
+print(problem(
+    422,
+    "Dogrulama hatasi",
+    "yas alani negatif olamaz",
+    type_uri="https://api.ornek.com/hatalar/dogrulama",
+))
+
+# Yetkisiz
+print(problem(401, "Kimlik dogrulanamadi", "token gecersiz"))`} />
+
+1. Her hata aynı `problem(...)` fonksiyonundan geçer → **tek bir şekil** garanti edilir.
+2. `status`, hem gövdede hem gerçek HTTP durum kodunda yer alır — tutarlı.
+3. `type` bir URI'dir; istemci o adresteki dokümana bakarak hatayı kategorize edebilir. Belirsizse `"about:blank"`.
+4. `Content-Type: application/problem+json` ile istemci "bu bir RFC 7807 hatası" diye anlar.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Hatada 200 döndürmek:** Gövdede `{"success": false}` ama HTTP kodu `200 OK` vermek klasik bir tuzaktır. Önbellekler, izleme araçları ve istemci kütüphaneleri **durum koduna** bakar; 200 görünce "başarılı" sayarlar. Hata 4xx/5xx olmalı; gövde sadece ayrıntıyı taşır.
+</Callout>
+
+<Callout type="uyari">
+**Hata şeklini uçtan uca değiştirmek:** Bir uçta `error`, başka uçta `message`, bir başkasında düz metin döndürmek istemcileri çıldırtır. **Tek** bir hata sözleşmesi (problem+json) seç ve bütün API'de uygula. Yeni alan **eklemek** uyumludur; var olan alanı kaldırmak/yeniden adlandırmak **kırıcı** değişikliktir (sonraki "API Versiyonlama" dersinde).
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/rest-olgunluk/ex1"
+  prompt="problem_olustur(status, title, detail) yaz: RFC 7807 sozluğu dondur. 'type' alani varsayilan 'about:blank' olsun; status/title/detail verilen degerler."
+  starterCode={`def problem_olustur(status, title, detail):\n    # {type, title, status, detail} sozluğu; type = \"about:blank\"\n    pass\n\nprint(problem_olustur(404, \"Bulunamadi\", \"id=5 yok\"))`}
+  tests={`p = problem_olustur(404, "Bulunamadi", "id=5 yok")\nassert p["status"] == 404\nassert p["title"] == "Bulunamadi"\nassert p["detail"] == "id=5 yok"\nassert p["type"] == "about:blank"\nq = problem_olustur(422, "Dogrulama", "yas negatif")\nassert q["status"] == 422 and q["type"] == "about:blank"`}
+  hintOnFail={`return {"type": "about:blank", "title": title, "status": status, "detail": detail}`}
+  solution={`def problem_olustur(status, title, detail):\n    return {\n        "type": "about:blank",\n        "title": title,\n        "status": status,\n        "detail": detail,\n    }\n\nprint(problem_olustur(404, "Bulunamadi", "id=5 yok"))`}
+/>
+
+## 📝 Özet
+- **Richardson Maturity Model:** 0 (HTTP üstü RPC) → 1 (kaynaklar) → 2 (metot+durum kodu, çoğu iyi API burada) → 3 (HATEOAS).
+- **HATEOAS:** yanıtlar sıradaki işlemlerin bağlantılarını taşır; istemci adres ezberlemez.
+- **RFC 7807 problem+json:** standart hata şekli — `type`, `title`, `status`, `detail`, `instance`. `Content-Type: application/problem+json`.
+- Hata yanıtı **4xx/5xx** olmalı; 200 ile hata gizleme. Durum koduna araçlar güvenir.
+- API bir **sözleşmedir**: tek tutarlı hata biçimi binlerce istemciyi kırmadan evrim sağlar.

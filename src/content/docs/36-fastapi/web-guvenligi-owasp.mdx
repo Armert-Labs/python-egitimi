@@ -1,0 +1,152 @@
+---
+title: "Web ve API Güvenliği: OWASP Top 10"
+description: "XSS/CSRF/SSRF, mass assignment, güvenli header'lar, input validation vs output encoding"
+sidebar:
+  order: 3.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Güvenliği "her satırın arkasında çalışan bir düşünce biçimi" olarak edineceksin. **OWASP Top 10**'un (en sık 10 web/API açığı) Python'da en çok karşına çıkanlarını öğreneceksin: **XSS**, **CSRF**, **SSRF**, **mass assignment**, güvenli **HTTP header**'ları ve **input validation** ile **output encoding** ayrımı.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Postaneye gelen paket:** Güvenlik iki ayrı kapıda yapılır. **Input validation** (girdi doğrulama) paketi **içeri alırken** kontrol etmektir: "boyutu uygun mu, biçimi doğru mu?". **Output encoding** (çıktı kodlama) ise paketi **teslim ederken** alıcının formatına uygun paketlemektir: aynı içerik tarayıcıya HTML olarak, veritabanına parametre olarak, terminale farklı kaçışla gider. Çoğu açık, "içeri alırken temizledim, artık her yerde güvenli" yanılgısından doğar. Doğrusu: **girdiyi doğrula, ama her çıkışta hedefe göre yeniden kodla.**
+</Callout>
+
+## 📖 Kavram
+Python/FastAPI'de en sık görülen açıklar:
+
+| Açık | Ne olur | Çözüm |
+|------|---------|-------|
+| **XSS** | Kullanıcı verisi HTML'e ham basılır, script çalışır | Çıkışta HTML **encode** et |
+| **SQL Injection** | Girdi SQL'e yapışır | **Parametreli** sorgu / ORM |
+| **CSRF** | Kullanıcının oturumuyla istemediği işlem | `SameSite` cookie + CSRF token |
+| **SSRF** | Sunucu, saldırganın verdiği URL'e istek atar | Çıkış URL'ini **allowlist** ile sınırla |
+| **Mass assignment** | Gelen JSON tüm alanları (ör. `is_admin`) set eder | Açık (explicit) Pydantic şeması |
+
+İki kavramı ayır:
+
+- **Input validation:** Veriyi **kabul ederken** biçim/sınır kontrolü (Pydantic burada güçlü). "E-posta mı? Yaş 0-120 arası mı?"
+- **Output encoding:** Veriyi **kullanırken** hedefe göre kaçış. Aynı isim HTML'de `&lt;` olur, SQL'de parametre olur. Validation tek başına XSS'i çözmez; encoding şart.
+
+**SSRF** Python'da sinsidir: Bir "URL'den önizleme çek" özelliği, saldırgana `http://169.254.169.254/` (bulut metadata) veya iç ağ adreslerini denetebilir. Çıkış isteklerinde hedef host'u **izinli listeyle** sınırla.
+
+**Mass assignment:** `User(**request.json())` gibi gelen sözlüğü doğrudan modele açarsan, saldırgan `{"is_admin": true}` ekleyebilir. Pydantic modelinde **sadece** kabul edeceğin alanları tanımla; `response_model` ile **döndüreceğin** alanları da sınırla.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from urllib.parse import urlparse
+import html, httpx
+
+app = FastAPI()
+
+# 1) Guvenli HTTP header'lari (her yanitta)
+@app.middleware("http")
+async def guvenlik_basliklari(request: Request, call_next):
+    yanit = await call_next(request)
+    yanit.headers["X-Content-Type-Options"] = "nosniff"
+    yanit.headers["X-Frame-Options"] = "DENY"
+    yanit.headers["Content-Security-Policy"] = "default-src 'self'"
+    yanit.headers["Strict-Transport-Security"] = "max-age=63072000"
+    return yanit
+
+# 2) Mass assignment'i onle: SADECE izinli alanlar
+class KullaniciGiris(BaseModel):
+    ad: str
+    eposta: str
+    # is_admin YOK -> saldirgan rolunu yukseltemez
+
+class KullaniciCikti(BaseModel):
+    ad: str
+    eposta: str
+    # parola_hash YOK -> sizmaz
+
+# 3) SSRF: cikis URL'ini allowlist ile sinirla
+IZINLI_HOSTLAR = {"api.guvenli-servis.com", "cdn.benim-site.com"}
+
+async def guvenli_cek(url: str):
+    host = urlparse(url).hostname
+    if host not in IZINLI_HOSTLAR:
+        raise ValueError("Bu host'a istek atilamaz (SSRF korumasi)")
+    async with httpx.AsyncClient() as c:
+        return (await c.get(url)).text
+
+# 4) XSS: kullanici verisini HTML'e basacaksan encode et
+def yorum_html(yorum_metni: str) -> str:
+    return f"<div>{html.escape(yorum_metni)}</div>"   # script kacirilir
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install fastapi uvicorn httpx pydantic
+```
+
+Header'larını gerçek bir tarayıcı denetçisiyle (DevTools → Network) kontrol et; `securityheaders.com` benzeri araçlar eksikleri söyler. SQL için **asla** string birleştirme yapma — ORM (SQLModel/SQLAlchemy) ya da parametreli sorgu kullan. CSRF için form/cookie tabanlı oturumda `SameSite=Lax/Strict` + CSRF token; saf token (Bearer) tabanlı API'lerde CSRF riski daha düşüktür çünkü tarayıcı token'ı otomatik eklemez.
+</Callout>
+
+## 🔬 Adım adım
+1. **Girdiyi doğrula:** Pydantic ile biçim/sınır kontrolü; sadece beklediğin alanları tanımla (mass assignment kapanır).
+2. **Çıktıyı kodla:** Veriyi HTML'e basacaksan `html.escape`, SQL'e koyacaksan parametreli sorgu, JSON zaten güvenli serileşir.
+3. **Çıkış isteklerini sınırla:** Sunucudan dışarı istek atan her yerde hedef host'u allowlist'ten geçir (SSRF).
+4. **Güvenlik header'larını ekle:** CSP, HSTS, `X-Content-Type-Options`, `X-Frame-Options`.
+5. **Döndürdüğünü sınırla:** `response_model` ile parola/hash gibi alanların sızmasını engelle.
+6. **Bağımlılıkları tara:** Bilinen açıklı paketler için `pip-audit` çalıştır (OWASP "Vulnerable Components").
+
+Aynı verinin iki farklı çıkışta nasıl farklı kodlandığını görelim:
+
+<PyCell code={`import html
+from urllib.parse import urlparse
+
+zararli = '<script>alert("xss")</script>'
+print("HAM (tehlikeli):", zararli)
+print("HTML encode     :", html.escape(zararli))   # XSS kacirildi
+
+# SSRF: cikis host'unu izinli listeyle sinirla
+izinli = {"api.guvenli.com", "cdn.benim.com"}
+def ssrf_guvenli(url):
+    host = urlparse(url).hostname
+    return host in izinli
+
+print(ssrf_guvenli("https://api.guvenli.com/v1"))          # True
+print(ssrf_guvenli("http://169.254.169.254/latest/meta"))  # False -> engelle`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**"Girdiyi temizledim, her yerde güvenli" yanılgısı:** Aynı veri HTML'de, SQL'de, shell'de farklı tehlike taşır. Tek bir "sanitize" çağrısı hepsini çözmez. **Doğrula + her çıkışta hedefe göre kodla.** Özellikle XSS, validation ile değil **output encoding** ile çözülür.
+</Callout>
+
+<Callout type="uyari">
+**Mass assignment'ı görmezden gelmek:** `Model(**gelen_json)` veya gelen tüm alanları DB'ye yazmak, saldırgana `is_admin`/`bakiye` gibi alanları enjekte etme şansı verir. Giriş için **ayrı** bir Pydantic şeması kullan ve sadece izin verdiğin alanları koy. Çıkış için de `response_model` ile döndürülecek alanları kısıtla.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/web-guvenligi-owasp/ex1"
+  prompt={`SSRF korumasi yaz: ssrf_kontrol(url, izinli) fonksiyonu url'in host'unu cikarsin (urllib.parse.urlparse ile) ve host izinli kumesinde ise True, degilse False dondursun.`}
+  starterCode={`from urllib.parse import urlparse\n\ndef ssrf_kontrol(url, izinli):\n    pass`}
+  tests={`izinli = {"api.ok.com", "cdn.ok.com"}\nassert ssrf_kontrol("https://api.ok.com/v1", izinli) is True\nassert ssrf_kontrol("http://169.254.169.254/", izinli) is False\nassert ssrf_kontrol("https://cdn.ok.com/img.png", izinli) is True`}
+  hintOnFail={`host = urlparse(url).hostname ile host'u al, sonra 'host in izinli' sonucunu dondur.`}
+  solution={`from urllib.parse import urlparse\n\ndef ssrf_kontrol(url, izinli):\n    host = urlparse(url).hostname\n    return host in izinli`}
+/>
+
+## 📝 Özet
+- **Input validation** (kabul ederken biçim/sınır) ile **output encoding** (çıkışta hedefe göre kaçış) ayrı işlerdir
+- **XSS:** çıkışta `html.escape`; validation tek başına yetmez
+- **SQL Injection:** parametreli sorgu/ORM, asla string birleştirme
+- **SSRF:** sunucudan giden isteklerde hedef host'u **allowlist** ile sınırla
+- **Mass assignment:** giriş için açık Pydantic şeması (sadece izinli alanlar), çıkış için `response_model`
+- **Güvenli header'lar:** CSP, HSTS, `X-Content-Type-Options`, `X-Frame-Options`
+- Bağımlılıkları `pip-audit` ile tara; güvenlik her satırın arkasında çalışan düşüncedir
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn httpx`

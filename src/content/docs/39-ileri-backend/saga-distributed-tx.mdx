@@ -1,0 +1,123 @@
+---
+title: "Saga ve Dağıtık İşlem — Telafi Edici Eylemler"
+description: "2PC alternatifleri, transaction sınırı çizme, saga deseni ve compensating action"
+sidebar:
+  order: 4.7
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Mikroservislerde en zor soruyu çözmeyi öğreneceksin: **birden çok servise yayılan bir işi nasıl tutarlı yaparsın?** Tek veritabanında **transaction** (ya hepsi olur ya hiçbiri — atomik işlem) vardır; ama iş üç ayrı servise dağılmışsa klasik transaction işe yaramaz. Konular: **2PC** (Two-Phase Commit — iki fazlı oylama) ve neden kaçınıldığı, **transaction sınırı çizme** (nereye kadar bir bütün), **saga deseni** ve **compensating action** (telafi edici eylem — yapılanı geri alan ters işlem).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Üç ayrı dükkândan tek hediye sepeti hazırlamak:** Bir doğum günü için çiçekçiden çiçek, pastaneden pasta, kuyumcudan yüzük alacaksın. Bunların hepsini *tek bir kasada* aynı anda ödeyemezsin (üç ayrı dükkân = üç ayrı servis/veritabanı). Sırayla alırsın: çiçek ✓, pasta ✓, yüzük... tükenmiş! Şimdi ne olacak? Çiçeği ve pastayı **iade edersin** (compensating action). Yani "geri alma" bir veritabanı `ROLLBACK`'i değil, *yeni bir iş*tir: iade fişi kesmek. İşte **saga** budur: bir dizi adım, ve her adımın "bunu yaptıysam nasıl geri alırım" telafisi.
+</Callout>
+
+## 📖 Kavram
+
+**Sorun:** Bir "sipariş ver" işlemi üç servise dokunur: stok (rezerve et), ödeme (kart çek), kargo (gönderi oluştur). Üçü ayrı veritabanı. Klasik tek-DB transaction (atomik commit/rollback) burada yok.
+
+**2PC (Two-Phase Commit):** Bir koordinatör tüm servislere "hazır mısın?" diye sorar (faz 1), hepsi "evet" derse "commit et" der (faz 2). Teoride atomik. Pratikte sevilmez: koordinatör çökerse servisler kilitli (locked) kalır, ölçeklenmez, yüksek gecikme. Modern mikroserviste genelde kaçınılır.
+
+**Saga deseni:** İşi, her biri kendi servisinde *yerel transaction* olan bir **adımlar dizisi** olarak modelle. Bir adım başarısız olursa, o ana kadar tamamlanan adımları **ters sırada telafi et** (compensating action ile geri al). "Ya hepsi" yerine "ileri git, patlarsan temizleyerek geri çekil" mantığı.
+
+İki koordinasyon biçimi:
+- **Orchestration (orkestra):** Merkezi bir "saga koordinatörü" adımları sırayla çağırır ve hata olunca telafileri tetikler. Takibi kolay.
+- **Choreography (koreografi):** Merkez yok; her servis bir olay yayınlar, diğeri onu dinleyip sıradaki adımı yapar. Gevşek bağlı ama izlemesi zor.
+
+**Transaction sınırı çizme:** Tek bir atomik birim *nerede biter*? İdeal olarak bir adım = bir servisin yerel transaction'ı. Sınırları küçük ve net tut; bir adım birden çok servise yayılıyorsa tasarımı yeniden düşün.
+
+**Önemli:** Saga **atomik değil, eninde sonunda tutarlıdır** (eventual consistency). Telafiler de idempotent olmalı (iki kez çalışsa zarar vermesin).
+
+## 📄 Örnek (statik kod — okumak için)
+
+Orchestration tarzı saga koordinatörü (statik, kavramsal):
+
+```python
+adimlar = [
+    ("stok_rezerve", "stok_iade"),     # (ileri eylem, telafi eylemi)
+    ("odeme_cek",    "odeme_iade"),
+    ("kargo_olustur","kargo_iptal"),
+]
+
+def saga_calistir():
+    tamamlanan = []
+    try:
+        for ileri, geri in adimlar:
+            servis_cagir(ileri)         # her biri kendi servisinde yerel tx
+            tamamlanan.append(geri)
+    except Exception:
+        for telafi in reversed(tamamlanan):   # TERS sirada geri al
+            servis_cagir(telafi)              # compensating action
+        return "iptal edildi"
+    return "tamamlandi"
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Saga'yı elle yazmak yerine bir iş-akışı motoru kullanmak yaygındır: **Temporal** (`uv pip install temporalio`) durable execution ile telafileri ve retry'leri yönetir. Küçük ölçekte Celery `chain` + elle telafi de olur. Asıl alıştırma: her ileri adım için "bunu nasıl geri alırım?" sorusunu cevaplayan bir telafi eylemi tasarlamak.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Adımlara böl:** İşi, her biri tek serviste atomik olan adımlara ayır.
+2. **Telafileri tanımla:** Her ileri adım için onu geri alan bir compensating action yaz (iade, iptal, serbest bırak).
+3. **Sırayla ilerle:** Adımları çalıştır, tamamlananları kaydet.
+4. **Patlarsan geri sar:** Bir adım başarısız olursa tamamlananları **ters sırada** telafi et.
+5. **İdempotent + izlenebilir tut:** Hem adımlar hem telafiler tekrar çalışmaya dayanıklı olsun; saga durumunu bir yerde sakla (durable).
+
+Saga'nın "patlayınca ters sırada telafi" mantığı saf Python'la görülebilir:
+
+<PyCell code={`# Saga: her adimin bir TELAFI (compensating) eylemi var.
+# Bir adim patlarsa, tamamlananlari TERS sirada geri al.
+adimlar = [
+    ("stok_rezerve",  "stok_iade"),
+    ("odeme_cek",     "odeme_iade"),
+    ("kargo_olustur", "kargo_iptal"),
+]
+
+def saga_calistir(patlayan):
+    tamamlanan = []
+    for ileri, geri in adimlar:
+        if ileri == patlayan:
+            print("PATLADI:", ileri, "-> telafi basliyor")
+            for t in reversed(tamamlanan):
+                print("   telafi:", t)
+            return "iptal"
+        print("ok:", ileri)
+        tamamlanan.append(geri)
+    return "basarili"
+
+# kargo adimi patlarsa odeme ve stok TERS sirada geri alinir
+print("Sonuc:", saga_calistir("kargo_olustur"))`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Dağıtık işi tek bir transaction sanmak:** Üç servise dokunan bir işi "ya hepsi ya hiçbiri" tek transaction'la yapmaya çalışmak (veya 2PC'ye bel bağlamak) ölçeklenmez ve kilitlenmelere yol açar. Mikroservislerde atomiklik yok; saga + telafi ile **eventual consistency** hedeflenir. Tasarımı "geri alınabilir adımlar" üstüne kur.
+</Callout>
+
+<Callout type="uyari">
+**Telafileri (compensating action) tasarlamayı atlamak:** Her ileri adım için "bu başarısız olursa öncekileri nasıl geri alırım?" sorusunu cevaplamazsan, yarım kalmış siparişler (para çekildi ama kargo yok) birikir. Her adımın bir telafisi olmalı ve telafiler idempotent + ters sırada çalışmalı. Bazı eylemler geri alınamaz (gönderilmiş e-posta) — bunları saga'nın *sonuna* koy.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/saga-distributed-tx/ex1"
+  prompt="Saga geri sarma sırasını üret: 'tamamlanan_telafiler' tamamlanmış adımların telafi adlarını sırasıyla içerir. Telafiler TERS sırada çalışmalı; ters çevrilmiş listeyi 'telafi_sirasi' değişkenine ata."
+  starterCode={`tamamlanan_telafiler = ["stok_iade", "odeme_iade"]\n# telafi_sirasi = ...`}
+  tests={`assert telafi_sirasi == ["odeme_iade", "stok_iade"]`}
+  hintOnFail={`telafi_sirasi = list(reversed(tamamlanan_telafiler))`}
+  solution={`tamamlanan_telafiler = ["stok_iade", "odeme_iade"]\ntelafi_sirasi = list(reversed(tamamlanan_telafiler))`}
+/>
+
+## 📝 Özet
+- **Sorun:** birden çok servise yayılan işte klasik tek-DB transaction (atomiklik) yoktur
+- **2PC:** teoride atomik ama koordinatör kilitlenmesi/ölçek sorunları yüzünden genelde kaçınılır
+- **Saga:** yerel transaction'lardan oluşan adım dizisi; patlayınca **ters sırada telafi**
+- **Compensating action:** yapılanı geri alan ters iş (iade/iptal); idempotent olmalı
+- **Orchestration vs choreography:** merkezi koordinatör vs olay-temelli; saga **eventual consistency** verir
+- Saga motorları (Temporal vb.) tarayıcıda çalışmaz; Pro Mod: `uv pip install temporalio`

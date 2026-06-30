@@ -1,0 +1,137 @@
+---
+title: "Ölçekte WebSocket ve Gerçek-Zamanlı Mimari"
+description: "Connection manager, broadcast, sticky session, Redis pub/sub ile çoklu worker ve SSE/WS/polling kıyası"
+sidebar:
+  order: 1.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Bir WebSocket uygulamasını **çok sayıda kullanıcıya** ve **birden fazla sunucu sürecine (worker)** nasıl ölçekleyeceğini öğreneceksin. Yol boyunca şu kavramlar var: **connection manager** (açık bağlantıları tutan defter), **broadcast** (bir mesajı bir odadaki herkese yollamak), **sticky session** (aynı kullanıcıyı hep aynı worker'a yönlendirme) ve **Redis pub/sub** (worker'ları birbirine bağlayan yayın kanalı). Sonunda **SSE / WebSocket / polling** arasındaki farkı bileceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Telsizli güvenlik ekibi:** Büyük bir AVM'de tek güvenlikçi (tek worker) herkesi göremez; bu yüzden birçok güvenlikçi vardır, her biri kendi katındaki ziyaretçileri tanır (her worker yalnızca *kendi* bağlantılarını bilir). Bir kişi "yangın çıktı" diye bağırınca (broadcast) sadece o kattakiler duyar. Bütün katların aynı anda haberdar olması için ortak bir **telsiz kanalı** gerekir: biri telsizden anons yapar, *tüm* güvenlikçiler duyar ve kendi katındakilere iletir. İşte o telsiz kanalı **Redis pub/sub**'tır.
+</Callout>
+
+## 📖 Kavram
+
+Tek bir worker'da WebSocket basittir: açık bağlantıları bir listede tutarsın, mesaj gelince hepsine yazarsın. Bu listeye **connection manager** denir. Sorun, gerçek sistemlerin **tek worker'a sığmamasıdır** — binlerce eşzamanlı bağlantı için birden çok worker (hatta birden çok makine) çalıştırırsın.
+
+İki yeni problem çıkar:
+
+- **Sticky session:** Bir kullanıcının WebSocket'i belirli bir worker'a bağlıdır. Yük dengeleyici (load balancer) o kullanıcının sonraki paketlerini hep *aynı* worker'a göndermelidir; yoksa bağlantı kopar. Buna "yapışkan oturum" denir.
+- **Worker'lar arası haberleşme:** `ayse` worker-A'ya, `can` worker-B'ye bağlıysa, `ayse`'nin mesajı `can`'a nasıl ulaşır? Worker-A, worker-B'nin bağlantılarını bilmez. Çözüm: **pub/sub**. Mesaj bir Redis kanalına *yayınlanır*, tüm worker'lar o kanala *aboneliklidir*, mesajı alıp kendi yerel bağlantılarına dağıtır.
+
+Gerçek zamanlı veri için üç yaygın teknik vardır:
+
+- **Polling:** İstemci "yeni bir şey var mı?" diye saniyede bir sorar. Basit ama israf; gecikme yüksektir.
+- **SSE (Server-Sent Events):** Tek yönlü canlı akış — sunucu istemciye sürekli mesaj yollar, istemci yollayamaz. Bildirim/canlı feed için yeterli ve HTTP üstünde çalışır.
+- **WebSocket:** İki yönlü, açık kalan bağlantı. Sohbet, oyun, ortak düzenleme gibi *çift yönlü* canlılık gerektiğinde gerekir.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Gerçek WebSocket sunucusu ve Redis tarayıcıda **çalışmaz**; iskeleti görmen yeterli. Tek worker'da connection manager:
+
+```python
+# manager.py
+class ConnectionManager:
+    def __init__(self):
+        self.odalar = {}   # oda -> baglanti listesi
+
+    async def baglan(self, oda, ws):
+        await ws.accept()
+        self.odalar.setdefault(oda, []).append(ws)
+
+    def ayril(self, oda, ws):
+        self.odalar[oda].remove(ws)
+
+    async def yayinla(self, oda, mesaj):
+        for ws in self.odalar.get(oda, []):
+            await ws.send_text(mesaj)
+```
+
+Çoklu worker için pub/sub köprüsü (FastAPI + Redis, statik):
+
+```python
+# Mesaji once Redis kanalina YAYINLA (tum worker'lar duysun)
+await redis.publish(f"oda:{oda}", mesaj)
+
+# Her worker ayri bir gorevde kanala ABONE olur ve gelen mesaji
+# YALNIZCA kendi yerel baglantilarina dagitir:
+async def dinleyici():
+    abonelik = redis.pubsub()
+    await abonelik.subscribe("oda:genel")
+    async for olay in abonelik.listen():
+        await manager.yayinla("genel", olay["data"])
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Paketleri kur:
+
+```bash
+uv pip install fastapi uvicorn "redis>=5" websockets
+```
+
+Birden çok worker'ı `uvicorn app:app --workers 4` ile başlat. Yük dengeleyicide (nginx/Traefik) WebSocket yolu için **sticky session**'ı aç (örn. nginx'te `ip_hash`). Redis'i `docker run -p 6379:6379 redis` ile çalıştır. Tek bir tarayıcı sekmesinde gönderdiğin mesajın, farklı worker'a bağlı başka bir sekmede de görünmesi pub/sub'ın çalıştığını kanıtlar.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Defter tut:** Her worker, açık bağlantılarını bir connection manager'da (oda → bağlantılar) saklar.
+2. **Yayına çevir:** Bir mesaj gelince doğrudan dağıtmak yerine önce Redis kanalına **publish** edersin.
+3. **Herkes dinler:** Tüm worker'lar o kanala **subscribe**'tır; mesajı alır.
+4. **Yerele dağıt:** Her worker mesajı yalnızca *kendi* yerel bağlantılarına yazar — böylece başka worker'daki kullanıcılar da mesajı alır.
+5. **Yapışkan kal:** Yük dengeleyici aynı kullanıcının paketlerini hep aynı worker'a gönderir (sticky session); kopan bağlantılarda istemci yeniden bağlanır.
+
+Pub/sub ile çoklu worker yayınının *iç mantığı* saf Python'la canlandırılabilir (gerçek ağ olmadan):
+
+<PyCell code={`# Coklu worker'da broadcast - saf Python benzetimi
+# Her worker YALNIZCA kendi bagli istemcilerini bilir.
+worker_baglantilari = {
+    "worker-A": {"oda1": ["ayse", "veli"]},
+    "worker-B": {"oda1": ["can"], "oda2": ["deniz"]},
+}
+
+# Redis pub/sub: bir mesaj kanala yayinlanir, TUM worker'lar duyar
+def yayinla(oda, mesaj):
+    teslim = []
+    for worker, odalar in worker_baglantilari.items():
+        for kullanici in odalar.get(oda, []):
+            teslim.append((worker, kullanici, mesaj))
+    return teslim
+
+# oda1 worker-A ve worker-B'ye dagilmis; pub/sub sayesinde HEPSI alir
+for kayit in yayinla("oda1", "Merhaba oda1!"):
+    print(kayit)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Bağlantıları tek worker'ın belleğinde tutup pub/sub'ı atlamak:** İki worker çalıştırıp mesajları yalnızca yerel listeye dağıtırsan, kullanıcılar "bazı mesajları alıyor bazılarını almıyor" diye şikayet eder — çünkü diğer worker'a bağlı kişiler hiç haber almaz. Çok worker'lı her gerçek zamanlı sistemde bir pub/sub katmanı (Redis, NATS, Kafka) şarttır.
+</Callout>
+
+<Callout type="uyari">
+**Sticky session'ı unutmak:** WebSocket el sıkışması (handshake) HTTP ile başlar; yük dengeleyici aynı kullanıcıyı her seferinde rastgele bir worker'a yollarsa bağlantı sürekli kopar. WebSocket trafiği için sticky session (oturum yapışkanlığı) açılmalı. Ayrıca her açık bağlantı bellek tutar; kopan bağlantılar temizlenmezse worker zamanla şişer.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/websocket-olcek/ex1"
+  prompt="Bir broadcast alıcı listesi üret: 'odalar' sözlüğü (oda -> kullanıcı listesi) ve 'hedef' oda verili. Hedef odadaki kullanıcı listesini 'alicilar' değişkenine ata. Oda yoksa boş liste olsun."
+  starterCode={`odalar = {"genel": ["ayse", "veli"], "spor": ["can"]}\nhedef = "genel"\n# alicilar = ...`}
+  tests={`assert alicilar == ["ayse", "veli"]`}
+  hintOnFail={`alicilar = odalar.get(hedef, [])`}
+  solution={`odalar = {"genel": ["ayse", "veli"], "spor": ["can"]}\nhedef = "genel"\nalicilar = odalar.get(hedef, [])`}
+/>
+
+## 📝 Özet
+- **Connection manager:** her worker'ın açık bağlantılarını (oda → bağlantılar) tuttuğu defter
+- **Broadcast:** bir odadaki tüm bağlantılara mesaj yazma
+- **Sticky session:** aynı kullanıcıyı hep aynı worker'a yönlendirme; WebSocket için zorunlu
+- **Redis pub/sub:** worker'ları köprüleyen yayın kanalı — publish/subscribe ile mesaj tüm worker'lara ulaşır
+- **Polling / SSE / WebSocket:** sırasıyla "sorup durma" / tek yönlü canlı akış / iki yönlü açık bağlantı
+- Çoklu worker + pub/sub kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install fastapi uvicorn redis websockets`

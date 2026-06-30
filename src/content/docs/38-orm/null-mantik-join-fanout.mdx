@@ -1,0 +1,105 @@
+---
+title: "NULL Üç-Değerli Mantık ve JOIN Fan-out"
+description: "= NULL neden çalışmaz, NOT IN + NULL tuzağı ve çoklu JOIN'in aggregate'i sessizce şişirmesi"
+sidebar:
+  order: 1.4
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+SQL'in en sinsi iki sessiz bug'ını öğreneceksin: **NULL üç-değerli mantık** (`= NULL` neden hiç satır döndürmez, `NOT IN` + `NULL` neden her şeyi siler) ve **JOIN fan-out** (çoklu join'in `SUM`/`COUNT` sonucunu sessizce şişirmesi). Bunlar hata vermez — sadece **yanlış sayı** üretir.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Kapalı kutu:** `NULL` "boş" demek değil, **"bilinmiyor"** demektir. Elinde kapalı iki kutu var; "bu iki kutunun içi aynı mı?" diye sorarsan doğru cevap "evet" ya da "hayır" değil, **"bilmiyorum"**dur. SQL de aynen böyle düşünür: `NULL = NULL` sonucu `TRUE` değil, `UNKNOWN`'dır. `WHERE` ise sadece `TRUE` olan satırları geçirir — `UNKNOWN` satırlar elenir. İşte `= NULL`'ın hiçbir şey döndürmemesinin sebebi budur.
+</Callout>
+
+## 📖 Kavram
+SQL mantığı **üç değerlidir**: `TRUE`, `FALSE`, `UNKNOWN`. `NULL` içeren her karşılaştırma `UNKNOWN` üretir:
+
+- `mudur_id = NULL` → `UNKNOWN` → satır gelmez. Doğrusu: `mudur_id IS NULL`.
+- `NOT IN (alt sorgu)` listesinde **tek bir** `NULL` varsa, sonuç tüm satırlar için `UNKNOWN` olur ve **hiç satır dönmez**. Sebep: `x NOT IN (a, NULL)` = `x <> a AND x <> NULL` = `... AND UNKNOWN` = `UNKNOWN`.
+- Çözüm: alt sorguda `WHERE ... IS NOT NULL` ile `NULL`'ları ele, ya da `NOT EXISTS` kullan.
+
+**JOIN fan-out** (yelpazelenme): bir satırı, ilişkili tabloda **birden çok** eşleşen satırla join edersen, o satır sonuçta **tekrar tekrar** belirir. Ardından `SUM(ana.tutar)` yaparsan aynı tutarı **kaç kez tekrarlandıysa o kadar** toplar → sonuç şişer. Hata yoktur, sayı yanlıştır.
+
+## 📄 Canlı Örnek — NULL tuzakları
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE calisan (id INTEGER PRIMARY KEY, ad TEXT, mudur_id INTEGER)")
+cur.execute("INSERT INTO calisan VALUES (1,'CEO',NULL),(2,'Ayse',1),(3,'Mehmet',1)")
+conn.commit()
+
+# 1) = NULL CALISMAZ (UNKNOWN -> WHERE eler)
+cur.execute("SELECT ad FROM calisan WHERE mudur_id = NULL")
+print("= NULL  :", cur.fetchall())     # [] (bos!)
+cur.execute("SELECT ad FROM calisan WHERE mudur_id IS NULL")
+print("IS NULL :", cur.fetchall())     # [('CEO',)]  <- dogrusu
+
+# 2) NOT IN + NULL tuzagi: alt sorgu NULL icerirse SONUC TAMAMEN bos doner
+cur.execute("SELECT ad FROM calisan WHERE id NOT IN (SELECT mudur_id FROM calisan)")
+print("NOT IN (NULL var)   :", cur.fetchall())   # [] (beklenmedik!)
+
+# Duzeltme: alt sorguda NULL'lari ele
+cur.execute("""SELECT ad FROM calisan
+               WHERE id NOT IN (SELECT mudur_id FROM calisan WHERE mudur_id IS NOT NULL)""")
+print("NOT IN (NULL elendi):", cur.fetchall())   # [('Ayse',), ('Mehmet',)]
+cur.close(); conn.close()`} />
+
+## 🔬 Adım adım — JOIN fan-out'u görmek
+Bir siparişin tutarı tek; ama 3 kalemi varsa join 3 satıra yelpazelenir ve `SUM(tutar)` üçe katlanır:
+
+<PyCell code={`import sqlite3
+conn = sqlite3.connect(":memory:")
+cur = conn.cursor()
+cur.execute("CREATE TABLE siparis (id INTEGER PRIMARY KEY, tutar INTEGER)")
+cur.execute("CREATE TABLE kalem  (id INTEGER PRIMARY KEY, siparis_id INTEGER)")
+cur.execute("INSERT INTO siparis VALUES (1, 100)")
+cur.execute("INSERT INTO kalem (siparis_id) VALUES (1),(1),(1)")  # 3 kalem
+conn.commit()
+
+# TUZAK: join 1 siparisi 3 satira sisirir, SUM(tutar) 100 yerine 300!
+cur.execute("SELECT SUM(s.tutar) FROM siparis s JOIN kalem k ON k.siparis_id = s.id")
+print("Fan-out (YANLIS):", cur.fetchone()[0])   # 300
+
+# DOGRU 1: tutari ayri, kalem sayisini ayri hesapla (once agrega, sonra birlestir)
+cur.execute("SELECT SUM(tutar) FROM siparis")
+print("Tutar (dogru)    :", cur.fetchone()[0])  # 100
+cur.execute("SELECT COUNT(*) FROM kalem WHERE siparis_id = 1")
+print("Kalem sayisi     :", cur.fetchone()[0])  # 3
+cur.close(); conn.close()`} />
+
+Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değerini topluyorsan dur.** Her join çarpan etkisi yapar. Çözüm: her agregayı **kendi** sorgusunda/alt-sorgusunda hesapla, sonra birleştir.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**`= NULL` / `<> NULL` yazmak:** Hiç satır döndürmez (ya da beklenmedik biçimde eler). `NULL` kontrolü **her zaman** `IS NULL` / `IS NOT NULL` ile yapılır. `NOT IN` kullanırken alt sorgunun `NULL` döndürmediğinden emin ol, yoksa sonuç sessizce tamamen boşalır.
+</Callout>
+
+<Callout type="uyari">
+**Tek sorguda çoklu `JOIN` + `SUM`:** İki ayrı çocuk tabloyu (örn. `kalem` ve `odeme`) aynı sorguda join edip ana tutarı toplamak, satırları çarpıp `SUM`'ı şişirir. Çözüm: her agregayı ayrı hesapla (alt sorgu / `LATERAL` / ayrı sorgu) ve `COUNT(DISTINCT ...)` ile tekrarları say.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/null-mantik-join-fanout/ex1"
+  prompt="Uc-degerli mantik: esit_mi(a, b) -> a veya b None ise 'UNKNOWN', degilse a==b sonucunu (True/False) dondursun. sonuc = esit_mi(None, 5)."
+  starterCode={`def esit_mi(a, b):\n    ...\n\n# sonuc = ...`}
+  tests={`assert sonuc == "UNKNOWN"\nassert esit_mi(5, 5) is True\nassert esit_mi(5, 6) is False\nassert esit_mi(None, None) == "UNKNOWN"`}
+  hintOnFail={`if a is None or b is None:\n    return "UNKNOWN"\nreturn a == b`}
+  solution={`def esit_mi(a, b):\n    if a is None or b is None:\n        return "UNKNOWN"\n    return a == b\n\nsonuc = esit_mi(None, 5)`}
+/>
+
+## 📝 Özet
+- `NULL` = "bilinmiyor"; her karşılaştırması `UNKNOWN` üretir, `WHERE` onu eler
+- `= NULL` yerine **`IS NULL`** / `IS NOT NULL`
+- `NOT IN` + alt sorguda `NULL` → sonuç **tamamen boşalır**; `NULL`'ları ele veya `NOT EXISTS` kullan
+- **JOIN fan-out:** çoklu çocuk join'i satırı çarpar, `SUM`/`COUNT` şişer
+- Her agregayı ayrı hesapla; `COUNT(DISTINCT ...)` ile tekrarı say
+- Bu bug'lar hata vermez — **yanlış sayı** verir; en pahalı sessiz hatalardır

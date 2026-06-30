@@ -1,0 +1,165 @@
+---
+title: Pydantic v2 İleri
+description: "field/model_validator, discriminated union, request vs response şema ayrımı ve mass-assignment savunması"
+sidebar:
+  order: 4.5
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+"Pydantic ile Veri Doğrulama" dersinin üzerine ileri konuları koyacağız: tek bir alanı doğrulayan/dönüştüren **field_validator**, alanlar arası kuralı kontrol eden **model_validator**, bir etikete göre doğru tipi seçen **discriminated union** (ayırt edici birleşim) ve en önemlisi güvenlik açısından kritik iki konu: **request ve response şemasını ayırmak** ve **mass-assignment** (toplu atama / over-posting) savunması. Bu sonuncusu **OWASP API3 (BOPLA)** açığıdır ve en sık atlanan güvenlik hatalarındandır.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Banka formu:** Bankada bir hesap açma formu doldurursun. Formda **senin doldurabileceğin** kutular vardır (ad, adres). Ama "hesap bakiyesi" ve "yetki seviyesi: müdür" kutuları formda **yoktur** — onları banka belirler. Şimdi düşün: form yerine bankaya **boş bir kağıt** verseler ve "ne istersen yaz" deseler, kurnaz biri "bakiye: 1.000.000, yetki: müdür" yazardı! **Mass-assignment** açığı tam budur: gelen veriyi körlemesine kabul edip doğrudan kayda yazmak. Savunma: **sadece izin verilen kutuları** olan bir form (request şeması) kullanmaktır; gerisi yok sayılır.
+</Callout>
+
+## 📖 Kavram
+
+### field_validator ve model_validator
+- **field_validator:** Tek bir alanı doğrular/dönüştürür (örn. e-postayı küçük harfe çevir, fiyat negatifse reddet).
+- **model_validator:** Birden çok alanı **birlikte** kontrol eder (örn. "şifre ile şifre_tekrar eşit mi?", "bitiş tarihi başlangıçtan sonra mı?"). `mode="after"` (model kurulduktan sonra) ya da `mode="before"` (ham veride) çalışır.
+
+### Discriminated union (ayırt edici birleşim)
+Bir alan birden çok şekilde gelebiliyorsa, bir **etiket alanına** (discriminator) bakarak doğru tipi seçmek hem hızlı hem nettir. Örnek: `tip: "kedi"` ise `Kedi` modeli, `tip: "kopek"` ise `Kopek` modeli olarak çözümle. Pydantic, etikete bakıp **doğru** modeli seçer ve hata mesajları çok daha anlaşılır olur.
+
+### Request vs Response şema ayrımı
+**Aynı modeli hem girişe hem çıkışa kullanma.** İki ayrı model gerekir:
+- **Request (giriş) modeli:** istemcinin **gönderebileceği** alanlar — `id`, `rol`, `bakiye`, `olusturma_tarihi` gibi **sunucunun** kontrol ettiği alanları **içermez**.
+- **Response (çıkış) modeli:** istemciye **dönen** alanlar — `sifre_hash`, `gizli_not` gibi **sızdırılmaması** gereken alanları **içermez**.
+
+### Mass-assignment / over-posting (BOPLA, OWASP API3)
+Gelen JSON'u doğrudan veritabanı modeline bağlarsan, saldırgan formda olmaması gereken alanları **enjekte** edebilir: `{"ad": "x", "rol": "admin"}`. Eğer `rol`'ü körlemesine yazarsan, saldırgan kendini admin yapar. Savunmalar:
+1. **Açık request modeli:** sadece izin verilen alanları tanımla; fazlasını alma.
+2. **`extra="forbid"`:** modelde tanımsız alan gelirse **reddet** (sessizce yutma).
+3. **Whitelist (izin listesi):** güncellemede yalnızca beyaz listedeki alanları uygula.
+
+<Callout type="ipucu">
+**"Çıkış için aynı modeli kullanırım, pratik olur" tuzağı:** Pratiktir ama tehlikelidir. Tek model, ya istemcinin sunucu alanlarını **ezmesine** (over-posting) ya da gizli alanların yanıta **sızmasına** yol açar. İki ayrı, küçük model yazmak senior'ın refleksidir.
+</Callout>
+
+## 📄 Statik Örnek (Pydantic v2 kodu)
+Pydantic tarayıcıda **kurulu değildir**; aşağıdaki kod kalıbı yereldedir:
+
+```python
+from typing import Literal, Union
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# --- field_validator + model_validator ---
+class KullaniciOlustur(BaseModel):
+    # extra="forbid": tanimsiz alan gelirse REDDET (mass-assignment savunmasi)
+    model_config = ConfigDict(extra="forbid")
+
+    eposta: str
+    sifre: str
+    sifre_tekrar: str
+
+    @field_validator("eposta")
+    @classmethod
+    def eposta_kucult(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @model_validator(mode="after")
+    def sifreler_esit(self):
+        if self.sifre != self.sifre_tekrar:
+            raise ValueError("sifreler eslesmiyor")
+        return self
+
+# --- Request vs Response ayrimi ---
+class KullaniciYanit(BaseModel):
+    # Yanitta sifre/hash YOK; sadece guvenli alanlar
+    id: int
+    eposta: str
+    rol: str
+
+# --- Discriminated union ---
+class Kedi(BaseModel):
+    tip: Literal["kedi"]
+    miyav_sesi: str
+
+class Kopek(BaseModel):
+    tip: Literal["kopek"]
+    hav_sesi: str
+
+class Sahiplik(BaseModel):
+    # 'tip' etiketine gore dogru modeli sec
+    hayvan: Union[Kedi, Kopek] = Field(discriminator="tip")
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install pydantic
+```
+
+`KullaniciOlustur(eposta="X@Y.com ", sifre="a", sifre_tekrar="a", rol="admin")` deneyince `rol` fazladan alan olduğu için `extra="forbid"` reddeder — mass-assignment'ın nasıl durdurulduğunu canlı gör.
+</Callout>
+
+## 🔬 Adım adım (mass-assignment savunması)
+Açığın özünü ve savunmasını saf Python'la canlandıralım; tarayıcıda **çalışır**:
+
+<PyCell code={`# Mevcut kayit. 'rol' ve 'bakiye' SUNUCU kontrolunde, istemci dokunamamali.
+mevcut = {"ad": "Ayse", "rol": "user", "bakiye": 0}
+
+# Saldirgan, izinsiz alanlari da gondermeye calisir:
+gelen = {"ad": "Ayse Yeni", "rol": "admin", "bakiye": 999999}
+
+# --- KOTU: gelen veriyi korlemesine uygula (mass-assignment acigi) ---
+def guvensiz_guncelle(kayit, gelen):
+    yeni = dict(kayit)
+    yeni.update(gelen)     # rol ve bakiye de eziliyor!
+    return yeni
+
+# --- IYI: sadece IZIN VERILEN alanlari uygula (whitelist savunmasi) ---
+def guvenli_guncelle(kayit, gelen, izinli):
+    yeni = dict(kayit)
+    for anahtar, deger in gelen.items():
+        if anahtar in izinli:      # beyaz listede degilse yok say
+            yeni[anahtar] = deger
+    return yeni
+
+print("Guvensiz:", guvensiz_guncelle(mevcut, gelen))
+# -> rol 'admin', bakiye 999999 OLDU (acik!)
+
+print("Guvenli :", guvenli_guncelle(mevcut, gelen, izinli={"ad"}))
+# -> sadece 'ad' degisti; rol 'user', bakiye 0 KALDI`} />
+
+1. `guvensiz_guncelle`, gelen sözlüğü olduğu gibi uygular → saldırgan `rol="admin"` ve `bakiye=999999` enjekte etti.
+2. `guvenli_guncelle`, yalnızca **izin listesindeki** (`{"ad"}`) alanları uygular → `rol` ve `bakiye` sunucu değerinde kaldı.
+3. Pydantic'te bu savunma, **açık request modeli** + `extra="forbid"` ile otomatikleşir: model tanımsız alanı zaten reddeder.
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Gelen veriyi doğrudan DB modeline bağlamak:** İstek gövdesini körlemesine kaydın üstüne yazmak (`update(gelen)`) klasik **mass-assignment / over-posting** açığıdır (OWASP API3 / BOPLA). Saldırgan `is_admin`, `rol`, `bakiye` gibi alanları enjekte eder. Her zaman **açık bir request modeli** kullan ve sadece izin verilen alanları uygula.
+</Callout>
+
+<Callout type="uyari">
+**Tek modeli hem request hem response yapmak + `extra` serbest:** Aynı modeli giriş-çıkış için kullanmak ya gizli alanları yanıta sızdırır ya da sunucu alanlarının ezilmesine izin verir. Ayrıca `extra="forbid"` koymazsan, modelde tanımsız alanlar **sessizce yutulur** ve fark edilmeden saldırı yüzeyi açılır. İki ayrı model + `extra="forbid"` kullan.
+</Callout>
+
+<Callout type="uyari">
+**Pydantic v1 sözdizimini v2'de kullanmak:** v2'de `@validator` yerine `@field_validator` (ve `@classmethod`), `Config` sınıfı yerine `model_config = ConfigDict(...)` gelir. v1 alışkanlığıyla yazarsan sessiz davranış farkları ya da hatalar alırsın. Sürümü doğrula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="35-http-rest/pydantic-v2-ileri/ex1"
+  prompt="guvenli_guncelle(kayit, gelen, izinli) yaz: kayit'in kopyasini al, gelen'deki anahtarlardan SADECE izinli (kume) icinde olanlari uygula, yeni sozlugu dondur. Orijinal kayit degismesin."
+  starterCode={`def guvenli_guncelle(kayit, gelen, izinli):\n    # kayit kopyasi + sadece izinli anahtarlarla guncelle\n    pass\n\nk = {\"ad\": \"a\", \"rol\": \"user\"}\nprint(guvenli_guncelle(k, {\"ad\": \"b\", \"rol\": \"admin\"}, {\"ad\"}))`}
+  tests={`k = {"ad": "a", "rol": "user"}\nr = guvenli_guncelle(k, {"ad": "b", "rol": "admin"}, {"ad"})\nassert r == {"ad": "b", "rol": "user"}\nassert k == {"ad": "a", "rol": "user"}\nr2 = guvenli_guncelle({"x": 1, "y": 2}, {"x": 9, "z": 5}, {"x", "y"})\nassert r2 == {"x": 9, "y": 2}\nassert "z" not in r2`}
+  hintOnFail={`yeni = dict(kayit)  /  for a, d in gelen.items():  if a in izinli: yeni[a] = d  /  return yeni`}
+  solution={`def guvenli_guncelle(kayit, gelen, izinli):\n    yeni = dict(kayit)\n    for anahtar, deger in gelen.items():\n        if anahtar in izinli:\n            yeni[anahtar] = deger\n    return yeni\n\nk = {"ad": "a", "rol": "user"}\nprint(guvenli_guncelle(k, {"ad": "b", "rol": "admin"}, {"ad"}))`}
+/>
+
+## 📝 Özet
+- **field_validator:** tek alanı doğrula/dönüştür; **model_validator:** alanlar arası kuralı kontrol et (`mode="after"/"before"`).
+- **Discriminated union:** etiket alanına (`discriminator`) göre doğru tipi seç — hızlı ve net hata.
+- **Request vs Response ayrımı:** girişe sunucu alanlarını (id, rol, bakiye), çıkışa gizli alanları (sifre_hash) koyma. İki ayrı model.
+- **Mass-assignment savunması (OWASP API3/BOPLA):** açık request modeli + `extra="forbid"` + izin listesi; gelen veriyi körlemesine kayda yazma.
+- v2 sözdizimi: `@field_validator`/`@classmethod`, `model_config = ConfigDict(...)`. Pro Mod: `uv pip install pydantic`.

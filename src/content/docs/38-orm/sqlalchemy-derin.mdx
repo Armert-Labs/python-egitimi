@@ -1,0 +1,141 @@
+---
+title: "SQLAlchemy 2.0 Derin"
+description: "Core vs ORM hibrit, Session/identity map, Unit of Work, flush vs commit ve yükleme stratejileri"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+SQLAlchemy'yi yüzeysel değil **doğru** kullanmayı öğreneceksin: **Core vs ORM** ne zaman hangisi (hibrit kullanım), **Session** yaşam döngüsü ve **identity map** (aynı satır = aynı nesne), **Unit of Work** (değişiklikleri biriktirip topluca yazma), **flush vs commit** farkı, ve yükleme stratejileri (**lazy / selectin / joined loading**).
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Alışveriş sepeti:** Session bir **sepet** gibidir. Markette her ürünü tek tek kasaya götürmezsin; sepete atar (`add`), gezersin, en son **bir kez** kasaya gidersin (`commit`). Session de değişiklikleri biriktirir (**Unit of Work**) ve commit anında **tek seferde** veritabanına yazar. Ayrıca sepete aynı ürünü iki kez "aynı kimlikle" koyarsan, akıllı sepet "bu zaten var" der ve **tek nesne** tutar (**identity map**) — böylece aynı satırı iki ayrı Python nesnesi olarak görüp birbirini ezmezsin.
+</Callout>
+
+## 📖 Kavram
+SQLAlchemy iki katmandır:
+- **Core:** SQL'e yakın, ifade tabanlı (`select(...)`, `Table`, `text`). Toplu işler ve ağır raporlar için hızlı ve şeffaf.
+- **ORM:** nesne tabanlı (`Session`, modeller, ilişkiler). CRUD ve iş mantığı için rahat.
+- **Hibrit:** CRUD'da ORM, ağır/analitik sorguda Core — ikisi aynı engine üstünde yan yana çalışır. Senior tercihi budur.
+
+**Session** kavramları:
+- **Identity map:** bir Session içinde, aynı birincil anahtarlı satır **tek bir** Python nesnesidir. İki kez sorgulasan **aynı** nesneyi alırsın.
+- **Unit of Work:** `add`/değişiklik bekleyen kuyruğa girer; `flush`/`commit`'te SQL'e çevrilir.
+- **flush vs commit:** `flush()` bekleyen değişiklikleri SQL olarak veritabanına **gönderir** ama transaction'ı **kapatmaz** (geri alınabilir). `commit()` önce flush eder, **sonra** transaction'ı kalıcı kapatır. `flush` görünürlük (aynı session içinde id alma), `commit` kalıcılık verir.
+
+**Yükleme stratejileri** (N+1'i belirler):
+- **lazy** (varsayılan): ilişkiye erişince **o an** ayrı sorgu → döngüde **N+1**.
+- **selectinload:** ilişkiyi ayrı ama **toplu** (tek `IN` sorgusu) yükler — çoğu durumda en iyi.
+- **joinedload:** `JOIN` ile tek sorguda yükler — birebir/küçük ilişkilerde iyi, ama fan-out riski.
+
+## 📄 Örnek — hibrit ve yükleme (statik kod)
+```python
+from sqlalchemy import create_engine, select, func
+from sqlalchemy.orm import Session, selectinload
+
+engine = create_engine("postgresql+psycopg://u:p@localhost/app")
+
+# CRUD -> ORM rahat
+with Session(engine) as s:
+    k = Kullanici(ad="Ayse")
+    s.add(k)
+    s.flush()          # k.id ARTIK dolu (DB atadi), ama henuz kalici degil
+    print(k.id)
+    s.commit()         # simdi kalici
+
+# N+1'i onle: iliskiyi TOPLU yukle
+with Session(engine) as s:
+    sorgu = select(Kullanici).options(selectinload(Kullanici.siparisler))
+    for k in s.scalars(sorgu):
+        print(k.ad, len(k.siparisler))   # ek sorgu YOK
+
+# Agir analitik -> Core (ORM nesnesi kurma maliyeti yok)
+with engine.connect() as conn:
+    rapor = select(Kullanici.sehir, func.count().label("adet")) \
+        .group_by(Kullanici.sehir)
+    for sehir, adet in conn.execute(rapor):
+        print(sehir, adet)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):**
+
+```bash
+uv pip install sqlalchemy
+```
+
+`Session`'ı uygulamada **kısa ömürlü** kullan (web'de istek başına bir session: `with Session(engine) as s:`). `expire_on_commit=False` ile commit sonrası nesneleri kullanmaya devam edebilirsin (aksi hâlde erişimde yeni sorgu/`DetachedInstanceError`). N+1'i `echo=True` ile yakala.
+</Callout>
+
+## 🔬 Adım adım — canlı emülasyon (identity map + flush/commit)
+SQLAlchemy tarayıcıda yok; ama Session'ın iki temel davranışını **saf Python**'la canlandıralım:
+
+<PyCell code={`class Session:
+    def __init__(self):
+        self.identity = {}    # (model, pk) -> nesne  : identity map
+        self.pending = []     # eklenecekler          : unit of work
+        self.db = []          # 'kalici' veritabani
+
+    def add(self, nesne):
+        self.pending.append(nesne)
+
+    def get(self, model, pk):
+        return self.identity.get((model, pk))   # ayni pk -> AYNI nesne
+
+    def flush(self):
+        for n in self.pending:                  # SQL'e gonderir ama kalici degil
+            self.identity[(type(n), n.id)] = n
+
+    def commit(self):
+        self.flush()                            # commit once flush eder
+        self.db.extend(self.pending)            # sonra kalici yapar
+        self.pending.clear()
+
+class Kullanici:
+    def __init__(self, id, ad): self.id, self.ad = id, ad
+
+s = Session()
+u = Kullanici(1, "Ayse")
+s.add(u)
+print("commit oncesi DB :", s.db)                    # []  (henuz kalici degil)
+s.flush()
+print("flush sonrasi gor:", s.get(Kullanici, 1).ad)  # Ayse (gorunur)
+print("ama DB hala bos  :", s.db)                    # []  (flush != commit)
+s.commit()
+print("commit sonrasi DB:", [k.ad for k in s.db])    # ['Ayse']
+print("identity ayni mi :", s.get(Kullanici, 1) is u)# True (identity map)`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Session'ı global/uzun ömürlü tutmak:** Tek bir Session'ı uygulama boyunca açık tutmak ya da thread'ler arasında paylaşmak; **stale data** (bayat veri), bellek şişmesi ve `Session is already flushing` türü hatalar üretir. Her iş birimi (web isteği) için **yeni, kısa ömürlü** session aç, işin bitince kapat.
+</Callout>
+
+<Callout type="uyari">
+**flush'ı commit sanmak:** `flush()` veriyi gönderir ama transaction açıktır — süreç çökerse veya `rollback` gelirse **kaybolur**. Kalıcılık için `commit()` şarttır. Tersine, her satırda gereksiz `commit` atmak da çok transaction açıp performansı düşürür — iş birimini topla, sonunda bir kez commit et.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="38-orm/sqlalchemy-derin/ex1"
+  prompt="Identity map: session_get(identity, kayitlar, pk) -> pk zaten identity'de varsa AYNI nesneyi dondur; yoksa kayitlar'dan bulup identity'ye ekle ve onu dondur. sonuc, identity'deki nesnenin AYNISI olmali."
+  starterCode={`kayitlar = {1: {"ad": "Ayse"}, 2: {"ad": "Mehmet"}}\nidentity = {}\n\ndef session_get(identity, kayitlar, pk):\n    ...\n\n# ilk_cagri = session_get(identity, kayitlar, 1)\n# sonuc = session_get(identity, kayitlar, 1)`}
+  tests={`assert sonuc is ilk_cagri\nassert sonuc == {"ad": "Ayse"}\nassert 2 not in identity`}
+  hintOnFail={`if pk in identity:\n    return identity[pk]\nnesne = kayitlar[pk]\nidentity[pk] = nesne\nreturn nesne`}
+  solution={`kayitlar = {1: {"ad": "Ayse"}, 2: {"ad": "Mehmet"}}\nidentity = {}\n\ndef session_get(identity, kayitlar, pk):\n    if pk in identity:\n        return identity[pk]\n    nesne = kayitlar[pk]\n    identity[pk] = nesne\n    return nesne\n\nilk_cagri = session_get(identity, kayitlar, 1)\nsonuc = session_get(identity, kayitlar, 1)`}
+/>
+
+## 📝 Özet
+- **Core** (SQL'e yakın, ağır rapor) + **ORM** (nesne, CRUD) → **hibrit** kullan
+- **Identity map:** bir session'da aynı pk = aynı nesne
+- **Unit of Work:** değişiklikler biriktirilir, `commit`'te topluca yazılır
+- **flush** gönderir (görünür ama geri alınabilir); **commit** kalıcı yapar
+- Yükleme: **lazy** = N+1; **selectinload** (toplu, en sık doğru); **joinedload** (JOIN)
+- Session'ı **kısa ömürlü** tut, paylaşma; iş birimini topla, bir kez commit et
+- Pro Mod: `uv pip install sqlalchemy`, N+1 için `echo=True`

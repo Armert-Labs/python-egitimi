@@ -1,0 +1,141 @@
+---
+title: "Yetkilendirme ve BOLA/IDOR Önleme"
+description: "RBAC/ABAC, her istekte kaynak sahipliği kontrolü, BFLA ve scope tabanlı yetki"
+sidebar:
+  order: 3.2
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Gerçek dünyada **en sık** rastlanan API açığını kapatmayı öğreneceksin: **BOLA/IDOR** (Broken Object Level Authorization / Insecure Direct Object Reference — başkasının verisine ID'sini değiştirerek erişme). Yanında **RBAC** (rol tabanlı), **ABAC** (özellik tabanlı) yetkilendirme, **BFLA** (fonksiyon seviyesi açığı) ve **scope** kavramlarını göreceksin.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Otel oda anahtarı:** Kimlik doğrulama (authentication) seni lobiye sokar — "sen Ahmet'sin, hoş geldin". Ama lobiye girmen her odayı açabileceğin anlamına gelmez. Anahtar kartın sadece **kendi odanı** açar. Kötü tasarlanmış bir otelde kart her kapıyı açıyorsa, 305 numaralı misafir koridordaki tüm kapıları deneyip başkalarının odasına girebilir. **BOLA** tam budur: API `/siparis/305` yerine `/siparis/306` istediğinde, "bu sipariş gerçekten bu kullanıcının mı?" diye sormuyorsa, herkes herkesin siparişini görür. Çözüm: **her kapıda kartın o odaya ait olduğunu kontrol et.**
+</Callout>
+
+## 📖 Kavram
+**Authentication ≠ Authorization.** İlki "sen kimsin?", ikincisi "buna iznin var mı?". BOLA, ikincinin **kaynak seviyesinde** unutulmasıdır.
+
+Yetkilendirme modelleri:
+
+| Model | Karar neye göre | Örnek |
+|-------|-----------------|-------|
+| **RBAC** | Kullanıcının **rolü** | "admin silebilir, user silemez" |
+| **ABAC** | **Özellikler** (kullanıcı + kaynak + bağlam) | "kendi departmanındaki dosyayı, mesai saatinde" |
+| **Ownership** | Kaynağın **sahibi** | "siparişin `owner_id`'si == benim ID'm" |
+| **Scope** | Token'ın izin **kapsamı** | "bu token sadece `read:orders` yapabilir" |
+
+İki temel açık:
+
+- **BOLA (OWASP API1):** Nesne seviyesinde sahiplik kontrolü yok. `/fatura/{id}` ucu `id`'yi alıp doğrudan döndürüyor; faturanın isteyen kullanıcıya ait olup olmadığına bakmıyor. **Her nesne erişiminde sahiplik/yetki kontrolü** şart.
+- **BFLA (OWASP API5 — Broken Function Level Authorization):** Fonksiyon seviyesinde rol kontrolü yok. Normal kullanıcı `DELETE /admin/users/5` ucunu çağırabiliyor çünkü uç rol kontrolü yapmıyor.
+
+Altın kural: **Kaynak ID'sine asla güvenme.** Kullanıcı `id`'yi değiştirebilir. Her istekte "bu kullanıcı bu nesneye erişebilir mi?" sorusunu **sunucuda** yanıtla.
+
+## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+
+```python
+from fastapi import APIRouter, Depends, HTTPException
+
+router = APIRouter()
+
+# YANLIS: BOLA acigi — sahiplik kontrolu YOK
+@router.get("/fatura/{fatura_id}")
+def fatura_getir_yanlis(fatura_id: int, repo=Depends(...)):
+    return repo.getir(fatura_id)   # /fatura/306 -> baskasinin faturasi!
+
+# DOGRU: her istekte sahiplik kontrolu
+@router.get("/fatura/{fatura_id}")
+def fatura_getir(fatura_id: int, kullanici=Depends(aktif_kullanici), repo=Depends(...)):
+    fatura = repo.getir(fatura_id)
+    if fatura is None:
+        raise HTTPException(404, "Bulunamadi")
+    if fatura.owner_id != kullanici.id and kullanici.rol != "admin":
+        # Onemli: 404 dondurmek, kaydin var oldugunu bile sizdirmaz
+        raise HTTPException(404, "Bulunamadi")
+    return fatura
+```
+
+RBAC + scope bağımlılığı (yeniden kullanılabilir):
+
+```python
+def rol_gerek(*roller):
+    def kontrol(kullanici=Depends(aktif_kullanici)):
+        if kullanici.rol not in roller:
+            raise HTTPException(403, "Yetkisiz")   # BFLA'yi kapatir
+        return kullanici
+    return kontrol
+
+@router.delete("/admin/users/{uid}")
+def kullanici_sil(uid: int, _=Depends(rol_gerek("admin"))):
+    ...
+
+def scope_gerek(istenen):
+    def kontrol(kullanici=Depends(aktif_kullanici)):
+        if istenen not in kullanici.scopes:
+            raise HTTPException(403, f"{istenen} izni yok")
+        return kullanici
+    return kontrol
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Kendi API'nde BOLA testi yap: iki farklı kullanıcıyla giriş yap, A kullanıcısının token'ıyla B kullanıcısının kaynak ID'sini iste. **404/403** dönmeli; **200 + veri** dönüyorsa açığın var. Bu kontrolü otomatik bir teste çevir (bkz. API Test Stratejisi dersi) ki her deploy'da regresyonu yakalansın. Sahiplik kontrolünü tek bir yardımcı/dependency'de toplayıp **her** uçta kullan — kopyala-yapıştır unutmaya yol açar.
+</Callout>
+
+## 🔬 Adım adım
+1. Kullanıcı `/kaynak/{id}` ister; `id` istemciden gelir, ona **asla** güvenme.
+2. Kaynağı getir; yoksa 404.
+3. "Bu kullanıcı bu kaynağa erişebilir mi?" → sahiplik (`owner_id == kullanici.id`) **veya** rol (`admin`) kontrolü.
+4. Yetkisizse 403 (ya da bilgi sızdırmamak için 404) döndür; endpoint gövdesine **hiç** girme.
+5. Yıkıcı işlemler (DELETE/PUT/admin uçları) için ayrıca **rol** kontrolü ekle (BFLA).
+6. İnce taneli izin gerekiyorsa **scope** kullan: token sadece izinli işlemleri yapabilsin.
+7. Bu kontrolleri yeniden kullanılabilir **dependency**'lere taşı, her uçta çağır.
+
+Sahiplik + rol kararını saf Python'la canlandıralım:
+
+<PyCell code={`# Yetkilendirme karari: sahiplik veya admin rolu
+def erisim_karari(istek_kullanici_id, kaynak_sahibi_id, rol):
+    if rol == "admin":
+        return "izin: admin"
+    if istek_kullanici_id == kaynak_sahibi_id:
+        return "izin: sahip"
+    return "red: 403"
+
+print(erisim_karari(7, 7, "user"))    # kendi kaynagi
+print(erisim_karari(7, 9, "user"))    # baskasinin kaynagi -> red (BOLA kapali)
+print(erisim_karari(7, 9, "admin"))   # admin her seyi gorur`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Yetkiyi istemciye/önyüze bırakmak:** "Frontend zaten o butonu gizliyor" güvenlik değildir. Saldırgan isteği `curl` ile doğrudan atar. Yetki kararı **her zaman sunucuda**, her istekte verilir. Önyüzdeki gizleme sadece kullanıcı deneyimidir, koruma değil.
+</Callout>
+
+<Callout type="uyari">
+**Tahmin edilebilir ardışık ID'ler + kontrol yokluğu:** `1, 2, 3...` giden ID'ler saldırganın komşu kayıtları taramasını kolaylaştırır. UUID kullanmak işi zorlaştırır ama **tek başına yetmez** — UUID "güvenlik" değil "belirsizlik"tir. Asıl çözüm her istekte sahiplik kontrolüdür; UUID sadece ek bir katmandır.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="36-fastapi/yetkilendirme-bola/ex1"
+  prompt={`erisim_kontrol(kullanici_id, sahip_id, rol) yaz. rol "admin" ise "izin", kullanici_id == sahip_id ise "izin", aksi halde "red" dondur. Bu, BOLA'yi kapatan sahiplik kontroludur.`}
+  starterCode={`def erisim_kontrol(kullanici_id, sahip_id, rol):\n    pass`}
+  tests={`assert erisim_kontrol(5, 5, "user") == "izin"\nassert erisim_kontrol(5, 8, "user") == "red"\nassert erisim_kontrol(5, 8, "admin") == "izin"`}
+  hintOnFail={`Once rol == "admin" mi bak (izin). Sonra kullanici_id == sahip_id mi (izin). Ikisi de degilse "red".`}
+  solution={`def erisim_kontrol(kullanici_id, sahip_id, rol):\n    if rol == "admin":\n        return "izin"\n    if kullanici_id == sahip_id:\n        return "izin"\n    return "red"`}
+/>
+
+## 📝 Özet
+- **BOLA/IDOR (OWASP API1):** başkasının verisine ID'yi değiştirerek erişme — en sık API açığı
+- **Kaynak ID'sine asla güvenme**; her nesne erişiminde **sahiplik veya yetki** kontrolü yap
+- **RBAC** rol, **ABAC** özellik, **ownership** sahip, **scope** token kapsamı ile karar verir
+- **BFLA (API5):** yıkıcı/admin uçlarında rol kontrolü unutmak — ayrıca rol kontrolü ekle
+- Yetkisizde 403/404 döndür, endpoint gövdesine **hiç** girme
+- Yetki kararı **her zaman sunucuda**; önyüz gizleme koruma değildir
+- Kontrolleri yeniden kullanılabilir **dependency**'lere taşı; BOLA için otomatik test yaz
+- Sunucu kodu tarayıcıda çalışmaz; Pro Mod: iki kullanıcıyla çapraz erişim testi yap

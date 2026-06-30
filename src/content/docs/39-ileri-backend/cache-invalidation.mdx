@@ -1,0 +1,125 @@
+---
+title: "Cache Invalidation ve Stampede Önleme"
+description: "Cache-aside/read-through/write-through, TTL, stale-while-revalidate, thundering herd ve cache key tasarımı"
+sidebar:
+  order: 2.3
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+Önbelleğin (önceki ders) en zor kısmını öğreneceksin: **invalidation** (geçersiz kılma — bayatlayan veriyi ne zaman/nasıl temizleyeceğin). Şu kavramları tanıyacaksın: önbellek desenleri (**cache-aside**, **read-through**, **write-through**), **TTL** stratejileri, **stale-while-revalidate** (bayatı sun, arkada tazele) ve en kritik production tuzağı: **cache stampede / thundering herd** (önbellek bir anda boşalınca tüm isteklerin aynı anda kaynağa hücum etmesi). Bir de **cache key tasarımı**.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Sınıfta tek soru kağıdı ve panik (stampede):** Öğretmen tahtadaki cevabı (önbellek) sildiği an, 50 öğrenci aynı anda öğretmene koşar: "cevap ne?" Öğretmen 50 kez aynı şeyi anlatmak zorunda kalır ve boğulur. Akıllı çözüm: ilk soran öğrenci sorarken kapıya "cevabı yazıyorum, bekleyin" notu asılır (kilit/single-flight). Diğerleri bekler; cevap tahtaya bir kez yazılır, herkes oradan okur.
+
+**Bilgisayar Bilimlerinde sadece iki zor şey vardır:** önbellek geçersiz kılma ve bir şeye doğru isim verme. Bayat veriyi *ne zaman* atacağını bilmek, ne zaman saklayacağını bilmekten çok daha zordur.
+</Callout>
+
+## 📖 Kavram
+
+Önbelleği veritabanıyla **senkron tutma** stratejileri:
+
+- **Cache-aside (lazy):** Uygulama önce önbelleğe bakar; yoksa veritabanından çeker ve önbelleğe yazar. En yaygın desendir. Yazma sırasında ilgili anahtarı **siler** (invalidate).
+- **Read-through:** Önbellek katmanı, miss durumunda kaynağı kendi çeker; uygulama hep önbellekle konuşur.
+- **Write-through:** Yazma hem veritabanına hem önbelleğe aynı anda gider; önbellek hep günceldir ama yazma yavaşlar.
+
+**TTL stratejisi:** TTL (yaşam süresi) çok uzun olursa bayat veri kalır; çok kısa olursa stampede riski artar. Sık çözüm **stale-while-revalidate**: TTL dolduğunda kullanıcıya bayat veriyi *anında* ver, arka planda taze veriyi getirip önbelleği güncelle. Kullanıcı beklemez, veri de tazelenir.
+
+**Cache stampede (thundering herd):** Popüler bir anahtarın TTL'i dolduğu an, ona ihtiyaç duyan onlarca/binlerce istek aynı anda *miss* alır ve hepsi birden pahalı hesabı/sorguyu çalıştırır. Veritabanı bir anda boğulur — production çökme sebebidir. Çözümler:
+- **Single-flight / lock:** Aynı anahtar için yalnızca bir istek hesaplar, diğerleri bekler veya bayatı alır.
+- **Jitter'lı TTL:** TTL'lere küçük rastgele sapma ekle ki anahtarlar aynı anda dolmasın.
+
+**Cache key tasarımı:** Anahtar **deterministik** ve çakışmasız olmalı. Parametreleri *sıralı* ve normalize edilmiş biçimde anahtara koy; sürüm öneki (`v2:urun:5`) ekle ki şema değişince toplu invalidation kolay olsun.
+
+## 📄 Örnek (statik kod — okumak için)
+
+Gerçek Redis tarayıcıda **çalışmaz**. Cache-aside + single-flight kilidi (statik):
+
+```python
+def urun_getir(urun_id):
+    anahtar = f"v1:urun:{urun_id}"
+    veri = r.get(anahtar)
+    if veri is not None:
+        return veri                         # HIT
+
+    # MISS: stampede'i onlemek icin kilit al (SET NX = yoksa yaz)
+    kilit = r.set(f"lock:{anahtar}", "1", nx=True, ex=10)
+    if not kilit:
+        return r.get(anahtar) or eski_bayat  # baskasi hesapliyor -> bekle/bayat
+
+    veri = yavas_sorgu(urun_id)             # yalnizca KILIDI alan hesaplar
+    r.set(anahtar, veri, ex=60)
+    r.delete(f"lock:{anahtar}")
+    return veri
+```
+
+Yazınca invalidation (cache-aside):
+
+```python
+def urun_guncelle(urun_id, yeni):
+    veritabani_guncelle(urun_id, yeni)
+    r.delete(f"v1:urun:{urun_id}")          # onbellegi sil -> sonraki istek taze ceker
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** `uv pip install redis`. Stampede'i kendin görebilirsin: TTL'i 1 saniye yapıp aynı anahtara birçok eşzamanlı istek at (`asyncio.gather` ile) ve `yavas_sorgu`'nun kaç kez çağrıldığını say. Kilit eklediğinde sayının 1'e düştüğünü göreceksin. Üretimde `SET NX EX` ile atomik kilit veya hazır bir `stale-while-revalidate` kütüphanesi kullan.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **Önce önbellek:** Cache-aside ile her okumada önce önbelleğe bak.
+2. **Miss'te kilitle:** Boşsa, aynı anahtar için tek bir istek kilit alıp hesaplasın (single-flight).
+3. **Diğerlerini beklet/bayatla:** Kilidi alamayan istekler ya kısa bekler ya da bayat değeri alır (stale-while-revalidate).
+4. **Yazınca geçersiz kıl:** Veri değişince ilgili anahtarı *sil*; bir sonraki okuma taze çeker.
+5. **Anahtarı tasarla:** Sürüm öneki + sıralı/normalize parametre; TTL'lere jitter ekle.
+
+Stampede'in etkisi ve single-flight'ın faydası saf Python'la (zaman benzetimiyle) görülebilir:
+
+<PyCell code={`# Cache stampede: 50 istek AYNI ANDA (t=0) geliyor, hesaplama 100ms suruyor.
+def benzet(tek_ucus):
+    hesap = 0
+    cache_dolma = None     # cache hangi an dolacak
+    kilitli = False
+    for t in [0] * 50:                       # 50 es zamanli istek
+        if cache_dolma is not None and t >= cache_dolma:
+            continue                          # CACHE HIT
+        if tek_ucus and kilitli:
+            continue                          # biri zaten hesapliyor -> bekle
+        kilitli = True
+        hesap += 1
+        cache_dolma = t + 100                 # hesaplama 100ms sonra biter
+    return hesap
+
+print("Kilitsiz (stampede):", benzet(False))  # 50 pahali hesap!
+print("Tek-ucus (lock)    :", benzet(True))   # 1 pahali hesap`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Stampede'i hesaba katmamak:** "Önbellek varken her şey hızlı" diye düşünüp tek bir popüler anahtarın TTL'i dolunca ne olacağını düşünmemek klasik production kazasıdır. O an gelen tüm istekler kaynağa hücum eder. Mutlaka single-flight/lock veya stale-while-revalidate koy; TTL'lere jitter ekle ki anahtarlar topluca dolmasın.
+</Callout>
+
+<Callout type="uyari">
+**Tutarsız / çakışan cache key'leri:** Aynı veriyi farklı yerlerde `urun_5` ve `urun:5` gibi farklı anahtarlarla yazmak hem isabet oranını düşürür hem de invalidation'da birini silip diğerini unutmaya yol açar (bayat veri sızar). Tek bir anahtar üretme fonksiyonu kullan: sürüm öneki + sıralı, normalize parametreler.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/cache-invalidation/ex1"
+  prompt="Deterministik bir cache key üret: 'parametreler' sözlüğünün anahtarlarını ALFABETİK sırala, her birini 'anahtar=deger' biçimine getir, '&' ile birleştir ve başına 'urunler?' ekleyip 'anahtar' değişkenine ata."
+  starterCode={`parametreler = {"sayfa": 2, "sirala": "ad", "filtre": "aktif"}\n# anahtar = ...`}
+  tests={`assert anahtar == "urunler?filtre=aktif&sayfa=2&sirala=ad"`}
+  hintOnFail={`parcalar = [k + "=" + str(parametreler[k]) for k in sorted(parametreler)]\nanahtar = "urunler?" + "&".join(parcalar)`}
+  solution={`parametreler = {"sayfa": 2, "sirala": "ad", "filtre": "aktif"}\nparcalar = [k + "=" + str(parametreler[k]) for k in sorted(parametreler)]\nanahtar = "urunler?" + "&".join(parcalar)`}
+/>
+
+## 📝 Özet
+- **Desenler:** cache-aside (en yaygın), read-through, write-through — yazınca anahtarı **sil**
+- **TTL stratejisi:** uzun TTL bayatlık, kısa TTL stampede riski; **stale-while-revalidate** dengeyi kurar
+- **Cache stampede / thundering herd:** anahtar dolunca tüm istekler kaynağa hücum eder → **single-flight/lock** + **TTL jitter**
+- **Cache key tasarımı:** sürüm öneki + sıralı/normalize parametre; tek anahtar üretme fonksiyonu
+- Redis kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install redis`

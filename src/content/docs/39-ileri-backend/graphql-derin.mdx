@@ -1,0 +1,142 @@
+---
+title: "GraphQL Derinliği — DataLoader, N+1 ve Sorgu Limiti"
+description: "Schema/query/mutation/subscription, DataLoader ile N+1 çözümü, query depth/complexity limiti ve introspection riski"
+sidebar:
+  order: 1.6
+---
+import PyCell from '../../../components/PyCell.astro';
+import Exercise from '../../../components/Exercise.astro';
+import Callout from '../../../components/Callout.astro';
+
+## 🎯 Hedef
+GraphQL'in temelini (önceki ders) öğrendin; şimdi onu **production**'da (gerçek üretim ortamı) güvenli ve hızlı kılan iki konuyu öğreneceksin: **N+1 sorgu problemi** ve çözümü **DataLoader** (istekleri toplayıp tek sorguya çeviren tampon); bir de GraphQL'e özgü güvenlik: **query depth/complexity limiti** (sorgunun derinliğini/ağırlığını sınırlamak) ve **introspection** (şemayı dışarıya açma) riski. Yol üstünde **subscription** (canlı abonelik) da var.
+
+## 🧠 Sezgi / Benzetme
+
+<Callout type="benzetme">
+**Markete 50 kez gidip 50 kez tek ekmek almak (N+1):** Bir listede 50 yemek var; her yemeğin tarifini öğrenmek için ayrı ayrı 50 kez markete gidiyorsun — 1 liste sorgusu + 50 detay sorgusu = "N+1". Akıllı aşçı önce tüm eksikleri bir kağıda yazar, **tek seferde** alışveriş yapar (DataLoader: id'leri biriktir, tek sorgu at). 
+
+**Açık büfede tabağı tavana kadar doldurmak (complexity):** GraphQL açık büfedir ama kötü niyetli biri "kullanıcının arkadaşlarının, arkadaşlarının, arkadaşlarının..." diye iç içe sonsuz tabak isteyip mutfağı kilitleyebilir. Bu yüzden büfede "bir tabağa en fazla şu kadar" kuralı (depth/complexity limiti) gerekir.
+</Callout>
+
+## 📖 Kavram
+
+GraphQL şeması üç tür işlem sunar: **query** (oku), **mutation** (değiştir), **subscription** (canlı abone ol — sunucu değişiklikleri WebSocket üstünden iter). Ama esnekliğin iki bedeli vardır:
+
+**N+1 problemi:** Bir sorgu "tüm gönderiler ve her gönderinin yazarı" derse, çözücü (resolver) önce gönderileri çeker (1 sorgu), sonra her gönderi için ayrı ayrı yazar sorgusu atar (N sorgu). 100 gönderi = 101 veritabanı sorgusu. Yavaşlığın baş sebebidir.
+
+**DataLoader:** Bu sorunun standart çözümü. Tek tek gelen yazar isteklerini *aynı tick içinde* biriktirir, tekrarları eler, **tek bir toplu sorguya** (`WHERE id IN (...)`) çevirir ve sonuçları dağıtır. 101 sorgu → 2 sorguya iner.
+
+**Güvenlik — derinlik/karmaşıklık limiti:** REST'te her endpoint sabit iş yapar; GraphQL'de istemci sorgunun *şeklini* belirler. Saldırgan derinlemesine iç içe (`a { b { c { d ... } } }`) bir sorgu yazıp sunucuyu boğabilir (DoS). Çözüm: sorgunun **derinliğini** ve **karmaşıklık puanını** sınırlamak; limiti aşan sorguyu daha çalıştırmadan reddetmek.
+
+**Introspection riski:** GraphQL şeması kendini tarif edebilir (introspection). Geliştirmede harikadır ama production'da tüm tip/alan adlarını saldırgana sunabilir; genelde production'da kapatılır veya kısıtlanır.
+
+## 📄 Örnek (statik kod — okumak için)
+
+DataLoader gerçek bir GraphQL sunucusu ister; **tarayıcıda çalışmaz**. İskeleti (Strawberry, statik):
+
+```python
+from strawberry.dataloader import DataLoader
+
+async def yazarlari_topla(idler):
+    # TEK sorgu: WHERE id IN (...)
+    satirlar = await db.fetch("SELECT * FROM yazarlar WHERE id = ANY($1)", idler)
+    by_id = {s["id"]: s for s in satirlar}
+    return [by_id.get(i) for i in idler]   # istenen sirayla don
+
+yazar_loader = DataLoader(load_fn=yazarlari_topla)
+
+# Resolver tek tek cagirsa bile DataLoader hepsini TEK sorguda toplar:
+async def yazar_resolver(gonderi):
+    return await yazar_loader.load(gonderi.yazar_id)
+```
+
+Derinlik/karmaşıklık limiti (statik, kavramsal):
+
+```python
+# Strawberry/graphql-core eklentileri ile:
+schema = strawberry.Schema(
+    query=Query,
+    extensions=[
+        QueryDepthLimiter(max_depth=7),       # 7'den derin sorguyu reddet
+        # production'da introspection'i kapat
+    ],
+)
+```
+
+<Callout type="ipucu">
+**Pro Mod (yerel kurulum):** Paketleri kur:
+
+```bash
+uv pip install "strawberry-graphql[debug-server]"
+```
+
+`strawberry server schema` ile sorgu denemesi yapabileceğin bir arayüz açılır. DataLoader'ın etkisini görmek için veritabanı sorgu sayısını logla; N+1 sürümle DataLoader sürümünü kıyasla. Production'da `introspection`'ı kapatmayı ve bir derinlik limiti eklemeyi unutma.
+</Callout>
+
+## 🔬 Adım adım (kavramsal)
+1. **N+1'i fark et:** "Liste + her eleman için detay" deseni gördüğünde sorgu sayısı patlar.
+2. **İstekleri biriktir:** DataLoader tek tek `load(id)` çağrılarını aynı tick içinde toplar.
+3. **Tekrarları ele, tek sorgu at:** Aynı id iki kez istense bile bir kez sorulur; `id IN (...)` ile toplu çekilir.
+4. **Sırayla dağıt:** Toplu sonuç, isteyen her çözücüye doğru sırada geri verilir.
+5. **Sorguyu sınırla:** Çalıştırmadan önce derinlik/karmaşıklık puanını hesapla; limiti aşanı reddet. Production'da introspection'ı kapat.
+
+N+1 ile DataLoader'ın farkı veritabanı sorgu *sayısı* üstünden saf Python'la görülebilir:
+
+<PyCell code={`# N+1 vs DataLoader - veritabani cagri sayisini sayalim
+db_cagri = 0
+
+def yazar_getir(yazar_id):
+    global db_cagri
+    db_cagri += 1
+    return "Yazar" + str(yazar_id)
+
+gonderiler = [{"id": 1, "yazar_id": 7},
+              {"id": 2, "yazar_id": 7},
+              {"id": 3, "yazar_id": 9}]
+
+# YANLIS: N+1 - her gonderi icin ayri sorgu
+db_cagri = 0
+for g in gonderiler:
+    yazar_getir(g["yazar_id"])
+print("N+1 db cagrisi       :", db_cagri)   # 3
+
+# DOGRU: DataLoader - id'leri topla, tekrarlari ele, TEK sorgu
+db_cagri = 0
+def toplu_yazar_getir(idler):
+    global db_cagri
+    db_cagri += 1                            # tek toplu sorgu
+    return {i: "Yazar" + str(i) for i in idler}
+
+benzersiz = sorted({g["yazar_id"] for g in gonderiler})
+toplu_yazar_getir(benzersiz)
+print("DataLoader db cagrisi:", db_cagri)   # 1`} />
+
+## ⚠️ Sık Hatalar
+
+<Callout type="uyari">
+**Her ilişkiyi naif resolver ile çözmek (gizli N+1):** GraphQL'de bir alanı doldurmak için resolver içinde tek tek veritabanı sorgusu atmak çok kolaydır; bu sessizce N+1 üretir ve liste büyüdükçe sayfa donar. İlişkili veriyi çözen her alan için DataLoader (veya toplu sorgu) kullan.
+</Callout>
+
+<Callout type="uyari">
+**Derinlik/karmaşıklık limiti koymamak ve introspection'ı açık bırakmak:** GraphQL'de sorgu şeklini istemci belirler; limit yoksa tek bir iç içe sorgu sunucuyu DoS'layabilir. Production'da mutlaka derinlik + karmaşıklık limiti koy, introspection'ı kapat/kısıtla ve mümkünse istek başına maliyet bütçesi uygula.
+</Callout>
+
+## ✏️ Alıştırma
+
+<Exercise
+  id="39-ileri-backend/graphql-derin/ex1"
+  prompt="DataLoader için toplu sorgu hazırlığı yap: 'gonderiler' listesindeki tüm 'yazar_id' değerlerinden TEKRARSIZ ve ARTAN sıralı bir liste üret, 'benzersiz_idler' değişkenine ata."
+  starterCode={`gonderiler = [{"yazar_id": 7}, {"yazar_id": 7}, {"yazar_id": 9}, {"yazar_id": 3}]\n# benzersiz_idler = ...`}
+  tests={`assert benzersiz_idler == [3, 7, 9]`}
+  hintOnFail={`benzersiz_idler = sorted({g["yazar_id"] for g in gonderiler})`}
+  solution={`gonderiler = [{"yazar_id": 7}, {"yazar_id": 7}, {"yazar_id": 9}, {"yazar_id": 3}]\nbenzersiz_idler = sorted({g["yazar_id"] for g in gonderiler})`}
+/>
+
+## 📝 Özet
+- **N+1:** "liste + her eleman için detay" deseni sorgu sayısını patlatır (1 + N)
+- **DataLoader:** tek tek istekleri biriktirip tekrarları eler, `id IN (...)` ile tek toplu sorguya çevirir
+- **query/mutation/subscription:** oku / değiştir / canlı abone ol
+- **depth & complexity limiti:** sorguyu çalıştırmadan derinlik/ağırlık üstünden reddet (DoS savunması)
+- **introspection:** geliştirmede faydalı, production'da kapat/kısıtla
+- DataLoader/GraphQL sunucu kodu tarayıcıda çalışmaz; Pro Mod: `uv pip install strawberry-graphql`

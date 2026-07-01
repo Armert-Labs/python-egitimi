@@ -45,6 +45,12 @@ proje/
 
 `ruff` çok hızlıdır ve eski birçok aracın (flake8, isort, black) işini tek başına yapar. `mypy` ise tip ipuçlarını (type hints) okuyup mantık hatalarını **kod çalışmadan** bulur.
 
+**`ruff` ve `mypy` neden farklı şeylere bakar?** İkisi tamamlayıcıdır, rakip değil. `ruff` **biçim ve stil** katmanıdır: kullanılmayan import, tanımlı ama kullanılmamış değişken, tutarsız girinti, kötü sıralanmış import'lar — çoğunu `--fix` ile otomatik düzeltir. `mypy` ise **anlam** katmanıdır: fonksiyona `int` beklerken `str` verdin mi, `None` dönebilecek bir değeri doğrudan kullanıyor musun? `ruff` "yazımın düzgün mü?" diye sorar, `mypy` "mantığın tutarlı mı?" diye. Bir kod hem `ruff`-temiz hem `mypy`-temiz ise, koca bir sınıf hata daha çalıştırmadan elenmiştir.
+
+**"Kod çalışmadan yakalamak" ne demek?** Python normalde bir tip hatasını ancak o satıra **ulaşıldığında** patlatır — yani hata, üretimde nadir bir kod yoluna gizlenmiş olabilir. `mypy` tüm dosyayı statik olarak tarar; o satır hiç çalışmasa bile uyumsuzluğu gösterir. Bu, testlerin kapsamadığı köşelerdeki hataları **deploy'dan önce** görünür kılar.
+
+**Bu araçlar bir kez değil, sürekli çalışır.** Gerçek projede `ruff` ve `mypy`'yi ya kaydettikçe editörde, ya commit anında (pre-commit hook), ya da CI'da (her push'ta) otomatik koşarsın. Amaç hatayı en **ucuz** anda — geliştirici hâlâ o koda bakarken — yakalamaktır; üretimde bulmak çok daha pahalıdır.
+
 ## ▶️ Örnek (statik yapı)
 Aşağıdaki `pyproject.toml` taslağı, gerçek projende kök klasörde durur. Tarayıcıda çalıştırılmaz; **kavramsal** olarak okunur:
 ```toml
@@ -76,6 +82,8 @@ strict = true
 4. **`ruff` çalıştır** → biçim/stil sorunlarını ve basit hataları bulur, çoğunu otomatik düzeltir.
 5. **`mypy` çalıştır** → tip ipuçlarını okuyup uyumsuzlukları (ör. `int` beklenirken `str`) kod çalışmadan yakalar.
 6. Bu kurulum **reproducible** (tekrar üretilebilir) bir projedir: başka biri aynı dosyalarla aynı ortamı kurabilir.
+7. `strict = true` (mypy) → en katı tip denetimi. Başta fazla uyarı verse de, tip ipuçlarını eksiksiz yazmaya zorlar; senior kod tabanlarında beklenen seviyedir. Yeni bir projeye baştan `strict` ile başlamak, sonradan eklemekten çok daha kolaydır.
+8. `line-length = 88` (ruff) → satır uzunluğu sınırı gibi ayarlar `pyproject.toml`'da tek yerde durur; ekipteki herkes aynı biçimi paylaşır, "kim nasıl yazmış" tartışması biter.
 
 ## ⚠️ Sık Hatalar
 
@@ -97,6 +105,10 @@ strict = true
   hintOnFail='bilgi["config"] = "pyproject.toml" ve bilgi["kod_klasoru"] = "src" yaz.'
   solution={`bilgi = {}\nbilgi["config"] = "pyproject.toml"\nbilgi["kod_klasoru"] = "src"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kontrol yazılımını uzaktaki bir cihaza deploy ettiğinde, hatayı orada debug etmek pahalıdır — belki cihaz sahada, belki bir hareket hatası donanıma zarar verir. Bu yüzden `mypy` mekatronikte özellikle değerlidir: tip ipuçlarıyla **birim/anlam uyumsuzluklarını cihaza inmeden** yakalarsın. Örneğin `def hiz_ayarla(rpm: int) -> None` imzasına yanlışlıkla bir `float` gerilim değeri geçirdiğinde ya da metre bekleyen bir fonksiyona milimetre verdiğinde, `mypy` bunu editörde gösterir — motor yanlış komutu hiç almaz. `ruff` ise kullanılmayan bir sensör import'unu ya da yanlışlıkla gölgelenmiş bir değişkeni ayıklar; kısıtlı bir gömülü hedefte her gereksiz import bellek ve boot süresi demektir. `src-layout` + `pyproject.toml` ise robot yazılımını **reproducible** kılar: aynı depoyu klonlayan başka bir mühendis, aynı bağımlılık sürümleriyle tam olarak aynı ortamı kurar — güvenlik-kritik bir sistemde "bende çalışıyordu" kabul edilemez, davranış her cihazda birebir aynı olmalıdır.
+</Callout>
 
 ## 📝 Özet
 - **`pyproject.toml`** = projenin tek merkezi ayar dosyası (kimlik + bağımlılık + araç ayarı)

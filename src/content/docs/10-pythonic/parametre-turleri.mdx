@@ -47,6 +47,16 @@ kayit("Ali", False)       # HATA: aktif keyword-only
 **Ne zaman hangisi?** Anlamı konumdan belli olan, adı önemsiz parametreleri (`len(obj)`'deki `obj` gibi) **positional-only** yap — böylece adını ileride özgürce değiştirebilirsin. Çağrı yerinde anlamı netleşmesi gereken bayrakları/seçenekleri (`sort(reverse=True)` gibi) **keyword-only** yap — `sort(True)` okunmazdır.
 </Callout>
 
+**Asıl kazanım: geriye dönük uyumluluk (backward compatibility).** Bir parametreyi positional-only yaptığında, çağıranlar onu asla isimle veremez — yani sen o parametrenin **iç adını** ileride özgürce değiştirebilirsin ve kimsenin kodu bozulmaz. Bu yüzden Python'un yerleşik fonksiyonları (`len`, `abs`, `dict`) argümanlarını positional-only tutar: `len(obj)`'de `obj` adını `x` yapsalar bile hiçbir kullanıcı `len(obj=...)` yazmadığı için hiçbir şey kırılmaz. Tersine, keyword-only bir parametrenin **sırasını** değiştirebilirsin — çünkü çağıranlar zaten isimle veriyor, sıra onları etkilemez. İkisi birlikte sana refactor özgürlüğü verir.
+
+**Okunurluk zorlaması.** Keyword-only'nin ikinci amacı, çağrı yerinde **anlamı görünür kılmaktır**. `pencere_ac(800, 600, True, False)` gördüğünde bu `True`/`False`'ların ne olduğunu bilemezsin (buna "boolean tuzağı" denir). İmzayı `def pencere_ac(genislik, yukseklik, /, *, tam_ekran=False, kenarliksiz=False)` yaparsan, çağrı zorunlu olarak `pencere_ac(800, 600, tam_ekran=True)` olur — kod kendini belgeler.
+
+**Kenar durumlar:**
+- `def f(a, /)` gibi tek başına `/` ile biten imza geçerlidir (hepsi positional-only).
+- `def f(*, a)` gibi hiç positional almayan, tümü keyword-only bir imza da geçerlidir — yapılandırma sözlüğü gibi fonksiyonlarda sık kullanılır.
+- `**kwargs` her zaman `*` sonrası anlamına gelir; `def f(a, /, **kw)`'de `a` positional-only, gerisi isimli toplanır.
+- Aynı ada sahip bir parametre hem positional-only olup hem de `**kwargs`'ta görünebilir — bu, `def f(a, /, **kw)` çağrısında `f(1, a=2)`'nin neden hata değil, `a=1` ve `kw={"a": 2}` olduğunu açıklar (ileri seviye ama bilmen faydalı).
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# Positional-only (/) ve keyword-only (*) birlikte
@@ -79,6 +89,7 @@ print("esnek varsayilan ->", olustur("Veli", "Kaya"))`} />
 3. `olustur("Ali", "Yilmaz", 30)` **hata** verir: `yas` keyword-only olduğu için `30`'u sırayla veremezsin — `TypeError` çağrı anında patlar, sessiz bir bug oluşmaz.
 4. `olustur(ad="Ali", soyad="Yilmaz")` da **hata**dır: `ad`/`soyad` positional-only, isimle çağrılamaz. Bu, ileride parametre adını değiştirme özgürlüğü verir.
 5. Sonuç: API'nin **çağrı sözleşmesi** koda gömülüdür. Kullanıcı yanlış çağıramaz, sen de iç isimleri rahatça refactor edebilirsin (yeniden düzenleyebilirsin).
+6. Dikkat: `TypeError` **çağrı anında** (fonksiyon gövdesi hiç çalışmadan) patlar. Bu değerlidir — yanlış kullanım en erken noktada, sessiz bir bug'a dönüşmeden yakalanır. Gövdenin içinde `if isinstance(...)` gibi elle kontroller yazmak yerine, imzanın kendisi bu güvenceyi ücretsiz ve okunur biçimde sağlar.
 
 ## ⚠️ Sık Hatalar
 
@@ -104,6 +115,10 @@ print("esnek varsayilan ->", olustur("Veli", "Kaya"))`} />
   hintOnFail={`Fonksiyon içinde: if payda == 0: return varsayilan; return pay / payda. a = böl(10, 2) -> 5.0; b = böl(5, 0, varsayilan=-1) -> -1. varsayilan'ı mutlaka isimle ver (keyword-only).`}
   solution={`def böl(pay, payda, /, *, varsayilan=0):\n    if payda == 0:\n        return varsayilan\n    return pay / payda\n\na = böl(10, 2)\nb = böl(5, 0, varsayilan=-1)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor sürücüsü, PID kontrolör veya sensör sürücüsü için API tasarlarken bu işaretler yanlış-kullanımı **çalışmadan** engeller — ki gömülü sistemde yanlış bir çağrı fiziksel donanıma zarar verebilir. Örneğin bir motor komutunu düşün: `def moment_ver(motor_id, deger, /, *, guvenlik_kilidi=True, limit_asma=False)`. Burada `motor_id` ve `deger` positional-only'dir (anlamları konumdan bellidir, iç adlarını sonra değiştirebilirsin), ama `guvenlik_kilidi` ve `limit_asma` gibi **tehlikeli bayraklar keyword-only** yapılır — böylece kimse yanlışlıkla `moment_ver(3, 500, False, True)` diye okunmaz ve tehlikeli bir çağrı yazamaz; zorunlu olarak `moment_ver(3, 500, limit_asma=True)` demek gerekir ve niyet çağrı yerinde apaçık görünür. Aynı desen bir PID kurarken de değerlidir: `def pid_kur(kp, ki, kd, /, *, ornekleme_hz=100, cikis_min=-1.0, cikis_max=1.0)` — kazançlar sırayla, güvenlik/yapılandırma sınırları isimle. Boolean tuzağından kaçınmak (bir kontrol fonksiyonunda `True/False`'ların ne anlama geldiğinin belirsizliği) gömülü kodda hata ayıklaması saatler süren gerçek arızaları en baştan önler. Aşırıya kaçma uyarısı yine geçerli: bu araç dışarıya açtığın sürücü/kütüphane API'si içindir; iç yardımcı fonksiyonlarda normal parametreler yeterlidir.
+</Callout>
 
 ## 📝 Özet
 - İmzada **`/` öncesi positional-only** (sadece sırayla), **`*` sonrası keyword-only** (sadece isimle), arası esnek.

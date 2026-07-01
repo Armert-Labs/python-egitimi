@@ -37,6 +37,13 @@ print(next(g))         # 2  (kaldığı yerden devam)
 - `next(g)` ile bir sonraki değere kadar **devam ettirirsin**.
 - `for x in g:` döngüsü `next`'i senin için otomatik çağırır, `StopIteration` gelince durur.
 
+### "Durdur/devam" gerçekte nasıl çalışır?
+Buradaki asıl sihir şu: normal bir fonksiyon `return`'e ulaşınca **ölür** — yerel değişkenleri (stack frame) silinir, bir dahaki çağrıda her şey sıfırdan başlar. Generator ise `yield`'e ulaşınca **ölmez, uyur**. Fonksiyonun tüm iç durumu (yerel değişkenler, hangi satırda olduğu, döngü sayaçları) **canlı olarak dondurulup** generator nesnesinin içinde saklanır. Bir sonraki `next()`, bu dondurulmuş kareyi çözer ve **`yield`'in hemen bir sonraki satırından** devam eder. Yani generator bir "hafızası olan fonksiyon"dur.
+
+Buradan çıkan iki kritik sonuç:
+- **Kod çağrı anında çalışmaz.** `g = sayilar()` yazınca fonksiyonun içindeki tek bir satır bile çalışmamıştır — ilk `next()`/`for`'a kadar bekler (buna *lazy evaluation*, tembel değerlendirme denir).
+- **Her `yield` bir duraktır.** Fonksiyon baştan sona bir kerede akmaz; her `yield`'de kontrolü **çağırana geri verir**, çağıran hazır olunca geri alır. Bu "iki taraf sırayla ilerler" davranışı, ileride göreceğin `async/await`'in temelidir.
+
 ### Lazy (tembel) = bellek dostu
 Generator değerleri **anında** üretir, hepsini hafızada tutmaz. 1 milyon değeri liste yapmak büyük bellek ister; generator ise tek seferde sadece bir değer tutar.
 
@@ -44,6 +51,8 @@ Generator değerleri **anında** üretir, hepsini hafızada tutmaz. 1 milyon de�
 kareler = (x*x for x in range(1_000_000))   # generator ifadesi: parantez ()
 # liste olsa MB'larca yer kaplardı; bu neredeyse sıfır yer kaplar
 ```
+
+Neden bu kadar önemli? Çünkü liste, üretilen **tüm** değerleri aynı anda RAM'de tutar; bellek maliyeti eleman sayısıyla doğru orantılı büyür (`O(n)`). Generator ise aynı anda yalnızca **tek bir değeri** tutar — bellek maliyeti eleman sayısından **bağımsızdır** (`O(1)`). Ayrıca ilk değeri hemen alırsın; listede olduğu gibi "hepsi bitene kadar" beklemen gerekmez. Bu ikisi (sabit bellek + anında ilk sonuç) generator'ı akış (stream) işleme için ideal yapar.
 
 ### yield from — alt generator'a devret
 Bir generator'ın işini başka bir generator'a devretmek için `yield from` kullanılır:
@@ -53,6 +62,8 @@ def harfler():
     yield from "ab"      # 'a', 'b' tek tek
     yield from [1, 2]    # 1, 2 tek tek
 ```
+
+`yield from x`, kabaca `for e in x: yield e` yazmanın kısa yoludur — ama daha fazlası: alt generator'a gönderilen değerleri ve fırlatılan istisnaları da doğru şekilde **köprüler**. İç içe (nested) veri yapılarını düzleştirirken (flatten) ve büyük bir işi küçük generator parçalarına bölerken kodu hem kısaltır hem hızlandırır.
 
 <Callout type="ipucu">
 Generator'lar **async/await**'in atasıdır: ikisi de "bir noktada durup sonra devam etme" fikrine dayanır. Ayrıca veri **pipeline**'larının (boru hattı) temelidir — her aşama bir generator olur, veri içinden tek tek akar, hiçbir aşama tüm veriyi belleğe almaz.
@@ -111,11 +122,11 @@ def birlestir():
 print("yield from:", list(birlestir()))   # ['A', 'B', 1, 2]`} />
 
 ## 🔬 Adım Adım
-1. `geri_say(5)` çağrılınca **kod çalışmaz**, generator nesnesi döner. İlk `next`/`for` çağrısında `while`'a girer, ilk `yield n`'de durur.
-2. `n -= 1` ve döngü durumu **yield'ler arasında saklanır** — generator nereye kaldığını hatırlar.
-3. `dogal_sayilar` `while True` ile **sonsuzdur**; ama her seferinde tek değer üretip durduğu için bellek dolmaz. Sadece istediğin kadarını alırsın.
-4. Pipeline'da `uret → ciftle → filtrele` zinciri kurulur. `list(boru)` çağrılınca veri **tek tek** baştan sona akar; hiçbir aşama tüm listeyi belleğe almaz.
-5. `yield from "AB"` → `"AB"`'nin elemanlarını (`'A'`, `'B'`) tek tek yield eder; manuel `for` döngüsü yazmaya gerek kalmaz.
+1. `geri_say(5)` çağrılınca **kod çalışmaz**, generator nesnesi döner. İlk `next`/`for` çağrısında `while`'a girer, ilk `yield n`'de durur. O ana kadar `while` koşulu bile kontrol edilmemiştir — fonksiyon tamamen uykudadır.
+2. `n -= 1` ve döngü durumu **yield'ler arasında saklanır** — generator nereye kaldığını hatırlar. İkinci `next`, `yield n`'in hemen altındaki `n -= 1` satırından devam eder; `n` sıfırlanmaz, önceki değerinden düşer.
+3. `dogal_sayilar` `while True` ile **sonsuzdur**; ama her seferinde tek değer üretip durduğu için bellek dolmaz. `list(dogal_sayilar())` yazsaydın program **asla bitmezdi** (sonsuz döngü) — bu yüzden `next` ile sadece istediğin kadarını (`ilk5`) alırsın. Sonsuz generator'ı mutlaka bir "durma koşulu" ile kullan.
+4. Pipeline'da `uret → ciftle → filtrele` zinciri kurulur. `list(boru)` çağrılınca veri **tek tek** baştan sona akar: `uret` bir `i` verir, `ciftle` onu ikiye katlar, `filtrele` eleyip geçirir — sonra sıradaki `i` için aynı yol tekrarlanır. Hiçbir aşama tüm listeyi belleğe almaz; ara listeler oluşmaz.
+5. `yield from "AB"` → `"AB"`'nin elemanlarını (`'A'`, `'B'`) tek tek yield eder; manuel `for` döngüsü yazmaya gerek kalmaz. Birden çok `yield from` peş peşe geldiğinde önce ilki tükenir, sonra ikincisine geçilir.
 
 <Callout type="ipucu">
 **Generator ifadesi** (generator expression) köşeli parantez yerine **normal parantez** kullanır: `(x*x for x in ...)`. List comprehension `[...]` hepsini üretir; generator `(...)` tembeldir. `sum(x*x for x in range(100))` gibi durumlarda parantezi de yutabilirsin.
@@ -154,6 +165,10 @@ print("yield from:", list(birlestir()))   # ['A', 'B', 1, 2]`} />
   hintOnFail={`for x in liste: if x % 2 == 1: yield x`}
   solution={`def tek_sayilar(liste):\n    for x in liste:\n        if x % 2 == 1:\n            yield x`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU (ivmeölçer + jiroskop) sensörü, saniyede binlerce örnek üretir; bu akışı **tümüyle belleğe almak** gömülü bir kartta imkânsızdır. Çözüm generator tabanlı **lazy pipeline**'dır: `ham_ornekler()` sensörden örnekleri tek tek `yield` eder, `alcak_gecirgen(akis)` her örneği üstünden geçerken yumuşatır (filtre), `esik_asanlar(akis)` yalnızca eşik üstündekileri geçirir. Tıpkı dersteki `uret → ciftle → filtrele` zinciri gibi — veri **örnek örnek** akar, hiçbir aşama tüm akışı biriktirmez, bellek sabit kalır (`O(1)`). `while True: yield sensor_oku()` deseni ise robotun **sonsuz kontrol döngüsünü** modeller: akış asla bitmez, sen `next()` ile her çevrim (control loop tick) için bir örnek çekersin. Gerçek zamanlı sistemlerde bu, "veri hazır olduğunda işle, hazır olana kadar donmuş bekle" davranışının ta kendisidir.
+</Callout>
 
 ## 📝 Özet
 - İçinde **`yield`** olan fonksiyon = **generator fonksiyonu**; çağırınca kod çalışmaz, generator nesnesi döner

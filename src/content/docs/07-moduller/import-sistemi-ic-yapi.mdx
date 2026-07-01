@@ -38,6 +38,12 @@ Python'da el arabası `sys.modules` (yüklenmiş modüllerin önbelleği), raf l
 
 Bir klasörün paket sayılmasını sağlayan dosya **`__init__.py`** (paketin başlangıç dosyası). İçi boş bile olabilir; varlığı klasörü "paket" yapar ve `import paket` yazılınca o dosya çalışır. `__init__.py` olmayan klasörler ise **namespace package** (parçalı paket) olabilir — ileri seviye bir konu.
 
+**Finder ve loader neden ayrı?** Python import'u iki aşamaya böler: önce **bulucu** (finder) modülün nerede olduğunu keşfeder, sonra **yükleyici** (loader) onu okuyup çalıştırır. Bu ayrım sayesinde Python sadece `.py` dosyalarını değil, `.zip` içinden, ağ üzerinden ya da (gömülü sistemlerde) donmuş (frozen) bytecode'dan da modül yükleyebilir — arayan hep aynı `import` cümlesidir, kaynak farklı olabilir.
+
+**`sys.path`'in sırası neden kritik?** Arama **yukarıdan aşağı, ilk eşleşende durur**. İlk sırada genelde betiğinin bulunduğu klasör vardır. Yani orada `math.py` adlı kendi dosyan varsa, gerçek `math` modülünü **gölgeler** (shadow): Python seninkini bulur, durur ve standart modüle hiç bakmaz. Hata mesajı çoğu zaman "yanlış yerden" gelir, bu yüzden isim çakışması en sinsi import hatalarından biridir.
+
+**`sys.modules` sadece hız değil, kimlik garantisidir.** Önbellek "aynı modülü iki kez yükleme" derken aslında daha güçlü bir söz verir: nereden import edersen et, aynı modül nesnesini alırsın. Bir modülde tuttuğun global durum (ör. bir sayaç, bir bağlantı) tüm program boyunca **tek** kopyadır. Bu, modülleri basit bir "tekil (singleton) depo" olarak kullanmanın da temelidir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import sys
@@ -63,6 +69,8 @@ print("Aynı nesne mi?", math is m2)   # True: önbellekten geldi`} />
 3. `import math` → önbellekte yoksa bulur, yükler (kodunu bir kez çalıştırır), önbelleğe koyar.
 4. İkinci kez `import math` → kod **tekrar çalışmaz**; `sys.modules`'tan hazır gelir. Bu yüzden `math is m2` `True` çıkar (aynı nesne).
 5. Bu "bir kez yükle, sonra önbellekten ver" davranışı; modüllerin yan etkilerinin (ör. en üstteki `print`) sadece bir kez olmasını sağlar.
+6. Test için `sys.modules`'a **elle** de bakabilirsin: `sys.modules["math"]` yüklü modül nesnesini verir. Bir kütüphanenin gerçekten import edilip edilmediğini `"paket" in sys.modules` ile ölçmek, gereksiz ağır bir modülün yanlışlıkla yüklenip yüklenmediğini tespit etmenin pratik yoludur.
+7. Önbelleği bilinçli kullanmanın sınırı: bir modülün kodunu **değiştirdiysen**, süreç boyunca `import` onu güncellemez (hep eski, önbellekteki nesne gelir). Geliştirme sırasında değişikliği görmek için ya süreci baştan başlat ya da ileri seviye `importlib.reload(modul)` kullan.
 
 <Callout type="ipucu">
 Bir modül **sadece ilk import'ta** çalıştığından, modülün en üst seviyesine pahalı işlemler (büyük dosya okuma, ağ isteği) koymak tüm projeyi yavaşlatır. Ağır işleri fonksiyon içine al; çağrılınca çalışsın.
@@ -88,6 +96,10 @@ Bir modül **sadece ilk import'ta** çalıştığından, modülün en üst seviy
   hintOnFail="yuklu = 'json' in sys.modules yaz. Bu, json'un yüklenmiş modüller önbelleğinde olup olmadığını True/False verir."
   solution={`import sys\nyuklu = "json" in sys.modules`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** MicroPython çalıştıran bir mikrodenetleyicide (ESP32, Pyboard) import sisteminin bu iç yapısı doğrudan bellek ve boot süresi demektir. RAM kısıtlıdır; her modül `sys.modules`'a **bir kez** yüklendiği için, bir sensör sürücüsünü (`bme280.py`) birden çok yerden import etsen bile bellekte tek kopya durur — bu önbellek, kısıtlı cihazda israfı önleyen tam da istediğin davranıştır. Buna karşılık modülün en üst seviyesine ağır bir başlatma (I2C tarama, kalibrasyon tablosu okuma) koyarsan bu iş **import anında, yani boot sırasında** çalışır ve açılışı yavaşlatır; ağır kurulumu bir `init()` fonksiyonuna erteleyip çağrı anına bırak. Son bir tuzak: sürücü dosyana `time.py` ya da `json.py` gibi bir stdlib adı verirsen, `sys.path`'te seninki önce bulunur ve gerçek modülü gölgeler — gömülü projelerde teşhisi zor "modül var ama fonksiyonu yok" hatalarının klasik kaynağıdır.
+</Callout>
 
 ## 📝 Özet
 - `import` önce **`sys.modules`** önbelleğine bakar; varsa oradan verir

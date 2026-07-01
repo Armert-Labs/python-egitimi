@@ -64,6 +64,12 @@ methodcaller("replace", "a", "b")  # f(s) = s.replace("a", "b")
 Bir şeyin çağrılabilir olup olmadığını `callable(x)` ile test edersin. `callable(len)` → `True`, `callable(42)` → `False`. API yazarken "bana bir fonksiyon ver" derken aslında "bana bir callable ver" demek istersin — lambda da, `itemgetter` da, `__call__`'lu nesne de kabul olur.
 </Callout>
 
+**Neden lambda yerine operator?** Üç sebep. (1) **Okunurluk:** `itemgetter(1)` niyeti ("1. elemanı al") söyler; `lambda x: x[1]` ise okuyucuyu gövdeyi çözmeye zorlar. (2) **Hız:** `itemgetter`/`attrgetter` C'de yazılmıştır; sıkı bir `sorted` döngüsünde milyonlarca çağrıda lambda'dan ölçülebilir biçimde hızlıdır. (3) **Çoklu anahtar zarafeti:** `itemgetter(0, 2)` sana bir **tuple** döndürür — bu, çok-anahtarlı sıralamanın (`sorted(key=itemgetter(1, 0))` → önce 1'e, eşitlikte 0'a göre) en temiz yoludur; lambda ile `lambda x: (x[1], x[0])` yazman gerekir.
+
+**itemgetter vs attrgetter — hangi erişim?** İkisi arasındaki seçim tamamen veri tipine bağlıdır: köşeli parantezle erişilen şeyler (liste, tuple, dict, satır/kayıt) için `itemgetter`; nokta ile erişilen şeyler (sınıf örneği, namedtuple alanı, dataclass) için `attrgetter`. `attrgetter("a.b.c")` iç içe özelliklere iner (`x.a.b.c`), ama `itemgetter` iç içe inmez — `itemgetter("a", "b")` iç içe değil, **iki ayrı** anahtarı alıp tuple yapar. Bu ince farkı karıştırmak sık bir hatadır.
+
+**"9 çeşit callable" neden önemli?** Çünkü Python'da "fonksiyon" ile "çağrılabilir" aynı şey değildir. `sorted(key=...)`, `map(f, ...)`, bir dekoratör, bir olay geri-çağrımı (callback) — hepsi "callable" ister, "def ile yazılmış fonksiyon" değil. Bu ayrımı içselleştirince, kendi API'nde `if isinstance(x, types.FunctionType)` gibi **fazla katı** bir kontrol yazmaktan kaçınırsın; onun yerine `if callable(x)` dersin ve lambda, `itemgetter` çıktısı, `partial`, `__call__`'lu nesne — hepsini kabul eden esnek bir arayüz sunarsın.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from operator import itemgetter, attrgetter, methodcaller
@@ -106,6 +112,7 @@ print("__call__ ->", iki_kat(10), "callable mi?", callable(iki_kat))`} />
 3. `methodcaller("upper")` → her elemanın `.upper()` metodunu çağırır. `map` ile birleşince tüm listeyi büyük harfe çevirir.
 4. `Carpan(2)` bir **nesne**dir ama sınıfında `__call__` tanımlı olduğu için `iki_kat(10)` diye **çağrılabilir** — işte 9. çeşit callable budur. `callable(iki_kat)` `True` döner.
 5. Hepsinin ortak noktası: bunların tamamı `key=` veya `map(...)` gibi "bana bir fonksiyon ver" diyen yerlere takılabilen birer **callable**'dır.
+6. `itemgetter("yas")` gibi bir çağrı aslında **fabrika**dır: sana `x` alıp `x["yas"]` döndüren yeni bir fonksiyon **üretir**. Bu üretilen fonksiyonu sen çağırmazsın — `sorted` senin yerine, her eleman için bir kez çağırır. Bu yüzden `key=itemgetter("yas")` yazarken parantezi bir kez (üretim için) kullanırsın; ikinci bir parantez (`(...)(kisi)`) koyarsan üretilen fonksiyonu hemen çağırıp tek bir değeri anahtar yapmış olursun — bu neredeyse her zaman hatadır.
 
 ## ⚠️ Sık Hatalar
 
@@ -131,6 +138,10 @@ print("__call__ ->", iki_kat(10), "callable mi?", callable(iki_kat))`} />
   hintOnFail={`sirali = sorted(kayitlar, key=itemgetter(1), reverse=True). itemgetter(1) her tuple'ın 1. (puan) elemanını alır; reverse=True büyükten küçüğe sıralar.`}
   solution={`from operator import itemgetter\nkayitlar = [('Ali', 90), ('Veli', 75), ('Ayse', 88)]\nsirali = sorted(kayitlar, key=itemgetter(1), reverse=True)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sensör verisini genelde `(zaman, deger)` tuple'ları veya `{"kanal": ..., "deger": ...}` sözlükleri olarak tutarsın; bunları sıralar, en büyüğünü bulur, gruplarsın — ve `itemgetter` tam burada lambda kalabalığını temizler. Örneğin bir titreşim kaydını genlik değerine göre sıralamak: `sorted(olcumler, key=itemgetter(1), reverse=True)` en yüksek tepe değerlerini öne alır. En sıcak sensörü bulmak: `max(sensorler, key=itemgetter("sicaklik"))`. Bir ROS mesajı veya bir dataclass olarak modellenmiş IMU örneğinde ise nokta erişimi gerekir: `sorted(ornekler, key=attrgetter("ivme_z"))` ya da iç içe `attrgetter("header.stamp")`. `methodcaller` bir sensör nesnesi listesinde her birinin `.oku()` metodunu topluca çağırmakta işine yarar: `list(map(methodcaller("oku"), sensorler))`. "9 çeşit callable" farkındalığı ise kendi sürücü/kontrol API'ni tasarlarken kritiktir: bir PID döngüsüne "hata fonksiyonu" veya bir olay sistemine "geri-çağrım" (callback) beklerken `callable(x)` ile kontrol edersen, kullanıcının lambda mı, `partial` ile yapılandırılmış bir fonksiyon mu, yoksa `__call__`'lu bir kontrolör nesnesi mi verdiğine bakmadan hepsini kabul eden esnek bir arayüz sunmuş olursun.
+</Callout>
 
 ## 📝 Özet
 - **operator** modülü lambda yerine geçen hazır "alıcı" fonksiyonlar verir: daha okunur, genelde daha hızlı.

@@ -38,6 +38,15 @@ Sınıfta `__slots__ = ("x", "y")` tanımlarsan:
 - Dinamik öznitelik eklemen gerekiyorsa.
 - Çoklu kalıtımda iki taraf da `__slots__` kullanıyorsa çakışma riski.
 
+### __slots__ perde arkasında ne yapar?
+`__slots__` tanımladığında Python, her öznitelik için sınıf düzeyinde bir **descriptor** (sabit ofsetli erişimci) oluşturur ve nesneyi bir sözlük yerine sabit boyutlu, dizilenmiş bir bellek bloğuyla temsil eder. Sonuç iki yönlüdür: (1) nesne başına bir `dict` overhead'i (tipik olarak yüzlerce bayt) ortadan kalkar, (2) öznitelik erişimi de bir sözlük araması yerine doğrudan ofset erişimi olduğundan hafifçe **daha hızlıdır**.
+
+### Bellek kazancını abartma; önce ölç
+Kazanç nesne **sayısıyla** ölçeklenir. On nesnede fark ölçülemez; on milyon nesnede yüzlerce MB'a ulaşabilir. Bu yüzden slots bir **çok-instance** optimizasyonudur. Karar vermeden önce `tracemalloc` veya `sys.getsizeof` ile gerçek tasarrufu ölç — erken optimizasyon (premature optimization) burada da geçerli bir tuzaktır.
+
+### Neyi kaybedersin?
+`__dict__` gidince: dinamik öznitelik ekleme (`nesne.yeni = 1`) yasaklanır, `__weakref__` desteği (zayıf referans) elle eklenmedikçe kaybolur ve bazı serileştirme/monkeypatch teknikleri zorlaşır. Yani slots, esneklikten bilinçli bir feragattir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import sys
@@ -77,6 +86,8 @@ except AttributeError as e:
 3. `a.z = 99` çalışır (Normal esnek), ama `b.z = 99` `AttributeError` verir — slot listesi dışına çıkamazsın.
 4. Bu "yasaklama" çoğu zaman bir **özelliktir**: `b.ysa = 5` gibi bir yazım hatası anında yakalanır (sessizce yeni öznitelik oluşmaz).
 5. Tek bir nesnede fark önemsiz; ama milyon nesnede toplam tasarruf büyük olur.
+6. **Kenar durum — slot ile class attribute çakışması:** `__slots__`'ta listelenen bir isme aynı anda sınıf düzeyinde varsayılan değer atayamazsın; `__slots__ = ("x",)` yanında `x = 0` yazmak `ValueError` verir, çünkü slot descriptor'ı ile class attribute'u çakışır. Varsayılanı `__init__` içinde ver.
+7. **Sık karışan nokta:** `__slots__ = "x"` (string) yazmak sinsi bir hatadır; güvenli olması için her zaman tuple/list kullan: `__slots__ = ("x",)`. Tek elemanlıda sondaki virgülü unutma, yoksa `("x")` bir tuple değil düz string olur.
 
 <Callout type="ipucu">
 **dataclass ile birlikte:** Modern Python'da `@dataclass(slots=True)` yazarak hem dataclass kolaylığını hem `__slots__` kazancını birlikte alırsın. Önce ölç (`tracemalloc`/`sys.getsizeof`), gerçekten çok nesne üretiyorsan slots'a geç — erken optimizasyon yapma.
@@ -106,6 +117,10 @@ except AttributeError as e:
   hintOnFail={`Sınıfın ilk satırı: __slots__ = ("x", "y", "renk"). Sonra def __init__(self, x, y, renk): self.x = x; self.y = y; self.renk = renk.`}
   solution={`class Piksel:\n    __slots__ = ("x", "y", "renk")\n    def __init__(self, x, y, renk):\n        self.x = x\n        self.y = y\n        self.renk = renk\n\np = Piksel(1, 2, "kirmizi")\nprint(p.x, p.renk)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir LiDAR taraması veya nokta bulutu (point cloud) yüz binlerce `Nokta(x, y, z)` nesnesi üretir. Her nokta için gizli bir `__dict__` taşımak, bellek-kısıtlı bir gömülü kartta (örn. Raspberry Pi veya Jetson Nano) RAM'i hızla tüketir. `__slots__ = ("x", "y", "z")` ile her nokta yüzlerce bayt küçülür; milyon noktada bu yüzlerce MB fark eder ve öznitelik erişimi de hızlanır — sıkı bir işleme döngüsünde bu önemlidir. Aynısı IMU örnek akışını tamponlarken veya çok sayıda `Parcacik`/`Isin` nesnesi tutan bir simülasyonda geçerlidir. Yine de önce `tracemalloc` ile ölç: az sayıda nesnede slots yalnızca kodu kısıtlar, ölçülebilir fayda getirmez.
+</Callout>
 
 ## 📝 Özet
 - Normal nesneler özniteliklerini gizli bir `__dict__` sözlüğünde tutar (esnek ama bellek maliyetli).

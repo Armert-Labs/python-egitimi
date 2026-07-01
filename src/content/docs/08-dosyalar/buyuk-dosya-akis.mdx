@@ -31,6 +31,12 @@ Dosya okumanın iki yolu vardır:
 
 **Generator** (üretici = değerleri tek tek üreten fonksiyon) ile kendi tembel okuma zincirini de kurabilirsin.
 
+**Perde arkası — neden `for satir in f` gerçekten O(1)?** Python dosyayı satır satır verirken aslında arka planda küçük bir **tampon** (buffer, örn. 8 KB) doldurur, o tampondan satırları keser, tampon bitince diskten bir sonraki bloğu ister. Yani her an bellekte "1 satır + 1 tampon" kadar veri olur; dosya 10 GB da olsa bu sabit kalır. `f.read()` ise tamponu değil **tüm dosyayı** tek bir dev metne toplar — işte fark budur.
+
+**Kenar durum — çok uzun tek satır:** `for satir in f` bir *satırı* atomik verir. Eğer dosyada satır sonu (`\n`) hiç yoksa (örneğin 5 GB'lık tek satır), Python o "tek satırı" tümüyle belleğe almak zorunda kalır ve avantaj kaybolur. Böyle metin-olmayan ya da satırsız veride **sabit boyutlu blok** okuma gerekir: `while True: blok = f.read(65536)` ile 64 KB'lık parçalar al, boş dönene kadar devam et.
+
+**Sık karışan nokta:** Tembellik "hızlı" demek değil, "az bellek" demektir. Streaming dosyanın *tamamını* yine gezer; sadece hepsini aynı anda tutmaz. Toplam iş aynı, tepe bellek (peak memory) düşük.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# Once buyukce bir dosya olusturalim (50.000 satir)
@@ -57,6 +63,8 @@ print("Deger toplami:", toplam)`} />
 3. `satir.split("deger=")[1]` → satırı ayırıp sayıyı çıkarır.
 4. `int(...)` → metni sayıya çevirir, toplama ekler.
 5. Dosya 50 bin değil 50 milyon satır olsaydı bile **bellek değişmezdi**.
+
+**Neden bu böyle?** Döngü her turda diskten sadece o an lazım olan satırı ister; önceki satır işlenip bittiği an artık ona referans kalmaz ve Python belleği geri alır (çöp toplama). Yani "işlenmiş satırlar" birikmez. Buradaki gizli kural: satırı işleyip **atmak**, listeye biriktirmemek. Eğer döngü içinde `hepsi.append(satir)` yaparsan tembelliğin bütün faydasını çöpe atarsın — çünkü tüm satırları yine belleğe toplamış olursun.
 
 ### Generator ile filtreleme zinciri
 Kendi tembel adımlarını yazabilirsin. Generator, `return` yerine `yield` (üret) kullanır:
@@ -125,6 +133,10 @@ print("90 ustu puan adedi:", yuksek)`} />
   hintOnFail={`with open("data.txt","w") as f: for i in range(1000): f.write(f"{i}\\n") ; sonra for satir in f: if int(satir) > 500: adet += 1`}
   solution={`with open("data.txt", "w", encoding="utf-8") as f:\n    for i in range(1000):\n        f.write(f"{i}\\n")\n\nadet = 0\nwith open("data.txt", "r", encoding="utf-8") as f:\n    for satir in f:\n        if int(satir) > 500:\n            adet += 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir test aracına takılı IMU 1 kHz'te örnek alıyorsa, birkaç saatlik bir test sürüşü **gigabaytlarca** telemetri satırı üretir (`zaman, ivme_x, ivme_y, ivme_z, jiroskop...`). Bu kaydı bir Raspberry Pi veya endüstriyel PC üzerinde analiz ederken tüm dosyayı `read()` ile belleğe almak imkânsızdır — cihazın RAM'i taşar. Doğru yöntem bu dersteki streaming'dir: `for satir in f` ile kaydı satır satır akıt, her örnek için filtre/entegrasyon yap, sonucu biriktir, satırı at. Böylece 200 MB RAM'li bir gömülü kartta 10 GB'lık bir sürüş kaydını bile işleyebilirsin. Aynı mantık `rosbag` kayıtlarını veya CAN-bus log'larını çevrimdışı işlerken de kullanılır; erken `break` ile de "ilk arıza anına kadar oku, sonra dur" yapabilirsin.
+</Callout>
 
 ## 📝 Özet
 - Büyük dosyada `f.read()`/`f.readlines()` **kullanma** → MemoryError riski

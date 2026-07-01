@@ -55,6 +55,12 @@ def dis():
 `yield from ic()`, elle yazdığın `for x in ic(): yield x` döngüsünün yerine geçer — ama fazlası vardır: `send`, `throw`, `close` ve `return` değerini de **şeffaf** biçimde alt generator'a geçirir. Bu yüzden delegasyon için manuel for döngüsünden üstündür.
 </Callout>
 
+**`x = yield deger` ifadesini iki parçaya ayır.** Bu tek satır aslında iki ayrı zamanda çalışır: (1) `yield deger` çalıştığında `deger` **dışarı** verilir ve generator **durur**; (2) sonra biri `send(gelen)` çağırdığında generator uyanır ve o `gelen` değeri `x`'e atanır. Yani `yield`'in solundaki atama, `yield`'in sağındaki değer verildikten **sonra**, bir sonraki `send` ile gerçekleşir. Bu zaman kayması, çift yönlü generator'ların en kafa karıştırıcı ama en güçlü yanıdır. `x = yield` (sağı boş) dersen dışarı `None` verir, sadece içeri veri almak için durur.
+
+**Priming (hazırlama) neden zorunlu?** Yeni bir generator "ilk `yield`'dan önce" bir noktadadır — henüz hiçbir `yield` ifadesinde durmuş değildir. `send(deger)` "duran bir yield'a değer enjekte et" demektir; ama durulmuş bir yield yoksa enjekte edilecek yer de yoktur. Bu yüzden ilk `send` mutlaka `None` olmalıdır (`next(g)` veya `g.send(None)`) — bu, generator'ı ilk `yield`'a kadar koşturur ve enjeksiyon için hazır hale getirir. Çıplak değerle ilk `send` `TypeError` verir.
+
+**`yield from`'un iki işlevi.** Basit haliyle bir alt-iterable'ın değerlerini akıtır (`yield from [1,2,3]`). Ama asıl gücü **coroutine delegasyonu**dur: dıştaki generator'a gelen `send`/`throw`/`close` çağrılarını **doğrudan** alt generator'a iletir, alt generator'ın `return` değerini de yakalayıp sana verir. Elle `for x in alt(): yield x` yazarsan bunların hiçbiri çalışmaz — sadece değerleri kopyalarsın, iki yönlü kanalı ve dönüş değerini kaybedersin. `async/await` sözdiziminin altında yatan mekanizma tam olarak budur.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# 1) Çift yönlü: send ile generator'a veri gönder
@@ -97,6 +103,8 @@ print("zincir ->", list(zincir([1, 2], [3, 4], [5])))`} />
 3. Her `send` bir önceki yield'ı tamamlayıp bir sonrakine kadar ilerletir — telsiz konuşması gibi gidip gelir.
 4. `ust()` içinde `yield from alt()` → `alt`'ın ürettiği `"a"` ve `"b"` doğrudan dışarı akar; `alt` `return "ALT_BITTI"` ile bitince bu değer `sonuc`'a düşer (bu, normal for döngüsünün yapamadığı şeydir).
 5. `zincir(*iterlar)` her iterable'ı `yield from` ile akıtır; bu, `itertools.chain`'in elle yazılmış halidir ve `yield from`'un en yaygın kullanımıdır.
+6. `toplayici` örneğinde `send`'in dönüş değerine dikkat: `g.send(10)` sana `10`'u değil, `10` işlendikten **sonra** ulaşılan bir sonraki `yield toplam`'ın verdiği değeri (yeni toplamı, yani 10) döndürür. `send(5)` çağrısında ise 5 içeri girer, toplam 15 olur, döngü başa döner ve 15 dışarı verilir — yani gördüğün 15, gönderdiğin 5 değil, biriken toplamdır. Bu "gönderdiğim değer ≠ aldığım değer" ayrımı `send`'i anlamanın kilididir.
+7. `toplayici` içindeki `while True` sonsuz görünse de tehlikesizdir: her tur bir `yield`'da **durur** ve dışarıdan `send` beklemeye geçer. Yani "sonsuz döngü" burada "sürekli hizmete hazır bir servis" demektir — CPU'yu meşgul etmez, sadece bir sonraki çağrıyı bekler. Bu, bir coroutine'in "duraklayıp kaldığı yerden devam etme" doğasının somut halidir.
 
 ## ⚠️ Sık Hatalar
 
@@ -122,6 +130,10 @@ print("zincir ->", list(zincir([1, 2], [3, 4], [5])))`} />
   hintOnFail={`Liste olan elemanlarda 'yield from eleman' kullan (içindeki değerleri akıtır), liste olmayanlarda 'yield eleman'. Sonra sonuc = list(duzlestir([1, [2, 3], 4, [5, 6]])).`}
   solution={`def duzlestir(veri):\n    for eleman in veri:\n        if isinstance(eleman, list):\n            yield from eleman\n        else:\n            yield eleman\n\nsonuc = list(duzlestir([1, [2, 3], 4, [5, 6]]))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çift yönlü generator, bir **PID kontrolör**ünü olağanüstü zarif biçimde ifade eder — çünkü PID de tam olarak "durum tutan, her adımda bir ölçüm alıp bir düzeltme veren" bir yapıdır. Bir coroutine olarak yazarsan: `hata = yield cikis` satırıyla kontrolör bir çıkış verir ve durur; sen `duzeltme = pid.send(olculen_hata)` ile yeni ölçümü **içeri gönderirsin**, o da integral/türev durumunu güncelleyip yeni çıkışı döndürür. Böylece integral birikimi ve önceki hata gibi durumlar generator'ın **dondurulmuş yerel değişkenlerinde** doğal olarak saklanır — ayrı bir sınıf ve `self.integral` alanları kurmana gerek kalmaz. Aynı desen bir **durum makinesi** (state machine) için de birebirdir: bir robotun "bekle → hareket et → dur" durumlarını `yield` ile duraklayan bir coroutine olarak modelleyebilirsin, her `send` ile yeni bir olay (event) enjekte edersin. `yield from` ise alt-davranışları birleştirmekte parlar: bir "yörünge takip et" coroutine'i, alt "tek segmenti izle" coroutine'ini `yield from` ile çağırıp onun bittiğinde ana akışa dönebilir. Bu mekanizma, `asyncio` tabanlı gerçek-zaman görev zamanlayıcılarının (birden çok sensör/motoru tek döngüde eşzamanlı yönetme) temelidir. Uyarı: gömülü/gerçek-zaman kodda ilk `send`'den önce **priming** (`next(pid)`) yapmayı unutma, yoksa `TypeError` kontrol döngünü daha ilk turda durdurur.
+</Callout>
 
 ## 📝 Özet
 - Generator **çift yönlüdür**: `yield` dışarı verir, `send(x)` içeri gönderir; bu, coroutine'in temelidir.

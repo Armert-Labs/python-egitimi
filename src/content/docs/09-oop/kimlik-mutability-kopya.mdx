@@ -35,6 +35,12 @@ Bu derste Python'da bir değişkenin aslında ne olduğunu öğreneceksin: **eti
 ### Interning (önbelleğe alma)
 Python küçük tam sayıları (`-5`..`256`) ve bazı kısa metinleri tek bir nesne olarak saklar. Bu yüzden `a is b` bazen beklenmedik şekilde `True` çıkar. **Asla** `is` ile sayı/metin karşılaştırma; eşitlik için her zaman `==` kullan. `is` sadece `None` gibi tekil nesneler içindir.
 
+### Fonksiyona geçiş: "nesne referansıyla" çağrı
+Python argümanları ne "değerle" ne de "referansla" geçer; **nesne referansıyla** (pass by object reference) geçer. Yani fonksiyona bir liste verdiğinde fonksiyon o listenin **aynısını** (aynı kutuyu) alır. İçinde `liste.append(x)` yaparsa dışarıdaki liste de değişir. Ama parametreye yeni bir nesne atarsa (`liste = [...]`), bu yalnızca yerel etiketi değiştirir; dışarıdaki bağ kopmaz. Bu ayrım, "neden fonksiyonum çağıranın verisini bozdu?" sorusunun cevabıdır.
+
+### Mutable varsayılan argüman tuzağı
+`def f(x, birikim=[]):` gibi bir varsayılan **bir kez** oluşturulur ve tüm çağrılar arasında **paylaşılır**. İlk çağrıda eklediğin şey ikinci çağrıda hâlâ oradadır — sinsi bir hata kaynağı. Doğrusu: `def f(x, birikim=None): birikim = birikim or []`. Aynı mantık dataclass'ta `field(default_factory=list)` ile çözülür.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`a = [1, 2, 3]
@@ -64,6 +70,9 @@ print(257 == 257)     # her zaman güvenli olan budur`} />
 3. `b.append(99)` → liste mutable; **yerinde** değişir, dolayısıyla `a` da etkilenir (aliasing hatası burada doğar).
 4. `int` immutable olduğu için `y = y + 1` yeni bir nesne üretir; `x` el değmeden kalır.
 5. Sayılarda/metinlerde `is` yerine her zaman `==` kullan; `is`'i sadece `None` için sakla.
+6. **Kenar durum — kimlik değişmez ama içerik değişebilir:** `b = a` sonrası `b.append(99)` çağrısı `id(a)`'yı **değiştirmez**; hâlâ aynı nesnedir, sadece içeriği büyümüştür. `a is b` yine `True`'dur. Mutasyon kimliği korur; yeni atama (`a = [...]`) ise yeni kimlik üretir.
+
+**Sık karışan nokta:** `==` bazı özel durumlarda `is`'ten farklı davranır: `float('nan') == float('nan')` `False`'tur ama aynı `nan` nesnesi için `is` `True` olabilir. Bu yüzden eşitlik için `==`, kimlik için `is` — ikisi farklı sorulardır.
 
 ## 🛠️ Shallow vs Deep Copy
 
@@ -111,6 +120,10 @@ print(orijinal["notlar"])   # [90, 85]    <- güvende`} />
   hintOnFail={`Kopya al: yeni = list(liste). Sonra yeni.append(eleman); return yeni. Böylece orijinal liste değişmez ve a is not b olur.`}
   solution={`def guvenli_ekle(liste, eleman):\n    yeni = list(liste)\n    yeni.append(eleman)\n    return yeni\n\na = [1, 2]\nb = guvenli_ekle(a, 3)\nprint(a)\nprint(b)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sensör verisi işlerken en sinsi hatalardan biri **paylaşılan tampon**dur. Bir IMU okuma tamponunu (liste veya numpy dizisi) bir filtre aşamasına verip o aşama diziyi **yerinde** değiştirirse (`buf[:] = ...`), ham veri de sessizce bozulur — çünkü ikisi aynı nesnedir (aliasing). Ayrıca `oku()` metodun her çağrıda aynı listeyi döndürüyorsa, çağıran bir sonraki okumada eski değerlerin üzerine yazıldığını görür. Çözüm **savunmacı kopyalama**: sakladığın veriyi `list(gelen)` veya `arr.copy()` ile kopyala, dışarıya da iç tamponu doğrudan verme. Gerçek-zaman kontrolde `is`/`==` ayrımı ve mutasyon bilinci, "geçen döngünün verisi bu döngüye sızdı" tipi hataları kökten önler.
+</Callout>
 
 ## 📝 Özet
 - Python'da değişken bir **etikettir**; `b = a` nesneyi kopyalamaz, aynı nesneye ikinci isim takar (**aliasing**).

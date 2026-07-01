@@ -31,6 +31,12 @@ Python nesnelerini diske kaydetmenin bir yolu olan **pickle**'ın neden **tehlik
 
 **RCE** (Remote Code Execution = uzaktan kod çalıştırma), bir saldırganın senin makinende **kendi komutlarını çalıştırması**dır. Kötü niyetli bir pickle dosyası tam olarak bunu yapar: `pickle.load()` çağırdığın an içindeki gizli kod çalışır. Bu, programcılık dünyasının en klasik güvenlik açıklarından biridir.
 
+**Neden pickle kod çalıştırabiliyor da JSON çalıştıramıyor?** Fark tasarımlarında. JSON sadece bir **veri** biçimidir: `loads` gördüğü metni ayrıştırıp sözlük/liste kurar, tek yaptığı budur. pickle ise nesneyi *yeniden inşa etmek* için içine **talimatlar** koyabilir — "şu fonksiyonu şu argümanlarla çağır" gibi. `__reduce__` metodu tam olarak bu talimatı belirler; `pickle.load` bu talimatları körü körüne yürütür. Yani pickle bir veri okuyucu değil, küçük bir **komut yorumlayıcısıdır**; işte tehlike buradan doğar.
+
+**Anahtar kavram — güven sınırı (trust boundary).** Deserialization (bir dosya/ağ verisini geri nesneye çevirme) bir **güven kararı**dır: veriyi üreten sana ne kadar güveniliyor? Kendi ürettiğin, kendi diskindeki pickle güvenlidir. Ama veri bir güven sınırını geçtiyse — ağdan geldi, kullanıcı yükledi, kaynağı belirsiz — pickle asla kullanılmaz. "Bu dosyayı ben mi ürettim, yoksa dışarıdan mı geldi?" sorusu kararın tamamıdır.
+
+**Peki illa Python nesnesi saklamam gerekirse?** Önce gerçekten gerekli mi diye sor — çoğu zaman veriyi sadeleştirip JSON yeter. Zorunluysa, pickle'ı ancak **kaynağını kriptografik olarak doğrulayabildiğinde** (örneğin `hmac` ile imzalayıp okurken imzayı denetleyerek) ve yalnızca kendi güvendiğin kanallarda kullan. Genel refleks yine de değişmez: *veri paylaşımı = JSON.*
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import pickle
@@ -49,6 +55,8 @@ print("Puan toplami:", sum(geri["puanlar"]))`} />
 1. `pickle.dumps(veri)` → Python nesnesini **bytes**'a (ham byte dizisi) çevirir.
 2. `pickle.loads(paket)` → bytes'ı geri Python nesnesine çevirir.
 3. Bu örnek güvenli, çünkü veriyi **sen** ürettin. Risk, **başkasından gelen** pickle'ı `load` ettiğinde başlar.
+
+**Dikkat — riski belirleyen `dumps` değil `loads`.** `pickle.dumps` (yazma) tehlikesizdir; kendi verini byte'a çevirmek zarar veremez. Tehlike her zaman `pickle.loads`/`load` (okuma) tarafındadır, çünkü içindeki talimatlar *o anda* çalışır. Bu yüzden güvenlik kuralları hep "hangi pickle'ı **load** ediyorsun?" üzerine kuruludur — üretme değil, tüketme tarafı sınırdır.
 
 ### Neden tehlikeli? (zararsız gösteri)
 Pickle, "yüklenince ne çalışacağını" da içine gömebilir. Aşağıda zararsız bir komut (`print`) gömüyoruz; bir saldırgan buraya **dosya silen** bir komut koyabilirdi:
@@ -120,6 +128,10 @@ print("Saklanabilir sade veri:", json.dumps(ayar))`} />
   hintOnFail={`metin = json.dumps(kullanici) ; geri = json.loads(metin)`}
   solution={`import json\nkullanici = {"ad": "Veli", "rol": "editor", "aktif": True}\nmetin = json.dumps(kullanici)\ngeri = json.loads(metin)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu düşün: sahadaki cihazlar merkezî bir sunucuya bağlanıp güncelleme ya da komut paketi alıyor. Eğer bu paketleri `pickle` ile serileştirip cihazda `pickle.load` edersen, ağ trafiğini ele geçiren bir saldırgan sahte bir pickle yollayarak robot kontrolcüsünde **kendi kodunu çalıştırabilir** (RCE) — yani motorları, frenleri, kamerayı devralabilir; fiziksel bir sistemde bu, veri sızıntısından öte **can güvenliği** sorunudur. Gömülü/robotik dünyada kural bu yüzden katıdır: düğümler arası mesajlaşmada (ROS mesajları, MQTT komutları, OTA güncelleme meta verisi) kod çalıştırabilen pickle değil, sadece veri taşıyan **JSON** ya da imzalı ikili şemalar (Protocol Buffers gibi) kullanılır. Bir `.pkl` dosyası ancak *kendi* ürettiğin, cihazın *kendi* diskinde duran ara-bellek ise güvenlidir; ağdan gelen hiçbir pickle'a güvenme.
+</Callout>
 
 ## 📝 Özet
 - **Serileştirme** = nesneyi saklanabilir biçime çevirme

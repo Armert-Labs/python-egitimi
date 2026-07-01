@@ -37,6 +37,8 @@ BaseException
 
 **Anti-pattern (kaçınılması gereken kalıp):** `except:` (çıplak/bare except) veya `except BaseException` yazmak. Bunlar Ctrl+C'yi bile yutar; programın asla durmaz. Buna **"hata yutma"** denir.
 
+**`except` alt sınıfları da yakalar — hiyerarşinin pratik gücü budur.** `except LookupError:` yazarsan hem `KeyError` hem `IndexError` yakalanır, çünkü ikisi de `LookupError`'ın torunudur. Yani doğru **ata** sınıfı seçerek "ilgili hatalar ailesini" tek blokla toplayabilir; ya da özel bir alt sınıf seçerek dar bir hedefe nişan alabilirsin. Yakalama daima "bu türü **veya** herhangi bir torununu" anlamına gelir — bu yüzden geniş bir atayı (ör. `Exception`) yakalamak "her şeyi" yakalar.
+
 **Base exception tasarımı:** Bir kütüphane yazıyorsan, ona ait tüm hataları **tek bir kök sınıftan** türetirsin. Böylece kullanıcı `except SeninKutuphanenError` diyerek senin tüm hatalarını tek hamlede yakalayabilir. Senin exception'ların kütüphanenin **public API sözleşmesidir** (dışarıya verdiğin söz) — sonradan değiştirmek kullanıcının kodunu kırar.
 
 ## ▶️ Canlı Örnek
@@ -93,6 +95,8 @@ except BankaError as e:                 # köke yakaladık -> hepsini kapsar
 3. Kullanıcı sadece `except BankaError` yazarak alt türlerin **hepsini** yakalar — ama yine de hangi alt türse `type(e).__name__` ile öğrenebilir.
 4. İleride yeni bir hata eklersen (`KartBloketliError(BankaError)`) kullanıcının `except BankaError` kodu **değişmeden** çalışmaya devam eder. İşte API sözleşmesi budur.
 
+**Neden `type(e).__name__`?** Köke (`BankaError`) yakalarken bile hangi **somut** alt türün geldiğini bilmek istersin — loglamak ya da farklı tepki vermek için. `type(e).__name__` sana o nesnenin gerçek sınıf adını (`YetersizBakiyeError`) verir; yani hiyerarşi "yakalamayı" genelleştirir ama nesnenin kimliği kaybolmaz. Böylece "hepsini tek blokla yakala, ama içeride ayrıştır" desenini kurarsın: geniş güvenlik ağı + ince teşhis bir arada.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -118,6 +122,10 @@ Bir kök hata `UygulamaError(Exception)` tanımla. Ondan türeyen `GirdiError(Uy
   hintOnFail={`class UygulamaError(Exception): pass  /  class GirdiError(UygulamaError): pass  /  if x < 0: raise GirdiError("negatif")`}
   solution={`class UygulamaError(Exception):\n    pass\n\nclass GirdiError(UygulamaError):\n    pass\n\ndef dogrula(x):\n    if x < 0:\n        raise GirdiError("negatif")\n    return x\n\ntry:\n    dogrula(-1)\nexcept UygulamaError as e:\n    print(e)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör/aktuatör sürücü kütüphanesi yazdığını düşün (ör. bir LIDAR ya da motor sürücü modülü). Tüm hataları tek bir kökten türetirsin: `class SurucuError(Exception)`, altında `SensorTimeoutError`, `ChecksumError`, `KalibrasyonError`. Böylece ROS düğümün ya da kontrol döngün `except SurucuError:` ile bu donanımın **her** arızasını tek hamlede yakalayıp güvenli moda geçebilir; ama gerekirse `except SensorTimeoutError:` ile yalnız "yeniden bağlan" tepkisini ayırabilir. `KeyboardInterrupt`'ı `Exception`'ın dışında bırakan aynı tasarım ilkesi burada hayat kurtarır: operatör Ctrl+C ile robotu her zaman durdurabilmeli — bir sürücü hatasını yakalayan geniş `except`, bu acil durdurmayı **asla** yutmamalı. Bu yüzden kök hatanı `Exception`'dan türet, `BaseException`'dan asla.
+</Callout>
 
 ## 📝 Özet
 - Tüm hatalar bir **hiyerarşiden** gelir: en tepede `BaseException`, hemen altında senin alanın olan `Exception`.

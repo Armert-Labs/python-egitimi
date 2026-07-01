@@ -42,6 +42,8 @@ Bir nesneyi context manager yapan iki metot vardır:
 - **`__enter__(self)`**: `with` girişinde çalışır; `as` ile alacağın değeri döndürür.
 - **`__exit__(self, tip, deger, traceback)`**: Blok biterken (normal ya da hatayla) çalışır; temizliği burada yaparsın.
 
+**`__exit__`'in dönüş değeri kritiktir:** `__exit__` `True` döndürürse blok içindeki hatayı **yuttuğunu** söyler (hata dışarı çıkmaz); `False` (ya da hiçbir şey/`None`) döndürürse hata normal şekilde yukarı yayılır. Çoğu zaman `False` istersin — temizlik yap ama hatayı **saklama**. `__exit__`'e gelen üç argüman (`tip, deger, tb`), bir hata varsa onun türü/nesnesi/izidir; hata yoksa üçü de `None`'dır. Böylece "hata ile mi yoksa normal mi çıktık?" ayrımını içeride yapabilir, kapanış davranışını buna göre değiştirebilirsin.
+
 **`@contextmanager`:** Tam bir sınıf yazmak yerine, `contextlib` modülünden gelen bu dekoratörle bir **generator fonksiyonu** (yield kullanan fonksiyon) context manager'a dönüşür. `yield`'den öncesi `__enter__`, sonrası `__exit__` gibidir.
 
 ## ▶️ Canlı Örnek
@@ -130,6 +132,8 @@ with ExitStack() as stack:
 
 `suppress(KeyError)`, "bu hatayı görmezden gel" demenin temiz yoludur. `ExitStack`, kaç tane kaynak açacağını döngü çalışana dek bilmediğin durumlarda hepsini tek `with` altında toplar ve hepsini güvenle kapatır.
 
+**Neden ters sıra?** `ExitStack` (ve iç içe `with`'ler) kaynakları açılış sırasının **tersine** kapatır. Bu doğaldır: en son açtığın (en içteki) kaynak, en dıştakine bağımlı olabilir; önce onu kapatmalısın. Örneğin önce bir seri portu, sonra o port üstünden konuşan bir sürücüyü açtıysan; önce sürücüyü, sonra portu kapatmak gerekir — aksi halde sürücü kapanmış bir port'a yazmaya çalışır. `ExitStack` bu sırayı senin için otomatik korur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -155,6 +159,10 @@ Kaynağı `open(...)` / `lock.acquire()` ile açıp **`close()` / `release()`'i 
   hintOnFail={`print("başla"); try: yield; finally: print("bitti")`}
   solution={`from contextlib import contextmanager\n\n@contextmanager\ndef zamanlayici():\n    print("başla")\n    try:\n        yield\n    finally:\n        print("bitti")\n\nwith zamanlayici():\n    print("iş")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** `pyserial` ile bir seri port açtığında `with serial.Serial("/dev/ttyUSB0") as port:` yazarsın — blok nasıl biterse bitsin (hata, `return`, normal çıkış) port **kapanır**, işletim sistemindeki dosya tanıtıcısı serbest kalır ve bir sonraki bağlantı "port meşgul" hatası almaz. GPIO pinleri, SPI/I2C bus'ları, kamera aygıtları hep aynı kalıptan yararlanır: kendi context manager'ını yazıp `__exit__`'te pinleri LOW'a çekebilir, motoru durdurabilir ya da fren rölesini bırakabilirsin — böylece "temizlik" fiziksel güvenliğe dönüşür. Aynı anda değişken sayıda sensörü bir bus'a açacaksan `ExitStack` hepsini tek `with` altında toplar ve **ters sırayla** güvenle kapatır. Gömülü sistemde "açık kalan aygıt", bir sonraki çalıştırmayı bloke eden en sinsi hatadır; `with` bunu sıfırlar.
+</Callout>
 
 ## 📝 Özet
 - **Context manager**, bir kaynağın açılış/kapanışını yöneten ve `with` ile kullanılan nesnedir; kapanışı **her durumda** garantiler.

@@ -41,6 +41,15 @@ class Kitap:
 
 Artık `print(kitap)` çağrıldığında, çirkin `<__main__.Kitap object at 0x...>` yerine senin yazdığın güzel metin görünür.
 
+### Neden "otomatik"? Yerleşik araçların gizli anlaşması
+`print`, `==`, `len` gibi araçlar nesneni doğrudan tanımaz; sadece belli bir dunder'ı **arar ve çağırır**. `len(x)` demek, "Python içeride `x.__len__()`'i çağırsın" demektir. Yani sen dunder'ı yazınca dilin bütün yerleşik söz dizimi senin nesnenle çalışmaya başlar. Bu bir kanca (hook) sistemidir: standart düğmeye kendi davranışını bağlarsın.
+
+### __str__ / __repr__ ayrımı ve geri düşme (fallback)
+- `__str__` → **kullanıcıya** yönelik: güzel, okunur metin (`print`, `str()`, f-string).
+- `__repr__` → **geliştiriciye** yönelik: hata ayıklamada net, ideal olarak nesneyi yeniden üretecek biçim (`Kitap('Tom Sawyer', 250)`).
+
+Kural: `__str__` yoksa Python **`__repr__`'e düşer**; ama tersi olmaz. Bu yüzden yalnızca bir tane yazacaksan `__repr__`'i yaz — her zaman bir yedeğin olur. Ayrıca bir liste yazdırıldığında (`print([k1, k2])`) Python elemanların `__str__`'ini değil `__repr__`'ini kullanır; bu yüzden `__repr__` çoğu zaman daha kritiktir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`class Kitap:
@@ -75,6 +84,8 @@ print(len(k1))        # __len__  -> 250`} />
 2. `repr(k1)` → `k1.__repr__()` çağrılır; bu, "bu nesneyi nasıl yeniden oluştururum" netliğinde bir gösterimdir (genelde geliştiriciye yönelik).
 3. `k1 == k2` → Python `k1.__eq__(k2)` çağırır. Biz "ad ve sayfa aynıysa eşittir" kuralını yazdık, bu yüzden `True`.
 4. `len(k1)` → `k1.__len__()` çağrılır; biz sayfa sayısını döndürdük.
+5. **Kenar durum — `__eq__` ve `other`'ın tipi:** `k1 == k3` içinde `other` her zaman `Kitap` olmayabilir; `k1 == 5` gibi bir kıyas gelirse `other.ad` satırı `AttributeError` verir. Sağlam kod önce tipi kontrol eder ya da tanımadığı tip için `NotImplemented` döndürür (bunu bir sonraki derste göreceğiz).
+6. **Sık karışan nokta:** f-string içindeki `{nesne}` `__str__`'i, `{nesne!r}` ise `__repr__`'i çağırır. Yani `f"{k1}"` ile `f"{k1!r}"` bilinçli olarak farklı çıktı verir.
 
 <Callout type="ipucu">
 `__str__` **kullanıcıya** yönelik (güzel, okunur), `__repr__` **geliştiriciye** yönelik (net, hata ayıklama dostu) düşünülür. Sadece birini yazacaksan `__repr__`'i yaz; çünkü `__str__` yoksa Python `__repr__`'e başvurur.
@@ -104,6 +115,10 @@ print(len(k1))        # __len__  -> 250`} />
   hintOnFail={`__init__(self): self.urunler = []. ekle(self, urun): self.urunler.append(urun). __len__(self): return len(self.urunler). __str__(self): return "Sepet: " + str(len(self.urunler)) + " ürün". Sonra s = Sepet(); 3 kez s.ekle(...); print(s).`}
   solution={`class Sepet:\n    def __init__(self):\n        self.urunler = []\n    def ekle(self, urun):\n        self.urunler.append(urun)\n    def __len__(self):\n        return len(self.urunler)\n    def __str__(self):\n        return "Sepet: " + str(len(self.urunler)) + " ürün"\n\ns = Sepet()\ns.ekle("elma")\ns.ekle("ekmek")\ns.ekle("süt")\nprint(s)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Seri porttan (UART) gelen bir sensör paketini `SensorPaketi` nesnesi olarak modellediğinde `__repr__` hata ayıklamada altın değerindedir: logda `<object at 0x7f...>` yerine `SensorPaketi(id=3, deger=512, crc=0xA1)` görürsün — arıza anında hangi paketin bozuk geldiğini anında okursun. `__eq__` ise iki ölçümü veya iki hedef pozisyonu (setpoint) içerikçe karşılaştırmanı sağlar; `__len__` bir veri çerçevesindeki bayt sayısını döndürebilir. Dunder'lar sayesinde sensör nesnelerin listelerde/kümelerde ve `print` tabanlı loglamada Python'un yerleşik araçlarıyla sorunsuz çalışır — ayrı bir "yazdırma fonksiyonu" yazmana gerek kalmaz.
+</Callout>
 
 ## 📝 Özet
 - **Dunder metotları** (`__str__`, `__repr__`, `__eq__`, `__len__`) nesnelerine yerleşik Python davranışları kazandırır.

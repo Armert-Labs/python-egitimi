@@ -35,6 +35,12 @@ o zaman `a` daha `y`'yi tanımlamadan `b` çalışmaya başlar, `b` `a`'dan `y` 
 2. **Lazy import (geç import):** `import`'u dosyanın en üstüne değil, **fonksiyonun içine** koy. Böylece import, modül yüklenirken değil, fonksiyon **çağrılınca** olur — o an her şey hazırdır.
 3. **Import-time yan etkilerini azalt:** Modülün en üst seviyesinde "başka modülün hazır olmasını gerektiren" iş yapma. Tanımları yap, çalıştırmayı fonksiyona ertele.
 
+**Perde arkası — neden yarım kalır?** Python bir modülü ilk gördüğünde onu **hemen** `sys.modules` önbelleğine, ama içi **henüz boş** olarak koyar; sonra dosyayı yukarıdan aşağı çalıştırıp içini doldurur. Döngüde `a` çalışırken `b`'yi import eder, `b` de geri `a`'yı ister — `a` önbellekte **vardır** ama henüz `y` tanımına gelmemiştir. Yani modül nesnesi mevcut, aradığın **ad** eksik. Bu ayrım, hatanın neden `ModuleNotFoundError` değil de `ImportError: cannot import name` olduğunu açıklar.
+
+**`import a` vs `from a import y` — neden biri daha dayanıklı?** `from a import y` satırı, o **anda** `a.y`'nin var olmasını ister; döngüde `y` henüz yoksa patlar. `import a` ise yalnızca modül nesnesini bağlar (adı sonra, `a.y` diye **kullandığında** arar). Kullanım anı genelde import-zamanından sonra geldiği için o ana kadar `y` tanımlanmış olur. Bu yüzden döngü riski varsa `import a` + `a.y` deseni bir güvenlik payı verir.
+
+**Kenar durum — kısmi başarı gizli tuzak:** Bazen döngü hemen patlamaz; `b`, `a`'dan yalnızca hâlihazırda tanımlanmış bir adı çektiği için "çalışır" görünür. Sonra dosya sırasını değiştirdiğinde aynı kod aniden bozulur. Bu "bazen çalışıyor" hali, en tehlikeli türdür — çözüm yine yeniden düzenlemedir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# DÖNGÜ OLMADAN, lazy import desenini tek dosyada simüle edelim.
@@ -63,7 +69,8 @@ Tarayıcı eğitim ortamında iki ayrı dosya oluşturup gerçek bir döngü kur
 1. Modül üst seviyesindeki `import`, modül **yüklenirken** çalışır. İki modül birbirini üstte import ederse biri yarım kalır → hata.
 2. `import`'u **fonksiyonun içine** taşırsan, o satır sadece fonksiyon **çağrıldığında** çalışır. O ana kadar her iki modül de tam yüklenmiş olur, döngü çözülür.
 3. Yukarıdaki örnekte `gec_import_ornegi()` çağrılana kadar `math`, o fonksiyon bağlamında import edilmez; çağrı anında yüklenir ve `factorial(5)` → `120`.
-4. En temiz çözüm çoğu zaman **yeniden düzenleme**dir: ortak parçayı bağımsız bir modüle ayırıp döngüyü baştan engellemek.
+4. Geç import'un maliyeti neredeyse sıfırdır: modül zaten `sys.modules`'ta yüklüyse, fonksiyon içindeki `import` satırı yalnızca **önbellekten bir bakış** yapar (yeniden çalıştırmaz). Yani "her çağrıda yeniden yüklenir mi?" endişesi yersizdir.
+5. En temiz çözüm çoğu zaman **yeniden düzenleme**dir: ortak parçayı bağımsız bir modüle ayırıp döngüyü baştan engellemek. Lazy import bir "yara bandı"dır; büyüyen projede asıl tedavi, bağımlılık yönünü tek yöne akıtan katman ayrımıdır (ör. veri/mesaj tipleri en altta, onları kullanan mantık üstte).
 
 ## ⚠️ Sık Hatalar
 
@@ -85,6 +92,10 @@ Tarayıcı eğitim ortamında iki ayrı dosya oluşturup gerçek bir döngü kur
   hintOnFail="def topla(): satırının İÇİNE 'import math' yaz, sonra return math.fsum([1.5, 2.5, 3.0]). En sonda sonuc = topla()."
   solution={`def topla():\n    import math\n    return math.fsum([1.5, 2.5, 3.0])\n\nsonuc = topla()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot yazılımında `motor_kontrol.py` (kapalı çevrim için enkoder okumasına ihtiyaç duyar) ile `enkoder.py` (motor durumunu loglamak ister) birbirini üstten import ederse tipik bir circular import doğar — düğüm başlatılırken `ImportError` ile çöker, ki bu bir kontrol döngüsünde en son isteyeceğin an. İki temiz çözüm: (1) paylaşılan veri tiplerini (`RobotState`, ölçü birimleri, mesaj yapıları) en alttaki bağımsız `tipler.py` modülüne çekip iki tarafın da oradan almasını sağlamak; (2) motor modülü enkoderi yalnızca `guncelle()` fonksiyonunun içinde lazy import etmek — böylece import, düğüm ayağa kalkarken değil ilk kontrol adımında olur. Aynı desen ROS düğümlerinde, sürücü (driver) katmanı ile üst-seviye planlayıcı arasında da sık görülür; bağımlılık okunu her zaman tek yöne (donanım-yakını → uygulama) akıt.
+</Callout>
 
 ## 📝 Özet
 - **Circular import** = iki modülün üstte birbirini import edip yarım kalması → `ImportError`

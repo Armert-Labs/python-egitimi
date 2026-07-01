@@ -33,6 +33,12 @@ Uygulamayı küçük **parçalara** böleceğiz. Her parça tek bir iş yapar:
 
 Her görev bir **sözlük**: `{"id": 1, "metin": "...", "bitti": False}`.
 
+**Tekrarlayan desen — yükle → değiştir → kaydet.** Bu uygulamanın kalbi bu üç adımlık ritimdir. Her işlem (ekle, tamamla, sil) diski **tek doğru kaynak** (single source of truth) sayar: önce dosyadan güncel listeyi `yukle`, bellekte değiştir, sonra tümünü geri `kaydet`. Bu neden basit ama sağlam? Çünkü belleğe ayrı bir kopya tutup onu senkron tutmaya çalışmazsın; disk her an gerçeğin ta kendisidir, program çökse bile son kaydedilen hâl kalıcıdır.
+
+**Neden `kaydet` atomik olmalı?** Görevleri her seferinde tüm dosyayı üzerine yazarak kaydediyoruz. Eğer bu yazma yarıda kesilirse (güç gider, program çöker) **bütün defterin** bozulur — sadece son değişiklik değil, hepsi. Bu yüzden geçici dosyaya yazıp `os.replace` ile atomik taşırız: defter her an ya eski tam hâlinde ya yeni tam hâlindedir, asla yarım JSON olmaz.
+
+**Kenar durum — `yukle` çökmemek zorunda.** Program ilk kez çalıştığında dosya henüz yoktur. `yukle` bunu bir hata değil, "boş defter" olarak yorumlamalı ve `[]` dönmeli; yoksa uygulama daha ilk açılışta `FileNotFoundError` ile ölür. Bu, kalıcı veri tutan her programın temel dayanıklılık kuralıdır: "veri henüz yok" normal bir durumdur.
+
 ## 🧩 Parça 1: Yükleme ve Kaydetme
 Verinin diske güvenli yazılması projenin kalbidir. **Atomik yazma** kullanıyoruz ki yazma yarıda kesilse bile defter bozulmasın:
 
@@ -184,6 +190,10 @@ Tarayıcıda gerçek kalıcı disk olmadığı için burada her hücre sıfırda
   hintOnFail={`bekleyen = sum(1 for g in gorevler if not g["bitti"]) ; kalan = [g for g in gorevler if g["id"] != 2]`}
   solution={`gorevler = [\n    {"id": 1, "metin": "a", "bitti": True},\n    {"id": 2, "metin": "b", "bitti": False},\n    {"id": 3, "metin": "c", "bitti": False},\n]\nbekleyen = sum(1 for g in gorevler if not g["bitti"])\nkalan = [g for g in gorevler if g["id"] != 2]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu "kalıcı defter" deseni, bir robotun **görev kuyruğunu** (mission/task queue) diske yazıp güçten sonra kaldığı yerden devam etmesinin tam kalıbıdır. Bir depo robotu düşün: sırayla toplayacağı ürünlerin listesini `gorevler.json` gibi bir dosyada tutar, her görevi tamamladıkça `bitti=True` işaretler ve kaydeder. Robotun bataryası biter ya da yeniden başlatılırsa, açılışta `yukle` ile kuyruğu geri okuyup **bekleyen** görevlerden devam eder — hiçbir iş tekrar edilmez veya atlanmaz. Burada iki ders can alıcıdır: (1) `yukle` dosya yoksa çökmeyip boş kuyruk dönmeli, çünkü ilk kurulumda dosya yoktur; (2) `kaydet` **atomik** olmalı, çünkü tam kayıt anında güç kesilirse tüm görev kuyruğu bozulursa robot ne yapacağını bilemez. Aynı JSON+atomik yazma deseni, cihaz durumunu (state) periyodik "checkpoint" olarak saklamak için de kullanılır.
+</Callout>
 
 ## 📝 Özet
 - **CRUD** = Oluştur/Oku/Güncelle/Sil; kalıcı defter bu dört işten oluşur

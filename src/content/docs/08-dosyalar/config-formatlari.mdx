@@ -35,6 +35,12 @@ Dört yaygın format:
 
 **Ortam değişkeni** (environment variable), işletim sisteminin programa dışarıdan verdiği ayardır. Şifre/API anahtarı gibi **gizli** şeyleri buraya koyarız — koda yazmayız.
 
+**Neden config'i koddan ayırıyoruz?** Aynı kodun **farklı ortamlarda** (geliştirme, test, üretim) farklı ayarlarla çalışması gerekir: geliştirme makinende `localhost:8080`, sahadaki cihazda `192.168.1.50:502`. Kodu her ortam için ayrı yazmak yerine **tek kod + ortama göre değişen dosya/env** kullanırız. Kural şudur: *kod değişmeden ayar değişebilmeli.*
+
+**Katmanlı öncelik (precedence) sık karışır.** Olgun uygulamalar ayarı tek yerden değil, bir **sırayla** okur: önce dosyadaki varsayılan, sonra ortam değişkeni onu *ezer*. Böylece dosyaya dokunmadan tek bir env satırıyla davranışı değiştirebilirsin — tipik sıra: `varsayılan < config dosyası < ortam değişkeni`.
+
+**Kritik kenar durum — env her zaman metindir.** `os.environ["PORT"]` sana `"8080"` verir, `8080` değil. Sayı, boolean ya da liste lazımsa **elle çevirmen** gerekir: `int(...)`, `deger == "true"` gibi. TOML/JSON ise tip bilgisini korur (`port = 8080` gerçekten `int` gelir). Bu yüzden yapısal ayarı dosyada, sadece gizli/ortama özel tekil değerleri env'de tutmak yaygın bir bölüşümdür.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import tomllib   # Python 3.11+ ile hazir gelir
@@ -64,6 +70,9 @@ print("Diller:", ayar["ozellikler"]["diller"])`} />
 2. `tomllib.loads(metin)` → TOML metnini Python **sözlüğüne** çevirir.
 3. `[sunucu]` → TOML'da bir **bölüm** (section); Python'da iç içe sözlük olur: `ayar["sunucu"]["port"]`.
 4. TOML'daki `true` → Python'da `True` olur; `[...]` listeler korunur.
+5. `ayar["sunucu"]["port"]` → iç içe erişim: önce `[sunucu]` bölümünün sözlüğüne, sonra onun `port` anahtarına in. Bölüm ne kadar derinse zincir o kadar uzar.
+
+**Neden `loads` metin ama `load` "rb" (byte) ister?** TOML standardı dosyanın **UTF-8** olmasını şart koşar. `tomllib.load(f)` byte akışını kendisi UTF-8 olarak çözer; bu yüzden dosyayı metin modunda değil, ham byte modunda (`"rb"`) açarsın. Metin modunda açarsan `tomllib` hata verir. `loads` ise zaten elinde hazır bir Python metni (`str`) olduğunu varsayar — biz tarayıcıda gerçek dosya olmadığı için onu kullanıyoruz.
 
 <Callout type="ipucu">
 Gerçek dosyadan okurken `tomllib.load(f)` kullanılır ve dosya **ikili modda** (`"rb"`) açılır:
@@ -134,6 +143,10 @@ for s in ["python_projesi_ayari", "gizli_bilgi", "makineler_arasi_veri"]:
   hintOnFail={`ayar = tomllib.loads(toml_metni) ; genislik = ayar["pencere"]["genislik"]`}
   solution={`import tomllib\ntoml_metni = """\ntema = "koyu"\n\n[pencere]\ngenislik = 1024\nyukseklik = 768\n"""\nayar = tomllib.loads(toml_metni)\ngenislik = ayar["pencere"]["genislik"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun **davranış ayarları** — eklem başına PID kazançları (`kp`, `ki`, `kd`), hız/ivme limitleri, enkoder çözünürlüğü — koda gömülmemeli; her robot birimi biraz farklı ayarlanır ve saha teknisyeni Python bilmeden bu değerleri değiştirebilmeli. Bunları `robot.toml` içinde `[eklem1] kp = 2.5` gibi tutarsan, `tomllib` ile okuyup tip kaybı olmadan (`kp` gerçekten `float` gelir) kontrol döngüsüne beslersin — bu tam olarak ROS'taki `params.yaml` mantığıdır. Buluta telemetri gönderen cihazın **API anahtarını** ise asla dosyaya değil, `os.environ.get("TELEMETRI_ANAHTARI")` ile ortam değişkenine koyarsın; böylece firmware'i/kaynağı paylaşsan bile sırlar sızmaz. Kural nettir: *ayarlanabilir katsayılar dosyada, sırlar ortamda, hiçbiri kodda.*
+</Callout>
 
 ## 📝 Özet
 - Ayarları **koddan ayır** (12-factor); koda gömme, dosya/ortamdan oku

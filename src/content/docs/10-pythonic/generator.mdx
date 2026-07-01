@@ -50,6 +50,12 @@ next(g)   # 2
 **Lazy değerlendirme** (tembel değerlendirme): değer ancak *gerçekten istendiği an* hesaplanır. Generator'ın süper gücü budur — sonsuz sayı dizisi bile tanımlayabilirsin, çünkü hepsini birden üretmek zorunda değildir.
 </Callout>
 
+**Fonksiyon "donduğunda" tam olarak ne olur?** Bir generator çağırdığında Python fonksiyonun **yürütme durumunu** (execution frame) — yerel değişkenler, o an hangi satırdasın, döngü sayaçları — bir nesnede saklar. `yield`'e gelince bu durum donar ve kontrol çağırana geri döner. Bir sonraki `next()` gelince Python tam o dondurduğu kareyi geri yükler ve `yield`'in **hemen sonrasından** devam eder. Yani generator "sıradaki değeri nereden bulacağını" hatırlar; sen tekrar hesaplamak zorunda kalmazsın. Bu, kaldığı yeri hatırlayan bir yer imi gibidir.
+
+**Bellek farkı somut olarak:** `[x*x for x in range(1_000_000)]` bir liste olarak yaklaşık 1 milyon tamsayı nesnesini aynı anda bellekte tutar (onlarca MB). `(x*x for x in range(1_000_000))` ise sabit, küçük bir bellek (birkaç yüz bayt) kaplar — çünkü yalnızca "şu an neredeyim" bilgisini tutar, değerleri değil. Değerler istendikçe üretilip, işlendikten sonra çöpe gider.
+
+**`return` generator içinde ne yapar?** Generator gövdesinde `return` (değersiz veya değerli) fonksiyonu **bitirir** ve `StopIteration` sinyali verir — normal fonksiyondaki gibi değer "dışarı" vermez. `return deger` dersen bu değer `StopIteration.value` içine konur; ileri seviyede `yield from` ile yakalanır (sonraki derslerde göreceğiz). Kenar durum: `yield`'i olmayan bir `def`, içinde `return` olsa bile generator değildir — generator'lığı belirleyen tek şey gövdede **en az bir `yield`** bulunmasıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# 1) yield ile generator fonksiyonu
@@ -75,9 +81,10 @@ print("toplam:", sum(gen))   # 0+10+20+30 = 60`} />
 3. İkinci turda kod tam `yield`'den sonrasından devam eder, `i` bir artar, tekrar `yield` ile `1` verir... ta ki `range` bitene kadar.
 4. `next(g)` elle bir adım attırır: bir sonraki `yield`'e kadar çalışır, o değeri döndürür ve yine donar.
 5. Generator expression `(x * 10 for x in range(4))` hiçbir değeri önceden hesaplamaz; `sum()` onları teker teker isteyince üretilir ve toplanır.
+6. `sum(gen)` gibi tek argümanlı fonksiyon çağrılarında generator expression'ı saran parantezi ayrıca yazmana gerek yoktur: `sum(x * 10 for x in range(4))` de geçerlidir — fonksiyon parantezleri generator'ın parantezi olarak sayılır. Bu, gereksiz bir liste kurmadan doğrudan toplam/max/min almanın en Pythonic yoludur.
 
 <Callout type="ipucu">
-Generator **tek kullanımlıktır**. Bir kez baştan sona gezildiğinde tükenir. Tekrar gezmek istersen generator'ı yeniden oluşturman gerekir.
+Generator **tek kullanımlıktır**. Bir kez baştan sona gezildiğinde tükenir. Tekrar gezmek istersen generator'ı yeniden oluşturman gerekir. Pratik bir kontrol: bir generator'ı `len()`'e veremezsin (`TypeError`) — çünkü kaç eleman üreteceğini önceden bilmez. Uzunluk gerekiyorsa ya `sum(1 for _ in gen)` ile sayarsın (ama bu onu tüketir!) ya da baştan `list()`'e alırsın.
 </Callout>
 
 ## ⚠️ Sık Hatalar
@@ -104,6 +111,10 @@ Generator **tek kullanımlıktır**. Bir kez baştan sona gezildiğinde tükenir
   hintOnFail={`for i in range(n): yield i * 2  yaz. Böylece i=0->0, i=1->2, i=2->4... çift sayılar gelir. Sonra sonuc = list(cift_uret(4)).`}
   solution={`def cift_uret(n):\n    for i in range(n):\n        yield i * 2\n\nsonuc = list(cift_uret(4))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyici (STM32, ESP32) veya Raspberry Pi'de sensör verisi **sürekli akar** — IMU 1 kHz, enkoder her darbede, UART'tan telemetri kesintisiz gelir. Bu akışı bir listeye biriktirmek bellek dolana kadar iyi görünür, sonra çöker; çünkü akışın **sonu yoktur**. Generator burada tam karşılığıdır: `def imu_akisi(): while True: yield sensor.read()` sonsuz bir örnek kaynağı tanımlar ama hiçbir zaman belleği doldurmaz — her `next()` yalnızca bir taze örnek üretir. Kontrol döngün (`for ornek in imu_akisi(): ...`) örneği alır, işler, atar. Gömülü sistemlerin **sınırlı RAM** (bazen sadece birkaç KB) kısıtı altında bu, veriyi "akarken işleme" (streaming) mimarisinin temelidir; MATLAB'da tüm diziyi belleğe alıp sonra işlemeye alışkınsan, gerçek-zaman gömülü dünyada generator zihniyetine geçmen gerekir. Uyarı: generator tek geçişlik olduğu için aynı sensör akışını iki farklı hesaba (hem ortalama hem tepe değer) sokacaksan, akışı bir kez gezip her iki değeri **aynı döngüde** biriktir.
+</Callout>
 
 ## 📝 Özet
 - **Generator** değerleri önceden değil, istenince tek tek üretir (lazy/tembel).

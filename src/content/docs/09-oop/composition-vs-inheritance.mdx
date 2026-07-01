@@ -30,6 +30,15 @@ Yeteneği içeride bir nesne olarak **tut**; o yeteneği isteyen çağrıları o
 ### Built-in subclass tuzakları
 `dict`/`list`'ten miras alıp metot ezmek **güvenilmezdir**: yerleşik tipler iç optimizasyon nedeniyle senin ezdiğin metodu her zaman çağırmaz. Örn. `dict` subclass'ında `__setitem__`'i ezsen bile `__init__` ve `update` onu atlayabilir. Çözüm: `collections.UserDict` / `UserList` / `UserString` — bunlar tam da güvenli ezme için vardır. Veri içeride saf bir `dict`'tedir (`self.data`) ve tüm yollar senin ezdiğin metottan geçer.
 
+### Karar sezgisi: "-dır" testi ve değişkenlik
+Tasarımdan önce iki soru sor: (1) "X gerçekten bir Y **midir**?" — hayırsa kalıtım yanlış araçtır. (2) "Bu parça ileride **değişebilir mi**?" — evetse kompozisyon, çünkü içteki nesneyi çalışma anında bile takas edebilirsin (`self.motor = ElektrikliMotor()`), oysa kalıtım derleme anında sabittir.
+
+### Kompozisyon runtime esnekliği verir
+Kalıtımla bir sınıfın "ebeveyni" sonsuza dek sabittir. Kompozisyonla ise parça bir attribute olduğu için aynı `Araba` nesnesine farklı motorlar verebilir, hatta çalışırken değiştirebilirsin. Bu, strateji (strategy) desenlerinin ve bağımlılık enjeksiyonunun temelidir: davranışı miras yerine "takılabilir parça" olarak modellemek.
+
+### Neden built-in'ler ezmeyi atlar?
+`dict`/`list` gibi tipler C düzeyinde optimize edilmiştir: `dict.update` veya `__init__` performans için doğrudan iç C fonksiyonunu çağırır, senin Python'da yazdığın `__setitem__`'i **görmez**. `UserDict` ise saf Python'dır ve tüm işlemleri kasıtlı olarak `self.data` üzerinden `__setitem__`'e yönlendirir; bu yüzden ezmelerin her yoldan geçer.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# --- Kompozisyon + delegasyon ---
@@ -73,6 +82,8 @@ print(dict(g))                         # {'ad': 'Ali', 'soyad': 'Veli'} <- tutar
 3. `KucukHarfDict` (dict subclass): `d["AD"]` küçük harfe çevrildi, ama `update(...)` ezdiğimiz `__setitem__`'i **atladı** → "SOYAD" büyük kaldı, tutarsızlık.
 4. `GuvenliDict(UserDict)`: aynı ezme bu kez **her yoldan** geçti; `update` bile `__setitem__`'i kullandı.
 5. Sonuç: yerleşik tipi özelleştireceksen `UserDict`/`UserList` kullan; doğrudan `dict`/`list` subclass'ı sürprizlidir.
+6. **Kenar durum — kompozisyonda arayüz daralır:** Kalıtımda üst sınıfın **tüm** metotları alt sınıfa sızar (istesen de istemesen de). Kompozisyonda ise yalnızca `surus()` gibi kasıtlı açtığın metotlar dışa görünür; motorun `calistir()`'ı içeride kapalı kalır. Bu, daha küçük ve daha güvenli bir dış yüzeydir.
+7. **Sık karışan nokta:** Kompozisyon "kalıtım kötüdür" demek değildir. Gerçek bir "...-dır" ilişkisi (Kare bir Sekil-dir) varsa kalıtım doğru araçtır. Öğüt, kalıtımı **kod paylaşımı** için refleks olarak kullanmamaktır.
 
 <Callout type="ipucu">
 **Delegasyonu otomatikleştirme:** Çok sayıda çağrıyı tek tek elle iletmek yerine `__getattr__` ile "bende yoksa içteki parçaya sor" diyebilirsin. Ama dikkatli kullan: aşırı sihir, kodu okunmaz yapar. Birkaç metot varsa onları açıkça yazmak (explicit) daha okunaklıdır — Pythonic tercih budur.
@@ -102,6 +113,10 @@ print(dict(g))                         # {'ad': 'Ali', 'soyad': 'Veli'} <- tutar
   hintOnFail={`Ogrenci.__init__(self): self.kalem = Kalem(). not_al(self, metin): return self.kalem.yaz(metin). Ogrenci, Kalem'den MİRAS ALMAZ; onu içinde tutar.`}
   solution={`class Kalem:\n    def yaz(self, metin):\n        return "yazıldı: " + metin\n\nclass Ogrenci:\n    def __init__(self):\n        self.kalem = Kalem()\n    def not_al(self, metin):\n        return self.kalem.yaz(metin)\n\no = Ogrenci()\nprint(o.not_al("ders"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robot bir motora ve sensörlere **sahiptir** (has-a); onlardan **değildir** (is-a). Bu yüzden `Robot`, `DCMotor`'dan miras almaz; içinde `self.sol_motor`, `self.sag_motor`, `self.imu` nesnelerini **tutar** ve `ilerle()` çağrısını motorlara **delege eder**. Bu kompozisyon sayesinde motoru simülasyonda `FakeMotor()` ile, sahada `GercekMotor()` ile değiştirmek tek satırdır — kontrol mantığı hiç değişmez (donanım-in-the-loop testinin temeli). Diferansiyel sürüş de iki `Motor` nesnesini birleştiren bir `DifferentialDrive` parçası olarak modellenir; robot bu parçaya sahiptir. "Sahip olmak", donanım katmanlarını takas edilebilir ve test edilebilir kılar.
+</Callout>
 
 ## 📝 Özet
 - **Kalıtım = "...-dır"**, **kompozisyon = "...-ı vardır"**. Tasarımdan önce bu soruyu sor.

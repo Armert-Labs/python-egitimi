@@ -56,6 +56,12 @@ for kayit in boru:                     # ancak burada akmaya baslar
 Lazy pipeline'da hiçbir şey, sen sonucu **tüketene** kadar (örneğin `for`, `sum`, `list`, `next`) çalışmaz. Bu "tembellik" sayesinde 10 GB'lık bir kaynağın sadece **ilk 5 satırını** istersen, geri kalan asla okunmaz/işlenmez. Güç buradadır.
 </Callout>
 
+**Akış yönünü doğru anla — "çekme" (pull) modeli.** Sezgi genelde yanlış kurulur: veri baştan itilmez, **sondan çekilir**. En dıştaki tüketici (`for`/`list`) bir eleman ister; bu istek zincirde geriye doğru yürür — `gecenler` bir eleman ister, o `parcala`'dan ister, o `temizle`'den, o da `oku`'dan. Kaynaktan **tek** bir satır kopar, tüm aşamalardan geçer, tüketiciye ulaşır; sonra ikinci satır için süreç baştan tekrarlar. Yani aynı anda boru hattında yalnızca **bir eleman** dolaşır. "Aşama 1 tüm veriyi işleyip aşama 2'ye devreder" değildir — her eleman tek başına baştan sona akar.
+
+**Neden O(1) bellek?** Çünkü hiçbir aşama bir liste biriktirmez; her `yield` tek bir değer verip **durur**. Veri 10 satır da 10 milyar satır da olsa, bellekte aynı anda duran şey: her aşamanın donmuş yerel durumu + o an akan tek eleman. Bu, veri boyutundan **bağımsız** sabit bir maliyettir — O(1)'in tam tanımı.
+
+**Kısa devre (short-circuit) gücü.** `islice(pipeline, 5)` ile ilk 5'i istersen, tüketici 5. elemandan sonra durur; bu durma **geriye yayılır** ve kaynak 6. satırı hiç okumaz. `takewhile(kosul, it)` ise koşul ilk kez bozulduğu an akışı bitirir — sıralı bir sensör akışında "değer eşiği aşana kadar oku, sonra dur" mantığı için birebirdir. Tembellik yalnızca bellek değil, **gereksiz işi hiç yapmama** kazancıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import io
@@ -107,6 +113,7 @@ print("Geçenler:", list(sonuc))`} />
 3. `islice(temiz, 1, None)` → başlık satırını (`ad,puan`) atlar, gerisini akıtır. Bu, "ilk satırı atla" işini bellekte hiçbir şey biriktirmeden yapar.
 4. `parcala(...)` her satırı `(ad, puan)` tuple'ına çevirir; `gecenler(..., 80)` sadece puanı 80+ olanları geçirir.
 5. Tüm bu zincir kurulurken **hiçbir kod çalışmadı** — sadece bağlantı kuruldu. `list(sonuc)` deyince su borudan akmaya başlar: her eleman tüm aşamalardan tek tek geçer. Bellek kullanımı, veri 5 satır da 5 milyon satır da olsa **sabit**tir.
+6. Aşamaların her biri **tek iş** yapar (single responsibility): `temizle` sadece temizler, `parcala` sadece parçalar. Bu, pipeline'ın en büyük yan faydasıdır — her parçayı ayrı ayrı test edip yeniden kullanabilirsin, ve yeni bir dönüşüm eklemek istediğinde zincire tek bir generator daha takman yeter (`gecenler`'i `sirala` ile değiştirmek gibi). Küçük, saf, tembel parçalar; büyük, karmaşık tek fonksiyondan her zaman daha bakımı kolaydır.
 
 ## ⚠️ Sık Hatalar
 
@@ -132,6 +139,10 @@ print("Geçenler:", list(sonuc))`} />
   hintOnFail={`ciftler = (s for s in sayilar if s % 2 == 0); kareler = (c*c for c in ciftler); ilk_uc = list(islice(kareler, 3)). islice tembeldir: bir milyonun sadece ilk birkaçı işlenir.`}
   solution={`from itertools import islice\n\nsayilar = range(1, 1000001)\nciftler = (s for s in sayilar if s % 2 == 0)\nkareler = (c * c for c in ciftler)\nilk_uc = list(islice(kareler, 3))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir gömülü sistem veya kenar (edge) cihazı — Raspberry Pi'de çalışan bir robot beyni gibi — telemetri veya sensör log'unu işlerken tam bu deseni kullanır. Diyelim bir datalogger'dan saatlerce biriken, yüz megabaytlık bir titreşim/sıcaklık kaydını analiz edeceksin ama cihazın RAM'i sınırlı. Tüm dosyayı `readlines()` ile belleğe almak `MemoryError` demektir; onun yerine lazy pipeline kurarsın: `oku → ayrıştır → kalibre et → eşik-üstü filtrele → özetle`. Veri diskten (veya UART'tan) tek satır akar, her aşamadan geçer, işlenir ve düşer — bellek kullanımı dosya 1 MB da 1 GB da olsa sabittir. `takewhile` burada bir **koruma eşiği (guard threshold)** kurmakta parlar: "sıcaklık kritik seviyeyi aşana kadar oku, aşınca dur ve alarm ver" mantığı, tüm dosyayı taramadan ilk ihlalde durur. Aynı yapı gerçek-zaman akışta da geçerlidir: `open("app.log")` yerine seri porttan gelen canlı akışı koyarsın, pipeline kodu **hiç değişmez**. Kritik tuzak: bir kontrol/analiz hattının **ortasına** `sorted()` veya `max()` koyma — bunlar tüm veriyi görmek zorunda olduğundan akışı tıkar ve O(1) avantajını yok eder; global işlemleri ya en sona koy ya da sabit boyutlu pencerelerde (chunk/ring buffer) yap.
+</Callout>
 
 ## 📝 Özet
 - **Lazy pipeline:** birbirine beslenen generator aşamaları; veri tek tek akar, hiçbir an tamamı bellekte durmaz → **O(1) bellek**.

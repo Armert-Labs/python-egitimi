@@ -32,6 +32,12 @@ Bilgisayar harfleri değil **sayıları** saklar. "A" harfi diske `65` sayısı 
 
 **Satır sonu (newline)** farkı: Windows satır sonunu `\r\n` (CRLF) ile, Linux/Mac ise sadece `\n` (LF) ile işaretler. Bu fark, dosya bir sistemden diğerine gidince sorun çıkarabilir.
 
+**Neden bir harf birden fazla byte olabilir?** ASCII'de her karakter tek byte'tır (`A` = 65). Ama Türkçe `ş`, `ğ` ya da emoji ASCII'de yoktur. UTF-8 bunları **değişken uzunlukta** kodlar: İngilizce harfler 1 byte, `ş` gibi harfler 2 byte, bazı emojiler 4 byte. Bu yüzden `len(metin)` (karakter sayısı) ile dosyanın **byte** boyutu birbirinden farklı olabilir — Türkçe metinde dosya, harf sayısından büyüktür.
+
+**Yanlış encoding iki farklı şekilde patlar.** (1) *Mojibake:* metin okunur ama harfler bozuk çıkar (`ş` yerine `Å`) — çünkü doğru byte'lar yanlış tabloyla yorumlandı, hata bile alınmaz, sinsi bir bozulmadır. (2) *`UnicodeDecodeError`:* byte dizisi seçilen tabloya hiç uymaz ve Python okumayı reddeder. İkisinin de tek kalıcı çözümü: **yazan da okuyan da aynı `encoding="utf-8"`**.
+
+**Kenar durum — `errors` parametresi.** Bozuk/karışık kaynaklarda `open(..., errors="replace")` çökmeyi önler ama bozuk karakteri `�` ile değiştirir (veri kaybı); `errors="ignore"` ise onu tümden atar. Bunlar son çare kurtarma araçlarıdır — normal akışta amaç, en baştan doğru encoding kullanıp bu duruma hiç düşmemektir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# Her zaman encoding="utf-8" belirt
@@ -52,6 +58,8 @@ print("Bozulmadan geldi mi?", geri == metin)`} />
 2. `f.write(metin)` → metni diske yazar.
 3. Okurken **aynı** `encoding="utf-8"` ile aç. Yazarken ve okurken farklı tablo kullanırsan harfler bozulur.
 4. `geri == metin` → harf harf aynıysa `True` döner.
+
+**Perde arkası — "evrensel satır sonu" (universal newline).** Metin modunda Python okurken sana bir kolaylık yapar: dosyada `\r\n` de olsa `\r` de olsa, hepsini otomatik `\n`'e çevirir; yazarken de `\n`'i işletim sisteminin yerel satır sonuna çevirebilir. Bu çoğu zaman iyidir — kodun her platformda `\n` ile çalışır. Ama `csv` gibi satır sonunu *kendisi* yönetmek isteyen modüllerde bu otomatik çeviri çakışma yaratır; işte `newline=""` tam olarak bu çeviriyi kapatıp kontrolü modüle bırakmak için vardır.
 
 ### newline='' neden CSV'de şart?
 `csv` modülü satır sonlarını kendi yönetir. Eğer `newline=""` koymazsan, Windows'ta her satırın arasına **fazladan boş satır** girer:
@@ -116,6 +124,10 @@ print("Temiz metin:", repr(temiz))   # 'merhaba' (BOM yok)`} />
   hintOnFail={`with open("sozler.txt", "w", encoding="utf-8") as f: f.write(metin) ; sonra ayni encoding ile okuyup geri = f.read()`}
   solution={`metin = "Bilgi güçtür"\nwith open("sozler.txt", "w", encoding="utf-8") as f:\n    f.write(metin)\nwith open("sozler.txt", "r", encoding="utf-8") as f:\n    geri = f.read()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sensör verisini loglayan bir sistemde encoding ve satır sonu farkları gerçek bir baş belasıdır. Diyelim ölçüm birimlerini `°C` (derece) ya da `Ω` (ohm) gibi sembollerle yazıyorsun — bu karakterler ASCII'de yoktur, dosyayı `encoding="utf-8"` ile açmazsan başka makinede `Â°C` gibi bozuk okunur. Daha sinsi olan satır sonu sorunudur: Windows'taki bir dizüstünde loglayıp CSV'yi sahadaki **Linux tabanlı gömülü kartta** (ya da tam tersi) işlerken `\r\n` ile `\n` karışması, ayrıştırıcının her değerin sonuna görünmez bir `\r` yapıştırmasına yol açar; `float("3.14\r")` beklenmedik hata verir. Kuralı sabitle: **veri üreten cihaz da tüketen cihaz da UTF-8 + `newline=""`** kullansın; bir de eski bir Excel'den gelen kalibrasyon CSV'sinin başında BOM görürsen `utf-8-sig` ile aç.
+</Callout>
 
 ## 📝 Özet
 - **encoding** = harf ↔ sayı çevirme tablosu; her zaman `encoding="utf-8"` kullan

@@ -34,6 +34,10 @@ Projeyi 3 modüle bölüyoruz (gerçek projede 3 ayrı `.py` dosyası):
 
 **Akış:** Kullanıcı terminalde `python cli.py ekle "Süt al"` yazar → `argparse` komutu okur → `gorevler.gorev_ekle` çağrılır → `arayuz.listele` sonucu yazdırır.
 
+**Bu bölünmenin adı: katman ayrımı (separation of concerns).** Her modülün **tek bir sorumluluğu** var ve bağımlılık **tek yöne** akar: `cli` → `gorevler` ve `cli` → `arayuz` bağlıdır, ama `gorevler` ne `arayuz`'u ne `cli`'yi bilir. Bu tek yönlü ok üç somut fayda verir. **Test edilebilirlik:** `gorev_ekle`'yi terminale hiç dokunmadan, düz Python'la test edersin. **Değiştirilebilirlik:** yarın CLI yerine web arayüzü yaparsan `gorevler.py` hiç değişmez, sadece giriş katmanını değiştirirsin. **Circular import bağışıklığı:** ok tek yöne aktığı için dairesel bağımlılık baştan imkânsızdır (önceki dersle bağ).
+
+**`argparse` neden elle string ayrıştırmaktan iyi?** Terminalden gelen argümanları elle bölmeye kalkarsan (boşluktan ayır, sırayı say...) tırnaklı metin, eksik argüman ve yardım mesajı gibi onlarca kenar durumu kendin çözmen gerekir. `argparse` bunların hepsini standartlaştırır: geçersiz komutta otomatik hata + kullanım metni basar, `-h`/`--help` ekranını bedava üretir, argüman türlerini ve zorunluluğunu bildirir. Yani "kullanıcı arayüzü sözleşmesini" sen değil, kanıtlanmış bir modül yönetir.
+
 ## 🧩 Parçalar (kavramsal kod)
 Gerçek projede üç ayrı dosya olur. Önce her parçayı tanı, sonra hepsini tek `<PyCell>`'de birleştirip çalıştıracağız.
 
@@ -123,6 +127,8 @@ print(main(["say"], depo))`} />
 4. `parser.add_argument("komut", choices=["ekle", "say"])` → sadece bu iki komuta izin verir; başka bir şey yazılırsa `argparse` otomatik hata verir.
 5. `nargs="?"` ile `metin` **isteğe bağlı** olur (`say` komutunda metin gerekmez).
 6. `if __name__ == "__main__": main()` → dosya doğrudan çalıştırılınca CLI başlar; import edilince başlamaz (alet çantası olarak kullanılır).
+7. Canlı örnekte `main(argv, depo)`'ya argümanları **liste olarak** veriyoruz (`["ekle", "Süt al"]`). Bu, terminalde Python'ın `sys.argv` ile aldığı kelimelerin aynısıdır; `argparse`'a listeyi elle vermek, kodu terminal olmadan test etmenin standart yoludur. Gerçek `cli.py`'de `parse_args()` argümansız çağrılır ve `sys.argv`'yi kendisi okur.
+8. `depo` (görev listesi) fonksiyona **dışarıdan** geçirilir; `main` kendi içinde global bir liste tutmaz. Bu küçük ayrıntı, aynı mantığı farklı veri kümeleriyle test edebilmeni sağlar — durumu (state) sınırda tutmak, hesaplama mantığını saf bırakır.
 
 <Callout type="ipucu">
 **Pro Mod (gerçek bilgisayarda):** Üç dosyayı ayrı kaydedip terminalde şöyle çalıştırırsın:
@@ -146,6 +152,10 @@ print(main(["say"], depo))`} />
   hintOnFail="def gorev_ekle(liste, metin): içinde liste.append(metin) yap, sonra return liste. Sonra sonuc = gorev_ekle([], 'Test')."
   solution={`def gorev_ekle(liste, metin):\n    liste.append(metin)\n    return liste\n\nsonuc = gorev_ekle([], "Test")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot için sahada kullanacağın **teşhis/teleop CLI aracı** tam bu yapıyla kurulur. Katmanlar donanıma da doğrudan oturur: `surucu.py` (motor sürücüsüyle seri/CAN haberleşmesi — düşük seviye), `hareket.py` (mantık: `ileri`, `dur`, `enkoder_oku`), `cli.py` (`argparse` ile terminalden komut okuma). Teknisyen sahada `python robot.py hiz --deger 120` ya da `python robot.py dur` yazar; `argparse` `--deger`'i sayıya çevirir ve geçersiz komutu güvenle reddeder — yanlış bir komut motora hiç ulaşmaz. `if __name__ == "__main__"` sayesinde aynı `hareket.py` hem bu CLI'dan hem de ana otonom kontrol döngüsünden import edilir; import etmek motoru **kendiliğinden hareket ettirmez**, ki bu güvenlik açısından şarttır. `[project.scripts]` ile araca `robot` adını verirsen teknisyen sadece `robot dur` yazar. Bu ayrım büyük robotik kod tabanlarının (ROS düğümleri dahil) omurgasıdır: düşük seviye sürücü, orta seviye mantık, üst seviye arayüz — her biri ayrı, bağımlılık tek yönde.
+</Callout>
 
 ## 📝 Özet
 - Çok modüllü proje = sorumlulukları ayrı dosyalara bölmek (veri/mantık, çıktı, giriş)

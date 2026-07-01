@@ -35,6 +35,8 @@ raise ServisError("kayıt başarısız") from db_hatasi   # __cause__ = db_hatas
 
 **Kayıp traceback problemi:** En sık yapılan hata şudur — `except` içinde `raise YeniHata(...)` yazıp `from` koymamak ya da daha kötüsü, hatayı yutup `return None` yapmak. O zaman "neden çöktü?" sorusunun cevabı **silinmiş** olur; production'da kök nedeni saatlerce ararsın.
 
+**Hangi mekanizma ne zaman?** Kural sade: bir hatayı **anlamlı** bir üst-seviye hataya çevireceksen (alt seviye teknik hatayı gizleyip "kayıt başarısız" gibi domain diline taşıyorsan) → `from kok` kullan; niyetini "bunun sebebi budur" diye kaydet. Alt seviye hatayı **kasten** saklayacaksan → `from None`. Hiçbir şey demeyip yeni hata fırlatırsan Python yine de `__context__`'i tutar, ama okuyucu "bu bilinçli mi, kaza mı?" diye tereddüt eder — bu yüzden production kodunda `from`'u açıkça yazmak profesyonel bir alışkanlıktır. Kısaca: `__context__` "kaza eseri bağlanan", `__cause__` "bilerek bağlanan" ilişkidir.
+
 ## ▶️ Canlı Örnek
 Aynı durumu üç şekilde görelim: zincirsiz, otomatik zincir (`__context__`), açık zincir (`__cause__`).
 
@@ -86,6 +88,8 @@ except RuntimeError as e:
 
 Satır A'yı yorumlayıp B veya C'yi açarak farkı kendin gözlemle.
 
+**Neden `repr()` ile yazdırdık?** `repr(e.__cause__)` bize sadece mesajı değil, hatanın **türünü de** (`ValueError('...')`) gösterir — teşhiste "hangi tür kök neden" bilgisi kritiktir. `str()` sadece mesajı verirdi, türü gizlerdi. Production log'larında hep `repr` tercih edilir: aynı mesaj metnini farklı türler üretebilir, ayrımı tür yapar.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -111,6 +115,10 @@ Hatayı **olduğu gibi** yukarı geçireceksen yeni hata yaratma; sadece `raise`
   hintOnFail={`İç except içinde: raise RuntimeError("çözülemedi") from kok`}
   solution={`try:\n    try:\n        int("x")\n    except ValueError as kok:\n        raise RuntimeError("çözülemedi") from kok\nexcept RuntimeError as e:\n    print(type(e.__cause__).__name__)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör okuma katmanında I2C haberleşmesi `OSError` (bus NACK, errno'lu) fırlatabilir. Üst katman buna `raise SensorOkumaError("IMU okunamadı") from e` demeli — kullanıcıya/log'a anlamlı bir mesaj verirken, `__cause__`'ta duran `OSError`'ı **korumalı**. Sahada "IMU okunamadı" mesajını görüp de kök nedenin bir I2C bus çakışması mı yoksa kopmuş bir kablo mu (errno'dan belli) olduğunu bilmek, saatlerce sürecek donanım teşhisini dakikalara indirir. Zinciri `from None` ile kesersen o errno bilgisini —yani "gerçekte ne oldu"yu— yok edersin; gömülü teşhiste bu bilgi altın değerindedir. Kural: kök nedeni koru, üstüne domain anlamı ekle. Aynı prensip motor sürücü (`CAN hatası` → `AktuatorError`) ve seri protokol katmanlarında da geçerlidir.
+</Callout>
 
 ## 📝 Özet
 - `except` içinde yeni hata fırlatınca Python eski hatayı **`__context__`** olarak otomatik saklar (traceback: "during handling").

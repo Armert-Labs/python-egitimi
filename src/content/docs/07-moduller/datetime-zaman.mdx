@@ -35,6 +35,12 @@ Gerçek saat dilimleri için **`zoneinfo`** modülü vardır (Python 3.9+ ile ge
 
 **DST** (Daylight Saving Time / yaz saati): Bazı ülkeler ilkbaharda saati 1 saat ileri, sonbaharda geri alır. O gün 23 veya 25 saat sürer. Saatleri elle toplayıp çıkarırsan bu kayar; `zoneinfo` bunu doğru hesaplar.
 
+**Neden UTC her yerde?** UTC, DST'siz ve kesintisiz akan tek referanstır — dünyanın hiçbir yerinde "geri sarılmaz". İki olayın hangisinin önce olduğunu, aralarında kaç saniye geçtiğini ancak ortak ve sürekli bir eksende güvenle hesaplarsın. Yerel saat ise gösterim katmanının işidir; içeride tuttuğun her `datetime` UTC olursa karşılaştırma, sıralama ve fark alma daima doğru çalışır.
+
+**İki farklı "zaman" karıştırma:** Kafa karışıklığının asıl kaynağı, iki ayrı kavramı tek `datetime`'a yüklemektir. Biri **duvar saati** (wall clock) — "hangi tarih-saat?" sorusudur, takvim ve saat dilimiyle ilgilidir. Diğeri **geçen süre** (elapsed) — "ne kadar sürdü?" sorusudur, takvimle hiç ilgisi yoktur. Duvar saati için `datetime` + `zoneinfo`, geçen süre için `time.monotonic()` kullanılır. Bunları ayırırsan tuzakların çoğu kaybolur.
+
+**Kenar durum — belirsiz ve olmayan saatler:** Sonbaharda saat geri alınınca 02:30 gibi bir yerel saat **iki kez** yaşanır (belirsiz); ilkbaharda ileri alınınca bazı yerel saatler **hiç** yaşanmaz (olmayan). Naive saatlerle çalışırsan bu anları ayırt edemezsin; aware + `zoneinfo` ise `fold` bilgisiyle hangisini kastettiğini bilir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from datetime import datetime, timezone, timedelta
@@ -65,8 +71,9 @@ print("3 gün sonra (UTC):", sonra.date())`} />
 1. `datetime(2026, 6, 25, 14, 0)` → **naive**; `tzinfo` `None`. Bu değer hangi şehrin saati belli değil.
 2. `tzinfo=timezone.utc` eklemek → **aware** yapar. Artık zaman dünya standardına (UTC) bağlıdır.
 3. `astimezone(ZoneInfo("Europe/Istanbul"))` → aynı anı İstanbul saatine **çevirir** (UTC değişmez, sadece gösterim değişir).
-4. `timedelta(days=3)` → bir **süre** (zaman farkı). `datetime` üstüne eklenerek 3 gün sonrasını verir.
+4. `timedelta(days=3)` → bir **süre** (zaman farkı). `datetime` üstüne eklenerek 3 gün sonrasını verir. Dikkat: `timedelta` **takvim değil süre** ekler; bir DST geçiş gününe denk gelirse duvar saati beklediğinden 1 saat kayabilir — aware + `astimezone` bunu telafi eder.
 5. İstersen `datetime.now(timezone.utc)` ile şu anki UTC zamanını alırsın (her çalıştırmada farklı çıkar, normaldir).
+6. **Süre ölçmek** istiyorsan bu zincirin dışına çık: `t0 = time.monotonic()` ... iş ... `dt = time.monotonic() - t0`. `monotonic` bir takvim değeri değil, açılıştan beri artan bir saniye sayacıdır; NTP senkronu ya da kullanıcı saati elle değiştirse bile geri gitmez, bu yüzden `dt` asla eksi çıkmaz.
 
 ## ⚠️ Sık Hatalar
 
@@ -94,6 +101,10 @@ print("3 gün sonra (UTC):", sonra.date())`} />
   hintOnFail="datetime(2026, 6, 25, 9, 0, tzinfo=timezone.utc) yaz. tzinfo verince değer 'aware' olur ve None olmaz."
   solution={`from datetime import datetime, timezone\nan = datetime(2026, 6, 25, 9, 0, tzinfo=timezone.utc)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kontrol döngüsünde (PID gibi) her adımda geçen süre `dt`'yi ölçmen gerekir: `hata_turevi = (hata - onceki_hata) / dt`. Bu `dt`'yi **asla** `datetime.now()` farkıyla hesaplama — cihaz NTP ile saatini senkronladığında veya kullanıcı sistem saatini değiştirdiğinde `dt` sıfır ya da eksi çıkabilir, türev terimi patlar ve motor komutun kontrolden çıkar. Doğrusu `time.monotonic()` (veya gömülüde bir donanım sayacı/`time.perf_counter`): sadece ileri akar, döngü periyodunu güvenle verir. Öte yandan sensör verisini **loglarken** her ölçüme UTC (aware) zaman damgası bas — cihazlar farklı saat dilimlerinde çalışsa bile kayıtları sıralaman ve olayları eşleştirmen ancak ortak UTC ekseninde tutarlı olur; yerel saate çevirmeyi sadece raporu insana gösterirken yap. Kısaca: döngü zamanlaması → `monotonic`, olay damgası → UTC.
+</Callout>
 
 ## 📝 Özet
 - **naive** = saat dilimi yok (`tzinfo` None); **aware** = etiketli. Production'da hep **aware/UTC** kullan

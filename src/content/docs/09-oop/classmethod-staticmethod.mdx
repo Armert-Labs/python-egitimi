@@ -33,6 +33,15 @@ Bu derste bir sınıfın üç farklı metot türünü ayırt etmeyi öğreneceks
 ### Factory deseni
 Bir classmethod, gelen veriye bakıp **farklı türde** nesne döndürebilir (örn. dosya uzantısına göre uygun okuyucu). Buna fabrika (factory) denir.
 
+### `cls` neden `self`'ten farklı, neden önemli?
+`self` bir **nesneyi**, `cls` ise **sınıfın kendisini** işaret eder. Alternatif kurucu daha nesne yokken çalışır — üreteceği şey nesnenin **kendisidir**, o yüzden elinde yalnızca sınıf (`cls`) vardır. `cls(...)` yazmak `Kullanici(...)` yazmaktan farklıdır: `cls`, metodun **hangi sınıf üzerinden çağrıldığını** taşır. `AltKullanici.from_json(...)` dersen `cls` = `AltKullanici` olur ve doğru alt tip üretilir. Sabit ad yazsaydın kalıtım tam bu noktada sessizce bozulurdu.
+
+### classmethod sınıf durumuna da erişir
+`cls` üzerinden yalnızca kurucu çağırmazsın; sınıf düzeyi sayaçlara/kayıtlara da erişebilirsin (`cls.toplam_uretilen += 1` gibi). Bu yüzden classmethod bazen "nesne değil, tüm sınıfı ilgilendiren iş" için de kullanılır.
+
+### staticmethod vs modül fonksiyonu
+`@staticmethod` teknik olarak sınıfa hiç bağlı değildir; onu modül düzeyinde sade bir fonksiyon da yapabilirdin. Sınıfın içinde tutmanın tek sebebi **kavramsal aidiyettir**: `Kullanici.gecerli_yas(...)` okurken "bu, kullanıcılarla ilgili bir kural" mesajı verir. İşlevsel bir fark değil, düzen ve okunabilirlik tercihidir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import json
@@ -78,6 +87,8 @@ print(Kullanici.gecerli_yas(200))               # False`} />
 3. `cls(...)` yazdık, `Kullanici(...)` değil → bir alt sınıf `AltKullanici.from_json(...)` çağırırsa `AltKullanici` üretilir.
 4. `from_satir` ikinci bir kanal; aynı nesneyi farklı girdiden üretir.
 5. `gecerli_yas` bir `@staticmethod`; nesneye/sınıfa erişmez, sadece verilen sayıyı kontrol eder — ama mantıken `Kullanici`'ye ait olduğu için sınıfın içinde durur.
+6. **Kenar durum — hem sınıftan hem nesneden çağrılabilir:** `Kullanici.gecerli_yas(25)` ile `u1.gecerli_yas(25)` aynı sonucu verir; classmethod/staticmethod her iki yoldan da çağrılabilir. Yine de anlamı gereği sınıf üzerinden çağırmak daha nettir.
+7. **Sık karışan nokta:** `@classmethod` veya `@staticmethod` dekoratörünü koymayı unutursan, `cls`/eksik `self` yüzünden "argüman uyuşmuyor" hatası alırsın. Dekoratör, Python'a metodun ilk parametresini nasıl dolduracağını söyler.
 
 <Callout type="ipucu">
 **cls vs sınıf adı:** Alternatif kurucuda her zaman `cls(...)` yaz, `Kullanici(...)` yazma. İkisi de aynı görünür ama `cls` kalıtımla doğru çalışır: alt sınıftan çağrıldığında alt sınıf nesnesi üretir. Bu küçük alışkanlık, sınıf API'ni miras almaya hazır hâle getirir.
@@ -107,6 +118,10 @@ print(Kullanici.gecerli_yas(200))               # False`} />
   hintOnFail={`@classmethod def from_fahrenheit(cls, deger): return cls((deger - 32) * 5 / 9). __init__(self, celsius): self.celsius = celsius. __repr__: return f"Sicaklik({self.celsius})".`}
   solution={`class Sicaklik:\n    def __init__(self, celsius):\n        self.celsius = celsius\n\n    @classmethod\n    def from_fahrenheit(cls, deger):\n        return cls((deger - 32) * 5 / 9)\n\n    def __repr__(self):\n        return f"Sicaklik({self.celsius})"\n\ns = Sicaklik.from_fahrenheit(212)\nprint(s)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU'dan UART üzerinden 6 baytlık ham çerçeve gelir. `IMU.from_bytes(cls, cerceve)` gibi bir **alternatif kurucu**, bu baytları ayrıştırıp (ivme + jiroskop) bir `IMU` nesnesine çevirir; `IMU.from_kalibrasyon_dosyasi(cls, yol)` ise kaydedilmiş offset'lerden nesne üretir. Aynı sensör, farklı girdilerden (ham bayt, JSON kalibrasyon, varsayılan) tek tip nesne olarak doğar. `@staticmethod` ise durum tutmayan dönüşümler için idealdir: `Sensor.ham_to_volt(adc)` bir ADC okumasını gerilime çevirir — ne nesneye ne sınıfa ihtiyaç duyar ama mantıken sensöre ait olduğu için sınıfın içinde durur. Bir alt sınıf `HassasIMU.from_bytes(...)` çağırdığında `cls` sayesinde doğru alt tip üretilir; sürücü ailesini genişletmek kolaylaşır.
+</Callout>
 
 ## 📝 Özet
 - Normal metot `self` (nesne), `@classmethod` `cls` (sınıf), `@staticmethod` ise hiçbiri alır.

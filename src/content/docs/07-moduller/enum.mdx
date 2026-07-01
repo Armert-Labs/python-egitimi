@@ -35,6 +35,12 @@ Kodunda dağınık duran `"aktif"`, `"pasif"`, `1`, `2` gibi sihirli değerleri 
 
 `auto()` (otomatik değer ata) sayıları elle yazmaktan kurtarır: sırayla 1, 2, 3... verir.
 
+**Neden düz `Enum` üyeleri `is` ile karşılaştırılır?** Her üye tek bir **singleton** nesnedir: `Durum.KARGODA` programın her yerinde aynı nesnedir. Bu yüzden `is` (kimlik) hem en hızlı hem en güvenli kıyastır — yazım hatası yaparsan (`Durum.KARGODAA`) `==` gibi sessiz `False` değil, anında `AttributeError` alırsın. Değer değil **kimlik** kıyaslaman, magic-string'in en büyük derdini (sessiz yanlış eşleşme) baştan yok eder.
+
+**`Flag` neden bit maskesidir?** `Flag` üyelerine `auto()` verdiğinde değerler 1, 2, 4, 8... (ikinin kuvvetleri) olarak atanır; her üye tek bir **bit**tir. `|` (veya) bitleri birleştirir, `in` ise "o bit açık mı?" diye maske sorar. Bu tam olarak donanım register'larının çalışma şeklidir: tek bir tam sayıda birden çok bağımsız aç/kapa durumunu taşırsın. `IntFlag` istersen bu değeri doğrudan bir `int` register değeriyle de yorumlayabilirsin.
+
+**`IntEnum`/`StrEnum` ne zaman tehlikeli?** Bunlar `int`/`str` gibi davrandığı için harici bir protokol değerine (register kodu, CAN mesaj ID'si, JSON alanı) bağlamak çok kullanışlıdır. Ama "sayı gibi" davranması, yanlışlıkla aritmetik ya da beklenmedik kıyaslara da açık demektir; anlam gerçekten sayısal/metinsel değilse düz `Enum` daha güvenlidir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from enum import Enum, IntEnum, Flag, auto
@@ -73,7 +79,8 @@ print("Silme izni var mı?", Izin.SIL in yetki)`} />
 3. `Durum.KARGODA.name` → `"KARGODA"` (üyenin adı), `.value` → `2` (değeri).
 4. Üyeleri `is` ile karşılaştır: `s is Durum.TESLIM`. Her üye tektir (singleton).
 5. `IntEnum` üyeleri sayı gibi davranır: `Oncelik.YUKSEK > Oncelik.ORTA` çalışır.
-6. `Flag` ile `|` (veya) birden çok seçeneği birleştirir; `in` ile o bayrağın açık olup olmadığını sorarsın. İzin sistemleri için idealdir.
+6. `Flag` ile `|` (veya) birden çok seçeneği birleştirir; `in` ile o bayrağın açık olup olmadığını sorarsın. İzin sistemleri için idealdir. Perde arkasında `OKU|YAZ` tek bir sayıdır (bit 1 + bit 2 = 3); `Izin.YAZ in yetki` o sayıda ilgili bitin açık olup olmadığını maskeler. Bir bayrağı **kapatmak** için `yetki & ~Izin.YAZ`, iki bayrağın **kesişimi** için `&`, **hepsini** için `Izin.OKU | Izin.YAZ | Izin.SIL` yazarsın.
+7. Değerin gerçekten geçerli bir üye olduğunu doğrulamak istersen `Durum(gelen_deger)` yaz: eşleşme yoksa `ValueError` fırlar. Dış dünyadan (dosya, seri port, ağ) gelen ham veriyi enum'a çevirirken bu erken doğrulama, bozuk veriyi sınırda yakalar.
 
 <Callout type="ipucu">
 Bir değerin geçerli bir üye olup olmadığını `Durum("...")` ya da üyelerde gezerek kontrol edebilirsin. Enum'a olmayan bir değer verirsen `ValueError` fırlatır; bu **iyi** bir şeydir, hatayı erken yakalar.
@@ -99,6 +106,10 @@ Bir değerin geçerli bir üye olup olmadığını `Durum("...")` ya da üyelerd
   hintOnFail="class Renk(Enum): içinde KIRMIZI = auto(), YESIL = auto(), MAVI = auto() yaz. Sonra secim = Renk.YESIL."
   solution={`from enum import Enum, auto\n\nclass Renk(Enum):\n    KIRMIZI = auto()\n    YESIL = auto()\n    MAVI = auto()\n\nsecim = Renk.YESIL`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir servo sürücünün firmware'inde iki tür sabit sürekli karşına çıkar. Birincisi **durum makinesi**: motor `BOSTA → REFERANSLAMA → CALISIYOR → HATA` durumları arasında geçer; bunları `Enum` ile modellersen geçişleri `if durum is Durum.HATA:` diye net ve yazım-hatasına dayanıklı yazarsın — `"hata"` string'i yerine. İkincisi **arıza register'ı**: aşırı akım, aşırı sıcaklık, enkoder kaybı, düşük voltaj gibi birden çok arıza aynı anda aktif olabilir. Bunları `Flag` (hatta donanım register'ının ham `int` değeriyle eşleşsin diye `IntFlag`) ile modellersin: `arizalar = Ariza.ASIRI_AKIM | Ariza.ASIRI_SICAKLIK` tek bir tam sayıdır, tıpkı sürücünün status word'ü gibi. `Ariza.ASIRI_AKIM in arizalar` ile ilgili biti maskeler, bir arızayı temizlemek için `arizalar &= ~Ariza.ASIRI_AKIM` yazarsın. CAN mesaj ID'lerini veya Modbus register kodlarını da `IntEnum` ile isimlendirirsen protokol tablosu kodun içinde okunur hale gelir.
+</Callout>
 
 ## 📝 Özet
 - **Enum** = isimli sabitler kümesi; magic-string/magic-number'a son

@@ -44,6 +44,15 @@ Bu, sınavlık bir kuraldır: **`__eq__` yazarsan `__hash__` de düşünmelisin.
 ### total_ordering
 `<`, `<=`, `>`, `>=`, `==` için dört ayrı dunder yazmak yorucu. `@functools.total_ordering` ile sadece `__eq__` + `__lt__` yazarsın, gerisini Python türetir.
 
+### Yansıyan (reflected) ve yerinde (in-place) operatörler
+`a + b`'de `a.__add__(b)` `NotImplemented` dönerse Python **`b.__radd__(a)`**'yı dener (yansıyan sürüm). Bu yüzden `NotImplemented` döndürmek "pes etmek" değil, "simetriyi Python'a bırakmaktır" — böylece `2 + Para(...)` gibi soldaki tipin bilmediği kombinasyonlar bile çalışabilir. Benzer şekilde `a += b` önce `__iadd__`'ı (yerinde değiştirme) arar; yoksa `a = a + b`'ye düşer.
+
+### Hash sözleşmesi neden bu kadar kritik?
+`set` ve `dict` elemanları önce bir **hash kovasına** yerleştirir, sonra o kovada `==` ile karşılaştırır. Eşit iki nesnenin hash'i **farklı** olursa, ikisi farklı kovalara düşer ve `set` onları "farklı" sanır — sözleşme sessizce bozulur. Kural nettir: `a == b` ise `hash(a) == hash(b)` **zorunlu**. Tersi gerekmez (farklı nesneler aynı hash'e düşebilir; buna çarpışma denir, sorun değil).
+
+### Neden mutable nesneye hash yazma?
+Bir nesne `set` içine hash'iyle yerleştirilir. Sonra o nesnenin hash'ini etkileyen bir alanını değiştirirsen, nesne "yanlış kovada" kalır ve `x in kume` artık `False` döner — nesne kaybolmuş gibi görünür. Bu yüzden hash yalnızca **değişmeyen** kimlik alanlarından üretilmelidir; değişebilen nesneleri ya hashable yapma ya da hash'i sabit bir kimlikten türet.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from functools import total_ordering
@@ -89,6 +98,8 @@ print(len({a, b, c}))      # __hash__ sayesinde set'e girer -> 2 (a==b)`} />
 3. `__hash__` ekledik çünkü `__eq__` yazınca Python onu kapatmıştı; aynı alandan (`kurus`) hash ürettik.
 4. `a + c` → `__add__` çağrıldı, yeni bir `Para` döndü (operatör artık nesnemizde çalışıyor).
 5. `{a, b, c}` → `__hash__` + `__eq__` birlikte çalıştı; `a == b` olduğundan set'te 2 eleman kaldı.
+6. **Kenar durum — `total_ordering` bedeli:** `@total_ordering` eksik operatörleri `__eq__` + `__lt__` üzerinden **türetir**; bu zarif ama türetilmiş operatörler elle yazılmış olanlardan biraz yavaştır. Sıcak bir döngüde bu kritikse dördünü elle yazabilirsin; çoğu durumda `total_ordering` doğru tercihtir.
+7. **Sık karışan nokta:** `NotImplemented` (tekil sabit) ile `NotImplementedError` (exception) **farklı** şeylerdir. Operatörde `return NotImplemented` yazılır (raise değil); soyut metotta ise `raise NotImplementedError` kullanılır. İkisini karıştırmak sinsi bir hatadır.
 
 ## ⚠️ Sık Hatalar
 
@@ -114,6 +125,10 @@ print(len({a, b, c}))      # __hash__ sayesinde set'e girer -> 2 (a==b)`} />
   hintOnFail={`__eq__: if not isinstance(other, Vektor): return NotImplemented; return self.x==other.x and self.y==other.y. __add__: return Vektor(self.x+other.x, self.y+other.y). __repr__: return f"Vektor({self.x}, {self.y})".`}
   solution={`class Vektor:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n    def __eq__(self, other):\n        if not isinstance(other, Vektor):\n            return NotImplemented\n        return self.x == other.x and self.y == other.y\n    def __add__(self, other):\n        return Vektor(self.x + other.x, self.y + other.y)\n    def __repr__(self):\n        return f"Vektor({self.x}, {self.y})"\n\nprint(Vektor(1, 2) + Vektor(3, 4))\nprint(Vektor(1, 2) == Vektor(1, 2))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robotik matematiğinde bir `Vektor` veya `Quaternion` sınıfına operatör aşırı yüklemesi doğal gelir: `konum + hiz * dt` ya da `q1 * q2` (kuaterniyon çarpımıyla rotasyon birleştirme) gibi ifadeler, `__add__`/`__mul__` sayesinde kâğıttaki formüle birebir benzer okunur — bu, kinematik ve kontrol kodunu hem yazması hem denetlemesi kolaylaştırır. `__eq__` + `__hash__` sözleşmesi ise bir küme içinde ziyaret edilmiş `Waypoint`'leri (grid hücreleri) tutarken kritiktir: hücre değişmez (immutable) olmalı ki A* araması onu doğru kovada bulsun. `@total_ordering` de görev/olayları önceliğe göre bir öncelik kuyruğunda (priority queue) sıralarken işe yarar. Veri modeli protokolüne uyan nesnelerin, dilin bütün yerleşik araçlarıyla (sıralama, kümeler, operatörler) kendiliğinden çalışır.
+</Callout>
 
 ## 📝 Özet
 - Dunder'lar dağınık numaralar değil; **Python'un veri modeli protokolüdür**. `len`, `[]`, `+`, `for`, `with` hep bir dunder çağırır.

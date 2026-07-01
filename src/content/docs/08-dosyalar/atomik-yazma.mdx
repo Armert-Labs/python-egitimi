@@ -32,6 +32,12 @@ Doğrudan asıl dosyaya yazmak risklidir. `open("veri.json", "w")` dosyayı **an
 
 **TOCTOU** (Time Of Check To Time Of Use = kontrol anı ile kullanım anı arası), şu hatadır: "dosya var mı?" diye **kontrol edersin**, sonra **kullanırsın** — ama ikisi arasında geçen sürede dosya değişmiş olabilir. Bu boşluk bir **yarış koşuludur**.
 
+**Atomiklik ile kalıcılık (durability) iki ayrı garantidir — karıştırma.** `os.replace` sana *atomiklik* verir: değiştirme ya tamamen görünür ya hiç görünmez. Ama verinin diske *fiziksel olarak* oturduğunu garanti etmez; onu işletim sistemi kendi tamponunda saniyelerce tutabilir. İşte bunun için `os.fsync` gerekir. İkisi birlikte "hem yarım kalmaz, hem de tam o anda elektrik gitse bile kaybolmaz" anlamına gelir.
+
+**Kenar durum — sıralama (ordering) şarttır:** Doğru sıra **yaz → flush → fsync → replace**'tir, asla tersi. Eğer önce `replace` yapıp sonra `fsync` yaparsan, ikisi arasında güç kesilince asıl isim yarım/boş veriyi işaret edebilir. Bizim örnekte `fsync` `with` bloğunun *içinde* (yani `replace`'ten önce) çağrılıyor — sırayı bilinçli olarak bu yüzden böyle kurduk.
+
+**"Aynı disk" şartının nedeni:** `os.replace` yalnızca dosya sisteminin "isim → veri" bağını değiştirir; bu tek adımlık, bölünemez bir işlemdir. Kaynak ve hedef **farklı disklerde** ise veri fiziksel olarak *kopyalanmak* zorundadır ve kopyalama yarıda kesilebilir — atomiklik kaybolur, `os.replace` sessizce yavaş bir kopyaya döner. Bu yüzden geçici dosyayı hep hedefle aynı klasörde açarız.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import os, json
@@ -63,6 +69,8 @@ with open("durum.json", "r", encoding="utf-8") as f:
 3. `f.flush()` → Python'un belleğindeki tamponu boşaltır.
 4. `os.fsync(f.fileno())` → işletim sistemine "bunu **gerçekten** diske yaz" der (elektrik gitse bile veri orada olur).
 5. `os.replace(gecici, yol)` → geçici dosyayı asıl ismine **atomik** taşır. Bu an çökerse ya eski dosya ya yeni dosya tam olarak durur; yarım yoktur.
+
+**İnce ayrıntı:** `os.fsync` pahalı bir çağrıdır (diskin gerçekten yazmasını bekler, milisaniyeler sürebilir). Her küçük yazımda çağırırsan program yavaşlar. Kural: kritik/kaybı kabul edilemez veri için `fsync` kullan; geçici veya yeniden üretilebilir veride atlayabilirsin. Ayrıca en katı garanti için dosyayı içeren **klasörün** de `fsync`'lenmesi gerekir (yeni ismin dizin girdisinin diske işlenmesi için) — çoğu uygulama için `os.replace` yeterlidir, ama gömülü/kritik sistemlerde bu ek adım da yapılır.
 
 ### TOCTOU yarış koşulu
 "Önce kontrol et, sonra kullan" deseni risklidir:
@@ -130,6 +138,10 @@ with open("ayar.json", "r", encoding="utf-8") as f:
   hintOnFail={`gecici = yol + ".tmp" ; with open(gecici,"w") as f: f.write(metin) ; os.replace(gecici, yol)`}
   solution={`import os\ndef atomik_yaz(yol, metin):\n    gecici = yol + ".tmp"\n    with open(gecici, "w", encoding="utf-8") as f:\n        f.write(metin)\n        f.flush()\n        os.fsync(f.fileno())\n    os.replace(gecici, yol)\n\natomik_yaz("rapor.txt", "tamam")\nwith open("rapor.txt", "r", encoding="utf-8") as f:\n    icerik = f.read()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun **kalibrasyon parametreleri** (eklem sıfır noktaları, enkoder ofsetleri, PID kazançları) genelde kontrolcünün SD kartına veya flash belleğine bir dosya olarak yazılır. Bu yazma sürerken güç kesilirse — sahada sık olur — dosya yarım kalır ve robot bir sonraki açılışta **bozuk kalibrasyonla** başlar; kol yanlış konuma gider, hatta mekanik sınıra çarpar. Çözüm birebir bu ders: kalibrasyonu önce `kalib.json.tmp` dosyasına yaz, `os.fsync` ile karta gerçekten oturt, sonra `os.replace` ile asıl dosyaya atomik taşı. Böylece kontrolcü her koşulda ya eski geçerli kalibrasyonu ya yeni tam kalibrasyonu görür — asla yarımını görmez. Aynı desen enkoder ofsetlerini periyodik "checkpoint" olarak yazan bir ROS düğümü için de geçerlidir.
+</Callout>
 
 ## 📝 Özet
 - Doğrudan asıl dosyaya yazma → çökünce yarım/boş dosya riski

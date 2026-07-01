@@ -33,6 +33,15 @@ A'dan türeyen B ve C, ikisinden de türeyen D... A iki kez mi çalışır? Hay�
 ### __init_subclass__
 Bir base class, kendisinden **türeyen her alt sınıf tanımlandığında** otomatik çalışan bir kanca koyabilir: `__init_subclass__`. Alt sınıfları kaydetmek veya doğrulamak için kullanılır.
 
+### C3 sırası nasıl kurulur? (üç kural)
+C3 linearization, sırayı üç ilkeye göre üretir: (1) bir sınıf **kendi alt sınıflarından sonra** gelir, (2) miras listesindeki **soldan sağa** yerel sıra korunur, (3) her sınıf sırada **yalnızca bir kez** bulunur. Bu kurallar tutarlı bir sıra üretemezse Python `TypeError: Cannot create a consistent method resolution order` verir — yani tutarsız hiyerarşiyi baştan reddeder.
+
+### Neden "kardeş, ebeveynden önce"?
+`C(A, B)` içinde `A` ve `B` kardeştir, ikisi de `Base`'den türer. C3, `Base`'i **her ikisinden de sonraya** koyar (`[C, A, B, Base]`). Böylece `A`'daki `super()` çağrısı `Base`'i atlayıp önce `B`'yi çalıştırır; ortak taban ancak tüm kardeşler bittiğinde çalışır. Cooperative inheritance'ın "her katman tam bir kez" garantisi tam buradan gelir.
+
+### Cooperative disiplin: `**kwargs` geçir
+İşbirlikçi kalıtımda her `__init__`, tanımadığı argümanları zincire iletmek için imzasını `def __init__(self, *args, **kwargs)` esnekliğiyle kurmalı ve `super().__init__(**kwargs)` ile devam ettirmelidir. Bir halka bu sözleşmeyi bozarsa (super çağırmaz veya argümanı yutarsa), MRO'da sonraki sınıfların kurucusu hiç çalışmaz.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`class Base:
@@ -67,6 +76,8 @@ c.selam()`} />
 3. `A` içindeki `super().selam()` → "A'dan sonraki" = `B`. Yani `Base` değil, **B** çalışır.
 4. `B` içindeki `super().selam()` → "B'den sonraki" = `Base`. Zincir tek seferde, kopmadan akar.
 5. `Base` döndü mü, geri sarılır: B bitti → A bitti. Her sınıf **tam bir kez** çalıştı (diamond çözüldü).
+6. **Kenar durum — `super()` çağrısı olmadan zincir kopar:** `A.selam` içinde `super().selam()` yazmasaydık, `B.selam` ve `Base.selam` hiç çalışmaz, çıktı sadece "A başladı / A bitti" olurdu. Zincirin her halkası bir sonrakini çağırmakla yükümlüdür.
+7. **Sık karışan nokta:** `C.__mro__` sırası `[C, A, B, Base, object]`'tir — dikkat, `object` her zaman en sonda tek kez bulunur. Her sınıf en nihayetinde `object`'e ulaşır; `object.__init__` argümansız çalışır, bu yüzden zincirin sonunda fazladan argüman göndermemelisin.
 
 ## 🛠️ Mixin ve __init_subclass__
 
@@ -115,6 +126,10 @@ u.kaydet()`} />
   hintOnFail={`return [k.__name__ for k in sinif.__mro__]. C için sonuç ["C", "A", "B", "Base", "object"] olur — C3 linearization sırası.`}
   solution={`def mro_isimleri(sinif):\n    return [k.__name__ for k in sinif.__mro__]\n\nclass Base: pass\nclass A(Base): pass\nclass B(Base): pass\nclass C(A, B): pass\n\nprint(mro_isimleri(C))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta bir düğüm (node) sınıfına birden çok "yetenek" katmak istersin: `ZamanDamgasiMixin` (her ölçüme timestamp ekler), `LoglayanMixin` (telemetriyi kaydeder), `KalibreMixin` (ham veriyi düzeltir). Bunları `class MesafeDugumu(ZamanDamgasiMixin, LoglayanMixin, TemelSensor)` diye birleştirdiğinde, her katmanın `oku()` metodu `super().oku()` ile bir sonrakini çağırarak veriyi sırayla işler — MRO bu işlem hattının sırasını belirler (soldaki mixin en dışta). `super()`'i "ebeveyn" sanıp sınıf adını elle yazsaydın bir katman atlanır ya da iki kez çalışır, timestamp/log tutarsız olurdu. Cooperative inheritance, sensör işlem hatlarını temiz ve genişletilebilir tutar.
+</Callout>
 
 ## 📝 Özet
 - `super()` "üst sınıfı" değil, **MRO'daki bir sonraki sınıfı** çağırır.

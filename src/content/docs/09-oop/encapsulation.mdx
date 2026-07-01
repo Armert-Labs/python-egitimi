@@ -49,6 +49,31 @@ class Hesap:
 
 Artık dışarıdan `h.bakiye` deriz (parantez yok), ama `_bakiye`'ye doğrudan dokunmayız.
 
+### Tek `_` ile çift `__` farkı
+- Tek alt çizgi `_bakiye` → yalnızca **gelenek**: "içeridir, dokunma" der ama teknik bir engel yoktur.
+- Çift alt çizgi `__bakiye` → Python **isim bozma** (name mangling) uygular: nesne içinde ad gizlice `_SinifAdi__bakiye` hâline gelir. Amacı, alt sınıflarla kaza eseri isim çakışmasını önlemektir; "gerçek gizlilik" değildir — hâlâ erişilebilir, sadece zorlaşır.
+
+### property'nin setter'ı: kontrollü yazma
+`@property` sadece okumayı sarmalar. Yazmayı da kontrol etmek istersen bir **setter** eklersin; böylece `h.bakiye = -5` gibi bir atama bile senin kuralından geçer:
+
+```
+class Hesap:
+    def __init__(self, bakiye):
+        self._bakiye = bakiye
+
+    @property
+    def bakiye(self):
+        return self._bakiye
+
+    @bakiye.setter
+    def bakiye(self, yeni):
+        if yeni < 0:
+            raise ValueError("Bakiye negatif olamaz")
+        self._bakiye = yeni
+```
+
+Dışarıdan bakan biri `h.bakiye = 50` yazar (sade, attribute gibi) ama perde arkasında kural işler. Setter yazmazsan `@property` **salt-okunur** olur: `h.bakiye = 50` denemesi `AttributeError` verir — bu çoğu zaman tam istediğin korumadır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`class Hesap:
@@ -85,6 +110,9 @@ print(h.bakiye)        # 80`} />
 2. `@property def bakiye(self)` → `bakiye` artık güvenli bir okuma penceresidir. Dışarıdan `h.bakiye` (parantezsiz) çağrılır.
 3. `para_yatir` ve `para_cek` metotları kuralları kontrol eder. Negatif yatırmayı veya bakiyeden fazla çekmeyi **engeller**.
 4. Böylece nesnenin içi tutarlı kalır: kötü bir değerle bozulamaz, çünkü tek giriş kapısı metotlardır.
+5. **Kenar durum — invariant koruma:** Kapsüllemenin asıl amacı bir **değişmez kuralı** (invariant) her an doğru tutmaktır. Burada kural "`_bakiye` hiçbir zaman negatif olmasın"dır. Tek giriş kapısı metotlar (veya setter) olduğu sürece bu kural asla bozulamaz; kod büyüdükçe bu güven paha biçilmez olur.
+
+**Sık karışan nokta:** `_bakiye` (veri kutusu) ile `bakiye` (property) **ayrı** isimlerdir. Property okuma metodunun içinde yanlışlıkla `return self.bakiye` yazarsan sonsuz döngüye girersin (property kendini çağırır durur); doğrusu her zaman `return self._bakiye`'dir.
 
 ## ⚠️ Sık Hatalar
 
@@ -106,6 +134,10 @@ print(h.bakiye)        # 80`} />
   hintOnFail={`__init__(self): self._c = 0. ayarla(self, deger): if deger < -273: return; else self._c = deger. @property sicaklik(self): return self._c. Sonra t = Termometre(); t.ayarla(-300); t.ayarla(25); print(t.sicaklik).`}
   solution={`class Termometre:\n    def __init__(self):\n        self._c = 0\n    def ayarla(self, deger):\n        if deger < -273:\n            return\n        self._c = deger\n    @property\n    def sicaklik(self):\n        return self._c\n\nt = Termometre()\nt.ayarla(-300)\nt.ayarla(25)\nprint(t.sicaklik)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor sürücüde PWM görev döngüsü (duty cycle) donanımsal olarak yalnızca 0–255 arasında geçerlidir; bu aralığın dışına yazmak motoru hiç döndürmez ya da register taşmasına yol açar. `_pwm` değerini `_` ile gizleyip `@property` setter'ında `deger = max(0, min(255, deger))` ile **kelepçeleyerek** (clamp) donanımın izin verdiği sınırın dışına çıkılmasını imkânsız kılarsın. Dışarıdaki kod `motor.hiz = 300` yazsa bile içeride güvenle 255'e sabitlenir. Aynı savunma akım limiti, sıcaklık tavanı veya eklem açısı (min/max limit switch) için de geçerlidir: kapsülleme, fiziksel sınırları kod düzeyinde garanti altına almanın yoludur.
+</Callout>
 
 ## 📝 Özet
 - **Kapsülleme**, nesnenin iç verilerini gizleyip dışarıya yalnızca güvenli metotlar sunmaktır.

@@ -28,6 +28,8 @@ Python'un yerleşik **csv** modülü de vardır ve tırnak/virgül kaçışları
 </Callout>
 
 ## 🧩 Parçalar
+Bu projenin senior fikri şudur: **her aşama tek iş yapan bir generator**tır ve bir sonrakine tek tek besler; hiçbir aşama tüm veriyi belleğe yığmaz. Böylece dosya 5 satır da 5 milyon satır da olsa bellek kullanımı sabit (O(1)) kalır. Sayfalama (pagination) burada tek istisnadır: bilinçli olarak **N kayıtlık küçük bir tampon** tutar — çünkü bir "sayfa" tanımı gereği bir grup kayıttır. Bu tampon sabit boyutludur (`boyut` kadar), veriyle büyümez; yani O(1) garantisi bozulmaz.
+
 Her parça bir generator. Sayfalama için `yield from` ile bir sayfayı (liste) tek tek değil, **bütün olarak** akıtırız:
 
 ```
@@ -118,6 +120,8 @@ print("\\nToplam fiyat:", toplam)`} />
 3. **donustur:** Her sözlükte `fiyat`'ı `float`'a çevirir, `ad`'ı büyütür. Sözlüğü kopyalar (`dict(k)`) ki kaynak bozulmasın. Hâlâ her an bellekte tek kayıt var.
 4. **sayfala:** Kayıtları biriktirip `boyut`'a ulaşınca **sayfayı (liste) yield eder**, sonra sıfırlar. Döngü sonunda yarım kalan sayfayı da verir. Böylece akış N'erli bloklara bölünür (API sayfalaması gibi).
 5. **reduce ile özet:** `functools.reduce` akışı **tek geçişte** dolaşıp toplam fiyatı hesaplar — listeye çevirmeden. `acc` biriken toplam, `k["fiyat"]` her adımda eklenen değer.
+6. **Neden pipeline'ı iki kez kurduk?** Generator tek geçişliktir: sayfalama döngüsü akışı tükettikten sonra aynı akıştan `reduce` ile özet alamazsın (boş döner). İki seçenek vardır: ya burada yaptığımız gibi kaynaktan **yeni bir pipeline** kur (kod net kalır, kaynağı iki kez okur), ya da tek geçişte hem sayfaları üret hem özeti sayfalama döngüsünün **içinde** biriktir (kaynağı bir kez okur, kod biraz daha iç içe olur). Büyük/pahalı kaynaklarda (gerçek disk dosyası) ikinci yol tercih edilir; küçük/tekrar okunabilir kaynaklarda birincisi daha okunurdur.
+7. **`baslik_ayir` neden `return` kullanıyor, `yield` değil?** Çünkü başlığı **hemen** (akış başlamadan) ayırmamız gerekir; başlık bir "değer akışı" değil, tek seferlik bir yapılandırmadır. `next(it)` ile ilk satırı çeker, kalan iterator'ı olduğu gibi döndürür — bu, generator'la normal fonksiyonu bilinçli karıştırmanın güzel bir örneğidir: kurulum normal fonksiyonda, akış generator'da.
 
 <Callout type="ipucu">
 **Pro Mod (gerçek dosya + csv modülü):** Gerçek projede `io.StringIO(ham_csv)` yerine `open("veri.csv", encoding="utf-8")` ve ayrıştırma için `csv.reader` kullan. Çalıştırmak için: `uv run python csv_donustur.py`. Bu yapı sabit bellekle çok büyük dosyaları işler.
@@ -155,6 +159,10 @@ print("\\nToplam fiyat:", toplam)`} />
   hintOnFail={`Doluysa: yield sayfa; sayfa = []. Döngüden sonra: if sayfa: yield sayfa (son yarım grup için). sonuc = list(sayfala(range(7), 3)).`}
   solution={`def sayfala(veri, boyut):\n    sayfa = []\n    for eleman in veri:\n        sayfa.append(eleman)\n        if len(sayfa) == boyut:\n            yield sayfa\n            sayfa = []\n    if sayfa:\n        yield sayfa\n\nsonuc = list(sayfala(range(7), 3))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **datalogger** — titreşim, sıcaklık, akım gibi sensör verilerini CSV olarak saatlerce kaydeden bir sistem — kolayca yüzlerce megabaytlık dosyalar üretir. Bu kaydı bir Raspberry Pi veya kenar cihazında analiz ederken tüm dosyayı belleğe almak (pandas'ın `read_csv` ile hepsini yüklemesi gibi) sınırlı RAM'de çöker. Bu projedeki lazy pipeline tam bu senaryonun çözümüdür: `oku → başlık ayır → sözlüğe çevir → kalibre et → sayfala` zinciriyle her ölçüm satırı tek tek akar, işlenir ve düşer; bellek dosya boyutundan bağımsız sabit kalır. **Sayfalama (pagination)** burada ayrıca değerlidir: telemetri verisini bir sunucuya gönderirken 100'erlik paketlere bölmek, ya da bir grafik arayüzünde ölçümleri sayfa sayfa göstermek için birebirdir. `reduce` ile tek geçişli özet ise "tüm kayıt boyunca ortalama akım" veya "tepe sıcaklık" gibi istatistikleri, koca diziyi belleğe almadan hesaplar — gömülü analiz için ideal. Üretim uyarısı: gerçek sensör CSV'lerinde alan içinde virgül/tırnak olabilir (ör. bir konum alanı `"41.0, 29.0"`); orada basit `split(",")` yerine Python'un `csv` modülünü kullan — o da satır satır (lazy) okur ve kaçış kurallarını doğru işler.
+</Callout>
 
 ## 📝 Özet
 - Büyük CSV'yi **lazy generator pipeline** ile sabit bellekte işledik: oku → başlık ayır → sözlüğe çevir → dönüştür → sayfala.

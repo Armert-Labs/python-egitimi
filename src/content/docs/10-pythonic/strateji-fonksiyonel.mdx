@@ -53,6 +53,12 @@ kare2 = lambda taban: us_al(taban, 2)
 **partial mı lambda mı?** Sadece argüman sabitliyorsan **partial** tercih et: niyetin nettir, repr'i (yazılı temsili) okunur, picklelanabilir (kaydedilebilir). Sabitlemenin yanında küçük bir mantık/dönüşüm de varsa (`lambda x: us_al(x, 2) + 1`) **lambda** kullan.
 </Callout>
 
+**"First-class" neden bu kadar önemli?** Çünkü fonksiyonu bir değer gibi taşıyabildiğinde, "davranışı" verinin kendisi gibi saklayıp aktarabilirsin. Bir sözlükte davranış tablosu kurmak (`{"buyuk": str.upper, "ters": tersle}`) — bu, başka dillerde `switch/case` veya bir sınıf hiyerarşisiyle çözülen "hangi davranışı seçeyim?" sorusunu tek bir sözlük erişimine (`tablo[secim]`) indirger. Bu desen, uzun `if/elif/elif` zincirlerini yok etmenin en Pythonic yoludur.
+
+**Higher-order iki yönlüdür.** Bir fonksiyon (1) argüman olarak fonksiyon **alabilir** (`sorted(key=...)`, `map(f, ...)`) ve/veya (2) fonksiyon **döndürebilir** (`carpan_uret(3)` bir `carp` fonksiyonu döndürür). İkincisi **closure** (kapanım) üretir: döndürülen iç fonksiyon, dış fonksiyonun yerel değişkenini (`k`) "hatırlar" — dış fonksiyon çoktan bitmiş olsa bile. Bu, "yapılandırılmış fonksiyon üretme" (function factory) mekanizmasıdır ve `partial`'ın elle yazılmış halidir.
+
+**partial'ın ince ayrıntısı: pozisyonel vs isimli sabitleme.** `partial(f, 2)` **soldan** ilk argümanı 2'ye sabitler; `partial(f, kuvvet=2)` ise `kuvvet` adlı argümanı sabitler. İkisi farklı davranır: pozisyonel sabitleme geri kalan argümanları öne kaydırır, isimli sabitleme ise o parametreyi "doldurur" ama sonradan çağrıda tekrar isimle verilirse **üzerine yazılabilir**. Genel kural: netlik için mümkünse **isimle** sabitle — hangi parametreyi dondurduğun okunur olur.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from functools import partial
@@ -90,6 +96,7 @@ print("partial ->", kare_partial(5), "| lambda ->", kare_lambda(5))`} />
 3. `carpan_uret(3)` ise fonksiyon **döndürür**: içerideki `carp`, `k=3`'ü hatırlar (closure: kapanım — dış fonksiyonun değişkenini içeride saklama). `uc_kat(10)` → 30.
 4. `partial(us_al, kuvvet=2)` `us_al`'in `kuvvet` argümanını 2'ye sabitler; geriye sadece `taban` ister. Çıktısı `lambda t: us_al(t, 2)` ile birebir aynı.
 5. İkisi de aynı sonucu verir; ama `partial` versiyonu kendini tanıtırken (`repr`) ne yaptığını söyler ve dosyaya kaydedilebilir; lambda anonimdir.
+6. `carpan_uret(3)` çağrısı bittikten **sonra bile** `uc_kat` içindeki `carp`, `k`'nin 3 olduğunu hatırlar — çünkü closure, dış fonksiyonun yerel ortamını canlı tutar. Aynı fabrikadan `carpan_uret(5)` ile ikinci bir fonksiyon üretirsen, o kendi `k=5`'ini ayrı bir kapanımda taşır; ikisi birbirini etkilemez. Bu, "her biri farklı yapılandırılmış" bir fonksiyon ailesi üretmenin temelidir — bir strateji ailesi kurmak gibi.
 
 ## ⚠️ Sık Hatalar
 
@@ -115,6 +122,10 @@ print("partial ->", kare_partial(5), "| lambda ->", kare_lambda(5))`} />
   hintOnFail={`uygula içinde 'return strateji(fiyat)' yaz. yuzde20 = partial(indirim, oran=0.2). Sonra sonuc = uygula(100, yuzde20). 100*(1-0.2)=80.0.`}
   solution={`from functools import partial\n\ndef indirim(fiyat, oran):\n    return fiyat * (1 - oran)\n\ndef uygula(fiyat, strateji):\n    return strateji(fiyat)\n\nyuzde20 = partial(indirim, oran=0.2)\nsonuc = uygula(100, yuzde20)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kontrol sistemi tasarlarken "hangi algoritmayı kullanacağım?" sorusu tam bir **strateji deseni**dir ve first-class fonksiyonlar bunu koca sınıf hiyerarşileri olmadan çözer. Örneğin bir sensör verisine uygulayacağın **filtreleme stratejisini** çalışma anında takılabilir yaparsın: `filtreler = {"medyan": medyan_filtre, "hareketli_ortalama": ma_filtre, "kalman": kalman_filtre}` — sonra `secilen = filtreler[config["filtre"]]` ile yapılandırmadan seçersin, ana işleme döngün hiç değişmez. Aynı şekilde bir motor için **kontrol yasasını** (P, PI, PID, bang-bang) bir fonksiyon olarak dışarıdan geçirebilirsin: `def kontrol_dongusu(olcum, hedef, yasa): return yasa(hedef - olcum)`. `functools.partial` ise kontrolör kazançlarını sabitlemekte parlar: `pid_ayarli = partial(pid, kp=2.0, ki=0.5, kd=0.1)` sana yalnızca hata sinyalini bekleyen, önceden ayarlanmış bir kontrolör verir — üstelik `repr`'i okunur ve kaydedilebilir olduğu için hangi kazançlarla çalıştığını loglayabilirsin. Bir uyarı: gerçek-zaman kontrol döngüsünde her turda `partial`/`lambda` **yeniden oluşturma** — bunları döngü dışında bir kez kur, döngü içinde yalnızca çağır; aksi halde gereksiz nesne üretimi timing'i bozabilir. Late-binding tuzağı da gömülüde ısırır: bir döngüde kanal başına lambda üretirken `lambda kanal=kanal: ...` ile değeri sabitlemezsen hepsi son kanalı okur.
+</Callout>
 
 ## 📝 Özet
 - Python'da fonksiyonlar **first-class**'tır: değişkene atanır, listeye/sözlüğe konur, argüman geçilir, döndürülür.

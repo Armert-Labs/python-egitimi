@@ -31,6 +31,12 @@ Gerçek sistemler **bazen** hata verir (ağ kopar, servis bir an yanıt vermez).
 
 **Hatayı yutmama:** Tüm bu desenler, hatayı **sessizce yok saymak** değildir. Denedin, olmadı, vazgeçtin — ama bunu **logla**. "Yedek plana düştüm çünkü X çöktü" bilgisi kaybolmamalı.
 
+**İki ince ama kritik nokta:**
+- **Jitter (rastlantısal sapma):** Onlarca istemci aynı anda çöken bir servisi aynı backoff takvimiyle (1s, 2s, 4s...) tekrar denerse, hepsi **aynı anda** geri gelip servisi tekrar boğar (buna "thundering herd" denir). Bekleme süresine küçük rastgele bir sapma ekleyerek denemeleri zamana yayarsın.
+- **Idempotency (tekrar-güvenliği):** Retry yapacağın işlem, iki kez çalışırsa zarar vermemeli. "Bakiyeyi oku" tekrarlanabilir; ama "hesaptan 100 TL çek" iki kez çalışırsa 200 TL gider. Retry'ı yalnız **idempotent** (tekrarı güvenli) işlemlerde serbestçe kullan; değilse bir "işlem kimliği" ile çift-çalışmayı engelle.
+
+**Circuit breaker (devre kesici):** Bir servis **sürekli** çöküyorsa her seferinde retry'lamak da israftır. Devre kesici deseni, arka arkaya N hata görünce "devreyi açar" ve bir süre **hiç denemez** (doğrudan yedeğe düşer); böylece hem çöken servise nefes aldırır hem kendi kaynağını harcamaz. Retry + backoff + circuit breaker + graceful degradation birlikte dayanıklılığın dört ayağıdır.
+
 ## ▶️ Canlı Örnek
 Geçici hatayı simüle eden bir retry + backoff (gerçek beklemeyi simüle ediyoruz, tarayıcıyı dondurmamak için `time.sleep` yerine bekleme süresini yazdırıyoruz):
 
@@ -102,6 +108,8 @@ print("Gösterilecek:", oneri_getir("ali"))`} />
 3. Bunun yerine her zaman çalışan `populer_urunler()` yedeğine düşüyor — kullanıcı boş ekran yerine **bir şey** görüyor (graceful degradation).
 4. Kritik adım: bunu `logger.warning` ile **kaydediyoruz**. "Yedeğe düştük çünkü servis çöktü" bilgisi kaybolmuyor — yutma yok.
 
+**Yedek de çökerse?** Graceful degradation katmanlı olabilir: kişiye özel öneri → popüler ürünler → boş liste + "şu an öneri yok" mesajı. Her katman bir öncekinden **daha basit ama daha güvenilir** olmalı; en dipteki katman **asla** hata fırlatmamalı, yoksa zincirin anlamı kalmaz. Yani en son sığınak, hiçbir dış bağımlılığı olmayan, sabit/önbelleğe alınmış bir cevap olmalıdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -127,6 +135,10 @@ Graceful degradation, hatayı **gizlemek** değildir. Yedeğe her düştüğünd
   hintOnFail={`for deneme in range(3): try: print(dene()); break  except ValueError: continue`}
   solution={`sayac = {"n": 0}\ndef dene():\n    sayac["n"] += 1\n    if sayac["n"] < 3:\n        raise ValueError("geçici")\n    return "ok"\n\nfor deneme in range(3):\n    try:\n        print(dene())\n        break\n    except ValueError:\n        continue`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu desenlerin doğduğu yer tam da mekatroniktir. Bir I2C sensöründen okuma anlık NACK ile çökebilir — **geçici** hata; kısa bir backoff'la 2-3 kez tekrar denemek mantıklıdır. Ama bir seri okumaya mutlaka **timeout** koyarsın (`serial.Serial(timeout=0.1)`); yoksa kablosu çekilmiş bir sensör `read()`'i sonsuza kadar bloke edip tüm kontrol döngüsünü dondurur — gerçek-zamanlı bir sistemde felaket. **Graceful degradation** ise sensör füzyonunun kalbidir: GPS sinyali kaybolunca tüm navigasyonu çökertmek yerine IMU tabanlı "dead-reckoning"e (ölü hesap) düşersin — daha az doğru ama çalışan bir konum tahmini. Ve altın kural burada da geçerli: yedeğe her düşüşü **logla**; sessizce IMU'ya düşen bir araç "çalışıyor gibi" görünür ama aslında GPS'i bozuktur. Kalıcı hatayı (yanlış I2C adresi) retry'lamak ise faydasızdır — sonuç değişmez, sadece kontrol döngüsünün süresini şişirir.
+</Callout>
 
 ## 📝 Özet
 - **Geçici** hatalarda **retry**; her denemede süreyi büyüten **backoff** ile. **Kalıcı** hatalarda retry yapma.

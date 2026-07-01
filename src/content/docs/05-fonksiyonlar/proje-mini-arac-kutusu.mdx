@@ -43,6 +43,20 @@ Hepsinde `functools.wraps` ile fonksiyon kimliğini koruyacağız.
 | backoff | `bekleme * (2 ** deneme)` | her turda artan bekleme |
 | istifleme | dekoratör sırası | ikisini birden uygula |
 
+### Neden dekoratör? Neden closure?
+Bir dekoratör aslında **"fonksiyon alıp, yerine daha yetenekli bir fonksiyon koyan"** bir fonksiyondur. `zaman_olc(topla)` çağrısı, `topla`'yı bir `sarmal` (wrapper) fonksiyonuyla **değiştirir**; `sarmal` içeride asıl `topla`'yı çağırır ama etrafına süre ölçümü ekler. Asıl fonksiyonun **tek satırına dokunmadan** ona yeni davranış eklemenin adı budur — buna "cross-cutting concern" (kesişen ilgi) denir: loglama, zamanlama, tekrar deneme gibi her fonksiyonda tekrarlanan işleri tek yerde toplarsın.
+
+Peki `sarmal`, dıştaki `olcumler` listesine nasıl yazabiliyor? İşte burada **closure** devreye girer: iç fonksiyon, kendisini saran dış kapsamın (scope) değişkenlerini "hatırlar" ve dış fonksiyon çoktan dönmüş olsa bile onlara erişmeye devam eder. `olcumler` bir *serbest değişken* (free variable) olur; `sarmal` her çağrıldığında aynı listeyi bulup ölçümü ona ekler. Not: closure ile dış listeye `append` yapabilirsin (listeyi *değiştiriyorsun*), ama dış bir değişkene **yeniden atama** yapman gerekirse `nonlocal` anahtar kelimesi lazım olur.
+
+### Parametreli dekoratör = 3 katman
+`zaman_olc` tek katman fazladır (`fn` alır, `sarmal` döndürür). Ama `tekrar_dene(kez=3)` gibi **ayar alan** bir dekoratör istiyorsan bir katman daha eklersin:
+
+- **Katman 1** `tekrar_dene(kez, bekleme)` → ayarları yakalar, **dekoratörü** döndürür.
+- **Katman 2** `dekorator(fn)` → asıl fonksiyonu alır, **sarmalı** döndürür.
+- **Katman 3** `sarmal(*args, **kwargs)` → gerçek çağrı anında çalışır, tekrar deneme mantığını yürütür.
+
+`@tekrar_dene(kez=3)` yazdığında Python önce `tekrar_dene(kez=3)`'ü çalıştırıp bir dekoratör elde eder, sonra onu fonksiyona uygular. Yani parantez, "önce ayarları ver" demektir. Her katmanın kendi closure'ı vardır: `sarmal` hem `fn`'i (katman 2'den) hem `kez`/`bekleme`'yi (katman 1'den) hatırlar.
+
 <Callout type="ipucu">
 Tarayıcıda gerçek `time.sleep` ile uzun beklemek istemeyiz; örnekte beklemeyi **gerçekten uyumak yerine** bir listeye kaydedeceğiz (bekleme süresini "hesapladık" diye not düşeceğiz). Gerçek projede `time.sleep(bekleme)` satırını açman yeterli — mantık birebir aynı.
 </Callout>
@@ -155,11 +169,11 @@ print("sonuç:", is_yap())            # 3
 print("ölçüm:", olcumler[0][0])      # 'is_yap'  (wraps sayesinde doğru isim)`} />
 
 ## 🔬 Adım Adım
-1. **Timing:** `sarmal`, `perf_counter` ile başlangıcı alır, asıl fonksiyonu `*args, **kwargs` ile çağırır, geçen süreyi hesaplar ve **closure** ile dıştaki `olcumler` listesine yazar.
-2. **wraps:** Her iki dekoratörde `@wraps(fn)` ile dekorlu fonksiyonun adı korunur; loglarda `"sarmal"` yerine gerçek isim görünür.
-3. **Retry:** `tekrar_dene(kez, bekleme)` parametreli olduğu için **3 katmandır**. `sarmal` bir `for` döngüsünde fonksiyonu çağırır; hata olursa `except` ile yakalar, son deneme değilse backoff süresi hesaplar.
-4. **Backoff:** `bekleme * (2 ** deneme)` → her turda bekleme **ikiye katlanır** (0.1 → 0.2 → 0.4). Bu, çok denemenin sistemi boğmasını engeller.
-5. **İstifleme:** `@zaman_olc` en üstte → en dışta sarar; `@tekrar_dene` altta → asıl fonksiyona en yakın. Önce retry mantığı çalışır, en dışta süre ölçülür.
+1. **Timing:** `sarmal`, `perf_counter` ile başlangıcı alır, asıl fonksiyonu `*args, **kwargs` ile çağırır, geçen süreyi hesaplar ve **closure** ile dıştaki `olcumler` listesine yazar. `*args, **kwargs` sayesinde `sarmal`, kaç parametre alırsa alsın **her** fonksiyona uygulanabilir — parametreleri "olduğu gibi" asıl fonksiyona geçirir (argument forwarding). Neden `perf_counter`? Çünkü tek işi süre farkı ölçmek olan, geri gitmeyen (monotonik) yüksek çözünürlüklü bir saattir; `time.time()` sistem saati değişince yanıltabilir.
+2. **wraps:** Her iki dekoratörde `@wraps(fn)` ile dekorlu fonksiyonun adı korunur; loglarda `"sarmal"` yerine gerçek isim görünür. `wraps` olmasaydı `topla_hepsini.__name__` sonucu `"sarmal"` olurdu ve `__doc__`, `__module__` gibi kimlik bilgileri kaybolurdu — hata ayıklama ve loglama zorlaşırdı.
+3. **Retry:** `tekrar_dene(kez, bekleme)` parametreli olduğu için **3 katmandır**. `sarmal` bir `for` döngüsünde fonksiyonu çağırır; başarılı olursa `return` ile **hemen** çıkar (kalan denemeleri boşa harcamaz), hata olursa `except` ile yakalar, son deneme değilse backoff süresi hesaplar. Dikkat: `except Exception` kullanılır — `KeyboardInterrupt` gibi sistem sinyallerini yakalamamak için `except:` (çıplak) tercih edilmez.
+4. **Backoff:** `bekleme * (2 ** deneme)` → her turda bekleme **ikiye katlanır** (0.1 → 0.2 → 0.4). Bu, çok denemenin sistemi boğmasını (thundering herd) engeller; geçici bir sorunun kendini toparlaması için sisteme giderek daha uzun nefes verir. `deneme` 0'dan başladığı için ilk beklemede `2**0 = 1` çarpanıyla tam `bekleme` kadar beklenir.
+5. **İstifleme:** `@zaman_olc` en üstte → en dışta sarar; `@tekrar_dene` altta → asıl fonksiyona en yakın. Kod açılımı `is_yap = zaman_olc(tekrar_dene(kez=5)(is_yap))` şeklindedir. Çağrı sırasında önce en dıştaki `zaman_olc`'un kronometresi başlar, sonra retry mantığı tüm denemeleri yapar; yani ölçülen süre **tüm tekrar denemelerinin toplamıdır**.
 
 <Callout type="ipucu">
 Dekoratör istif sırası önemlidir: **en alttaki** (fonksiyona en yakın) **ilk** uygulanır. `@zaman_olc` üstte olunca tüm tekrar denemelerinin **toplam** süresini ölçer. Sıralamayı değiştirirsen anlam değişir.
@@ -193,6 +207,10 @@ Dekoratör istif sırası önemlidir: **en alttaki** (fonksiyona en yakın) **il
   hintOnFail={`for deneme in range(kez): try: return fn(*a,**k) except Exception as e: son=e; sonra raise son`}
   solution={`from functools import wraps\n\ndef tekrar_dene(kez):\n    def dekorator(fn):\n        @wraps(fn)\n        def sarmal(*args, **kwargs):\n            son_hata = None\n            for _ in range(kez):\n                try:\n                    return fn(*args, **kwargs)\n                except Exception as hata:\n                    son_hata = hata\n            raise son_hata\n        return sarmal\n    return dekorator`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu iki dekoratör, bir robotun sürücü (driver) katmanında birebir işine yarar. **`tekrar_dene` (retry-with-backoff)**, gürültülü bir I2C/SPI hattından sensör okurken kritiktir: bir CRC hatası ya da ACK gelmemesi çoğu zaman **geçici** bir bozulmadır — hattı hemen "arızalı" ilan etmek yerine artan beklemeyle (0.1→0.2→0.4 ms) birkaç kez yeniden okumak, motor titreşiminden kaynaklı anlık parazitleri tolere eder; üstel backoff, yoğun trafikte veri yolunu (bus) daha da tıkamayı önler. **`zaman_olc` (timing)** ise gerçek-zaman garantisi için vazgeçilmezdir: bir PID kontrol döngüsünün her çevrimini (control loop tick) `perf_counter` ile ölçüp deadline'ı (örn. 1 kHz için 1 ms) aşan çevrimleri yakalarsın — jitter'ı ölçmenin yolu budur. İkisini **istiflediğinde** (`@zaman_olc` üstte) ölçtüğün süre, tüm yeniden denemeler dâhil bir sensör okumasının gerçek en-kötü-durum gecikmesini verir; bu da zamanlama bütçeni (timing budget) dürüstçe planlamanı sağlar. `functools.wraps` ile isimlerin korunması ise, gömülü sistemlerin loglarında hangi sürücünün yavaşladığını izlerken hayat kurtarır.
+</Callout>
 
 ## 📝 Özet
 - **Timing dekoratörü:** `perf_counter` ile süre ölç, closure ile dış kayda yaz, `*args/**kwargs` ile her fonksiyona uygulanabilir yap

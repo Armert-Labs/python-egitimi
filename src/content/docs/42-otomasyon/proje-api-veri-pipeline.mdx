@@ -33,7 +33,12 @@ Pipeline'ı dört parçaya bölüyoruz:
 4. **Raporcu** — `rich` ile kaç yeni/güncel kayıt işlendiğini göster.
 
 ## 🧩 Parça 1 — API çekici: offset sayfalama (canlı)
-API binlerce kaydı tek seferde vermez; `offset`/`limit` ile **sayfalara** böler. İlk sayfayı "tüm veri" sanmak klasik hatadır. Sayfalama mantığını saf Python ile (sahte API üzerinde) canlandıralım:
+API binlerce kaydı tek seferde vermez; `offset`/`limit` ile **sayfalara** böler. İlk sayfayı "tüm veri" sanmak klasik hatadır. Sayfalamanın iki yaygın biçimi var:
+
+- **Offset/limit:** "101. kayıttan başla, 100 tane ver" (`offset=100&limit=100`). Basittir, ama sen dolaşırken veri araya eklenirse **kayma** (kayıt atlama veya tekrarlama) riski taşır.
+- **Cursor/token:** cevapta gelen `next` işaretçisini bir sonraki isteğe koyarsın; toplam sayı **bilinmese bile** `next` boş (`None`) gelene kadar dönersin. Büyük ve sürekli değişen veri için daha sağlamdır.
+
+Döngüyü bitirme koşulu kritik: offset'te `offset >= toplam` ile, cursor'da `next is None` ile durursun. Yanlış kurulan koşul ya **sonsuz döngüye** ya da **yarım veriye** yol açar. Sayfalama mantığını saf Python ile (sahte API üzerinde) canlandıralım:
 
 <PyCell code={`# Sahte offset/limit API: gercekte oturum.get(url, params={"offset":..,"limit":..}).json()
 TUM_VERI = [{"id": k, "ad": f"urun-{k}"} for k in range(1, 8)]   # 7 kayit
@@ -87,7 +92,12 @@ def tum_kayitlar(temel_url):
 ```
 
 ## 🧩 Parça 3 — Idempotent yazıcı (canlı)
-Pipeline'ın kalbi: aynı kayıt geldiğinde **çift satır** oluşturmamak, ama veri **değiştiyse güncellemek**. SQLite'ın `ON CONFLICT ... DO UPDATE` (upsert) deyimi bunu tek satırda halleder. Tarayıcıda gerçekten çalışır:
+Pipeline'ın kalbi: aynı kayıt geldiğinde **çift satır** oluşturmamak, ama veri **değiştiyse güncellemek**. SQLite'ın `ON CONFLICT ... DO UPDATE` (upsert) deyimi bunu tek satırda halleder. Neden bu kadar önemli? Bir pipeline **tekrar tekrar** çalışır (schedule saat başı, ya da hata sonrası yeniden deneme). İkinci çalıştırma birinciyle **aynı** duruma varmalı — buna idempotency denir. İki upsert stratejisi:
+
+- `INSERT OR IGNORE`: çakışan kaydı sessizce **atlar**; kaynak veri değişse bile eski satır kalır. Değişmeyen referans veriler için uygundur.
+- `ON CONFLICT(id) DO UPDATE SET ...`: çakışmada satırı **günceller**; fiyat/stok gibi değişen alanlar için doğrusu budur. Buradaki `excluded` sözcüğü "eklenmeye çalışılan yeni değer" demektir.
+
+`executemany` tüm listeyi tek turda işler; ardından **tek** `commit` ile hepsi atomik olarak kalıcılaşır — yazma yarıda kesilirse ya hepsi ya hiçbiri yazılır, tablo tutarsız yarım halde kalmaz. Tarayıcıda gerçekten çalışır:
 
 <PyCell code={`import sqlite3
 
@@ -182,6 +192,10 @@ Olay-tabanlı alternatif (watchdog): bir tetik klasörüne dosya düşünce `pip
 
 <Callout type="uyari">
 **API dururken HTML kazımak:** Çoğu sitenin verisi zaten bir API'den gelir. Önce dokümana / `Network` sekmesine bak; resmî API HTML kazımaktan **daha temiz, hızlı ve yasaldır**. Pipeline'ını kırılgan CSS seçicilerine değil, kararlı JSON sözleşmesine yasla.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu pipeline deseni, saha cihazlarından **telemetri toplama** işinin birebir aynısıdır. Bir robot filosu ya da PLC/SCADA ağ geçidi, ölçümlerini bir REST/MQTT köprüsü üzerinden `offset`/cursor ile sayfalı sunar; sen saat başı (schedule) veya "yeni log dosyası düştü" sinyaliyle (watchdog) çekersin. İdempotent yazma burada **hayati**: bir enkoder/IMU ölçümünü `(cihaz_id, zaman_damgasi)` birincil anahtarıyla yazarsan, kopan bağlantı sonrası yeniden deneme aynı örneği **iki kez saymaz** — yoksa ölçümleri toplayarak yaptığın hız/konum entegralin (integral) şişer. Zaman-serisi ölçümde `ON CONFLICT DO UPDATE`, geç gelen daha doğru (yeniden kalibre edilmiş) bir değeri eskisinin üstüne yazmanı da sağlar.
 </Callout>
 
 ## 📝 Özet

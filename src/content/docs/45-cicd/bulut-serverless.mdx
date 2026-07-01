@@ -43,6 +43,14 @@ Bu isimleri ezberlemen gerekmez. Önemli olan şunu görmek: her ihtiyaç (hesap
 - **Kullanmadığında ödeme yok:** Kodun çağrılmadıkça hiç para ödemezsin. Geleneksel sunucuda ise boşta dururken bile kira işler.
 - **Otomatik ölçeklenme** (scaling): 1 kişi de gelse, aynı anda 1 milyon kişi de gelse, bulut gereken kadar kopyayı otomatik açar. Sen hiçbir ayar yapmazsın.
 
+### Fonksiyonu ne tetikler? (event kaynakları)
+Serverless "birisi çağırınca çalışır" dedik ama o "birisi" ne olabilir? Bir fonksiyon çok çeşitli **olaylara** bağlanabilir: bir HTTP isteği (API çağrısı), object storage'a bir dosya yüklenmesi, bir kuyruğa (queue) mesaj düşmesi, ya da bir **zamanlayıcı** (her 5 dakikada bir çalış). Fonksiyona giren `event` sözlüğü, hangi kaynaktan tetiklendiğine göre farklı alanlar taşır. Yani serverless yalnızca web değil; olay-tetikli her işin doğal aracıdır.
+
+### İki önemli kısıt — sık gözden kaçar
+- **Durumsuzluk (stateless):** Fonksiyon her çağrıda **sıfırdan** başlar. Bir önceki çağrıdan hafızada hiçbir şey kalmaz. Kalıcı veri (sayaç, oturum, biriken sonuç) tutman gerekiyorsa onu fonksiyonun içinde değil, dışarıda (managed DB, Redis, object storage) saklarsın.
+- **Cold start (soğuk başlangıç):** Fonksiyon uzun süre çağrılmayınca "uyur". İlk çağrıda bulut önce bir ortam ayağa kaldırır — bu ısınma birkaç yüz milisaniye ile birkaç saniye arası gecikme ekler. Sonraki çağrılar (ortam sıcakken) hızlıdır. Milisaniyelerin kritik olduğu işlerde bu gecikmeyi hesaba katarsın.
+- **Zaman ve bellek sınırı:** Serverless fonksiyonların bir azami çalışma süresi (örn. birkaç dakika) ve bellek tavanı vardır. Saatlerce süren ağır işler için serverless doğru araç değildir — orada container/VM'e geçersin.
+
 ## 🗺️ Diyagram: Geleneksel sunucu vs. Serverless
 
 ```
@@ -136,6 +144,10 @@ print(lambda_handler(istek2))`} />
   hintOnFail={`return saniye * 0.02  yeterli; 0 saniyede zaten 0 cikar`}
   solution={`def ucret(saniye):\n    return saniye * 0.02`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir akıllı sera düşün: içindeki mikrodenetleyici (ESP32) sıcaklık, nem ve CO₂ sensörlerini okuyup her ölçümü **MQTT** ile buluta yolluyor. Bu, serverless için ders kitabı senaryosudur. Her sensör paketi bir **event**'tir; bulutta bir fonksiyonu tetikler. Fonksiyon uyanır, gelen ham okumayı işler (kalibrasyon eğrisini uygular, birim çevirir), eşik kontrolü yapar ("nem %30'un altında mı?"), sonucu bir zaman-serisi veritabanına yazar ve gerekirse sulama rölesine komut kuyruğuna mesaj bırakır — sonra kapanır. Robotların/cihazların çoğu zaman **uyur, arada bir veri yollar** doğası serverless'in "kullanılmadığında ödeme yok" modeliyle mükemmel örtüşür: 24 saat boyunca hiçbir sensör alarm üretmezse fatura sıfırdır. Ama dikkat: fonksiyon **durumsuzdur** — "son 10 okumanın ortalaması" gibi bir pencere tutman gerekiyorsa, o durumu fonksiyonda değil dış bir depoda (Redis/DB) saklarsın, çünkü her sensör paketi fonksiyonu sıfırdan başlatır.
+</Callout>
 
 ## 📝 Özet
 - **Bulut** (cloud): bilgisayar gücünü internetten, **kullandığın kadar** ödeyerek kiralamak

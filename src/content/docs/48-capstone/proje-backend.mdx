@@ -26,6 +26,12 @@ Bir backend servisi şu katmanlardan oluşur:
 
 Örnek proje: **Görev Yöneticisi API'si** — kullanıcılar kayıt olur, giriş yapar, kendi görevlerini ekler/siler/listeler.
 
+Bu katmanların **neden** ayrıldığını anlamak, projeyi büyürken ayakta tutar. Ana fikir **tek yönlü bağımlılık**: API katmanı veri katmanını çağırır, veri katmanı API'yi asla çağırmaz. Bir istek geldiğinde akış hep aynı yönde ilerler — uç (endpoint) → doğrulama (schema) → yetki (auth) → iş mantığı → veritabanı → yanıt. Bu tek yön sayesinde bir katmanı test ederken diğerini **sahtele** (mock) edebilir, birini değiştirdiğinde ötekini bozmazsın.
+
+İki nokta sık karışır. Birincisi **model ile schema farkı**: `models.py` veritabanının *iç* şeklidir (tablo sütunları, `hashed_password` gibi asla dışarı çıkmaması gereken alanlar dahil); `schemas.py` ise dış dünyayla konuşulan *sözleşme*dir (girdide `password` alır, çıktıda **asla** döndürmez). İkisini karıştırıp modeli doğrudan yanıt olarak dönmek, en yaygın sızıntı kaynağıdır. İkincisi **kimlik (authentication) ile yetki (authorization) farkı**: kimlik "sen kimsin?" (token geçerli mi), yetki ise "buna hakkın var mı?" (bu görev senin mi) sorusudur. Geçerli token'a sahip bir kullanıcı, **başkasının** kaydına erişememelidir — bu ayrımı unutmak güvenliğin en sessiz açığıdır.
+
+Bir kenar durum: kalıcılık (persistence) sadece "veri kaybolmasın" değil, **eşzamanlı erişim** demektir. Aynı anda iki istek aynı satırı güncellerse ne olur? Veritabanının **transaction**'ı burada devreye girer; bunu ileri mimari dersinde derinleştireceğiz.
+
 ## 📄 Proje Yapısı (statik ağaç)
 Tipik bir backend projesinin klasör düzeni şöyle görünür:
 
@@ -150,6 +156,10 @@ Sonra yukarıdaki klasör yapısını oluştur, `uvicorn app.main:app --reload` 
 8. **CI/CD ekle:** `ci.yml` ile her push'ta testlerin otomatik koşmasını sağla. (→ CI/CD track'i)
 9. **README yaz:** Projenin ne yaptığını, nasıl çalıştırılacağını anlat. Bu, başkasının (ve gelecekteki senin) projeyi anlamasını sağlar.
 
+Bu sıranın **rastgele olmadığına** dikkat et: her adım bir önceki adımın çalıştığını kanıtlayabildiğin bir noktada bitiyor. 3. adımda (kimliksiz `GET /gorevler`) sahte veriyle başlamanın sebebi, veritabanı ve auth henüz yokken **sunucunun ayağa kalktığını** görmek — yani en riskli entegrasyon parçasını (web çerçevesi + süreç) ilk gün doğrulamak. Bu bir "yürüyen iskelet"tir. Auth'u (5. adım) CRUD'dan (4. adım) **sonraya** bırakmak da bilinçlidir: güvenliği en baştan koyarsan, her testte token üretmek zorunda kalır ve asıl mantığı yavaş geliştirirsin; önce mantık çalışsın, sonra kapıya kilit tak.
+
+Bir kenar durum: 7. adımda (Docker) "bende çalışıyordu" tuzağı en sinsi haliyle burada patlar — yerelde kurulu ama `requirements.txt`'e yazmayı unuttuğun bir paket, konteynerde `ImportError` olur. Docker'ın değeri tam da budur: bağımlılıkları **açıkça** yazmaya zorlar. Konteyner çalışıyorsa, projen artık senin makinenden bağımsızdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -162,6 +172,10 @@ Sonra yukarıdaki klasör yapısını oluştur, `uvicorn app.main:app --reload` 
 
 <Callout type="uyari">
 **Yetki kontrolünü unutmak:** "Giriş yapmış olmak" ile "bu görevin sahibi olmak" farklı şeylerdir. Bir kullanıcı başkasının görevini silebiliyorsa eksik var. Her işlemde `sahip_id == kullanici.id` kontrolünü unutma.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu backend iskeleti, bir **robot filosu telemetri servisine** neredeyse hiç değişmeden uyar. `Kullanici` yerine `Cihaz` (bir AGV, kol robotu veya sensör düğümü) koy; her cihaz benzersiz bir **token** ile kimlik doğrular (tıpkı bir API anahtarı gibi gömülü belleğe yazılır) ve `POST /olcumler` ile enkoder açısı, IMU ivmesi, motor sıcaklığı gönderir. `sahip_id == kullanici.id` yetki kontrolü burada **`cihaz_id`** kontrolüne dönüşür: bir robot yalnızca kendi ölçümünü yazabilmeli, başkasının verisini okuyamamalıdır — sahada birden çok müşteriye ait cihazlar aynı servise bağlandığında bu izolasyon kritiktir. Şifreyi hash'leme kuralı da aynen geçerli: cihaz sırrını (device secret) düz metin saklamak, bir cihaz ele geçirildiğinde tüm filoyu açık eder. Docker paketlemesi ise servisi bir **edge gateway** (fabrika içi ağ geçidi) üzerinde, bulut olmadan da aynı şekilde çalıştırmanı sağlar.
 </Callout>
 
 ## 📝 Özet

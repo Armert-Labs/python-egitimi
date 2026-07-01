@@ -35,6 +35,11 @@ Bir tenant'ın isteği başka tenant'ın verisini görürse: veri ihlali, yasal 
 ### Policy engine (OPA) ile yetkilendirme
 Yetkilendirme (authorization) mantığını her endpoint'e `if` ile dağıtmak yerine **merkezî bir politika motoruna** taşırsın. **OPA (Open Policy Agent)** popülerdir: politikaları **Rego** dilinde yazarsın, uygulama "bu kullanıcı bu kaynağa şu işlemi yapabilir mi?" diye sorar, motor `allow/deny` döner. Avantaj: kural tek yerde, denetlenebilir, kod dağıtmadan değiştirilebilir.
 
+### İzolasyon sadece veri değildir: gürültülü komşu (derinlik)
+Multi-tenancy'de iki farklı izolasyon vardır ve karıştırılır. **Veri izolasyonu** (biri diğerinin kaydını görmesin) yukarıda anlatıldı. Bir de **performans izolasyonu** var: shared modelde bir tenant'ın ağır sorgusu/trafiği CPU'yu, bağlantı havuzunu veya rate limit'i yiyip **diğer tüm tenant'ları yavaşlatabilir** — buna **noisy neighbor** (gürültülü komşu) denir. Çözüm: tenant başına **kaynak kotası** (bağlantı, RPS, CPU) ve tenant-farkında rate limit. Silo modeli bu sorunu kökten çözer (herkesin ayrı kaynağı), bunun bedeli de maliyettir.
+
+**Sık karışan nokta — tenant kimliğinin taşınması:** İzolasyonun tek zayıf halkası bile yeter. Tenant kimliği isteğin girişinde **güvenilir bir yerden** (imzalı token'daki claim) alınmalı; asla istemcinin gönderdiği ham `tenant_id` parametresine güvenme — saldırgan onu değiştirip başka tenant olur. Bu kimlik sonra **her katmana** (DB oturumu, cache anahtarı, log alanı, kuyruk mesajı) taşınır. Zincirin bir halkası tenant'sızsa, izolasyon o noktadan sızar.
+
 ## 📄 Canlı Örnek (tenant kapsamı + çapraz-tenant reddi)
 
 Yetkilendirme kararını saf Python'la modelleyelim: önce tenant eşleşmeli, sonra rol kontrol edilmeli.
@@ -64,6 +69,7 @@ Son örnekte kullanıcı `acme` tenant'ından ama kaynak `globex`'e ait — rol 
 4. **Her katmanda doğrula:** API, sorgu, önbellek anahtarı, log — hepsi tenant'a duyarlı olsun (savunma katmanları).
 5. **Yetkiyi merkezîleştir:** Authorization'ı endpoint'lere serpme; **policy engine** (OPA) ile tek yerde tut.
 6. **Sızıntı testi yaz:** "Tenant A, Tenant B'nin kaydına erişebiliyor mu?" testini CI'da otomatik koştur.
+7. **Kaynağı da izole et:** Tenant başına kota (bağlantı, RPS, CPU) koy; bir tenant'ın ağır yükü diğerlerini yavaşlatmasın (noisy neighbor).
 
 <Callout type="ipucu">
 **Pro Mod:** PostgreSQL'de `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` + `CREATE POLICY ... USING (tenant_id = current_setting('app.tenant'))` ile veritabanı seviyesinde izolasyon kurarsın; uygulama her bağlantıda tenant'ı `SET` eder. Yetkilendirme için OPA'yı sidecar olarak çalıştırıp (`opa run --server`) Rego politikalarını sorgularsın; alternatif: **Cedar**, **Casbin**, ya da Google Zanzibar-tarzı (SpiceDB) ilişki tabanlı yetkilendirme.
@@ -93,6 +99,10 @@ Son örnekte kullanıcı `acme` tenant'ından ama kaynak `globex`'e ait — rol 
   hintOnFail={`return [k for k in kayitlar if k["tenant"] == tenant_id]`}
   solution={`def tenant_filtrele(kayitlar, tenant_id):\n    return [k for k in kayitlar if k["tenant"] == tenant_id]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **endüstriyel edge gateway**'in aynı anda birden çok müşterinin makinesinden (veya bir üretim hattının farklı istasyonlarından) veri toplayıp işlediğini düşün — her makine bir **tenant**'tır. Bir hattın **reçete/parametre** verisi asla başka hatta sızmamalı: shared modelde her telemetri satırına `makine_id` gömersin ve sorguyu buna göre kapsarsın; tek bir eksik filtre, X hattının sıcaklık eşiğini Y hattının motoruna uygulatabilir — fiziksel hasar. Gömülü/RTOS tarafında bunun donanım karşılığı **MPU (Memory Protection Unit)**'tur: farklı görevlerin (task) bellek bölgeleri birbirinden izole edilir, biri diğerinin verisine erişemez — tam da silo/bridge izolasyonunun çipteki hâli. **Noisy neighbor** de birebir gerçek: yüksek örnekleme yapan bir sensör görevi tüm CPU'yu yerse, güvenlik-kritik kontrol döngüsü **deadline kaçırır**; bu yüzden gerçek-zaman sistemlerde her göreve CPU bütçesi (kota) verilir.
+</Callout>
 
 ## 📝 Özet
 - **Multi-tenancy:** tek sistemde çok müşteri; izolasyon = biri diğerinin verisini **asla** görmesin

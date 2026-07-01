@@ -26,6 +26,15 @@ Qt'de threading hem güçlü hem de tehlikelidir: yanlış yaparsan program **uy
 - **Referans tuzağı:** Worker nesnesini yerel bir değişkende tutup fonksiyon biterse, Python referansı kaybeder ve nesneyi **çöpe atar** (garbage collection). Qt o sırada onu kullanıyorsa → **segfault**. Çözüm: worker'ı `self.worker = ...` gibi **yaşayan bir yerde** sakla.
 - **Sinyalle veri taşıma:** Worker, hazır veriyi `emit` eder; main thread slotunda widget'a yazılır. Worker widget'a **asla** dokunmaz.
 
+**Neden "yalnızca main thread" — Qt içinde ne oluyor?** Qt'nin widget'ları ve olay döngüsü (event loop) **thread-güvenli değildir**: main thread bir widget'ı çizerken başka bir thread aynı nesnenin belleğini değiştirirse, yarı-güncellenmiş bir duruma denk gelinir ve program **segfault** ile çöker. Sinyal-slot mekanizması bu tehlikeyi tasarımıyla çözer: worker `emit` ettiğinde Qt çağrıyı doğrudan çalıştırmaz — onu main thread'in olay kuyruğuna **koyar** (queued connection), main thread sırası gelince slotu kendi içinde çalıştırır. Böylece widget'a her zaman *tek* thread dokunmuş olur.
+
+**Referans tuzağı neden segfault üretir?** `QThread` nesnesi aslında iki katmanlıdır: Python tarafındaki sarmalayıcı ve C++ tarafındaki gerçek thread nesnesi. Python sarmalayıcıya olan **son referansı** kaybedince (yerel değişken fonksiyon bitince yok olur) Python çöp toplayıcısı Python nesnesini siler; ama C++ thread hâlâ `run()` çalıştırıyorsa, silinmiş nesnenin belleğine erişmeye devam eder → **use-after-free** → segfault. `self.isci = ...` referansı canlı tutarak Python'ın nesneyi erkenden toplamasını engeller.
+
+**Kenar durumlar:**
+- **Deterministik olmayan çökme:** Referans tuzağı her çalıştırmada çökmez — çöp toplayıcının *ne zaman* devreye girdiğine bağlıdır. "Bazen çalışıyor" bu hatanın imzasıdır ve onu bulması en zor hâle getirir.
+- **Thread bitmeden pencereyi kapatmak:** Worker hâlâ koşarken pencereyi/uygulamayı kapatırsan aynı use-after-free oluşabilir; kapanışta `worker.wait()` ile bitmesini beklemek gerekir.
+- **`emit` edilen değişebilir nesne:** Sinyalle bir liste/dict gönderip worker o nesneyi *sonra da* değiştirmeye devam ederse veri yarışı doğar; kopyasını ya da değişmez bir yapıyı gönder.
+
 <Callout type="uyari">
 Qt threading **tarayıcıda çalışmaz**. Doğru/yanlış kalıpları statik okuyacağız; "referansı kaybetmek = çökme" mantığını saf-Python ile canlandıracağız.
 </Callout>
@@ -139,6 +148,8 @@ print("Iyi iscinin adi:", saklayici["isci"].ad)`} />
 4. **Referansı sakla:** Worker'ı `self.worker = ...` gibi yaşayan bir yerde tut; yerel değişkende bırakma.
 5. **Asla doğrudan dokunma:** Worker içinden hiçbir widget metodunu (`setText`, `addItem`) çağırma.
 
+**Queued vs direct connection — ince ayrım:** Sinyali worker thread'de `emit` edip slotu main thread'deki bir `QObject`'e bağladığında Qt otomatik olarak **queued connection** kullanır (varsayılan `AutoConnection` bunu algılar). Bu, slotun main thread'de çalışmasını garantiler. Ama slotu yanlışlıkla worker'ın kendi nesnesine bağlarsan çağrı worker thread'de kalır ve GUI'ye dokunma tehlikesi geri gelir — slot her zaman **main thread'de yaşayan** bir nesnenin metodu olmalı.
+
 <Callout type="ipucu">
 **Pro Mod:** `uv pip install pyqt5`. Önce "doğru" sürümü çalıştır. Sonra worker'ı `self.` yerine yerel değişkende tutmayı dene — bazı çalıştırmalarda rastgele çöktüğünü görebilirsin. Bu kararsızlık, referans tuzağının imzasıdır.
 </Callout>
@@ -169,6 +180,10 @@ Referans tuzağını model: worker'ları bir kayıt yapısında "yaşatan" güve
   hintOnFail={`def baslat(ad):\n    w = Isci(ad)\n    saklayici[ad] = w\n    return w`}
   solution={`class Isci:\n    def __init__(self, ad):\n        self.ad = ad\n        self.canli = True\n\nsaklayici = {}\n\ndef baslat(ad):\n    w = Isci(ad)\n    saklayici[ad] = w\n    return w\n\nbaslat("a")\nbaslat("b")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyiciden seri porttan (UART) sürekli veri okuyan bir masaüstü arayüzü tam da bu iki kuralın sınandığı yerdir. Okuma döngüsünü main thread'de yaparsan `readline()` bloke olur ve pencere donar — bunun yerine seri okumayı bir `QThread` worker'ına koyar, gelen her paketi (örn. bir IMU örneği ya da enkoder sayacı) **sinyalle** main thread'e taşırsın; grafiği/etiketi orada güvenle güncellersin. Referans tuzağı ise gerçek bir "sahada çöken" hataya dönüşür: worker'ı `self.` ile saklamazsan, veri gelmeye devam ederken uygulama rastgele segfault verir — hem de "bazen" çalıştığı için üretimde yakalanması en zor kusurlardandır. Uygulamayı kapatırken portu bırakıp `worker.wait()` ile thread'in bitmesini beklemek de seri portun kilitli kalmamasını sağlar.
+</Callout>
 
 ## 📝 Özet
 - **GUI'ye yalnızca main thread dokunur;** worker widget metodu çağıramaz

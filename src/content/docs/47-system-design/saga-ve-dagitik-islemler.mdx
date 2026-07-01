@@ -41,6 +41,14 @@ Geri :              stok_geri_ekle ← odeme_iade   (telafi, ters sıra)
 ### Transaction sınırı (consistency boundary)
 En önemli tasarım kararı: **neyin tek transaction'da, neyin saga'da** olacağını belirleyen sınır. Bu sınır genelde bir **aggregate**'tir (tutarlı tutulması gereken en küçük veri kümesi, örn. "Sipariş + kalemleri"). Aggregate **içi** güçlü tutarlı (tek transaction); aggregate'ler **arası** saga ile **sonunda tutarlı** (eventually consistent). Bu sınırı çizmek staff seviyenin refleksidir.
 
+### Adımların üç türü ve saga'nın izolasyon eksikliği (derinlik)
+Saga adımları eşit değildir; üçe ayrılır ve **sırası** buna göre kurulur:
+- **Compensatable (telafi edilebilir):** Geri alınabilir adımlar (ör. `stok_dus` → `stok_geri_ekle`). Bunlar **başta** olur.
+- **Pivot (dönüm noktası):** Geri alınamayan ama başarısı saga'nın "artık geri dönülmez" noktasını işaretleyen adım (ör. `odemeyi_kesinlestir`). Pivot geçilince ileri gidilir, geri değil.
+- **Retriable (yeniden denenebilir):** Pivot'tan **sonraki**, mutlaka başaracak (idempotent, sadece retry gereken) adımlar (ör. `kargo_olustur`, `e-posta_gonder`). Bunları **sona** koy ki telafi gerekmesin.
+
+**Sık karışan nokta — saga'da izolasyon (I) yoktur:** ACID'in atomikliğini (telafi ile) taklit edersin ama **izolasyonunu edemezsin**. Saga ortasında, henüz tamamlanmamış (belki telafi edilecek) veriyi başka bir işlem **okuyabilir** (dirty read) veya üstüne yazabilir. Örneğin stok düşmüş ama saga henüz bitmemişken başka sipariş o "ayrılmış" stoğu görür. Çözüm: **semantic lock** (kaydı `PENDING` işaretle, tamamlanınca `CONFIRMED` yap) ve durumu açıkça modelle — "yarım" durumu görünür kıl.
+
 ## 📄 Canlı Örnek (telafili saga)
 
 Adımları sırayla çalıştır; biri patlarsa tamamlananları **ters sırada** geri al.
@@ -75,6 +83,7 @@ print("Sonuc:", saga_calistir(adimlar))`} />
 4. **Sırayla ilerle:** Adımları çalıştır; her başarılıyı "tamamlananlar"a ekle.
 5. **Hata olunca geri sar:** İlk hatada, tamamlananları **ters sırada** telafi et.
 6. **2PC'den kaçın:** Mikroservis arası global kilitli commit yerine saga + idempotent telafi kullan.
+7. **Adımları türüne göre sırala:** Telafi edilebilirleri başa, pivot'u ortaya, yeniden-denenebilir (geri alınamaz) adımları sona koy; yarım durumu semantic lock (`PENDING`) ile görünür kıl.
 
 <Callout type="ipucu">
 **Pro Mod:** Orkestrasyon için Temporal veya Camunda gibi **workflow engine**'ler kullanılır: adımları, retry'ları, telafileri ve uzun süren durumu (saatlerce/günlerce) dayanıklı biçimde yönetir. Saga adımları ve telafileri **idempotent** olmalı; telafi de tekrar çağrılabilir (örn. iki kez "iade" tek iade etmeli).
@@ -104,6 +113,10 @@ print("Sonuc:", saga_calistir(adimlar))`} />
   hintOnFail={`return list(reversed(tamamlanan))  # ya da tamamlanan[::-1]`}
   solution={`def telafi_sirasi(tamamlanan):\n    return list(reversed(tamamlanan))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok adımlı bir **robotik montaj hücresi** birebir bir saga'dır: `parça_al` → `yerine_yerleştir` → `vidala` → `kaynak_yap`. Diyelim kaynak adımı arızalandı (elektrot bozuk). Şimdi tamamlanan adımları **ters sırada telafi** etmelisin: vidayı sök, parçayı kaldır, gripper'a geri koy. Her aktüatör adımının bir **"undo"su** olmalı — tıpkı `stok_dus → stok_geri_ekle` gibi. Kritik tasarım burada **adım türlerini** doğru sıralamaktır: geri alınabilir hareketler (yerleştir, vidala) **başta**; **pivot** ise **kaynak** gibi geri **alınamaz** (kaynağı sökemezsin) bir adımdır — bu yüzden pivot mümkün olduğunca **sona** ve ancak öncekiler kesin başarılıysa yapılır. Geri alınamaz bir işlemi (kaynak, kesme, yapıştırma) saga'nın ortasına koyup sonra bir adımın patlaması, **kalıcı hurda parça** demektir. **İzolasyon eksikliği** de fiziksel: bir parça "montajda/PENDING" iken başka bir robot onu "boşta" sanıp almasın — semantic lock (fiziksel/mantıksal rezervasyon) şart.
+</Callout>
 
 ## 📝 Özet
 - **Dağıtık işlem:** birden çok servise yayılan iş; tek `COMMIT/ROLLBACK` kurulamaz

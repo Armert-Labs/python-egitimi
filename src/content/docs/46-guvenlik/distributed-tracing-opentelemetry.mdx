@@ -32,6 +32,14 @@ import Callout from '../../../components/Callout.astro';
 
 **Trace-log korelasyonu:** Her log satırına ilgili **trace_id**'yi eklersin; böylece bir hata logundan tıklayıp **tam o isteğin trace'ine** gidebilirsin. Loglar, metrics ve trace birbirine bağlanır.
 
+**Span ağacı nasıl kurulur — parent/child ilişkisi:** Her span kendi `span_id`'sini üretir ve içinde açıldığı span'i `parent_id` olarak taşır. Kök span'in parent'ı yoktur (isteğin girişi). Bu iki alan sayesinde düz bir span listesi, sonradan bir **ağaca** yeniden kurulabilir — "kim kimi çağırdı" bilgisi span'in içinde saklıdır, ayrı bir grafiğe gerek kalmaz. Aynı trace_id'yi paylaşan yüzlerce span, backend'de bu parent bağlarıyla birleştirilir.
+
+**Neden sadece log yetmez — kritik sezgi:** Loglar tek tek olayları anlatır ama aralarındaki **nedensellik ve zamanlamayı** kaybeder. Beş servise dağılmış bir istekte, her servisin logu ayrı ayrı "iyi görünür"; ama toplam gecikme 3 saniyeyse suçlunun *hangisi* olduğunu loglar söylemez. Trace, bu boşluğu doldurur: span'lerin başlangıç/bitiş zamanları üst üste bindirilir ve darboğaz görsel olarak ortaya çıkar.
+
+**Sampling (örnekleme):** Her isteğin trace'ini saklamak maliyetli ve gereksizdir. **Head sampling** kararı en başta verir (örneğin isteklerin %10'unu izle); **tail sampling** ise trace tamamlandıktan sonra karar verir — "yavaş veya hatalı olanları her zaman sakla, hızlı-başarılıları seyrek sakla". Kenar durum: sampling kararı **propagation ile taşınmalıdır**, yoksa bir servis izlerken diğeri atlar ve trace yarım kalır.
+
+**Sık karışan nokta — span attribute vs event vs log:** **Attribute** span'e iliştirilen anahtar-değer bilgidir (`http.status=500`). **Span event** span içinde zaman damgalı bir işaret ("cache miss oldu"). Uygulama logu ise ayrı akıştır ama `trace_id` ile bu span'e bağlanır. Üçünü karıştırmak yaygın bir hatadır; kaba kural: sayısal/etiket bilgi → attribute, "şu an şu oldu" → event, uzun serbest metin → log.
+
 ## ▶️ Canlı Örnek: Minik tracer ile span ağacı
 
 OTel tarayıcıda çalışmaz; ama mantığı saf Python ile birebir kurabiliriz. Bir context manager (bağlam yöneticisi) ile span'leri açıp süreleri ölçüyor, sonra ağacı yazdırıyoruz.
@@ -112,11 +120,11 @@ uv pip install sentry-sdk
 </Callout>
 
 ## 🔬 Adım adım (bir trace'i okuma)
-1. **Kök span'i bul:** İsteğin tamamını temsil eder; toplam süreyi verir.
-2. **Çocuk span'lere in:** Hangi alt işlem ne kadar sürmüş? Ağaçta en uzun dalı ara.
-3. **Boşlukları gör:** Span'ler arası ölçülmemiş süre, gözden kaçan bir adım (örn. ağ bekleme) demektir.
-4. **trace_id ile loglara geç:** Aynı trace_id'li logları çek; "ne oldu" detayını oradan oku.
-5. **Tekrarlayan deseni yakala:** Aynı sorgu 50 kez mi çağrılıyor? (N+1 problemi) Trace bunu çıplak gösterir.
+1. **Kök span'i bul:** İsteğin tamamını temsil eder; toplam süreyi verir. Bu, kullanıcının gerçekten beklediği süredir — teşhis hep buradan başlar.
+2. **Çocuk span'lere in:** Hangi alt işlem ne kadar sürmüş? Ağaçta en uzun dalı ara. **Seri mi paralel mi** olduğuna dikkat et: yan yana (üst üste binen) span'ler eşzamanlı çalışır; art arda dizilenler birbirini bekler, asıl gecikme oradadır.
+3. **Boşlukları gör:** Span'ler arası ölçülmemiş süre, gözden kaçan bir adım (örn. ağ bekleme, kuyrukta bekleme, GC duraklaması) demektir. Toplam süre çocuk span'lerin toplamından büyükse arada donatılmamış bir iş var.
+4. **trace_id ile loglara geç:** Aynı trace_id'li logları çek; "ne oldu" detayını oradan oku. Hatalı span'i `status=error` ile filtreleyip doğrudan o an basılan log satırına atla.
+5. **Tekrarlayan deseni yakala:** Aynı sorgu 50 kez mi çağrılıyor? (N+1 problemi) Trace bunu çıplak gösterir — aynı ada sahip, ardışık, kısa span'lerin uzun bir dizisi klasik N+1 imzasıdır.
 
 ## ⚠️ Sık Hatalar
 
@@ -142,6 +150,10 @@ uv pip install sentry-sdk
   hintOnFail={`def en_yavas_span(spanlar):\n    if not spanlar:\n        return None\n    return max(spanlar, key=lambda s: s["bitis"] - s["baslangic"])["ad"]`}
   solution={`def en_yavas_span(spanlar):\n    if not spanlar:\n        return None\n    return max(spanlar, key=lambda s: s["bitis"] - s["baslangic"])["ad"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir ROS 2 tabanlı otonom robotta bir "hedefe git" komutu şu düğüm zincirinden geçer: `lidar_driver → perception → planner → controller → motor_driver`. Uçtan uca gecikme (algıdan tekere) gerçek-zamanlı kontrolde kritiktir; 200 ms'lik bir gecikme bir engelle çarpışma demek olabilir. Distributed tracing tam olarak bu zincire uygulanır: her düğüm bir **span** açar, ROS mesajının header'ındaki `frame_id`/timestamp bir **trace_id** gibi davranarak bağlamı düğümler arası taşır (**context propagation** — mesajı yeniden yayınlarken bu kimliği kaybedersen izlem kopar). Trace ağacına bakınca "gecikme `perception`'da mı yoksa `planner`'da mı?" sorusunu saniyede yanıtlarsın — tıpkı web'de N+1 sorgu yakalamak gibi, burada "her frame'de yeniden hesaplanan pahalı bir dönüşüm" desenini yakalarsın. Dikkat: span attribute'una ham kamera görüntüsü veya konum verisi (PII olabilir) koyma; yalnızca `latency_ms`, `frame_id` gibi hafif etiketler ekle — aynı loglardaki secret kuralı gibi.
+</Callout>
 
 ## 📝 Özet
 - **Span** tek iş parçası, **trace** aynı isteğin tüm span ağacı; ortak **trace_id** ile bağlanır

@@ -35,6 +35,11 @@ Bazen "aynı anda tek bir işlem" gerekir; bunun için **distributed lock** (da�
 - **Kilit fencing token'sız güvensizdir:** Her kilide artan bir **fence token** verip korunan kaynağın eski token'lı yazmayı reddetmesi gerekir.
 - Genel kural: Mümkünse kilitten kaçın; atomik tek-adım (INCR/Lua/DB unique) çoğu zaman daha güvenlidir.
 
+### Sliding window'un iki çeşidi ve zaman kaynağı sorunu (derinlik)
+"Kayan pencere" iki farklı şekilde uygulanır ve maliyet/doğruluk dengeleri farklıdır. **Sliding window log:** her isteğin zaman damgasını sakla, pencereden eskiyeni at, kalanı say — **tam doğru** ama her istek başına liste tutmak pahalı (hafıza). **Sliding window counter:** mevcut ve önceki sabit pencerenin sayaçlarını **ağırlıklı** harmanla — çok ucuz, pratikte yeterince doğru; production'da en yaygını budur.
+
+**Sık karışan nokta — hangi saat?** Dağıtık rate limit'te "şimdi" tehlikeli bir kelimedir: her uygulama kopyasının saati birbirinden **kayabilir** (clock skew). Pencere sınırını her kopyanın kendi `time.time()`'ına göre hesaplarsan, sınırlar tutmaz. Çözüm: zamanı da **Redis'ten** al (`TIME` komutu) ya da pencereyi Lua script içinde tek bir yerde belirle — böylece tüm kopyalar **aynı saati** kullanır. Ayrıca `INCR` + ayrı `EXPIRE` iki komutsa, ilk `INCR`'den sonra süreç ölürse anahtar **TTL'siz** kalıp sonsuza sayabilir; bu yüzden ikisini tek atomik Lua adımında yap.
+
 ## 📄 Canlı Örnek (token bucket — tek süreç sezgisi)
 
 Token bucket mantığını saf Python ile görelim (gerçek Redis yok; algoritmanın sezgisi). Zaman dışarıdan veriliyor.
@@ -70,6 +75,7 @@ for t in zamanlar:
 4. **Anahtarı tanımla:** `rate:{kullanici_id}` veya `rate:{ip}:{dakika}` gibi; pencereyi anahtara/TTL'e göm.
 5. **Aşımı düzgün reddet:** `429 Too Many Requests` dön ve `Retry-After` başlığı ver.
 6. **Kilitten kaçın:** Mümkünse Redlock yerine atomik sayaç kullan; kilit şartsa **fence token** ekle.
+7. **Tek saat kullan:** Pencere zamanını her kopyanın yerel saatinden değil, tek bir kaynaktan (Redis `TIME` / Lua içi) al; clock skew sınırı bozar.
 
 <Callout type="ipucu">
 **Pro Mod:** Üretimde `uv pip install redis` ile bağlanıp sliding-window'u tek atomik Lua script'le uygularsın: script `redis.call('INCR', key)` yapar, ilk kez ise `EXPIRE` koyar, sayaç limiti aşarsa 0 döner. Tek round-trip + tam atomiklik. Gateway seviyesinde (nginx `limit_req`, Envoy ratelimit servisi) de yapılabilir; uygulama içi ile birlikte katmanlı savunma kurulur.
@@ -99,6 +105,10 @@ for t in zamanlar:
   hintOnFail={`if jeton >= 1: return (jeton - 1, True); return (0, False)`}
   solution={`def iste(jeton):\n    if jeton >= 1:\n        return (jeton - 1, True)\n    return (0, False)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **CAN bus** üzerinde birden çok kontrolcünün (ECU) ortak bir motor sürücüye setpoint komutu gönderdiğini düşün. Bus'ın bir **bant genişliği tavanı** vardır; herkes istediği hızda komut basarsa bus doyar (saturation), kritik mesajlar (fren, acil dur) gecikir. İşte burada **token bucket** birebir uygulanır: her düğüme "saniyede en fazla N komut" jetonu ver — patlamalara (burst) izin ver ama ortalama hızı bus'ın kaldıracağı seviyede tut. Tek düğümde bu kolaydır (yerel sayaç), ama **birden çok düğüm ortak bir aktüatörü** paylaşıyorsa, "sayaç nerede tutulacak?" sorusu aynen çıkar — paylaşılan durum ya bir master düğümde ya da paylaşılan bellekte **atomik** güncellenmeli; iki ECU aynı anda "son jetonu" alırsa aktüatöre çelişen komut gider. Zaman kaynağı sorunu da gerçektir: düğümlerin saatleri kayarsa (senkronize edilmemiş osilatörler), pencere hesabı tutmaz — bu yüzden gömülü ağlarda ortak bir zaman referansı (örn. CAN üzerinden senkronizasyon) kullanılır.
+</Callout>
 
 ## 📝 Özet
 - **Rate limiting:** kullanıcı/IP başına süre içinde istek sınırı; kötüye kullanım, DDoS, maliyet kontrolü

@@ -118,6 +118,14 @@ CMD ["gunicorn", "app:app", \
      "--access-logfile", "-"]
 ```
 
+Bu Dockerfile'ın üç kritik kararını açalım, çünkü kopyalanıp geçilen ama **neden** öyle olduğu anlaşılmayan yerler bunlar.
+
+**tini ve PID 1 sorunu:** Bir konteynerde ilk çalışan süreç **PID 1** olur ve PID 1'in Linux'ta iki özel görevi vardır: sinyalleri (SIGTERM gibi) uygun şekilde iletmek ve **zombie** (sahipsiz kalmış) alt süreçleri temizlemek. Ama gunicorn ya da python doğrudan PID 1 olursa bu görevleri tam yapmaz — `docker stop` gönderdiğin SIGTERM worker'lara ulaşmayabilir, kapanış 10 saniye bekleyip **SIGKILL ile zorla** kesilir. `ENTRYPOINT ["tini", "--"]` araya minik bir "doğru PID 1" koyar: tini sinyalleri gunicorn'a **iletir**, o da worker'lara graceful iletir. `--graceful-timeout 30`, worker'lara "işlemekte olan isteği bitir, sonra kapan" için 30 saniye tanır.
+
+**Non-root neden sayısal UID?** `useradd --uid 10001` ile kullanıcıyı **isimle değil sayıyla** (`USER 10001`) çalıştırmamız bilinçli. Kubernetes gibi ortamlar `runAsNonRoot` politikasını **sayısal UID** üzerinden doğrular; isimle (`USER app`) yazarsan orkestratör "bu gerçekten root değil mi?" sorusunu ad çözümlemeden yanıtlayamaz. Ayrıca `--no-create-home`, gereksiz bir ev dizini katmanı yaratmaz — küçük imaj disiplini.
+
+**COPY --from=builder /install /usr/local inceliği:** builder'da `pip install --prefix=/install` ile paketleri tek bir taşınabilir dizine topladık; final aşamaya sadece onu kopyalıyoruz. Böylece `gcc`, pip cache, build araçları final imaja **hiç girmez** — multi-stage'in tüm kazancı bu tek satırda.
+
 ## 🧩 Parça 5: Build, tara, çalıştır
 
 ```bash
@@ -145,6 +153,13 @@ docker logs api          # gunicorn worker'larin graceful kapandigini gor
 <Callout type="ipucu">
 **Pro Mod:** Bu adımlar tarayıcıda çalışmaz; `docker` + `trivy` kurulu bir makinede dene. CI'da (GitHub Actions) `build` → `trivy --exit-code 1` → `push` sırası, **kritik açıklı imajın** asla registry'ye gitmemesini garanti eder.
 </Callout>
+
+Çalıştırma satırındaki sertleştirme bayrakları birbirini tamamlayan **savunma katmanları**dır; her biri farklı bir saldırı yolunu kapar:
+- `--read-only` kök dosya sistemini **salt-okunur** yapar; sızan bir saldırgan imaja kalıcı kabuk (webshell) yazamaz. Uygulamanın gerçekten yazması gereken yerler (`/tmp`) için `--tmpfs /tmp` ile geçici, RAM tabanlı bir alan verilir — kapanınca uçar.
+- `--cap-drop=ALL` Linux **capability**'lerini (ham sokete bağlanma, sistem saatini değiştirme, başka süreçleri izleme gibi ayrıcalıklar) tümüyle düşürür. Çoğu web servisi hiçbirine ihtiyaç duymaz; "hepsini at, gereken olursa tek tek geri ekle" (least privilege) doğru yaklaşımdır.
+- `--security-opt=no-new-privileges`, konteyner içindeki hiçbir sürecin `setuid` gibi hilelerle **ayrıcalık yükseltmesini** (privilege escalation) engeller — non-root kullanıcının sonradan root'a sıçramasını imkânsız kılar.
+
+Bu üçlü, non-root `USER` ile birleşince "derinlemesine savunma" (defense in depth) oluşturur: bir katman aşılsa bile diğerleri saldırganı kısıtlar.
 
 ## ✅ Kontrol Listesi
 Aşağıdaki simülasyon, imajının "üretime hazır mı?" checklist'ini puanlar.
@@ -186,6 +201,10 @@ else:
 
 <Callout type="uyari">
 **`/health` ve `/ready`'yi karıştırmak:** `/health` (liveness) sadece "süreç ayakta mı" der; `/ready` (readiness) bağımlılıklar hazır mı diye bakar. İkisini aynı yapmak, daha açılmamış pod'a trafik gönderilmesine yol açar.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu imajın FastAPI servisini bir fabrika sahasında **makine/robot kontrol veya telemetri API'si** olarak çalıştırdığını düşün — PLC'lerden veri toplayan, operatöre durum sunan, hat üstündeki bir kenar sunucusunda. Checklist'in her maddesi burada somut bir OT (operasyonel teknoloji) güvenlik/güvenilirlik gereksinimine karşılık gelir. **Graceful shutdown** (SIGTERM → 30 sn) kritiktir: orkestratör bir güncelleme yayınlarken ya da pod'u küçültürken, **işlenmekte olan bir komut isteği yarıda kesilmemeli** — bir aktüatör hareketi ortasında süreç öldürülürse makine tanımsız durumda kalır; tini'nin sinyali doğru iletmesi temiz kapanış (ve gerekirse e-stop) dizisini garantiler. **Non-root + read-only + cap-drop**, sahaya (üretim ağına) bağlı bir kontrol düğümünün saldırı yüzeyini daraltır — IT/OT sınırında bir konteynerin ele geçirilip PLC ağına sıçraması gerçek bir tehdittir. **HEALTHCHECK/`/health`-`/ready` ayrımı**, henüz sensör bağlantısını kurmamış bir düğüme komut yönlendirilmesini engeller. **Trivy `--exit-code 1`** ise tedarik zinciri güvenliğidir: açıklı bir kütüphaneyle üretilmiş bir kontrol imajının sahaya inmesini CI'da durdurur. Kısacası "üretim-hazır imaj" checklist'i, mekatronik dağıtımda doğrudan **güvenli ve deterministik makine davranışı** demektir.
 </Callout>
 
 ## 📝 Özet

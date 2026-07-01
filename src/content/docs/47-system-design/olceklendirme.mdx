@@ -91,6 +91,13 @@ Temel formül:
 
 Bu "zarfın arkası hesabı" (back-of-the-envelope) kesin değildir; amacı büyüklük mertebesini görmektir: 2 sunucu mu yeter, 200 mü?
 
+**Little's Law (derinlik):** Kapasiteyi tek formülle sağlamlaştırabilirsin: `eşzamanlı_iş = varış_hızı × ortalama_süre`. Saniyede 100 istek geliyor ve her istek ortalama 0.2 sn sürüyorsa, her an `100 × 0.2 = 20` istek "içeride"dir — yani en az 20 eşzamanlı işleme kapasiten (worker/bağlantı) olmalı. İstek süresi 1 sn'ye çıkarsa aynı trafikte 100 eşzamanlı iş birikir. Bu yüzden **gecikmeyi düşürmek**, kapasiteyi kabaca büyütmekle aynı kapıya çıkar.
+
+### Yatay ölçeğin ön koşulları ve sharding'in bedeli
+Yatay ölçek bedava değildir; iki ön koşulu vardır. (1) **Stateless olmak:** İstek herhangi bir makineye gidebilmeli, yani oturum/durum sunucuda değil paylaşılan katmanda (Redis/DB) durmalı. (2) **Cross-shard sorgunun pahalı olduğunu bilmek:** Veriyi `kullanici_id`'ye göre böldüysen, "tüm kullanıcılar arası şu raporu çıkar" sorgusu **her shard'a** gidip sonuçları birleştirmeyi gerektirir — yavaş ve karmaşık. Shard anahtarını **en sık yaptığın sorguya** göre seç.
+
+**Sık karışan nokta — `hash % N` ile yeniden bölme (resharding):** Basit modulo ile shard seçersen, bir shard **eklediğinde** (`N` değişince) neredeyse **tüm** anahtarların hedefi değişir → devasa veri taşıma ve cache invalidation fırtınası. Çözüm **consistent hashing**: shard ekleyince yalnızca komşu dilimin anahtarları taşınır, gerisi yerinde kalır.
+
 ## 📄 Örnek (kavramsal)
 
 Sharding anahtarının nasıl shard seçtiğini saf Python ile görelim:
@@ -128,7 +135,8 @@ print(f"Gereken sunucu: {int(gereken_sunucu)}")`} />
 2. **Veriyi parçala (sharding):** Veriyi bir anahtara göre shard'lara böl; her sunucu yükün bir kısmını taşısın.
 3. **Statik içeriği CDN'e koy:** Resim/video/CSS gibi değişmeyen dosyaları kullanıcıya yakın kenar sunucularda tut.
 4. **Ani yükü kuyrukla düzleştir:** İstekleri kuyruğa al, işçiler kendi hızlarında işlesin; sunucu boğulmasın.
-5. **Önce hesapla:** Kapasite tahmini (RPS, depolama) ile kaç sunucu/disk gerektiğini kabaca çıkar.
+5. **Önce hesapla:** Kapasite tahmini (RPS, depolama) ile kaç sunucu/disk gerektiğini kabaca çıkar; Little's Law ile eşzamanlı iş sayısını doğrula.
+6. **Yeniden bölmeyi ucuzlat:** `hash % N` yerine consistent hashing kullan; shard anahtarını en sık sorguna göre seç, cross-shard sorgudan kaçın.
 
 <Callout type="ipucu">
 **Pro Mod:** Gerçek dünyada kuyruk için RabbitMQ/Kafka/SQS, CDN için Cloudflare/CloudFront, sharding için veritabanının yerleşik desteği (örneğin MongoDB sharding) kullanılır. Kavram her yerde aynıdır: **böl, dağıt, tamponla**. Yerel deneme için: `uv pip install celery redis` ile basit bir kuyruk-işçi kurulumu denenebilir.
@@ -158,6 +166,10 @@ print(f"Gereken sunucu: {int(gereken_sunucu)}")`} />
   hintOnFail={`tepe_rps = gunluk_istek / 86400 * tepe_carpani; return math.ceil(tepe_rps / sunucu_rps)`}
   solution={`import math\n\ndef gereken_sunucu(gunluk_istek, tepe_carpani, sunucu_rps):\n    tepe_rps = gunluk_istek / 86400 * tepe_carpani\n    return math.ceil(tepe_rps / sunucu_rps)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** **Kuyruk ile yük dengeleme** (queue-based load leveling), gömülü sistemlerin kalbindeki **ISR ↔ ana döngü** deseninin ta kendisidir. Yüksek frekanslı bir sensör kesme (ISR) örnekleri çok hızlı üretir; onları anında işlemeye kalkarsan ISR uzar ve gerçek-zaman bozulur. Çözüm: ISR örneği bir **ring buffer**'a (dairesel tampon = kuyruk) yazar, daha yavaş çalışan ana işleme görevi kendi hızında tüketir — üretici ve tüketici böyle **ayrıştırılır** (decoupling). **Kapasite tahmini** burada birebir hesaptır: `örnek_hızı × işleme_süresi` (Little's Law) ile tamponun kaç örnek tutması gerektiğini bulursun; yanlış hesaplarsan tampon taşar (**buffer overrun**) ve örnek kaybedersin — tam da "kuyruğu sınırsız sanmak" hatasının donanım hâli. Çok sayıda cihazın telemetrisini toplarken **sharding** de gerçektir: veriyi `cihaz_id`'ye göre bölersen ölçeklenir, ama "tüm filo ortalaması" gibi cross-shard sorgular pahalıdır — anahtarı en sık sorguna göre seç.
+</Callout>
 
 ## 📝 Özet
 - **Ölçeklendirme:** artan yükü kaldırmak için kapasite ekleme; gerçek büyük sistemler **yatay** (daha çok makine) ölçeklenir

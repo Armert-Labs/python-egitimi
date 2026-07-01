@@ -27,6 +27,12 @@ Yük testi projesinin temel kavramları:
 - **Knee point (diz noktası):** Yükü artırırken gecikmenin **aniden** dikleştiği eşik — kapasitenin pratik sınırı.
 - **Profiling (profilleme):** Darboğazın **nerede** olduğunu (CPU, I/O, yavaş sorgu, kilit) ölçen analiz. **Önce ölç, sonra optimize et.**
 
+Bu kavramların altında yatan tek ilke şudur: **kapasite tahminle değil, ölçümle bilinir.** İnsan sezgisi performans konusunda neredeyse her zaman yanılır — darboğazın "şu döngüde" olduğunu düşünürsün, ölçtüğünde I/O ya da DB kilidinde çıkar. Bu yüzden yük testinin tüm disiplini "hisset" değil, "ölç, değiştir, yeniden ölç"tür.
+
+En sık ihmal edilen ayrım **ortalama ile yüzdelik (percentile) farkıdır**. Ortalama gecikme, birkaç çok yavaş isteği (tail latency — kuyruk gecikmesi) çoğunluğun içinde eritir ve seni yanıltır. 20 isteğin 18'i 40 ms, 2'si 900 ms ise ortalama "makul" görünür ama kullanıcıların %10'u berbat deneyim yaşıyordur. **p95/p99** tam da bu kuyruğu görünür kılar: "kullanıcıların %99'u şu süreden hızlı yanıt aldı." Kararı her zaman yüzdeliklerle ver, ortalamayla değil — çünkü en değerli (en aktif) kullanıcılar genelde o kuyrukta olanlardır.
+
+**Little Yasası** (`L = λ × W`) darboğazı **daha ölçmeden** hesaplamanı sağlar: eğer 200 RPS geliyorsa ve her istek ortalama 50 ms sürüyorsa, sistemde sürekli 10 eşzamanlı iş vardır. DB bağlantı havuzun bu sayının altındaysa (örneğin 5), fazladan istekler havuz için **kuyruğa** girer ve p95/p99 patlar. Bu hesap, ölçüme başlamadan "nereye bakacağını" söyler. Bir kavram karışması: throughput (RPS, sistemin debisi) ile latency (tek isteğin süresi) **ters ilişkili değildir** — sistem doygunluğa (diz noktası) ulaşana kadar RPS artarken latency sabit kalabilir; diz noktasından sonra RPS artmaz ama latency dikey fırlar. Asıl aradığın nokta işte bu **diz noktasıdır**.
+
 ## 📄 Yük Testi Aracı (statik — locust, tarayıcıda çalışmaz)
 Yük üreten araçlar (Locust, k6) gerçek ağ ve hedef servis ister. Tipik bir Locust senaryosu:
 
@@ -104,6 +110,10 @@ Little Yasası darboğazı **önceden** gösterir: 200 RPS × 0.05 sn = 10 eşza
 8. **Tekrarla:** SLO karşılanana kadar 4-7 arası adımları döndür. Her tur tek darboğaz.
 9. **Raporla:** Önce/sonra grafiklerini, bulunan darboğazları ve yapılan düzeltmeleri yaz.
 
+Bu döngünün en kritik kuralı 6. adımdadır: **tek seferde tek değişiklik.** Aynı anda pool'u büyütüp, index ekleyip, önbellek koyarsan ve p95 düşerse — hangisinin işe yaradığını **asla** bilemezsin, hatta biri iyileştirirken öteki gizlice kötüleştirmiş olabilir. Bilimsel yöntemin ta kendisi: bir değişken değiştir, ölç, karşılaştır. İyileşme yoksa değişikliği **geri al** (7. adım), yoksa gereksiz karmaşıklık birikir.
+
+İki incelik daha var. Birincisi, 2. adımdaki **baseline** (yüksüz ölçüm) olmadan hiçbir iyileşmeyi kanıtlayamazsın — "p95 300 ms" iyi mi kötü mü, ancak yüksüz halin (diyelim 40 ms) yanında anlam kazanır. İkincisi, ölçüme başlamadan bir **ısınma (warmup) turu** şart: ilk istekler önbellek boş, bağlantı havuzu soğuk, JIT/derleme henüz olmamışken gelir ve anormal yavaştır; bu ilk-istek yavaşlığını ölçüme karıştırırsan, var olmayan bir darboğaz kovalarsın. 5. adımdaki **profille** kuralı da aynı disiplinin uzantısıdır: darboğaz neredeyse hiçbir zaman tahmin ettiğin yerde değildir; profiler olmadan optimize etmek, karanlıkta doğru duvarı boyamaya çalışmaktır.
+
 ## 📋 Kontrol Listesi
 
 ```text
@@ -129,6 +139,10 @@ Little Yasası darboğazı **önceden** gösterir: 200 RPS × 0.05 sn = 10 eşza
 
 <Callout type="uyari">
 **Profillemeden optimize etmek:** "Herhalde şu döngü yavaştır" deyip rastgele kod hızlandırmak zaman kaybıdır — darboğaz çoğu zaman beklediğin yerde değildir (genelde I/O, DB, kilit). **Önce ölç (profille), sonra düzelt.** Isınma (warmup) turu olmadan ölçmek de ilk-istek yavaşlığını sonuca karıştırır.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Yük testi ve darboğaz analizinin mekatronik karşılığı, bir **gerçek-zaman kontrol döngüsünün** ya da bir **ROS düğümünün** zamanlama bütçesini ölçmektir. Bir denetleyici (örneğin 1 kHz'de çalışan bir PID) her döngüde sensörü okumalı, hesabı yapmalı ve aktüatöre komut yazmalı — hepsi **1 ms içinde**. Buradaki "throughput" döngü frekansı, "latency" ise sensör-okuma-to-aktüatör-komut gecikmesidir. En kritik metrik ortalama değil, **p99 gecikme = jitter**tir: kontrol döngüsünün %99'u deadline'a yetişse bile, arada bir kaçırılan deadline (bir I2C okumasının takılması, bir kilidin beklenmesi) sistemi kararsızlaştırabilir; gerçek-zaman sistemlerinde önemli olan **en kötü durum**, ortalama değil. **Little Yasası** burada da geçerlidir: gelen sensör mesajı hızı × işleme süresi, ihtiyaç duyduğun **callback thread / worker** sayısını verir — yetersizse mesaj kuyruğu (ROS message queue) birikir ve düğüm geride kalır. **Diz noktası** ise döngünün deadline kaçırmaya başladığı frekanstır: 1 kHz'de sorunsuz çalışan bir döngü 5 kHz'de çuvallayabilir; pratik kontrol frekansı bu ölçümle bulunur. locust/k6 tarayıcıda çalışmaz (statik); ölçüm ve Little Yasası hesabını numpy ile çalıştırdık.
 </Callout>
 
 ## 📝 Özet

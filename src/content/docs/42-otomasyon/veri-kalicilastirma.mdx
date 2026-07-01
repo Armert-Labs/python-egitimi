@@ -29,6 +29,8 @@ Veriyi kazımak işin **yarısıdır**; diğer yarısı onu **doğru kaydetmek**
 - **Idempotency:** Aynı veriyi iki kez yazmaya çalışsan da sonuç **bir** kayıt. SQLite'ta `PRIMARY KEY`/`UNIQUE` + `INSERT OR IGNORE` (veya `ON CONFLICT`) ile sağlanır.
 - **Artımlı (incremental) kazıma:** Her seferinde her şeyi baştan çekmek yerine, **en son nereye kaldığını** hatırlayıp sadece **yeni** olanı al. Hem hızlı hem siteye saygılı.
 
+**Hangi biçimi ne zaman?** Veriyi bir kez üretip Excel'de açacaksan CSV; bir API'ye veya uygulamaya besleyeceksen JSON; **sorgulamak, güncellemek, kısıt (UNIQUE) uygulamak** istiyorsan SQLite. Idempotency'nin iki dişlisi vardır: (1) çakışmayı **atla** — `INSERT OR IGNORE`, değişmeyen referans veri için; (2) çakışmada **güncelle** — `ON CONFLICT(id) DO UPDATE SET ...`, fiyat/stok gibi değişen alan için. Artımlı kazımada ise bir **su işareti** (watermark) tutarsın: en büyük işlenmiş `id` ya da en son `zaman`; sonraki turda sorguya `WHERE id > :watermark` koyup yalnızca yeniyi çekersin.
+
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):** `csv`, `json`, `sqlite3` üçü de Python ile **birlikte gelir** — ekstra kurulum gerekmez. Gerçek dosyaya yazmak yerine bu derste bellek-içi (`:memory:`) veritabanı ve `io.StringIO` kullanacağız; mantık birebir aynı.
 </Callout>
@@ -65,6 +67,8 @@ with open("urunler.json", "w", encoding="utf-8") as f:
 3. **Idempotent yaz:** `INSERT OR IGNORE` kullan — kayıt varsa sessizce atlar, yoksa ekler.
 4. **Tekrar çalıştır:** Botu yeniden çalıştırınca eski kayıtlar atlanır, sadece **yeniler** girer.
 5. **Artımlı ilerle:** "En son ne zaman/hangi id'ye kadar kazıdım?" bilgisini sakla; sonraki sefer oradan devam et.
+
+**Kenar durumlar:** Doğal (tek) bir kimlik yoksa — örneğin tekilliği iki alan birlikte belirliyorsa — `PRIMARY KEY (kaynak, tarih)` gibi bir **bileşik anahtar** kur. Kimlik olarak kırılgan bir alan (fiyat, başlık) seçme; bunlar değişir ve her değişimde "yeni kayıt" sanılıp idempotency bozulur — kararlı olan `url`/`id` seç. Ayrıca `INSERT OR IGNORE` çakışan satırı **güncellemez**: fiyat değiştiyse gözden kaçar. Değişen alanı yakalaman gerekiyorsa `ON CONFLICT ... DO UPDATE` şart.
 
 SQLite ile **idempotent yazmayı** canlı görelim. Aynı ürünü iki kez yazmaya çalışıyoruz; veritabanı çift kaydı reddediyor:
 
@@ -126,6 +130,19 @@ for satir in imlec.execute("SELECT url, ad, fiyat FROM urun ORDER BY url"):
   hintOnFail={`Mevcut url'leri bir kume topla: {k["url"] for k in kayitlar}; yeni["url"] icinde yoksa append et`}
   solution={`def tekil_ekle(kayitlar, yeni):\n    mevcut = {k["url"] for k in kayitlar}\n    if yeni["url"] not in mevcut:\n        kayitlar.append(yeni)\n    return kayitlar`}
 />
+
+<Exercise
+  id="42-otomasyon/veri-kalicilastirma/ex2"
+  prompt="yeni_olanlar fonksiyonu yaz: 'id' anahtarlı kayıt listesinden yalnızca id'si son_id'den BÜYÜK olanları (artımlı kazıma / watermark) döndür."
+  starterCode={`def yeni_olanlar(kayitlar, son_id):\n    # ...\n    pass`}
+  tests={`veri = [{"id": 1}, {"id": 2}, {"id": 3}]\nassert yeni_olanlar(veri, 1) == [{"id": 2}, {"id": 3}]\nassert yeni_olanlar(veri, 3) == []\nassert yeni_olanlar([], 0) == []`}
+  hintOnFail={`Liste kavrayisi kullan: sadece k["id"] > son_id olanlari sec -> [k for k in kayitlar if k["id"] > son_id]`}
+  solution={`def yeni_olanlar(kayitlar, son_id):\n    return [k for k in kayitlar if k["id"] > son_id]`}
+/>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **veri kaydedicinin** (datalogger) gömülü sürümü tam olarak bu derstir. Bir mikrodenetleyici sensör örneklerini SD karta/flash'a yazarken CSV'nin cazibesini bilir: satır-sütun, düz, `pandas`/Excel'de açılır. Ama sorgulanabilir kalıcılık ve **çift kayıt önleme** gerekince cihaz üstü SQLite devreye girer. İdempotent yazma burada donanımsal bir gerçeğe dayanır: kartın çıkıp takılması, **brown-out** (gerilim düşmesi kaynaklı reset) ya da yeniden başlatma sonrası aynı ölçüm bloğu tekrar işlenebilir; örneği `zaman_damgasi` birincil anahtarıyla yazarsan tekrar **yok sayılır**. Artımlı yaklaşım ise sınırlı flash yazma ömrünü (wear) korur: her turda her şeyi baştan yazmak yerine yalnızca **son su işaretinden** (watermark) sonraki yeni örnekleri eklersin.
+</Callout>
 
 ## 📝 Özet
 - Veri toplamanın **yarısı** kaydetmek; "yazdır"la bitmez

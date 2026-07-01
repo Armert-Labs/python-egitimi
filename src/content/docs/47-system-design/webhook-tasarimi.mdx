@@ -32,6 +32,13 @@ Saldırgan, ağdan yakaladığı **geçerli imzalı** bir isteği saatler sonra 
 ### Event sırası
 Webhook'lar **sırasız** gelebilir (retry, ağ). "güncellendi" olayı "oluşturuldu"dan önce gelebilir. Çözüm: olaydaki **sıra numarası/timestamp**'a bak; daha eski bir olay daha yeni durumun üzerine yazmasın.
 
+### Tam olarak neyi imzalarsın ve anahtar rotasyonu (derinlik)
+İmzanın gücü **neyi kapsadığındadır**. Yalnızca gövdeyi imzalarsan replay'e açık kalırsın; bu yüzden gönderen genelde `timestamp + "." + govde` gibi **birleşik bir dizeyi** imzalar. Böylece: (1) gövdenin tek biti değişse imza tutmaz (bütünlük), (2) timestamp imzaya dahil olduğu için saldırgan onu değiştirip "tazeleyemez" (replay koruması imzayla kilitlenir). Doğrulamada **önce** timestamp tazeliğini, **sonra** imzayı kontrol et.
+
+**Anahtar rotasyonu:** Gizli anahtar sızabilir ya da periyodik değiştirilir. Kesintisiz rotasyon için alıcı bir süre **iki anahtarı** (eski + yeni) birden kabul eder: gelen imzayı ikisiyle de dener, biri tutarsa geçerli sayar. Böylece anahtarı değiştirirken hiçbir olay düşmez.
+
+**Sık karışan nokta — imza HTTPS'in yerine geçmez:** HMAC imza kimliği ve bütünlüğü doğrular ama gövdeyi **şifrelemez**; araya giren biri içeriği okuyabilir. Gizlilik için taşıma yine **HTTPS/TLS** olmalı. İmza + TLS + tazelik birlikte tam korumadır; biri diğerinin yerini tutmaz.
+
 ## 📄 Canlı Örnek (HMAC imza üret/doğrula)
 
 Gövdeyi gizli anahtarla imzala ve **zaman-sabit** karşılaştırmayla doğrula.
@@ -66,6 +73,7 @@ Gövde tek karakter bile değişse imza tutmaz: imza hem **kimliği** hem **büt
 4. **Hızlı 2xx dön:** Ağır işi senkron yapma; olayı kaydedip hemen `200` dön, işlemeyi arka plana al (yoksa gönderen timeout görüp tekrar gönderir).
 5. **Sırayı koru:** Olayın sıra numarası/timestamp'ına bak; eski olay yeni durumu ezmesin.
 6. **Başarısızlığı yönet:** İşlenemeyen olayı bir DLQ/tabloya al; gönderenin retry'ına güvenirken kendi tarafında da iz bırak.
+7. **Doğru şeyi imzala, rotasyona hazır ol:** `timestamp + govde`'yi birlikte imzala (replay'i imzaya kilitle); anahtar değişiminde bir süre eski+yeni anahtarı birden kabul et. İmzayı HTTPS'in yerine koyma.
 
 <Callout type="ipucu">
 **Pro Mod:** Webhook alıcısı internete açık bir HTTP uç noktasıdır (FastAPI/Flask), tarayıcıda çalışmaz. Yerelde test için `uv pip install fastapi uvicorn` ile bir `POST /webhook` yaz; dışarıdan erişim için `ngrok http 8000` ile tüneli aç. Stripe CLI'nin `stripe listen --forward-to localhost:8000/webhook` komutu gerçek imzalı test olayları gönderir.
@@ -95,6 +103,10 @@ Gövde tek karakter bile değişse imza tutmaz: imza hem **kimliği** hem **büt
   hintOnFail={`if olay_id in islenen: return "TEKRAR"; islenen.add(olay_id); return "ISLENDI"`}
   solution={`def al(islenen, olay_id):\n    if olay_id in islenen:\n        return "TEKRAR"\n    islenen.add(olay_id)\n    return "ISLENDI"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **IoT aktüatörünün** (uzaktan komut alan bir vana, kilit veya motor sürücü) MQTT/HTTP üzerinden komut alması, güvenli webhook tasarımının en kritik hâlidir — çünkü burada sahte bir mesaj **fiziksel** sonuç doğurur. Uç nokta ağa açık olduğundan, imzalamazsan bir saldırgan sahte "**vanayı aç**" veya "**kilidi aç**" komutu gönderip fiziksel zarar verebilir. Bu yüzden cihaz, motoru sürmeden **önce** komutun **HMAC imzasını** gizli anahtarla doğrular ve karşılaştırmayı `compare_digest` ile **zaman-sabit** yapar (timing attack yüzeyi donanımda da vardır). **Replay koruması** hayatidir: saldırgan geçerli imzalı bir "kapıyı aç" komutunu yakalayıp saatler sonra tekrar oynatabilir — imzalanan gövdeye **timestamp + nonce** koyup "eski/tekrarlanan komutu reddet" kuralı bunu engeller. **Idempotency** de gerçek: kaybolan ACK yüzünden tekrar gelen "1 tur döndür" komutu, komut sıra numarasıyla korunmazsa aktüatörü iki kez sürer. Kısacası: imzasız komuta asla motor sürme.
+</Callout>
 
 ## 📝 Özet
 - **Webhook:** üçüncü parti, olay olunca senin URL'ine POST atar (polling'in tersi, anlık ve verimli)

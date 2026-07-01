@@ -39,6 +39,16 @@ Log/metric/trace üretmenin **satıcı-bağımsız standardı**. Kodunu OTel ile
 ### Cardinality patlaması (en pahalı tuzak)
 Bir metriğin her **etiket kombinasyonu** ayrı bir zaman serisi yaratır. Seri sayısı, etiketlerin değer sayılarının **çarpımıdır**. `endpoint` (10) × `user_id` (1.000.000) × `request_id` (sonsuz) = milyarlarca seri → bellek ve fatura patlar. Kural: metrik etiketine **yüksek-kardinaliteli** (user_id, request_id, email) alan **koyma**; onlar **log/trace**'e gider, metriğe değil.
 
+### Hangi soru için hangi sinyal? (derinlik)
+Üç sinyal rakip değil, **katmanlıdır** — teşhis genelde soldan sağa akar:
+- **Metric** → "**Bir sorun var mı?**" Ucuz, sürekli, tüm trafiği kapsar; alarmı buradan kurarsın (hata oranı yükseldi mi).
+- **Trace** → "**Nerede?**" Yavaşlığın hangi serviste/adımda olduğunu gösterir.
+- **Log** → "**Neden?**" O adımın içindeki tam bağlamı (istisna, parametre) verir.
+
+Metrik "yangın var" der, trace "3. katta" der, log "prizden çıktı" der. Üçünü **aynı ID** ile bağlarsan metrikten trace'e, trace'ten log'a tek tıkla inersin.
+
+**Sık karışan nokta — trace sampling ve log maliyeti:** Her isteği tam trace'lemek pahalıdır; production'da **sampling** yapılır (örn. %1) — ama **hataları ve yavaşları her zaman** örnekle (tail-based sampling), yoksa asıl görmek istediğin anormal istek örneklenmeden kaybolur. Log tarafında da iki tuzak: (1) `DEBUG` seviyesini production'da açık bırakmak diski ve faturayı patlatır; (2) log'a **PII** (kişisel veri: e-posta, kart no) basmak yasal ihlaldir — hassas alanları maskele. Metrik yüksek-kardinaliteyi sevmez; **exemplar** ile bir metrik noktasına örnek bir trace_id iliştirip "bu p99 tepesi hangi isteğti?" bağını kurabilirsin.
+
 ## 📄 Canlı Örnek (yapısal log + correlation ID)
 
 Tek bir `request_id`'yi tüm log satırlarına bağlayan yapısal logger (saf Python).
@@ -67,6 +77,7 @@ istek_isle("req-abc-123")`} />
 4. **Etiketleri sınırla:** Metriğe düşük-kardinaliteli etiket (endpoint, status_code) koy; user_id/request_id'yi **asla**.
 5. **Trace ekle:** Servisler arası çağrıyı span'lerle sar; aynı trace_id ile log/metric'e bağla.
 6. **OTel ile standartla:** Kodu OpenTelemetry ile enstrümante et; arka uç (backend) seçimini sonraya bırak.
+7. **Akıllı örnekle, PII'yi maskele:** Trace'de hataları/yavaşları her zaman, gerisini örnekle; log'da PII basma, production'da DEBUG'ı kapat.
 
 <Callout type="ipucu">
 **Pro Mod:** Yerelde `uv pip install opentelemetry-api opentelemetry-sdk` ile başlarsın. Trace'leri **Jaeger** (`docker run jaegertracing/all-in-one`), metrikleri **Prometheus**, logları **Loki**'ye gönderir; hepsini **Grafana**'da tek ekranda birleştirirsin. Histogram için Prometheus'ta `histogram_quantile(0.99, ...)` ile p99 çıkarılır. Yüksek-kardinalite alanları (user_id) **exemplar** veya log olarak tut, metrik etiketi yapma.
@@ -96,6 +107,10 @@ istek_isle("req-abc-123")`} />
   hintOnFail={`sonuc = 1; for k in kardinaliteler: sonuc *= k; return sonuc`}
   solution={`def seri_sayisi(kardinaliteler):\n    sonuc = 1\n    for k in kardinaliteler:\n        sonuc *= k\n    return sonuc`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun/aracın **telemetri ve kara kutu** sistemi, gözlemlenebilirliğin fiziksel karşılığıdır. Bir hareket komutu; planlayıcı → kinematik → motor sürücü → enkoder geri besleme zincirinden geçer (tıpkı bir isteğin 5 servisten geçmesi gibi). Her adıma aynı **komut kimliğini** (correlation ID) basarsan, "3 numaralı eklem neden hedefi ıskaladı?" sorusunu uçtan uca dizersin. **Metric tipleri** doğrudan sensöre oturur: toplam çevrim sayısı = **counter**; anlık motor akımı/eklem sıcaklığı = **gauge**; kontrol döngüsü gecikmesi (jitter) dağılımı = **histogram** (p99 jitter kritiktir!). **Cardinality patlaması** burada da tuzaktır: metriğe `eklem_id` (6-7 değer) etiketi koymak sağlıklıdır, ama her komutun `komut_id`'sini metrik etiketi yaparsan seri sayısı patlar — o yüksek-kardinaliteli kimlik **log/trace**'e (rosbag kaydına) gider, metriğe değil. Yüksek frekanslı ham sensör verisini de her örneği göndererek değil, **örnekleyerek/özetleyerek** taşırsın — aynen trace sampling gibi.
+</Callout>
 
 ## 📝 Özet
 - **Observability** = bilmediğin soruları sonradan sorabilmek; üç ayak: **log + metric + trace**

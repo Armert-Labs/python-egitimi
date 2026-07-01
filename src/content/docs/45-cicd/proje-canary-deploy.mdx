@@ -27,6 +27,8 @@ Release akışını beş aşamada kuracağız:
 
 Çalıştırılabilir parçalarda (canary kademe motoru, sağlık kontrolü, rollback kararı) Python koşacağız. Alembic ve gerçek deploy aracı tarayıcıda çalışmaz → statik kod + Pro Mod.
 
+**Bu akıştaki kritik bağ — neden migration ve deploy iç içe:** Şema değişikliği ile kod dağıtımı ayrı ayrı güvenli olsa da **sırası** her şeydir. Eğer önce kodu canary'ye açıp sonra şemayı genişletirsen, yeni kod henüz var olmayan bir sütunu arar ve o %5'lik dilim çöker. Doğru sıra: önce **expand** (yeni sütunu ekle, eskiyi tut — geriye uyumlu), *sonra* kodu canary olarak aç. Ve **contract**'ı (eski sütunu silme) asla aynı release'e koymazsın; çünkü canary sırasında hâlâ hem eski hem yeni kod çalışıyordur ve eski kod eski sütuna ihtiyaç duyar. Bu iki-fazlı ayrım, "geri dönebilme" garantisini korur: canary bozulursa, şema hâlâ eski kodla uyumlu olduğu için rollback temizdir.
+
 ## 🧩 Parça 1 — Expand migration (statik Alembic)
 
 Release'in **release aşamasında**, yeni kod çalışmadan önce şemayı genişletiriz. Yalnızca **ekleyen** (geriye uyumlu) adım:
@@ -136,6 +138,10 @@ Güvenli bir deploy akışı kurarken şunları işaretle:
 - [ ] Eşik aşılınca **otomatik rollback** var mı?
 - [ ] Her migration'ın **downgrade**'i yazılı ve test edilmiş mi?
 - [ ] **Contract** yalnızca başarılı, stabil release sonrası mı çalışıyor?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunun **telemetri protokolünü** değiştirdiğini düşün: eskiden robotlar konumu tek bir `aci` alanıyla (derece) yolluyordu; artık daha hassas `aci_millirad` (milliradyan) alanına geçmek istiyorsun. Bu, tam bir expand-contract senaryosudur ve filo hiç susamaz. **Expand:** filoyu toplayan bulut servisinin şemasına `aci_millirad` alanını **eklersin**, eskisini tutarsın — eski firmware'li robotlar hâlâ `aci` yollar, servis bozulmaz. **Canary:** yeni firmware'i (her iki alanı da yazan) önce %5 robota OTA ile açar, telemetriyi izlersin — paket kayıp oranı, zaman damgası tutarlılığı, kontrol döngüsünün gerçek-zaman timing'i normal mi? Sağlıksa kademeli büyütürsün. **Rollback:** bir kademede robotların acil-dur sayısı ya da navigasyon hatası eşiği aşarsa, o dilim eski firmware'e döner — ve şema hâlâ eski `aci` alanını taşıdığı için geri dönüş sorunsuzdur. **Contract:** ancak tüm filo yeni firmware'de stabil oturduğunda, *ayrı ve sonraki* bir release'te eski `aci` alanını silersin. Fiziksel bir filoda bu iki-fazlı disiplin lüks değil zorunluluktur: sensör verisi akışını bir an bile kesemezsin, çünkü o akış kontrol döngüsünü besler.
+</Callout>
 
 ## 📝 Özet
 - Güvenli deploy akışı = **expand migration → canary → izle → (büyüt veya rollback) → contract**

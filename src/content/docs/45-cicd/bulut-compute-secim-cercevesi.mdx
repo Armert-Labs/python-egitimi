@@ -47,6 +47,14 @@ Compute tek başına yetmez; çevresinde **yönetilen** (managed) servisler kull
 - **IAM** — *Identity and Access Management* (kimlik ve erişim yönetimi): "kim, neye, ne kadar erişebilir" kurallarıdır. **En az yetki** ilkesiyle her servise yalnızca gerekeni ver.
 - **VPC/subnet** — *Virtual Private Cloud* (özel sanal ağ): kaynaklarını dış dünyadan izole eden özel bir ağ; **subnet** onun alt bölmeleridir. Veritabanını çoğu zaman **özel** (internete kapalı) subnet'te tutarsın.
 
+### Seçimi zorlaştıran iki gizli faktör
+Tablo temiz görünür ama iki nüans kararı çoğu zaman belirler:
+
+- **Cold start** (soğuk başlangıç): Serverless ve sıfıra inen container'lar, uzun süre çağrılmayınca "uyur". İlk istek geldiğinde ortamın uyandırılması saniyeler alabilir — bu gecikme. Sürekli düşük gecikme kritikse (örn. gerçek-zamanlı kontrol arayüzü) ya "hep sıcak" bir minimum kopya tutarsın ya da container/VM'e kayarsın.
+- **Durum (state):** Serverless fonksiyonlar **durumsuzdur** — her çağrı sıfırdan başlar, hafızasında bir önceki çağrıdan iz kalmaz. Kalıcı bir şey (oturum, sayaç, biriken veri) tutman gerekiyorsa onu **dışarıda** (managed DB, Redis, object storage) saklarsın. Bu bir kısıt değil, buluta-uygun tasarımın temel kuralıdır: compute geçici, veri kalıcı katmanda.
+
+Maliyet modeli de üç seçenekte farklı düşünülür: VM **zamana** göre öder (açık kaldığı her saat), serverless **çağrı ve süreye** göre (kullanmazsan sıfır), managed container ikisinin arasında (aktif kopya sayısı × süre). "Ucuz olan" iş yükünün şekline bağlıdır — sabit yükte VM, ani/aralıklı yükte serverless kazanır.
+
 ## 🔬 Adım adım (compute seçim çerçevesi)
 1. **İş yükünü tanı:** Sürekli mi çalışıyor, yoksa olay-tetikli/ani mi? Uzun süren ağır iş mi?
 2. **Trafiği tahmin et:** Sabit/düşük mü, ani zirveli mi, sıfıra inip çıkıyor mu?
@@ -97,6 +105,10 @@ print(compute_oner(surekli=True,  ani_zirve=False, uzun_is=True,  tam_kontrol=Tr
   hintOnFail={`if not surekli and not uzun_is: return "serverless" — sonra return "container"`}
   solution={`def compute_sec(surekli, uzun_is):\n    if not surekli and not uzun_is:\n        return "serverless"\n    return "container"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sahada 500 tarım robotu var; her biri toprak nemi, GPS ve pil verisini buluta gönderiyor. "Kod nerede koşsun?" sorusu burada üç ayrı iş yüküne bölünür ve her biri farklı compute ister. (1) **Sürekli telemetri alımı** — robotlar 7/24 saniyede bir paket yolluyor: sabit, öngörülebilir yük → **managed container** (Cloud Run/ECS) dengeli seçimdir. (2) **"Pil %5'in altına düştü" alarmı** — seyrek, olay-tetikli, kısa iş → **serverless**; alarm gelmediğinde kuruş ödemezsin. (3) **Gece toplu rota optimizasyonu** — dakikalarca süren ağır hesaplama, özel GPU/kütüphane ihtiyacı → **VM**. Sensör verisinin kendisi ise compute'ta değil, yanındaki managed servislerde durur: ham telemetri **object storage**'a, işlenmiş ölçümler **managed DB**'ye (zaman serisi), robotlara gidecek komutlar **queue**'ya. Robot filosu tek "en iyi" mimariyle değil, iş yükünün şekline göre parçalanmış bir seçimle yönetilir.
+</Callout>
 
 ## 📝 Özet
 - Üç compute seçeneği: **VM** (tam kontrol, çok bakım), **managed container** (sadece imaj, otomatik ölçek), **serverless** (sadece fonksiyon, boşta ödeme yok)

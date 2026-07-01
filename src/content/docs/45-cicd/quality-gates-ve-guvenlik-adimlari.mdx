@@ -47,6 +47,12 @@ Mevcut bir CI hattı çoğu zaman sadece `pytest` çalıştırır. Ama testler g
 | Secret | gitleaks | Sızmış parola/anahtar |
 | Image | Trivy | Açıklı imaj paketi |
 
+### Neden dört ayrı güvenlik kapısı? (katmanlı savunma)
+İlk bakışta "hepsi güvenlik taraması, biri yetmez mi?" diye sorabilirsin. Yetmez — çünkü her biri **farklı bir katmana** bakar ve birinin göremediğini öteki yakalar. Bandit **senin yazdığın** koda bakar (`eval` kullanımı, sabit parola). pip-audit **başkalarının yazdığı** bağımlılıklara bakar — senin kodun kusursuz olsa da kullandığın bir kütüphanede açık olabilir. gitleaks **yanlışlıkla koda sızmış sırlara** bakar (git geçmişine gömülü bir token). Trivy ise **imajın taban katmanına**, yani işletim sistemi paketlerine bakar. Dört farklı risk yüzeyi, dört ayrı bekçi. Buna **defense in depth** (katmanlı savunma) denir: tek bir kapıya güvenmezsin, çünkü hiçbir tek araç her şeyi görmez.
+
+### Coverage eşiğinin ince yanı
+Coverage (kapsam) "testlerin kodun yüzde kaçını çalıştırdığını" ölçer — ama dikkat, **çalıştırmak** ile **doğru test etmek** aynı şey değildir. %100 coverage bile, hiç `assert` içermeyen testlerle elde edilebilir; kod "çalışır" ama doğruluğu kontrol edilmez. Yani coverage eşiği bir **alt sınırdır**, garantisi değil: "en az bu kadarı hiç test edilmemiş kalmasın" der. İyi bir mühendis eşiği bir taban olarak kullanır, testin *kalitesini* ayrıca düşünür.
+
 ## 📄 Pipeline'da kapılar (statik YAML, sadece okuma)
 
 Aşağıdaki workflow **tarayıcıda çalışmaz** ama bir quality gate'in iskeleti budur. Her adım bir kapıdır; biri patlarsa GitHub Actions hattı durdurur ve deploy job'ı hiç çalışmaz.
@@ -159,6 +165,10 @@ Yerelde geçiyorsa pipeline'da da büyük ihtimalle geçer — robotu beklemeden
   hintOnFail={`all(sonuclar.values()) tum kapilarin gecip gecmedigini verir; ayrica kapsam >= 80 kosulunu and ile birlestir`}
   solution={`def deploy_edilebilir(sonuclar, kapsam):\n    return all(sonuclar.values()) and kapsam >= 80`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun kontrol yazılımını CI'dan geçirdiğini düşün — burada quality gate mecazi bir "kalite" meselesi değil, doğrudan **fiziksel güvenlik** meselesidir. **Coverage eşiği** özellikle kritik olur: ters kinematik ya da acil-dur mantığı gibi güvenlik-kritik dallar test edilmemişse, o test edilmemiş dal sahada gerçek bir eyleyiciyi (aktüatör) beklenmedik şekilde sürebilir — koridorda 90° yerine 270° dönen bir eklem demektir. Bu yüzden hareket kodunda coverage eşiği taviz verilmez. **Bandit/statik analiz** (gömülü C tarafında MISRA benzeri kurallar) tamsayı taşması, bölü-sıfır ya da tanımsız davranış gibi kalıpları yakalar — bunlar bir kontrol döngüsünde ani bir NaN'e, o da motora giden çöp bir komuta dönüşebilir. **pip-audit/SCA** kullandığın seri protokol ya da sensör füzyon kütüphanesindeki bilinen bir açığı bulur. Zincirin mantığı aynı kalır: testler yeşil diye "yeter" deme — çünkü bir web uygulamasında hata bir 500 sayfasıdır, bir robotta ise hareket eden gerçek kütledir. Her kapı ayrı bir riski tutar ve hiçbiri atlanamaz.
+</Callout>
 
 ## 📝 Özet
 - **Quality gate:** deploy öncesi çalışan, **hepsi yeşil olmadıkça** hattı durduran kontrol kümesi

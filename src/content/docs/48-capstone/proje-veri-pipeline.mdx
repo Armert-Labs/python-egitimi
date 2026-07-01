@@ -30,6 +30,12 @@ Bir veri pipeline'ının temel kavramları:
 
 Örnek proje: **Günlük satış özeti** — ham satış kayıtlarını alıp gün/ürün bazında toplayan, idempotent ve incremental çalışan bir pipeline.
 
+Bir veri pipeline'ının model odaklı ML projesinden ayrıldığı nokta şudur: burada asıl zorluk "doğru cevap" değil, **tekrar çalıştırılabilirliktir**. Gerçek dünyada pipeline'lar çöker, ağ kopar, kaynak geç veri gönderir — ve tekrar çalıştırıldıklarında sonucu **bozmamaları** gerekir. İdempotentlik, incremental load, backfill kavramlarının hepsi bu tek gereksinimin farklı yüzleridir.
+
+**İdempotentliğin** kalbini anlamak kritik: aynı işi kaç kez yaparsan yap sonuç aynı kalmalı. Bunun sırrı `append` (ekle) yerine **upsert** (varsa güncelle, yoksa ekle) kullanmaktır. Neden? Saf `INSERT` ile bir pipeline'ı iki kez çalıştırırsan satırlar **ikiye katlanır** — ve çökme sonrası tek bir yeniden deneme bile toplamları sessizce bozar. Upsert, birincil anahtar çakıştığında satırı eklemek yerine **üzerine yazdığı** için, ikinci çalıştırma birinciyle aynı sonucu verir. Bu yüzden idempotentlik "iyi olsa hoş olur" değil, **pazarlık konusu olmayan** bir tasarım kısıtıdır.
+
+İki kavram sık karışır. Birincisi **incremental load ile full reload farkı**: full reload her seferinde tüm veriyi siler-yeniden yazar (basit ama veri büyüdükçe saatler sürer, kaynak tüketir); incremental sadece son çalıştırmadan beri **değişeni** işler ve sınırı bir **watermark** (son işlenen zaman damgası) belirler. İkincisi **partitioning'in rolü**: veriyi (genelde tarihe göre) dilimlere ayırmak, "sadece 29 Haziran gününü yeniden işle" demeyi mümkün kılar — tüm tabloya dokunmadan. Backfill (geçmişi yeniden doldurma) ancak partitioning + idempotentlik birlikte varsa güvenlidir.
+
 ## 📄 Proje Yapısı (statik ağaç)
 
 ```text
@@ -149,6 +155,10 @@ uv pip install pandas duckdb apache-airflow
 7. **Orkestrasyon:** Adımları bir DAG'a bağla (extract → transform → load → quality), zamanla ve **backfill**'i aç. (→ Veri Mühendisliği track'i)
 8. **README:** Veri kaynağı, şema, watermark mantığı ve backfill nasıl tetiklenir — yaz.
 
+Bu adımlarda 2. adımın (transform'u **saf** yaz) neden altı çizili olduğuna dikkat et: `transform()` girdi DataFrame alıp çıktı DataFrame döndüren, DB'ye ya da dosyaya dokunmayan bir fonksiyon olursa, onu terminal/veritabanı olmadan doğrudan test edebilirsin — dönüşüm mantığının doğruluğunu altyapıdan **ayırırsın**. Extract (kaynağa bağlan) ve load (hedefe yaz) yan etkili kenarlardır; asıl iş mantığı olan transform'u onlardan izole etmek, pipeline'ı hem test edilebilir hem taşınabilir kılar.
+
+Bir başka incelik, 3-5. adımların (idempotent load, partition, incremental) **birbirine bağımlı** olmasıdır: incremental load güvenli olsun diye idempotentlik gerekir (watermark'ı yanlış hesaplayıp bir kaydı iki kez çekersen, upsert seni kurtarır); backfill güvenli olsun diye partitioning gerekir (bir günü yeniden işlerken sadece o partition'a dokunursun). Bu üçünü ayrı ayrı değil, birlikte tasarla. Bir kenar durum: **watermark'ın kendisi** de dayanıklı saklanmalı — çalıştırma ortasında çökerse, watermark'ı işlem *bittikten sonra* güncellemek "en az bir kez işleme"yi (idempotentlik sayesinde zararsız) garantiler; *önce* güncellemek ise çökmede veri **atlamaya** yol açar.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -173,6 +183,10 @@ uv pip install pandas duckdb apache-airflow
   hintOnFail={`return [k for k in kayitlar if k[0] > watermark]`}
   solution={`def yeni_kayitlar(kayitlar, watermark):\n    return [k for k in kayitlar if k[0] > watermark]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu pipeline deseni, bir **sensör telemetri boru hattına** birebir uyar — sahadaki robotlardan/PLC'lerden gelen enkoder, sıcaklık, motor akımı loglarını alıp gün bazında özetleyen bir akış. **Partitioning** doğal olarak tarihe (ya da vardiyaya) göre yapılır: "28 Haziran gündüz vardiyası" tek başına işlenir. **İdempotentlik** burada somut bir sorunu çözer: bir edge gateway ağ koptuğunda tampondaki (buffer) veriyi **yeniden gönderir** — aynı CAN/Modbus ölçüm partisi iki kez ulaşırsa, upsert sayesinde toplamlar (örneğin günlük çalışma saati, parça sayısı) **iki katına çıkmaz**. Her ölçümün `(cihaz_id, zaman_damgasi)` birincil anahtarı bunu garantiler. **Watermark**, son işlenen sensör zaman damgasıdır; incremental load sadece ondan yenisini çeker. **Backfill** ise sahada çok gerçek bir senaryodur: bir gateway bir gün boyunca çevrimdışı kalıp veriyi yerelde biriktirir, bağlantı gelince o günün partition'ını **geriye dönük** doldurur — idempotent olduğu için mevcut kayıtlarla çakışmadan tamamlanır. **Veri kalitesi testi** de fiziksel dünyada anlam kazanır: negatif sıcaklık (sensör arızası), fiziksel sınırı aşan enkoder değeri ya da eksik zaman damgası, ambara akmadan **kapıda** yakalanmalıdır.
+</Callout>
 
 ## 📝 Özet
 - Veri pipeline: kaynaktan hedefe **tekrar çalıştırılabilir** akış (ETL/ELT)

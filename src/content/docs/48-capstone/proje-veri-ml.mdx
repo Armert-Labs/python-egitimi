@@ -28,6 +28,12 @@ Bir ML projesi şu aşamalardan geçer:
 
 Örnek proje: **Ev fiyatı tahmini** — ev özelliklerinden (oda sayısı, alan, konum) fiyat tahmin eden bir model.
 
+Bu aşamaların altındaki tek büyük fikir şudur: **model, verideki örüntüyü ezberlemek için değil, görmediği veriye genellemek için vardır.** Bir ML projesinin tüm disiplini bu genellemeyi korumak üzerine kuruludur. Eğitim/test ayrımı, değerlendirme, drift izleme — hepsi "model gerçek dünyada da işe yarar mı?" sorusunun farklı zamanlardaki halleridir.
+
+En kritik ve en sık ihlal edilen kural **veri sızıntısıdır** (data leakage): test verisinin bilgisi, herhangi bir yoldan eğitime karışırsa model sahte bir başarı gösterir. En bariz hali test verisiyle eğitmektir; ama sinsi halleri de vardır — örneğin tüm veriyi ölçekleyip (normalize edip) *sonra* ayırmak, test verisinin ortalamasını eğitime sızdırır. Doğru sıra her zaman **önce ayır, sonra sadece eğitimden öğrenilen dönüşümü teste uygula**dır. Sızıntının bedeli acıdır çünkü hata testte görünmez; ancak modeli gerçek dünyaya koyduğunda çuvallar.
+
+İki kavram karışır. Birincisi **doğruluk (accuracy) tek başına yanıltıcıdır**: %95 örneği tek sınıf olan dengesiz bir veride, "her şeye çoğunluk sınıfı de" diyen aptal bir model bile %95 alır ama hiçbir şey öğrenmemiştir. Bu yüzden probleme uygun **birden çok metrik** (precision/recall, MAE, F1) gerekir. İkincisi **regresyon ile sınıflandırma farkı**: sürekli bir sayı mı (fiyat, sıcaklık — regresyon) yoksa bir etiket mi (arızalı/sağlam — sınıflandırma) tahmin ediyorsun? Metrik seçimi buna bağlıdır; regresyona doğruluk, sınıflandırmaya MAE uygulamak kategorik bir hatadır.
+
 ## 📄 Proje Yapısı (statik ağaç)
 
 ```text
@@ -142,6 +148,10 @@ Sonra `jupyter notebook` ile EDA'yı aç, `python src/egit.py` ile modeli eğit,
 9. **Drift izleme:** Yeni veri geldikçe dağılımı eskisiyle karşılaştıran küçük bir kontrol ekle. (→ MLOps / izleme track'i)
 10. **README:** Veri kaynağını, modeli ve metriği yaz. Sonucu birine göster.
 
+Bu adımlarda iki inceliği çoğu yeni başlayan atlar. Birincisi, 2. adımın (EDA) modelden **önce** gelmesi tesadüf değildir: veriyi tanımadan model kurmak, körlemesine ateş etmektir. EDA, hedefle hangi özniteliğin ilişkili olduğunu, hangi sütunun yarısının boş olduğunu, dağılımın çarpık olup olmadığını gösterir — bu bilgi olmadan hangi modeli seçeceğini, hangi özniteliği temizleyeceğini bilemezsin. İkincisi, 5. adımdaki **"basit bir modelle başla"** tavsiyesi bir kısıtlama değil, bir stratejidir: basit model (lineer regresyon, karar ağacı) bir **baseline** (taban çizgisi) verir. Karmaşık bir model ancak bu tabanı **anlamlı ölçüde** geçiyorsa değer katar; geçmiyorsa karmaşıklık sadece maliyet ve hata ayıklama zorluğudur.
+
+Bir kenar durum: 6. adımda metrik kötü çıktığında özniteliklerle/modelle oynamak meşrudur ama **test verisine bakarak ayar yapmak yasaktır**. Test verisine göre model seçersen, test verisi de dolaylı olarak "eğitime" karışır (buna "test setine overfitting" denir). Doğru yöntem, ayar için eğitim verisinden ayrı bir **doğrulama (validation)** kümesi kullanmak; test verisini **yalnızca en sondaki tek ölçüm** için saklamaktır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -154,6 +164,10 @@ Sonra `jupyter notebook` ile EDA'yı aç, `python src/egit.py` ile modeli eğit,
 
 <Callout type="uyari">
 **Modeli eğitip unutmak:** Dünya değişir, veri kayar (drift). Bir kez eğitilen model sonsuza kadar doğru kalmaz. Basit bir drift kontrolüyle modelin **ne zaman eskidiğini** fark etmen gerekir.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu ML akışının en somut mekatronik uygulaması **kestirimci bakımdır** (predictive maintenance): bir makinenin titreşim, motor akımı, sıcaklık ve akustik sensörlerinden gelen sinyalinden, arıza **gelmeden önce** onu tahmin etmek (örneğin bir rulmanın kalan ömrü — RUL, Remaining Useful Life). Öznitelikler ham sinyalden çıkarılır: titreşimin **FFT** ile frekans spektrumu, RMS genlik, tepe faktörü (crest factor) — bir rulman aşındıkça belirli frekanslarda enerji artar. Veri sızıntısı burada özel bir tuzağa dönüşür: **aynı makinenin** ardışık zaman pencerelerini hem eğitime hem teste koyarsan, model makineyi ezberler, yeni bir makinede çuvallar — bu yüzden ayrımı **makine bazında** (grup bazlı) yapmak gerekir. **Drift** ise burada fizikseldir ve kaçınılmazdır: rulman zamanla aşınır, yağ özelliği değişir, ortam sıcaklığı mevsimle kayar; eğitim verisinin dağılımı gerçek dünyadan uzaklaşır ve model **sessizce eskir**. Titreşim ortalamasındaki kaymayı izleyen basit bir drift kontrolü, "modeli ne zaman yeniden eğitmeliyim?" sorusunun sahadaki cevabıdır. Notebook/sensör kodu tarayıcıda çalışmaz; Pro Mod ile yerelde kur.
 </Callout>
 
 ## 📝 Özet

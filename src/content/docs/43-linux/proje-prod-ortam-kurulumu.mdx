@@ -26,6 +26,13 @@ Bir uygulamayı **sıfırdan üretim sunucusuna** koyacak, tekrar-üretilebilir 
 
 Sonunda bir **pre-flight script**: üç katmanı da doğrula, hepsi geçerse `exit 0` (kalkışa hazır), biri bile düşerse `exit 1` (deploy durur). CI bu sinyale göre yayını engeller.
 
+**Üç katman neden birbirini tamamlar?** Her biri farklı bir "sürüklenmeyi" (drift) durdurur:
+- **Kilitli ortam**, *paket sürümü* sürüklenmesini durdurur: yerelde test ettiğin `fastapi 0.111` ile sunucudaki tıpatıp aynı olur. `uv.lock`, her paketin **hash**'ini tutar; farklı bir sürüm kurulmaya kalkarsa hash tutmaz ve kurulum reddedilir.
+- **Tipli config**, *ayar* sürüklenmesini durdurur: sunucuda `PORT` yanlışsa veya `VERITABANI_URL` boşsa uygulama **çalışmaya başlamadan** çöker, yarım çalışan bir servisle kullanıcıyı karşılamazsın.
+- **systemd**, *çalışma zamanı* sürüklenmesini durdurur: süreç çökse, sunucu yeniden başlasa bile servis kendini geri kaldırır (`Restart=on-failure`, `enable`).
+
+Üçü bir arada olmadan "bende çalışıyordu" tuzağına düşersin. Pre-flight, bu üç garantiyi deploy'dan **önce** tek kapıda kontrol eder — sunucuya çıkıp sorunu orada keşfetmek yerine.
+
 ## 🧩 Parçalar
 
 **1) Kilitli ortam (gerçek terminalde, tarayıcıda değil):**
@@ -93,11 +100,11 @@ Dikkat: `ExecStart` doğrudan **kilitli `.venv`** içindeki Python'u çağırır
 </Callout>
 
 ## 🔬 Adım adım (kontrol listesi)
-1. **Ortamı kilitle:** `uv init` + `uv add`; `uv.lock`'u commit'le. Sunucuda `uv sync --frozen`.
-2. **Config'i tiple:** `Settings(BaseSettings)` yaz; zorunlu alanı `Field(...)` ile işaretle; `.env.example`'ı repoya koy.
-3. **Servisi tanımla:** Unit dosyasında `ExecStart` kilitli `.venv`'i, `EnvironmentFile` config'i göstersin, `Restart=on-failure` olsun.
-4. **Tanıt + başlat:** `daemon-reload` → `enable --now`. Durumu `systemctl status`, log'u `journalctl -u magaza -f` ile izle.
-5. **Önkontrol koy:** Deploy'dan önce üç katmanı da doğrula; biri düşerse `exit 1` ver, CI yayını engellesin.
+1. **Ortamı kilitle:** `uv init` + `uv add`; `uv.lock`'u commit'le. Sunucuda `uv sync --frozen`. Not: `--frozen` "kilidi asla güncelleme, aynen uygula" der; `pyproject.toml` ile `uv.lock` tutarsızsa uyarı verir ama kendiliğinden değiştirmez — bu, üretimde tam istediğin katılıktır.
+2. **Config'i tiple:** `Settings(BaseSettings)` yaz; zorunlu alanı `Field(...)` ile işaretle; `.env.example`'ı repoya koy. `Field(...)` içindeki `...` (Ellipsis) "varsayılan yok, bu alan zorunlu" anlamına gelir — pydantic'in özel işaretidir.
+3. **Servisi tanımla:** Unit dosyasında `ExecStart` kilitli `.venv`'i, `EnvironmentFile` config'i göstersin, `Restart=on-failure` olsun. `After=network.target`, servisin ağ hazır olmadan başlamamasını sağlar (veritabanına bağlanacaksa kritik).
+4. **Tanıt + başlat:** `daemon-reload` → `enable --now`. `daemon-reload` systemd'ye "unit dosyalarını yeniden oku" der; her unit değişikliğinden sonra şart. `enable` boot'ta otomatik başlatmayı açar, `--now` ise onu hemen de başlatır. Durumu `systemctl status`, log'u `journalctl -u magaza -f` ile izle.
+5. **Önkontrol koy:** Deploy'dan önce üç katmanı da doğrula; biri düşerse `exit 1` ver, CI yayını engellesin. Önkontrolün kalbi **fail-fast**: ilk hatada durmak değil, üç sonucu da toplayıp **tek raporda** hangi katmanın neden düştüğünü göstermektir — böylece deploy'u bir kez düzeltirsin, üç kez değil.
 
 Bu önkontrolün **referans uygulaması** saf Python'dur ve **gerçekten çalışır** (gerçek uv/systemd yok → mantığı birebir canlandırıyoruz):
 
@@ -191,6 +198,10 @@ print("exit code:", exit_code)`} />
   hintOnFail={`eksik = [k for k in gerekli if k not in ortam or ortam[k] == ""]`}
   solution={`ortam = {"PORT": "8000", "VERITABANI_URL": ""}\ngerekli = ["PORT", "VERITABANI_URL"]\neksik = [k for k in gerekli if k not in ortam or ortam[k] == ""]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun ya da otonom aracın "beyni" olan gömülü/edge bilgisayarda (Raspberry Pi, Jetson) koşan kontrol servisi de tam bu iskelete muhtaçtır. **Kilitli ortam** olmadan sahadaki 50 aracın birinde farklı bir `numpy` sürümü kalibrasyon katsayısını bozup robotu yanlış konuma sürebilir — `uv.lock` ile her araç bit-bit aynı yazılımı çalıştırır. **Tipli config**, `MAX_TORQUE` veya `SENSOR_PORT` gibi güvenlik-kritik ayarların boş/yanlış tipte olması durumunda motoru hiç enerjilendirmeden `Field(...)` ile başlangıçta reddeder — yani hatalı bir eşikle sürücüyü sürmezsin. **systemd `Restart=on-failure`** ise kontrol düğümü (ör. bir ROS node'unu saran servis) çöktüğünde onu milisaniyeler içinde geri kaldırıp watchdog görevi görür; `After=network.target` de EtherCAT/CAN köprüsü ya da ROS master ayağa kalkmadan node'un başlayıp bağlantı hatası vermesini engeller. Pre-flight önkontrolü, sahaya bir firmware/servis push'lamadan önce çalışan **HIL (hardware-in-the-loop) kabul kapısının** yazılım tarafıdır: üç garanti yeşil değilse robot güncellemeyi almaz.
+</Callout>
 
 ## 📝 Özet
 - **Reproducible servis iskeleti** = kilitli ortam + tipli config + systemd, tek önkontrolde birleşir

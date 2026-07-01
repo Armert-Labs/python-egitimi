@@ -40,6 +40,11 @@ Dağıtımdan sonra golden signal'lara (hata, gecikme) bak; eşik aşılırsa **
 
 Asla "kolonu yeniden adlandır + kodu aynı anda değiştir" yapma; eski pod'lar hâlâ ayakta.
 
+### Deploy ≠ release: feature flag ile ayır (derinlik)
+İnce ama güçlü bir ayrım: **deploy** (kodu sunucuya koymak) ile **release** (özelliği kullanıcıya açmak) aynı şey değildir. Yeni kodu **kapalı** bir **feature flag** (özellik anahtarı) arkasında deploy edersin; kod canlıda ama etkisiz. Sonra flag'i yüzdeyle açarak özelliği **kod dağıtmadan** yavaşça yayına alırsın — sorun çıkarsa geri almak yeni bir deploy değil, sadece flag'i kapatmaktır (saniyeler). Bu, canary'nin uygulama seviyesindeki hâlidir ve rollback'i ışık hızına indirir.
+
+**Sık karışan nokta — "migrate" fazında çift yazma:** Expand-contract'ın orta (migrate) fazında **hem eski hem yeni** kolon bir süre yaşar; yeni kod **ikisine birden** yazmalı ki hangi pod okursa okusun tutarlı veri bulsun. Bu "dual-write" geçici ve bilinçlidir; contract fazına kadar sürer. Ayrıca büyük tablolarda veri kopyalama işini **tek dev UPDATE** ile değil, **parçalı (batched)** yap — yoksa uzun kilit ve kesinti üretirsin (sözde "sıfır kesinti" migration'ın kendisi kesinti olur).
+
 ## 📄 Canlı Örnek (canary + otomatik rollback)
 
 Canary dilimleri arasında ilerleme/geri-alma kararını saf Python'la modelleyelim.
@@ -71,6 +76,7 @@ Hata eşiğin altında kaldıkça trafik `5 → 25 → 50 → 100` diye yükseli
 4. **DB'yi expand-contract ile göç ettir:** Önce ekle (expand), veriyi taşı, en son sil (contract); asla tek-adım rename.
 5. **Otomatikleştir:** Rollback'i insana bırakma; metrik tetiklesin.
 6. **Doğrula:** Deploy sonrası smoke test + canary metrikleri yeşilse tam yayına geç.
+7. **Deploy'u release'ten ayır:** Riskli özelliği kapalı bir feature flag arkasında deploy et; yayına almayı ve geri almayı flag ile (kod dağıtmadan) yap.
 
 <Callout type="ipucu">
 **Pro Mod:** K8s'te rolling deploy varsayılandır (`maxSurge`, `maxUnavailable` ile ayarlanır). Gelişmiş canary/blue-green için **Argo Rollouts** veya **Flagger** kullanılır: trafiği yüzdeyle böler, Prometheus metriğine bakıp otomatik ilerletir/geri alır. DB göçü için **Alembic** (Python) ile her adımı ayrı migration olarak yaz; expand ve contract'ı **ayrı** sürümlere koy.
@@ -100,6 +106,10 @@ Hata eşiğin altında kaldıkça trafik `5 → 25 → 50 → 100` diye yükseli
   hintOnFail={`if hata_orani > esik: return -1; i = asamalar.index(mevcut); return mevcut if i == len(asamalar)-1 else asamalar[i+1]`}
   solution={`def canary_ilerle(asamalar, mevcut, hata_orani, esik):\n    if hata_orani > esik:\n        return -1\n    i = asamalar.index(mevcut)\n    if i == len(asamalar) - 1:\n        return mevcut\n    return asamalar[i + 1]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot/ECU filosuna **OTA firmware güncellemesi** (over-the-air) tam olarak bu stratejilerdir. **Canary**: yeni firmware'i önce **tek bir robota** yükle, hata oranı/titreşim/akım profilini izle; iyiyse filoya yay, kötüyse dur. **Blue-green**'in gömülü karşılığı **çift-bankalı flash** (A/B partition): yeni firmware boş bankaya yazılır, doğrulanır, sonra bootloader **tek anda** yeni bankaya geçer; açılışta sorun olursa (watchdog reset) otomatik eski bankaya **rollback** — bu yüzden ciddi cihazlarda güncelleme "üstüne yazma" değil, hep A/B'dir (yarıda kalan yazma cihazı tuğlalaştırmasın). **Expand-contract**'ın karşılığı ise **CAN/protokol mesaj şeması göçüdür**: yeni bir sinyal alanı eklerken eski ECU'lar hâlâ hatta olduğundan, önce alanı **geriye uyumlu** ekler (eski cihazlar yok sayar), tüm filo güncellenince eski formatı kaldırırsın. Asla "mesaj formatını bir gecede değiştir" yapmazsın — hattaki güncellenmemiş bir düğüm çöker.
+</Callout>
 
 ## 📝 Özet
 - **Rolling:** pod'ları birer birer değiştir; eski+yeni birlikte çalışır → geri uyumluluk şart

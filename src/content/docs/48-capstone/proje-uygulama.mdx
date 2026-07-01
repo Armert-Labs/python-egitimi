@@ -27,6 +27,12 @@ Bir otomasyon aracının parçaları:
 
 Örnek proje: **Toplu dosya düzenleyici** — bir klasördeki dosyaları kurala göre yeniden adlandıran/sıralayan bir CLI.
 
+Bu parçaların en önemli tasarım kararı, **iş mantığını girdi/çıktı katmanından ayırmaktır**. Neden? Çünkü `argparse`, terminal, dosya sistemi ve `print` hepsi **dış dünyaya** bağlıdır; onları test etmek için gerçek bir terminal ya da gerçek dosyalar gerekir. Oysa "yeniden adlandırma kuralını uygula" gibi saf bir fonksiyon — girdi alır, sonuç döndürür, hiçbir yan etkisi yoktur — doğrudan çağrılıp `assert` ile test edilebilir. Bu ayrım, "hexagonal" ya da "ports and adapters" adıyla anılan mimarinin küçük halidir: **çekirdek mantık saf**, kenarlar (CLI, dosya, ağ) ince birer kabuk.
+
+İki nokta sık karışır. Birincisi **`print` ile `logging` farkı**: `print` her zaman ekrana, tek seviyede, kapatılamaz biçimde yazar. `logging` ise seviyelidir (DEBUG/INFO/WARNING/ERROR), hedefi değiştirilebilir (ekran, dosya, ikisi birden) ve gerektiğinde susturulabilir. Küçük bir script'te fark önemsiz görünür ama araç büyüdükçe `print` çorbası kontrolden çıkar. İkincisi **çıkış kodu (exit code)**: bir CLI aracının başarısını `print` değil, **süreç çıkış kodu** belirtir (0 = başarı, 0 dışı = hata). Bu, aracının başka script'lerle **zincirlenebilmesini** sağlar; Unix felsefesinin temelidir.
+
+Bir kenar durum: **geri döndürülemez işlemler**. Toplu silme/yeniden adlandırma yapan bir araç, yanlış kuralla çalışırsa onlarca dosyayı bozar ve bunun "geri al"ı yoktur. Bu yüzden böyle araçlarda varsayılan **güvenli taraf** olmalı ve bir **kuru çalıştırma** (dry run) modu bulunmalı.
+
 ## 📄 Proje Yapısı (statik ağaç)
 
 ```text
@@ -98,6 +104,10 @@ log.error("bozuk.dat okunamadi")`} />
 7. **Paketle:** `pyproject.toml` yaz; aracı `pip install`'le kurulabilir, tek komutla çağrılabilir hale getir. (→ Paketleme track'i)
 8. **README ve örnekler:** Aracın nasıl kullanıldığını birkaç örnek komutla anlat.
 
+Bu sıralamada 2. adımın (iş mantığı önce, CLI sonra) neden başta olduğuna dikkat et: CLI'yı önce yazarsan, mantığı test etmek için her seferinde argüman kurgulamak, terminali taklit etmek zorunda kalırsın — yavaş ve kırılgan bir döngü. Saf fonksiyonu önce yazıp 3. adımda test etmek, mantığın doğruluğunu **terminale hiç dokunmadan** kanıtlar; CLI (4. adım) sonra sadece o kanıtlanmış fonksiyonu çağıran ince bir kabuk olur. Bu, "önce çekirdek, sonra kabuk" ilkesinin pratik karşılığıdır.
+
+5. adımdaki **kuru çalıştırma** modu, tehlikeli araçlarda bir lüks değil, bir **güvenlik kemeridir**. Kullanıcı `--kuru-calistir` ile önce "ne olacaktı" listesini görür, gözden geçirir, emin olunca gerçek çalıştırmayı yapar. İyi bir tasarım kararı: geri döndürülemez araçlarda varsayılanı **kuru çalıştırma** yapıp, gerçek işlemi açık bir `--uygula` bayrağının arkasına koymaktır — böylece "yanlışlıkla hepsini sildim" kazası, ancak kullanıcı bilinçli olarak bayrağı eklerse mümkün olur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -139,6 +149,10 @@ Bitirme projeni tamamladıysan tebrikler — artık öğrendiğin parçaları **
 
 <Callout type="ipucu">
 **Kaynaklar:** Resmi Python belgeleri (docs.python.org), kullandığın kütüphanelerin kendi belgeleri ve bu track'teki önceki dersler en güvenilir başvurularındır. Takıldığında önce hata mesajını dikkatle oku — çoğu zaman çözüm oradadır.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu CLI/otomasyon iskeleti, bir mekatronikçinin en çok kuracağı araçlardan birine — **seri port (UART) test tezgâhı aracına** — birebir oturur. Aracın bir mikrodenetleyiciyle `pyserial` üzerinden konuşur: `python tezgah.py /dev/ttyUSB0 --komut kalibre` gibi. "İş mantığını CLI'dan ayır" ilkesi burada altın değerindedir: **protokol katmanı** (komut çerçevesini kur, CRC ekle, yanıtı çöz) saf fonksiyonlar olsun; böylece gerçek karta bağlanmadan, kaydedilmiş bayt dizileriyle test edebilirsin. **Kuru çalıştırma** (`--kuru-calistir`) modu gömülü dünyada çok daha kritiktir: `firmware yükle` ya da `EEPROM'u sil` gibi bir komut yanlış çalışırsa kartı **tuğlalayabilir** (bricklemek — geri dönüşü zor bir bozulma); önce "şu adrese şu baytları yazacağım" listesini göster, kullanıcı onaylayınca uygula. **Logging** ise seri hattaki her gönderilen/alınan çerçeveyi zaman damgasıyla kaydeder — bir protokol hatasını ayıklarken bu log, elindeki tek kanıttır (donanımda breakpoint koyamazsın). Gerçek seri port tarayıcıda çalışmaz; mantığı saf Python'la test et, sahada **Pro Mod** ile `uv pip install pyserial` kur.
 </Callout>
 
 ## 📝 Özet

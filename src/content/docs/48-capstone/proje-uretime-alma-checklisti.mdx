@@ -28,6 +28,12 @@ import Callout from '../../../components/Callout.astro';
 - **Güvenlik (OWASP gözden geçirme):** Yaygın açıkları (enjeksiyon, kırık kimlik doğrulama, açıkta kalan sır) **OWASP Top 10** listesiyle hızlıca taramak.
 - **Yük testi kapısı:** Beklenen trafiği taşıyabildiğini **ölçerek** kanıtlamak (sonraki proje dersi).
 
+Bu başlıkların ortak felsefesi şudur: **"çalışıyor" bir durum değil, bir andır.** Bir uygulama açılıp ilk isteği yanıtladığında "çalışıyor" görünür; ama üretim, o uygulamanın **kötü koşullar altında** nasıl davrandığıdır — veritabanı yavaşladığında, disk dolduğunda, süreç öldürülmek istendiğinde, sır sızdığında. Kontrol listesinin her maddesi, bu kötü koşullardan birine verilmiş **önceden düşünülmüş** bir cevaptır.
+
+İki kavram sık karışır. Birincisi **liveness ile readiness farkı**: liveness "süreç ayakta mı?" (canlıysa yeniden başlatma), readiness "istek alabilir miyim?" (DB bağlantısı hazır mı, önbellek ısındı mı) sorusudur. Bir uygulama **canlı ama hazır olmayabilir** — henüz veritabanına bağlanamamış bir servis ayaktadır ama trafik almamalıdır. İkisini tek uca birleştirirsen, yük dengeleyici ya hazır olmayan servise trafik gönderir ya da sağlıklı bir servisi gereksiz yere öldürür. İkincisi **hata sızıntısı**: kullanıcıya stack trace ya da SQL hatası göstermek hem çirkin hem güvenlik açığıdır (iç yapıyı, tablo adlarını, sürüm bilgisini ele verir). Doğru davranış: kullanıcıya **genel mesaj + trace id**, ayrıntı yalnızca log'a.
+
+Bir kenar durum: **açılışta hızlı patlamak** (fail-fast) bir erdemdir. Zorunlu bir ayar (DB_URL) eksikse, uygulama saatlerce çalışıp ilk kritik istekte çökmek yerine, **açılırken** patlamalıdır. Erken ve gürültülü hata, geç ve sessiz bozulmadan her zaman iyidir — çünkü ilkini deploy anında görürsün, ikincisini müşteri şikayetinde.
+
 ## 📄 Üretime Alma Kontrol Listesi (statik — projende işaretle)
 
 ```text
@@ -121,6 +127,10 @@ Config için `pydantic-settings` ile `.env`'den tip güvenli okuma yap. Log içi
 8. **Yük testi:** Beklenen trafikte SLO'nun karşılandığını ölç (sonraki proje dersi).
 9. **Listeyi işaretle:** Yukarıdaki kontrol listesini projende tek tek `[x]` yap; eksik kalan üretime çıkmaz.
 
+Bu adımların sırasında bir öncelik mantığı var: en tehlikeli ve en ucuz düzeltilen şey **başta** gelir. 1-2. adımlar (config'i dışarı al, sırrı temizle) ilk sıradadır çünkü sızmış bir sır, diğer tüm önlemleri anlamsız kılar — depo halka açıksa anahtarlar saniyeler içinde botlar tarafından taranır. Sır sızdıysa **düzeltmek silmek değildir**: Git geçmişinde kalır, o yüzden sırrı **döndürmek** (rotate — eskisini geçersiz kılıp yeni üretmek) gerekir; sadece `.gitignore`'a eklemek sızmış olanı kurtarmaz.
+
+Bir başka incelik, 6. adımdaki **graceful shutdown**'ın neden zor olduğudur: modern dağıtımlarda (Kubernetes, otomatik ölçekleme) süreçler **sürekli** öldürülüp yeniden başlatılır — bu bir istisna değil, normal işleyiştir. SIGTERM'i yakalamayan bir uygulama, her yeniden dağıtımda eldeki isteği yarıda keser, kullanıcıya hata döndürür ya da veriyi tutarsız bırakır. Doğru davranış: sinyali yakala, yeni istek almayı durdur (readiness'i "hazır değil"e çek), eldeki işleri bir **süre sınırı** (grace period) içinde bitir, sonra çık. Bu adım olmadan, hiçbir dağıtımın gerçekten "sıfır kesinti" olamaz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -145,6 +155,10 @@ Config için `pydantic-settings` ile `.env`'den tip güvenli okuma yap. Log içi
   hintOnFail={`for a in ('DB_URL', 'SECRET_KEY'):\n    if not ortam.get(a):\n        raise ValueError(a)\nreturn {'db_url': ortam['DB_URL'], 'secret_key': ortam['SECRET_KEY'], 'port': int(ortam.get('PORT', '8000'))}`}
   solution={`def dogrula(ortam):\n    for a in ('DB_URL', 'SECRET_KEY'):\n        if not ortam.get(a):\n            raise ValueError(a)\n    return {\n        'db_url': ortam['DB_URL'],\n        'secret_key': ortam['SECRET_KEY'],\n        'port': int(ortam.get('PORT', '8000')),\n    }`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu "üretime alma kontrol listesi" mantığı, gömülü sistemlerde bir **pre-arm / kalkış öncesi checklist** olarak zaten yerleşik bir kültürdür (bir drone kalkmadan, bir robot kolu enerjilenmeden önce). Karşılıklar şaşırtıcı derecede birebir: **config/secret** → ayarların koda gömülmesi yerine **EEPROM/flash**'tan okunması (kalibrasyon sabitleri, ağ anahtarları); **health check** → bir **watchdog timer** (ana döngü belirli sürede beslenmezse MCU kendini resetler) ve açılışta **self-test** (POST — sensörler yanıt veriyor mu?); **graceful shutdown** → güç kesildiğinde ya da E-stop'ta aktüatörleri **güvenli konuma park etmek** (motor freni devrede, kol nötr pozisyonda) — enerji giderken kolun düşmesini önleyen budur; **fail-fast** → **brown-out detection** (besleme gerilimi eşiğin altına düşerse denetleyici güvenli-dur moduna geçer, yarı beslenmiş halde rastgele davranmaz). "Localde çalışıyor ama üretimde bilinmiyor" cümlesinin gömülü karşılığı, "masada breadboard'da çalışıyor ama sahada titreşim/sıcaklık/EMI altında test edilmedi"dir — ve yazılı checklist, tecrübeyi tam da bu unutulan koşullara karşı korur.
+</Callout>
 
 ## 📝 Özet
 - "Localde çalışıyor" ile "üretime hazır" farkı = **yazılı kontrol listesi**

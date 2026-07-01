@@ -48,6 +48,13 @@ Relay (aktarıcı) at-least-once çalışır: kuyruğa gönderir, başarılıysa
 ### Transactional messaging
 Outbox, **transactional messaging**'in (mesajı DB transaction'ına bağlama) en yaygın uygulamasıdır. Mesaj, iş verisiyle aynı atomik birimde "yazılmış" sayılır; teslimat sonra, güvenle yapılır.
 
+### Neden DB+broker'a 2PC değil? Ve alıcı tarafı: inbox (derinlik)
+Akla ilk gelen çözüm "DB ile broker'ı tek bir dağıtık transaction'a (2PC) sok" olur — ama pratikte kaçınılır: çoğu mesaj broker'ı (Kafka, SQS) 2PC'ye katılmaz, katılan sistemlerde de koordinatör çökünce **bloklanma** ve düşük erişilebilirlik olur. Outbox, iki heterojen sistemi tek transaction'a sokmak yerine **tek bir sisteme** (DB) yazıp problemi ortadan kaldırır — zarif olan bu.
+
+**Alıcı tarafının simetriği — inbox pattern:** Outbox gönderen tarafı korur; alıcı taraf da simetrik bir tuzağa düşer: mesajı işledi ama "işledim" işaretini koymadan çöktüyse, mesajı **tekrar** işler. Çözüm **inbox tablosu**: gelen `event_id`'yi, iş sonucuyla **aynı transaction'da** bir inbox tablosuna yaz; aynı id tekrar gelirse (UNIQUE ihlali) yok say. Yani idempotent tüketim de bir outbox'ın aynasıdır.
+
+**Sık karışan nokta — outbox sırası:** Relay, outbox satırlarını **ekleme sırasına** (artan id/zaman) göre okumalı; sırasız gönderirsen tüketici olayları karışık alır. Aynı varlıkla ilgili olayları (aynı `siparis_id`) sıralı tutmak için relay'i tek tüketicili/anahtar-bazlı gönderecek şekilde kur.
+
 ## 📄 Canlı Örnek (outbox)
 
 İş verisi ve olay **tek transaction**'da yazılır; sonra bir relay outbox'u okuyup yayınlar.
@@ -85,7 +92,8 @@ print(f"Yayinlanmamis olay: {kalan}")`} />
 3. **Tek transaction'da commit et:** İş verisi + outbox satırı aynı `COMMIT` ile kalıcı olur (atomik).
 4. **Relay kur:** Ayrı bir süreç outbox'u yoklar, yayınlanmamışları kuyruğa gönderir.
 5. **Gönderince işaretle:** Başarılı gönderimden sonra `yayinlandi=1` yaz; çökersek tekrar dener.
-6. **Tüketiciyi idempotent yap:** Relay at-least-once olduğu için olay tekrarlanabilir; alıcı idempotency-key ile korunmalı.
+6. **Tüketiciyi idempotent yap:** Relay at-least-once olduğu için olay tekrarlanabilir; alıcı idempotency-key ile korunmalı (tercihen inbox tablosu ile).
+7. **Sırayı koru:** Relay outbox'u ekleme sırasına göre okusun; aynı varlığın olaylarını (aynı anahtar) sıralı gönder.
 
 <Callout type="ipucu">
 **Pro Mod:** Outbox'u yoklamak (polling) yerine **CDC** (Change Data Capture) kullanılabilir: Debezium gibi araçlar veritabanının **WAL/binlog**'unu (yazma kayıt günlüğü) okuyup outbox satırlarını otomatik Kafka'ya akıtır. Böylece relay'i kendin yazmadan, DB commit'i doğrudan olay yayınına dönüşür.
@@ -118,6 +126,10 @@ print(f"Yayinlanmamis olay: {kalan}")`} />
   solution={`def bekleyenler(outbox):
     return [olay for (olay, yayinlandi_mi) in outbox if not yayinlandi_mi]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot/araç, tek bir işlemde hem **iç durumunu** günceller (enkoder konumu, görev durumu) hem de bu olayı bir **kara kutuya / uzak telemetriye** bildirmek ister — birebir dual-write. İkisini iki ayrı yere ayrı ayrı yazarsan, aradaki bir güç kesintisi kayıtları **çatallar**: durum değişti ama kara kutu bilmiyor (kayıp olay), ya da telemetri gitti ama kalıcı durum yazılmadı (hayalet olay) — kaza sonrası analiz güvenilmez olur. **Outbox'ın gömülü karşılığı atomik NVRAM/flash journaling'dir:** durum değişikliğini ve "gönderilecek telemetri kaydını" **tek bir atomik yazma** ile kalıcı belleğe (journal) yazarsın; sonra bir arka plan görevi bu journal'ı okuyup telemetriyi merkeze **ayrı adımda** iletir ve "iletildi" işaretler (at-least-once — link koparsa tekrar dener). Böylece "önce yazdım sonra göndereceğim ama arada öldüm" senaryosu tutarsızlık üretmez. Merkez tarafı da **inbox** ile aynı telemetri kaydını iki kez almaya karşı korunur. Uçakların flight data recorder mimarisi tam olarak bu ilkeyle çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Dual-write problemi:** DB ve mesaj kuyruğuna ayrı ayrı yazmak, arada çökme olunca tutarsızlık (kayıp olay veya hayalet olay) üretir

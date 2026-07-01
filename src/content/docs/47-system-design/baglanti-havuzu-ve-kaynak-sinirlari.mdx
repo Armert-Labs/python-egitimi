@@ -40,6 +40,16 @@ pool_size × worker × replica  ≤  DB max_connections  (pay bırakarak)
 ### OOM ve diğer kaynak sınırları
 Bağlantı tek sınır değil. **Bellek** (memory) de sınırlıdır: her bağlantı/istek bellek tutar; sınırsız eşzamanlılık bellek doldurup **OOM** (Out Of Memory, bellek bitti) ile süreci öldürtür. Aynı mantık dosya tanıtıcıları (file descriptor), iş parçacığı (thread) ve CPU için de geçerli. Her kaynağın bir **tavanı** vardır ve tavanı önceden hesaplamak gerekir.
 
+### Bağlantı sızıntısı ve iki farklı timeout (derinlik)
+Havuzun en sinsi düşmanı **bağlantı sızıntısıdır**: bir kod yolu bağlantıyı ödünç alır ama hata/erken `return` yüzünden **iade etmezse**, o bağlantı sonsuza dek "meşgul" görünür. Birkaç sızıntı, havuzu yavaşça boşaltıp servisi kilitler. Çözüm: bağlantıyı her zaman `with` (context manager) içinde kullan — istisna atsa bile otomatik iade edilsin. Ayrıca **iki ayrı timeout'u** karıştırma:
+
+- **`pool_timeout`:** Havuzda boş bağlantı yoksa yeni sorgu **ne kadar bekler**? (Havuz doluluğu sorunu.)
+- **`statement_timeout` / query timeout:** Bir sorgunun *kendisi* ne kadar sürebilir? (Yavaş sorgu bağlantıyı uzun tutar.)
+
+Query timeout yoksa tek bir yavaş sorgu bağlantıyı dakikalarca tutar; havuz o sırada boşalır ve pool_timeout devreye girer. Yani "havuz tükendi" hatasının **kök nedeni** çoğu zaman havuzun küçüklüğü değil, **timeout'suz yavaş sorgudur**.
+
+**Sık karışan nokta — proxy katmanı sınırı çözer sanmak:** **PgBouncer** gibi bir bağlantı havuzlayıcı (transaction pooling) çok sayıda uygulama bağlantısını az sayıda gerçek DB bağlantısına indirir; ama bu, uygulama içi `max_overflow` matematiğini geçersiz kılmaz — iki katmanı da ayrı ayrı boyutlaman gerekir.
+
 ## 📄 Canlı Örnek (pool sizing hesabı)
 
 Toplam bağlantıyı hesaplayıp DB sınırıyla karşılaştıralım. Bu, dağıtıma çıkmadan önce yapılması gereken hesaptır.
@@ -70,6 +80,7 @@ for pool_size, worker, replica, limit in senaryolar:
 4. **Paya göre kıyasla:** Bu toplam, DB sınırının **%80'ini** geçmemeli (kalan pay: migration, yönetim, yedek bağlantılar).
 5. **Yavaş sorguya timeout koy:** Bir sorgu havuzdan bağlantıyı sonsuza kadar tutamamalı; sorgu ve havuz bekleme timeout'u koy.
 6. **Belleği de sınırla:** Eşzamanlı istek/işçi sayısını bellekle birlikte boyutla; sınırsız eşzamanlılık OOM üretir.
+7. **Sızıntıyı kapat:** Bağlantıyı her zaman `with` bloğunda kullan (istisna atsa bile iade edilsin); iade edilmeyen bağlantı havuzu sessizce boşaltır.
 
 <Callout type="ipucu">
 **Pro Mod:** SQLAlchemy'de `create_engine(url, pool_size=5, max_overflow=10, pool_timeout=30)` ile havuzu ayarlarsın. `max_overflow` ani tepelerde geçici fazladan bağlantıdır ama **o da toplama dahildir**. Gunicorn/uvicorn worker sayısını artırırken pool sizing'i yeniden hesapla — yoksa replica eklemek DB'yi çökertir.
@@ -99,6 +110,10 @@ for pool_size, worker, replica, limit in senaryolar:
   hintOnFail={`toplam = pool_size * worker * replica; return toplam <= db_limit * 0.8`}
   solution={`def guvenli(pool_size, worker, replica, db_limit):\n    toplam = pool_size * worker * replica\n    return toplam <= db_limit * 0.8`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü tarafta "bağlantı havuzu" doğrudan **donanım kaynağı sınırıdır**. Bir mikrodenetleyicide sınırlı sayıda **UART/SPI/I2C çevre birimi**, sınırlı **DMA kanalı** ve çok kısıtlı **RAM** vardır. Onlarca sensörü tek tek "yeni bağlantı açar gibi" sürekli yeni transfer/thread ile yönetemezsin — bunun yerine sabit sayıda DMA kanalı bir **havuz** gibi paylaşılır; her ölçüm kanalı ödünç alır, iş bitince serbest bırakır. `pool × worker × replica` matematiğinin gömülü karşılığı: `eşzamanlı_transfer × sensör_sayısı ≤ DMA_kanal_sayısı`. **Kaynak sızıntısı** buradaki en klasik gömülü buglardan biridir: bir transfer hata verip kanalı/tamponu serbest bırakmazsa, birkaç döngü sonra "kanal yok" ile sistem kilitlenir (tam da havuz tükenmesinin donanım hâli). Ve `statement_timeout` yerine burada **bus timeout** vardır: I2C'de ACK gelmeyen bir sensör hattı kilitleyebilir — watchdog/timeout koymazsan tek arızalı sensör tüm okuma döngüsünü dondurur.
+</Callout>
 
 ## 📝 Özet
 - **Bağlantı havuzu:** önceden açılıp paylaşılan DB bağlantıları; her sorgu için yeni bağlantı açmak pahalıdır

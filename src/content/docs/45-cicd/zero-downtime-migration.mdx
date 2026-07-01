@@ -62,6 +62,12 @@ def downgrade():
     op.drop_column("kullanici", "tam_ad")   # geri alinabilir
 ```
 
+### Sinsi tehlike: kilitler ve uzun migration'lar
+Zero-downtime'ı bozan görünmez düşman **kilittir (lock)**. Bazı şema işlemleri, çalışırken tabloyu kilitler — o sırada gelen istekler beklemek zorunda kalır ve fiilen kesinti yaşanır. Küçük bir tabloda bu göz açıp kapayana kadar biter; ama milyonlarca satırlık bir tabloya `NOT NULL` bir sütun eklemek ya da bir indeks kurmak dakikalarca sürebilir ve o süre boyunca tablo erişilemez olur. Bu yüzden büyük tablolarda **eş zamanlı (concurrent) indeks oluşturma** gibi kilitsiz yöntemler tercih edilir ve ağır backfill'ler tek dev sorgu yerine **küçük parçalara bölünerek** (batch) çalıştırılır. "Migration geriye uyumlu" demek yetmez; aynı zamanda **kilitlemeden** çalışmalıdır.
+
+### Neden `NOT NULL` ve varsayılan değer tuzaktır
+Yeni bir sütunu doğrudan "boş olamaz" (`NOT NULL`) olarak eklemek çift risklidir: hem mevcut satırlar için bir değer gerekir (eski satırlar ne olacak?), hem de bu işlem tabloyu kilitleyebilir. Güvenli desen üç adımdır: (1) sütunu **nullable** (boş olabilir) ekle, (2) mevcut satırları backfill ile doldur, (3) hepsi dolduğunda `NOT NULL` kısıtını ayrı bir adımda ekle. Kısıtlamayı en sona bırakmak, expand-contract'ın küçük bir yansımasıdır: önce genişlet, sonra sıkılaştır.
+
 ## 🔬 Adım adım (CI/CD'ye bağlama)
 1. **Migration yaz:** Alembic ile `upgrade`/`downgrade` içeren sürüm dosyası oluştur. Yalnızca **geriye uyumlu** (expand) adım.
 2. **Release'te uygula:** Pipeline, yeni kodu çalıştırmadan **önce** `alembic upgrade head` koşar.
@@ -121,6 +127,10 @@ alembic downgrade -1                         # bir adim geri
   hintOnFail={`yikici = {"drop_column", "rename_column", "drop_table"}; return islem not in yikici`}
   solution={`def zero_downtime_mi(islem):\n    yikici = {"drop_column", "rename_column", "drop_table"}\n    return islem not in yikici`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunun sürekli akan sensör verisini saklayan **zaman-serisi telemetri tablosunu** düşün — 200 robot saniyede bir IMU, enkoder ve akım okuması yazıyor. Bu tabloya, şemayı değiştirmek için akışı bir an bile duramazsın; durursan o saniyelerin sensör verisi sonsuza dek kaybolur ve kontrol/analiz kör kalır. Diyelim ölçüm hassasiyetini artırmak için `ivme` (float) alanını daha geniş bir `ivme_hassas` (double) alanına taşıyacaksın. Bunu **expand-contract** ile yaparsın: önce `ivme_hassas` sütununu **nullable** ekle (robotlar kesintisiz yazmaya devam eder), yeni firmware/servi hem eskiye hem yeniye **çift yazsın**, arka planda eski değerleri **batch batch** (kilitlemeden, küçük parçalarla) yeni sütuna kopyala, okumayı yeni sütuna çevir, ve ancak günlerce stabil kaldıktan sonra *ayrı* bir migration'la eski `ivme` sütununu sil. Büyük telemetri tablosunda kilit tuzağı özellikle ölümcüldür: milyonlarca satıra tek hamlede `NOT NULL` eklemek tabloyu kilitler ve o sırada gelen tüm sensör paketleri düşer. Fiziksel bir sistemde "veri akışını kesme" bir tercih değil, kontrol döngüsünün canlılık şartıdır — bu yüzden expand-contract ve kilitsiz backfill gömülü/robotik veri hattında standarttır.
+</Callout>
 
 ## 📝 Özet
 - **Zero-downtime migration:** şemayı sistem çalışırken, kesintisiz ve geri alınabilir değiştirmek

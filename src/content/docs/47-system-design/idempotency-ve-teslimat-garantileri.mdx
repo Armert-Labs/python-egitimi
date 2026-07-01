@@ -35,6 +35,11 @@ Her isteğe benzersiz bir **idempotency-key** (UUID gibi) ekle. Alıcı, bu anah
 
 Veritabanının **unique constraint**'i (benzersizlik kısıtı), iki isteğin yarış (race) içinde gelse bile yalnızca birinin kaydedilmesini **atomik** olarak garanti eder. Alternatif: **upsert** (`INSERT ... ON CONFLICT DO NOTHING`) — varsa yok say.
 
+### Doğal idempotency: operasyonu tasarımdan idempotent yap (derinlik)
+En sağlam idempotency, ekstra anahtar bile gerektirmeyen **doğal** olandır. Kritik ayrım **mutlak vs. göreli** işlemdir: "bakiyeyi 100'e **ayarla**" (mutlak, `SET`) her tekrarda aynı sonucu verir — idempotent; ama "bakiyeye 100 **ekle**" (göreli, `+=`) her tekrarda başka sonuç verir — idempotent değil. Aynı fikir HTTP'de de var: `PUT` (kaynağı şu hâle getir) doğası gereği idempotent, `POST` (yeni kaynak yarat) değil. Mümkünse işlemi mutlak/deklaratif tasarla; olmuyorsa idempotency-key ekle.
+
+**Sık karışan nokta — anahtarın kapsamı ve ömrü:** Idempotency-key'in "aynı işlem" tanımına bağlanması gerekir; anahtarı sonsuza saklayamazsın (tablo şişer), ama TTL'i **retry penceresinden uzun** tutmalısın — çok erken silersen, geç gelen bir tekrar "yeni iş" sanılıp ikinci kez işlenir. Ayrıca dış efektler (para çekme + e-posta) tek bir idempotent birim değilse, yarıda kalan istekte "para çekildi ama e-posta iki kez gitti" olabilir; her yan etkiyi ayrı ayrı idempotent yapman gerekir.
+
 ## 📄 Canlı Örnek (idempotent ödeme)
 
 Aynı ödeme isteğinin ağ hatası yüzünden 3 kez geldiğini, ama `idempotency_key` `PRIMARY KEY` olduğu için yalnızca **bir kez** işlendiğini görelim.
@@ -69,6 +74,7 @@ print(f"Kayit sayisi: {adet}, toplam cekilen: {toplam} lira")`} />
 4. **Önce kontrol et:** Anahtar varsa işleme — kayıtlı sonucu döndür. Yoksa işle ve kaydet.
 5. **Atomikliği DB'ye bırak:** Yarış durumunda doğru kararı `UNIQUE` kısıtı veya `INSERT ... ON CONFLICT` verir; uygulamada `if-then` ile çözmeye çalışma.
 6. **"Exactly-once işleme" hedefle:** Teslimat at-least-once + alıcı idempotent = pratikte tam-bir-kez **etki**.
+7. **Mümkünse doğal idempotent tasarla:** İşlemi mutlak/deklaratif yap ("şu değere ayarla", `PUT`); göreli işlem ("ekle") tekrar edildiğinde bozulur — anahtar bile gerekmesin.
 
 <Callout type="ipucu">
 **Pro Mod:** PostgreSQL'de upsert: `INSERT INTO islemler (key, ...) VALUES (...) ON CONFLICT (key) DO NOTHING RETURNING id`. Dönen satır boşsa istek tekrarıdır. Stripe gibi ödeme API'leri tam olarak `Idempotency-Key` HTTP başlığıyla bu deseni uygular; sen de dış efektli (para, e-posta) her uç noktada bunu sun.
@@ -98,6 +104,10 @@ print(f"Kayit sayisi: {adet}, toplam cekilen: {toplam} lira")`} />
   hintOnFail={`if key in gorulen: return False; sonra gorulen.add(key); return True`}
   solution={`def isle(gorulen, key):\n    if key in gorulen:\n        return False\n    gorulen.add(key)\n    return True`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kola gürültülü/kayıplı bir seri (UART) veya RF link üzerinden hareket komutu gönderiyorsun. Komutun ACK'i kaybolursa, gönderen "ulaşmadı" sanıp **tekrar gönderir** — birebir at-least-once. Şimdi kritik tasarım kararı: komut **"10 mm ilerle"** (göreli) ise, iki teslimat kolu **20 mm** götürür ve parçayı ezer; ama komut **"mutlak konum 250 mm'ye git"** ise, iki kez gelse de kol aynı yere gider — **doğal idempotent**. Bu yüzden güvenli hareket protokolleri mutlak hedef + bir **komut sıra numarası** (sequence id) taşır: sürücü, gördüğü son sıra numarasını hatırlar, aynısı tekrar gelirse **yeniden uygulamaz** (tıpkı idempotency-key + UNIQUE gibi). "Exactly-once teslimat" fiziksel bir kablo üzerinde de imkânsızdır; çözüm aynı: at-least-once gönder + alıcıyı (sürücüyü) idempotent yap.
+</Callout>
 
 ## 📝 Özet
 - **Idempotency:** bir işlemi N kez çalıştırmak, 1 kez çalıştırmakla aynı sonucu verir (asansör düğmesi)

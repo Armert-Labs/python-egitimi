@@ -124,6 +124,10 @@ Senaryo 1: iki `503`'ü backoff ile yutar, üçüncüde `200` alır. Senaryo 2: 
 - **Bulkhead:** Eşzamanlı istek sayısını bir sayaç/semafor ile sınırla. Sınır dolduğunda yeni isteği **hemen reddet** (fail fast) ya da küçük bir kuyruğa al; böylece tek bağımlılık tüm bağlantı havuzunu yutamaz.
 - **Idempotency-key:** Her yazma isteğine benzersiz bir anahtar (`uuid4`) ekle. Retry'da **aynı** anahtar gönderilir; sunucu o anahtarı görmüşse işlemi **tekrar etmez**, ilk sonucu döner. Yukarıdaki `SahteTransport` bunu `gorulen_idem` ile gösterir.
 
+**Desenler birbirini nasıl tamamlar (derinlik):** Bu beş desen tesadüfen bir arada değil; her biri diğerinin açığını kapatır. **Retry** olmadan geçici hata kullanıcıya patlar; ama retry **backoff/jitter** olmadan retry storm üretir; retry **timeout budget** olmadan sonsuz beklemeye dönüşür; retry **circuit breaker** olmadan zaten ölmüş servisi döver; ve retry **idempotency** olmadan çift efekt üretir. **Bulkhead** ise tüm bunların üstünde, tek bir bağımlılığın tüm eşzamanlılık kaynağını yutmasını engeller. Sıralama da önemlidir: önce **circuit breaker** kontrolü (boşa girme), sonra **bulkhead** slotu al, sonra **timeout**'lu çağrı, hata ise **backoff** ile retry. Yanlış sırada (örn. bulkhead slotunu retry beklerken tutmak) kaynak kilitlenir.
+
+**Sık karışan nokta — retry yalnızca güvenli hatalarda:** `4xx` (kırıcı: yanlış istek, yetkisiz) hatasında retry **anlamsızdır** — aynı istek yine reddedilir, sadece yükü artırır. Retry yalnızca **geçici** (5xx, timeout, 429) durumlarda yapılır. Ayrıca timeout dolduğunda isteğin sunucuda **tamamlanmış** olabileceğini unutma; bu yüzden yazma çağrılarında idempotency-key zorunludur, yoksa "timeout gördüm, tekrar denedim" = çift işlem.
+
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):**
 
@@ -142,6 +146,10 @@ Gerçek sürümde timeout `httpx.Timeout(connect=2, read=5)` ile, retry+backoff 
 - [ ] **Timeout budget**: toplam süre/deneme sınırı var, sonsuz bekleme yok.
 - [ ] **Bulkhead**: eşzamanlı istek sınırı; sınır dolunca fail fast.
 - [ ] **Idempotency-key**: tekrar denenen yazma çift işlenmiyor.
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu dayanıklı istemcinin gömülü karşılığı, **arızalı bir sensör/aktüatör için sağlam bir sürücüdür** (örneğin I2C/UART üzerinden okunan bir mesafe sensörü). **Circuit breaker**: bir sensör üst üste NACK/checksum hatası veriyorsa, her döngüde onu yoklamaya devam etmek kontrol döngüsünü yavaşlatır — bir süre "bu sensör arızalı" deyip **son geçerli değere/fallback'e** düşer, ara sıra tek deneme (half-open) yapar. **Timeout budget**: her okuma, kontrol döngüsü periyodunun (örn. 1 ms) içinde bitmeli; bus'tan cevap gelmezse **beklemeyi kes**, yoksa tek yavaş sensör tüm döngünün deadline'ını kaçırır. **Backoff + jitter**: bus hatası sonrası hemen ve hep aynı anda yeniden denemek (özellikle çok cihazlı bir bus'ta) çakışmayı büyütür; artan aralık + rastgelelik bunu dağıtır. **Bulkhead**: aynı anda açık bus transaction sayısını sınırla, bir cihaz tüm DMA kanallarını yutmasın. **Idempotency**: kaybolan ACK yüzünden tekrarlanan "konuma git" komutu, **mutlak hedef** ile çift hareket yapmaz. Kısacası, tecrübeli itfaiyeci = tecrübeli gömülü sürücüsü.
+</Callout>
 
 ## 📝 Özet
 - Dayanıklı istemci beş deseni birleştirir: **circuit breaker + timeout budget + backoff/jitter + bulkhead + idempotency**

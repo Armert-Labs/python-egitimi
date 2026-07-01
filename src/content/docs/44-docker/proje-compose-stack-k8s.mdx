@@ -70,6 +70,10 @@ volumes:
 **Önemli fark:** Compose'daki `depends_on` "önce db başlasın" der ama **db'nin hazır olmasını beklemez**. K8s'te de Pod başlatma sırası garanti edilmez; doğru çözüm app'in DB'ye **bağlanana kadar readiness'i `not ready`** tutması ve tekrar denemesidir.
 </Callout>
 
+Bu eşleme neden **1:1 değil**? Compose "bir servis = bir çalışan konteyner" varsayar; K8s ise her sorumluluğu ayrı bir nesneye böler. Tek bir Compose servisi çoğu zaman K8s'te **en az iki** nesneye açılır: bir **Deployment** (kaç kopya çalışacak, hangi imaj, nasıl güncellenecek) ve bir **Service** (bu kopyalara sabit bir ağ adı + yük dağıtımı). Compose'da bu ikisi tek blokta gizliydi; K8s onları kasıtlı olarak ayırır çünkü kopya sayısını (`replicas`) ağ kimliğinden (`Service`) bağımsız değiştirmek isteriz.
+
+En kritik ayrım **kimlik**tir. Deployment'taki pod'lar **birbirinin yerine geçebilir** (interchangeable): adları rastgele (`app-7f9c-x2k`), silinip yeniden yaratılırlar, hangisine bağlandığın önemsizdir. Postgres için bu felakettir — bir veritabanının **kararlı bir kimliği** ve **kalıcı diski** olmalı. StatefulSet tam da bunu verir: pod'lara sıralı, tahmin edilebilir adlar (`db-0`, `db-1`) ve her pod'a **kendine ait kalan** bir PVC atar. "DB'yi de Deployment yaparım" demek, verinin kimliğini rastgele bir pod adına bağlamak demektir — yeniden başlatmada disk kopar.
+
 ## 🧩 Parça 3: Stateless app (Deployment + Service + Config + HPA)
 
 ```yaml
@@ -133,6 +137,10 @@ spec:
         name: cpu
         target: { type: Utilization, averageUtilization: 70 }
 ```
+
+İki probe'un rollerini net ayır — karıştırmak üretimde en sık hatadır. **readinessProbe** "bu pod **şu an** istek alabilir mi?" sorusudur; başarısız olursa pod **öldürülmez**, sadece Service'in yük dağıtımından **geçici olarak çıkarılır** — DB bağlantısı koparsa trafik durur ama pod hayatta kalır ve toparlanınca geri döner. **livenessProbe** ise "bu süreç **kurtarılamaz** mı?" sorusudur; başarısız olursa K8s pod'u **öldürüp yeniden başlatır**. Bu yüzden liveness'i DB bağlantısına bağlamak tehlikelidir: DB kısa süre yavaşlarsa, sağlıklı app pod'ların hepsi restart döngüsüne girer ve durumu **kötüleştirir**. Kural: liveness sadece "süreç kilitlendi mi", readiness "bağımlılıklar hazır mı" desin. Yavaş açılan uygulamalarda üçüncü bir probe, **startupProbe**, açılış boyunca diğer ikisini erteler.
+
+`resources` bloğundaki `requests` ve `limits` ayrımı da kavramsaldır. **requests**, planlayıcının (scheduler) pod'u hangi node'a koyacağına karar verirken kullandığı **garanti edilen** taban — "bu pod'a en az 128Mi bellek ve 100m CPU ayrıldı". **limits** ise **tavan**dır: CPU tavanı aşılınca süreç *yavaşlatılır* (throttle), ama **bellek** tavanı aşılınca pod **OOM-killed** olur (öldürülür). HPA'nın `averageUtilization: 70` hedefi, gerçek CPU kullanımını **request'e** oranlar; yani request'i yanlış (çok düşük) koyarsan HPA erken ve gereksiz ölçeklenir. Compose'da bu ince ayarların hiçbiri yoktu — üretim disiplininin bedeli budur.
 
 ## 🧩 Parça 4: Stateful bağımlılıklar (Postgres + Redis)
 
@@ -249,6 +257,10 @@ print(f"\\nToplam {len(compose_parcalar)} parca eslendi.")`} />
 
 <Callout type="uyari">
 **Servise `localhost` ile bağlanmak:** Compose'da olduğu gibi K8s'te de app, DB'ye `localhost` ile değil **Service adıyla** (`db`, `cache`) bağlanır. ConfigMap'teki `DB_HOST: "db"` bunu sağlar.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu düşün: her robotun onboard bilgisayarında Compose ile çalışan bir yığın — **app** (telemetri/komut API'si), **Postgres** (görev durumu + sensör kayıtları/log), **Redis** (en son IMU/enkoder okumalarının gerçek-zaman önbelleği). Tek robotta bu iyi çalışır; ama 200 robotu merkezi bir kümeden yönetmeye geçince Compose yetmez, K8s devreye girer. Buradaki eşlemeler doğrudan saha davranışına dönüşür: **readinessProbe**, bir kontrol düğümüne robot **kalibrasyon verisini yükleyip DB'ye bağlanana kadar** komut yönlendirilmesini engeller — yarı hazır bir düğüme motor komutu göndermek tehlikelidir. **HPA**, sabah filonun tümü uyanınca telemetri toplama pod'larını otomatik çoğaltır, gece azaltır. **StatefulSet + PVC**, görev/sensör log veritabanının pod yeniden başlasa bile **kalıcı** olmasını sağlar — bir keşif robotunun uçuş kaydını kaybetmek kabul edilemez. Redis'i sıradan Deployment yapmamızın sebebi de mekatroniktir: en son sensör okuması kaybolsa bile bir sonraki döngüde (10-100 ms sonra) yenisi gelir, o yüzden kalıcılık gerekmez.
 </Callout>
 
 ## 📝 Özet

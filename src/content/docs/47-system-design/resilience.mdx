@@ -78,6 +78,13 @@ Bir istek başarısız olunca tekrar denemek (retry) mantıklıdır. Ama **binle
           (backpressure sinyali)
 ```
 
+### Derinlik: half-open kısıtı, deadline yayılımı ve zarif bozulma
+- **Half-open'ı sınırla:** Devre yarı-açıkken **tüm** bekleyen istekleri birden salarsan, servis daha yeni ayağa kalkıyorsa onu **tekrar yıkarsın**. Yarı-açıkta yalnızca **1-2 deneme** geçir; başarılıysa yavaşça aç.
+- **Deadline yayılımı:** Timeout budget'ın gücü, kalan sürenin **çağrı zincirine taşınmasıdır**. A→B→C zincirinde A "1000 ms bütçem var" der; B'ye 700 ms kalmışsa C'ye "en fazla 700 ms" diye **iletir**. Böylece hiçbir alt katman, üstteki kullanıcının çoktan vazgeçtiği bir işi boşuna sürdürmez (wasted work).
+- **Backpressure'ın üç stratejisi:** Tüketici yetişemeyince ne yapılır? **Block** (üreticiyi beklet), **drop** (fazla veriyi at — gerçek-zaman verisinde en yeniyi tut), veya **buffer** (sınırlı tamponla). "Sınırsız buffer" bir strateji değil, ertelenmiş bir çöküştür.
+
+**Sık karışan nokta — fail-fast vs fail-safe:** İkisi zıt değil, bağlama göre seçilir. **Fail-fast:** hatalıysa **hemen** hata dön (kullanıcı bekletme, kaynak tutma). **Fail-safe / graceful degradation:** kritik olmayan bir parça çökünce **tümden hata verme**, azaltılmış hizmet ver (öneri servisi çökünce ürünü önerisiz göster). Dayanıklılık genelde "çökmemek" değil, **kontrollü küçülmektir**.
+
 ## 📄 Statik Kod Sezgisi
 
 Bir circuit breaker'ın **iç mantığı** kabaca şöyledir (gerçek ağ çağrısı yok, sadece durum makinesi sezgisi):
@@ -134,7 +141,8 @@ for i, s in enumerate(backoff_sureleri(5), start=1):
 3. **Bulkhead:** Kaynakları ayrı havuzlara böl ki bir servisin boğulması diğerlerini batırmasın.
 4. **Timeout budget:** Her çağrıya süre sınırı koy; zincirleme çağrılarda toplam bütçeyi dilimlere ayır.
 5. **Backoff + jitter:** Yeniden denemeleri katlanan ve rastgele saçılan aralıklarla yap; retry storm'u önle.
-6. **Backpressure:** Tüketici yetişemiyorsa üreticiye "yavaşla" sinyali ver; yığılma ve bellek taşmasını engelle.
+6. **Backpressure:** Tüketici yetişemiyorsa üreticiye "yavaşla" sinyali ver; yığılma ve bellek taşmasını engelle (block/drop/buffer'dan birini seç, sınırsız tampon olmaz).
+7. **Zarif küçül:** Kritik olmayan parça çökünce tümden hata verme; azaltılmış hizmetle devam et (graceful degradation) ve half-open'da yalnızca 1-2 deneme geçir.
 
 <Callout type="ipucu">
 **Pro Mod:** Bu desenleri kendin yazmazsın; olgun kütüphaneler vardır. Yerel deneme için: `uv pip install tenacity pybreaker`. `tenacity` retry + exponential backoff + jitter'ı tek dekoratörle verir; `pybreaker` hazır bir circuit breaker sunar. Kavramı bilmek, kütüphaneyi doğru ayarlamak için şarttır.
@@ -164,6 +172,10 @@ for i, s in enumerate(backoff_sureleri(5), start=1):
   hintOnFail={`return [min(taban * (2 ** n), max_sure) for n in range(deneme_sayisi)]`}
   solution={`def backoff(deneme_sayisi, taban=1.0, max_sure=30.0):\n    return [min(taban * (2 ** n), max_sure) for n in range(deneme_sayisi)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Dayanıklılık desenleri, güvenlik-kritik bir kontrol sisteminin omurgasıdır. **Circuit breaker + graceful degradation**: bir sensör (örn. bir mesafe sensörü) arızalanınca tüm robotu durdurmak yerine, o sensöre güvenmeyi kes ve **azaltılmış hızla/güvenli modda** devam et (fail-safe). **Bulkhead**: bir sensör okuma görevi çökse/donsa, ayrı çalıştığı için ana kontrol döngüsünü batırmaz — görevleri izole tut. **Timeout**: bir I2C/SPI okuması ACK vermezse **sonsuza bekleme**; kontrol döngüsü periyodunu kaçırmak (deadline miss) fiziksel dünyada dengesizlik/çarpma demektir. **Backpressure** burada en somut hâliyle karşına çıkar: bir ISR/DMA örnekleri, işleme görevinden hızlı üretiyorsa tampon taşar (**buffer/DMA overrun**) — çözüm ya örnekleme hızını düşür (üreticiyi yavaşlat) ya da en eski örneği düşür (drop), asla "sınırsız tampon" varsayma. Ve **watchdog**, half-open denemesinin donanım karşılığıdır: sistem takılırsa resetleyip **bilinen güvenli duruma** (safe state — motorlar durdurulmuş, frenler devrede) döner.
+</Callout>
 
 ## 📝 Özet
 - **Dayanıklılık:** bir parça bozulunca tüm sistemin çökmesini değil, sorunun **yayılmasını** önleme becerisi

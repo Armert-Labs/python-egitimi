@@ -32,6 +32,8 @@ INCIDENT aninda:
    -> LOG    trace_id ile detayi verir   (NE oldu?)
 ```
 
+**Neden dördü birlikte — tek cümlelik gerekçe:** Tek başına her sinyal yarım cevap verir. **Metric** "bir sorun var ve şu kadar kötü" der ama nedenini bilmez; **trace** "tam şu bileşende" der ama ne olduğunu anlatmaz; **log** "şu hata mesajı" der ama sistemin genel sağlığını göstermez; **alert** ise bunların ne zaman *insana* dokunacağını belirler. Bu projenin asıl fikri, dördünü **trace_id** ile birbirine dikmektir: alert çalar → metric ne kadar kötü olduğunu gösterir → trace suçlu span'i işaret eder → aynı trace_id'li log kök nedeni fısıldar. Bu zincir kurulmazsa dört ayrı ekran arasında elle köprü kurup dakikalar kaybedersin.
+
 ## 🧩 Parça 1 — Yapılandırılmış log (çalıştırılabilir)
 
 Her log satırı JSON'dur ve isteğin **trace_id**'sini taşır — böylece log ile trace birbirine bağlanır.
@@ -191,6 +193,10 @@ print("        Cozum: havuz boyutunu artir / yavas sorguyu indeksle")`} />
 - [ ] **Burn-rate** alert kuralı var; hızlı yanmada page, yavaşta ticket
 - [ ] Log/metric/trace **trace_id** üzerinden birbirine bağlı (korelasyon)
 - [ ] Loglara ve span attribute'larına **secret/PII yazılmıyor**
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu projeyi bir "robot telemetri servisi"ne çevir: sahadaki her AGV/kol robotu, işlediği her görev için aynı dört sinyali üretsin. **Log** = yapılandırılmış JSON olay (`{"olay":"grasp_failed","trace_id":"job-8842","eksen":3}`) — görev kimliği burada trace_id rolündedir. **Metric** = `/metrics` benzeri bir telemetri ucu: `gorev_toplam` (counter), `kacirilan_deadline_toplam` (counter), `dongu_jitter_p99_ms` (histogram'dan). **Trace** = bir görevin `algi → planlama → ters_kinematik → motor_surucu` span ağacı; darboğaz hangi aşamada, orada görünür. **Alert** = burn-rate kuralının robot karşılığı: "kaçırılan deadline / toplam döngü, izin verilen orandan 14x hızlı yanıyorsa page" — çünkü kontrol döngüsü deadline'ları sürekli kaçarsa robot fiziksel olarak kararsızlaşır. Bir incident anında tıpkı dersteki gibi okursun: p99 jitter sıçradı (ne kadar kötü) → trace `ters_kinematik` span'ini suçlu gösterdi (tam nerede) → aynı görev kimliğine sahip log "singularity yakınında iterasyon patladı" dedi (ne oldu). Ve aynı kural: telemetriye ham konum/kamera verisi ya da cihaz sertifikası (PII/secret) yazma.
+</Callout>
 
 ## 📝 Özet
 - Gözlemlenebilirliğin üç direği + alerting **tek serviste** birleştirildi

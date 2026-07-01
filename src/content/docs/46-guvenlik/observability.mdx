@@ -28,6 +28,12 @@ Gözlemlenebilirliğin üç direği (üç temel sinyal türü) vardır:
 
 Bu üçü birlikte, "sistem sağlıklı mı, değilse neden değil?" sorusunu cevaplar.
 
+**Monitoring ile observability farkı — kritik ayrım:** **Monitoring** (izleme) *önceden bildiğin* soruları izler: "CPU %90'ı geçti mi?", "hata oranı %5'i aştı mı?" — bilinen arızalar için gösterge panosu kurarsın. **Observability** (gözlemlenebilirlik) ise *önceden aklına gelmeyen* soruları sistemi yeniden deploy etmeden yanıtlayabilme yeteneğidir: "neden sadece Almanya'daki Android kullanıcıları, öğleden sonra, ödeme adımında yavaşlıyor?" Bu ancak sinyaller yeterince **zengin ve ilişkilendirilebilir** (correlatable) olduğunda mümkündür. Kaba kural: monitoring "biliyorum ki bunu izlemeliyim", observability "henüz sormadığım soruyu sorabilirim" der.
+
+**Üç sinyali birbirine bağlayan tutkal — korelasyon:** Log, metric ve trace ayrı ayrı değerli ama asıl güç **birbirlerine bağlandıklarında** çıkar. Bunu sağlayan ortak alan genelde **trace_id** ve tutarlı etiketlerdir (servis adı, sürüm, bölge). Bir metrik grafiğinde sıçrama görürsün → o zaman aralığının trace'lerine geçersin → suçlu span'in trace_id'siyle log satırına inersin. Bu zincir kurulmazsa, üç veri silosu arasında elle köprü kurmaya çalışıp zaman kaybedersin.
+
+**Kardinalite ve maliyet dengesi:** Her sinyalin bir maliyeti vardır. Yüksek çözünürlüklü (her isteği, her alanı saklayan) gözlemlenebilirlik güçlüdür ama depolama ve para yakar. Pratikte: metrics ucuz ve sürekli, loglar seçici (anlamlı olaylar + örnekleme), trace ise örneklenir (sampling). Amaç "her şeyi sakla" değil, "teşhis için gereken minimum zenginliği tut"tur.
+
 ## 📊 Üç direği bir bakışta
 
 ```text
@@ -82,6 +88,8 @@ log_olay("hata", kod=500, mesaj="veritabani yaniti yok")`} />
 
 `level=logging.INFO` dersen, INFO ve üstü (WARNING, ERROR, CRITICAL) yazılır; DEBUG gizlenir. Üretimde gürültüyü azaltmak için seviye genelde INFO veya WARNING'de tutulur.
 
+**Doğru seviyeyi seçme refleksi:** Seviye, "bu satırı gece yarısı biri okursa ne yapmalı?" sorusuna göre belirlenir. DEBUG geliştirici içindir, üretimde kapalıdır. INFO "normal ama denetlenebilir olay"dır (giriş, sipariş oluştu). WARNING "şimdilik idare ediyor ama trend kötü" (yeniden deneme başarılı oldu, disk %85). ERROR "bir işlem başarısız, birinin bakması gerek". CRITICAL "sistem geneli tehlikede". Sık hata: her şeyi ERROR'a koymak — o zaman gerçek ERROR'lar gürültüde kaybolur, tıpkı her alarmı "acil" yapmak gibi. İkinci sık hata: yakaladığın istisnayı loglayıp *bağlamı* (hangi kullanıcı, hangi trace_id, hangi girdi) eklememek; bağlamsız bir hata logu "bir şey patladı" demekten öteye geçmez.
+
 <Callout type="ipucu">
 **Pro Mod (gerçek araçlar):** Üretimde logları/metrics'i toplamak için özel araçlar kullanılır. Metrics için **Prometheus**, panolar için **Grafana**, tracing için **OpenTelemetry** yaygındır. Kendi makinende denemek istersen Python tarafı:
 
@@ -114,6 +122,10 @@ uv pip install opentelemetry-api opentelemetry-sdk prometheus-client
   hintOnFail={`def hata_orani(loglar):\n    if not loglar:\n        return 0.0\n    hata = sum(1 for l in loglar if l["seviye"] == "ERROR")\n    return hata / len(loglar)`}
   solution={`def hata_orani(loglar):\n    if not loglar:\n        return 0.0\n    hata = sum(1 for l in loglar if l["seviye"] == "ERROR")\n    return hata / len(loglar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun ya da gömülü kontrol kartının "kokpiti ve kara kutusu" gerçek anlamda hayat kurtarır. Üç direğin donanım karşılığı şudur: **logging** = cihazın seri port / SD karta yazdığı olay kaydı ("e-stop tetiklendi", "IMU kalibrasyonu bitti") — tıpkı uçağın kara kutusu gibi kaza sonrası ne olduğunu anlatır. **Metrics** = periyodik telemetri (motor sıcaklığı, batarya %'si, kontrol döngüsü frekansı) — canlı gösterge paneli. **Tracing** = bir "hedefe git" komutunun sensör→algı→planlama→aktüatör düğümleri arasında geçen yolu; gecikmenin hangi aşamada olduğunu gösterir. Gömülü dünyanın kendine özgü kısıtları burada devreye girer: bellek ve bant genişliği sınırlı olduğundan her satırı loglayamazsın (aşırı loglama kontrol döngüsünün zamanlamasını bozar — RAM'i ve CPU'yu yer), bu yüzden seviye disiplini ve örnekleme daha da kritiktir. Ayrıca **secret/PII kuralı** burada da geçerli: kamera görüntüsünü, konum izini ya da cihaz sertifikasını log/telemetriye ham koyma. Bir **watchdog timer** ise "dead man's switch"in donanım hâlidir: cihaz belirli sürede sinyal vermezse resetlenir — sessizlik başlı başına bir gözlemdir.
+</Callout>
 
 ## 📝 Özet
 - **Gözlemlenebilirlik:** çalışan sistemin içini dışarıdan anlayabilme

@@ -38,6 +38,14 @@ import Callout from '../../../components/Callout.astro';
 - **RED** (Rate, Errors, Duration): **istek-odaklı** servisler için (bir API'nin sağlığı)
 - **USE** (Utilization, Saturation, Errors): **kaynak-odaklı** izleme için (CPU, disk, ağ)
 
+**Neden counter'ın "türevi" izlenir — kritik sezgi:** Counter ham değeri (örn. `1.240.512 toplam istek`) tek başına anlamsızdır; asıl bilgi onun **artış hızındadır** (rate). Prometheus'ta bu yüzden counter'lar neredeyse hep `rate(...)` ile sorgulanır: "son 5 dakikada saniyede kaç istek". Counter yeniden başlatmada sıfırlanır; `rate` fonksiyonu bu sıçramayı tanıyıp doğru hesaplar — bu yüzden "anlık seviye" için değil, "biriken toplam" için counter kullanılır.
+
+**Histogram nasıl çalışır — kova (bucket) mantığı:** Histogram her değeri saklamaz; önceden tanımlı **kovalara** ("≤10ms kaç tane, ≤50ms kaç tane...") sayaç düşer. p95/p99, bu kümülatif sayaçlardan *tahmin* edilir — yani yüzdelik dilim kova sınırlarının çözünürlüğü kadar hassastır. Kenar durum: kovaları yanlış seçersen (hepsi 1sn'nin altında ama gerçek gecikme 3sn) p99 tavana yapışır ve yanıltır. Ayrıca histogramlar **toplanabilir** (aggregable): birden çok sunucunun kovalarını toplayıp global p99 alırsın; ortalamaların ortalaması yanlışken bu doğrudur.
+
+**Pull vs push — Prometheus neden çeker:** Prometheus hedefe *kendisi uğrar* (pull). Bunun avantajı: bir hedef `/metrics`'e cevap vermiyorsa Prometheus bunu **"up=0" olarak görür** — yani "ölçüm gelmiyor" başlı başına bir sağlık sinyalidir. Kısa ömürlü işler (batch job) pull'a uymaz; onlar için **Pushgateway** ile push modeli kullanılır. Bu, sessizliğin de bir bilgi olduğu "dead man's switch" fikriyle örtüşür.
+
+**Sık karışan nokta — SLI histogram'dan gelir:** SLO'nun "isteklerin %99'u 300ms altında" tanımı, doğrudan gecikme histogramının bir kova sınırından okunur. Yani metrics katmanı sağlam kurulmazsa (özellikle histogram kovaları) üstüne oturan SLO ölçülemez; golden signals bu yüzden SLO'nun ön koşuludur.
+
 ## ▶️ Canlı Örnek: Minik metrics kayıt defteri + golden signals
 
 Üç metric tipini saf Python ile kurup 1000 isteği simüle ediyor, sonra golden signals'ı hesaplıyoruz.
@@ -110,11 +118,12 @@ Metrics'i toplamak için **Prometheus**, panolar için **Grafana** standarttır.
 </Callout>
 
 ## 🔬 Adım adım (hangi metric tipini seçerim?)
-1. **Bir şey hep artıyorsa → counter:** toplam istek, toplam hata, işlenen mesaj sayısı.
-2. **Anlık bir seviye ölçüyorsan → gauge:** aktif bağlantı, kuyruk boyu, sıcaklık, bellek.
-3. **Bir dağılım/süre ölçüyorsan → histogram:** yanıt süresi, yük boyutu — sonra p95/p99 al.
-4. **Önce golden signals:** latency, traffic, errors, saturation — bu dördü çoğu sorunu yakalar.
-5. **Servis mi kaynak mı?** API izliyorsan **RED**, donanım/kaynak izliyorsan **USE** çerçevesini uygula.
+1. **Bir şey hep artıyorsa → counter:** toplam istek, toplam hata, işlenen mesaj sayısı. Test: "değer geri gidebilir mi?" Hayırsa counter'dır; sorgularken `rate()` ile artış hızına bakarsın.
+2. **Anlık bir seviye ölçüyorsan → gauge:** aktif bağlantı, kuyruk boyu, sıcaklık, bellek. Test: "değer hem artıp hem azalabilir mi?" Evetse gauge'dır.
+3. **Bir dağılım/süre ölçüyorsan → histogram:** yanıt süresi, yük boyutu — sonra p95/p99 al. Kovaları beklediğin değer aralığını kapsayacak şekilde seç, yoksa yüzdelikler tavana yapışır.
+4. **Önce golden signals:** latency, traffic, errors, saturation — bu dördü çoğu sorunu yakalar. Yeni bir servise metrik eklerken en fazla zamanı bu dördüne ayır; gerisi detaydır.
+5. **Servis mi kaynak mı?** API izliyorsan **RED**, donanım/kaynak izliyorsan **USE** çerçevesini uygula. İkisi çelişmez, birbirini tamamlar: RED "kullanıcı ne yaşıyor", USE "kaynak neden tıkandı" der.
+6. **Label kardinalitesini bütçele:** Her yeni label değeri yeni bir zaman serisidir; `user_id` gibi sınırsız değerli etiket seri sayısını patlatır. Etiketleri sonlu ve az tut (`durum`, `yol`, `bolge`).
 
 ## ⚠️ Sık Hatalar
 
@@ -140,6 +149,10 @@ Metrics'i toplamak için **Prometheus**, panolar için **Grafana** standarttır.
   hintOnFail={`import math\n\ndef yuzdelik(degerler, p):\n    if not degerler:\n        return None\n    s = sorted(degerler)\n    rank = max(1, math.ceil(p / 100 * len(s)))\n    return s[rank - 1]`}
   solution={`import math\n\ndef yuzdelik(degerler, p):\n    if not degerler:\n        return None\n    s = sorted(degerler)\n    rank = max(1, math.ceil(p / 100 * len(s)))\n    return s[rank - 1]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir servo motoru izleyen telemetri katmanı düşün. Üç metric tipi doğrudan fiziksel karşılık bulur: **enkoderin toplam tick sayısı** yalnızca artar → **counter** (hızı bunun türevinden, yani `rate`'inden çıkarırsın, tıpkı istek/sn gibi). **Anlık motor sıcaklığı, bara gerilimi, motor akımı** iner-çıkar → **gauge**. **Kontrol döngüsü jitter'ı** — yani her PID iterasyonunun hedeflenen 1 ms periyottan ne kadar saptığı — bir **dağılımdır** → **histogram**, ve burada da tıpkı web gecikmesinde olduğu gibi ortalama değil **p99 jitter** izlenir: döngülerin %1'i deadline'ı kaçırıyorsa kontrol kararsızlaşır, ortalama bunu saklar. Golden signals'ın gömülü çevirisi de nettir: latency = komuttan tork yanıtına gecikme, traffic = saniyedeki kontrol döngüsü sayısı, errors = kaçırılan deadline / sensör CRC hataları, saturation = motor akımının / CPU'nun anma değerine oranı. Uyarı: metrik label'ına `motor_id` gibi *sonlu* bir etiket koy, ama her komuta özgü `command_uuid` koyarsan zaman serisi patlar — aynı yüksek kardinalite tuzağı gömülü telemetride de geçerli.
+</Callout>
 
 ## 📝 Özet
 - Üç metric tipi: **counter** (artan toplam), **gauge** (anlık değer), **histogram** (dağılım → p95/p99)

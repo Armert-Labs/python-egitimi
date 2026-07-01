@@ -34,6 +34,15 @@ Saldırgan senin koduna değil, **güvendiğin tedarikçilere** sızar.
 
 **7. Dependabot / Renovate:** Bağımlılıkların için güncelleme PR'larını **otomatik** açan botlar; güvenlik yamalarını geride bırakmazsın.
 
+**Neden bu saldırı yüzeyi bu kadar büyük — sezgi:** Modern bir Python projesinde doğrudan yazdığın 10 paket, ardında yüzlerce **geçişli (transitive) bağımlılık** getirir. Sen `requests`'i seçersin ama onun bağımlılığının bağımlılığını hiç görmezsin — oysa o da senin sürecinde çalışır ve senin yetkilerinle iş yapar. Saldırgan bu yüzden en zayıf, en az bakılan alt bağımlılığı hedefler: tek bir küçük paketi ele geçirmek, onu kullanan binlerce projeye açılan bir kapıdır. "Kendi kodum temiz" demek, buzdağının yalnızca görünen ucuna bakmaktır.
+
+**İki savunma felsefesi — pinning vs güncelleme, çelişki değil denge:** Bir yandan sürümü **kilitlemek** (pin + hash) istersin ki paket sessizce değişmesin; öte yandan güvenlik yamaları için **güncel** kalmak istersin. Bu gerilim şöyle çözülür: sürümü kilitle (tekrarlanabilir, doğrulanabilir build), ama Dependabot/Renovate ile güncellemeleri **kontrollü PR'lar** olarak al — her güncelleme testlerden ve taramadan geçerek girer. Yani "hiç güncelleme" de "kör güncelleme" de yanlıştır; doğrusu "kilitli ama sürekli, denetimli akış".
+
+**Kenar durumlar ve incelikler:**
+- **Dependency confusion'ın kökü — sürüm önceliği:** Kurulum aracı iç ve dış kaynaktan aynı isimli paketi görünce genelde *en yüksek sürümü* seçer; saldırgan bunu bilir ve iç paketinden daha yüksek sürüm numarasıyla açık paket yükler. Savunma: iç paketler için kaynağı açıkça sabitle (`--index-url`), iç isimleri dışarıda "rezerve et".
+- **Hash doğrulama bir zincir:** `--require-hashes` yalnızca *lock dosyasındaki* hash güvenilirse işe yarar; lock dosyasını sen üretmeli ve onu da sürüm kontrolünde korumalısın. Kimse lock'u sessizce değiştiremesin.
+- **Postinstall / build script riski:** Bazı paketler kurulum sırasında kod çalıştırır. Bir tarama "bilinen CVE yok" dese bile *yeni* zararlı bir paket açık ilan edilmemiş olabilir — bu yüzden imza/provenance (paketin gerçekten iddia edilen kaynaktan geldiğinin kanıtı) giderek önem kazanır.
+
 ## ▶️ Canlı Örnek: Typosquatting yakalayan basit dedektör
 
 Bilinen-iyi paket adlarına çok benzeyen (ama birebir aynı olmayan) bir ismi şüpheli sayalım. Düzenleme uzaklığını (edit distance) saf Python ile hesaplıyoruz.
@@ -90,12 +99,13 @@ cyclonedx-py environment -o sbom.json
 </Callout>
 
 ## 🔬 Adım adım (katmanlı savunma)
-1. **Adı doğru yaz, kaynağı sabitle:** Paket adını iki kez kontrol et; iç paketler için özel/yetkili dizini önceliklendir (dependency confusion'a karşı).
-2. **Sürümü kilitle:** Lock dosyası kullan; "en son" yerine **belirli** sürüm kur.
-3. **Hash doğrula:** `--require-hashes` ile indirileni parmak iziyle eşleştir.
-4. **Tara:** `pip-audit` (bağımlılık açıkları) + `bandit` (kendi kodun) CI'da her commit'te çalışsın.
-5. **Envanter tut:** SBOM üret; yeni bir CVE çıktığında etkilenip etkilenmediğini hızla gör.
-6. **Otomatik güncelle:** Dependabot/Renovate ile güvenlik yamalarını geciktirme.
+1. **Adı doğru yaz, kaynağı sabitle:** Paket adını iki kez kontrol et; iç paketler için özel/yetkili dizini önceliklendir ve iç isimleri dışarıda rezerve et (dependency confusion'a karşı).
+2. **Sürümü kilitle:** Lock dosyası kullan; "en son" yerine **belirli** sürüm kur — böylece build tekrarlanabilir ve paket sessizce değişemez.
+3. **Hash doğrula:** `--require-hashes` ile indirileni parmak iziyle eşleştir. Lock dosyasının kendisini de sürüm kontrolünde koru; kimse onu sessizce değiştiremesin.
+4. **Tara (iki cephe):** `pip-audit` (bağımlılık açıkları — SCA) + `bandit` (kendi kodun — SAST) CI'da her commit'te çalışsın; ikisi ayrı riskleri kapatır, biri diğerinin yerini tutmaz.
+5. **Envanter tut:** SBOM üret; yeni bir CVE çıktığında "etkilendim mi?" sorusunu saniyede yanıtla — envanter yoksa her açıkta panikle elle ararsın.
+6. **Otomatik ama denetimli güncelle:** Dependabot/Renovate güncelleme PR'ları açsın; her PR testlerden ve taramadan geçerek girsin — güvenlik yamasını geciktirme ama körlemesine de birleştirme.
+7. **Açık varsa build'i kır:** Taramayı bilgi amaçlı bırakma; CI'da "yüksek/kritik açık varsa build fail" kuralı koy ki savunma opsiyonel olmasın.
 
 ## ⚠️ Sık Hatalar
 
@@ -121,6 +131,10 @@ cyclonedx-py environment -o sbom.json
   hintOnFail={`def guvenli_pin(satir):\n    return "==" in satir and ">" not in satir and "<" not in satir`}
   solution={`def guvenli_pin(satir):\n    return "==" in satir and ">" not in satir and "<" not in satir`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Supply-chain riski gömülü/robotik projelerde daha da keskindir çünkü sonuç ekranda değil, hareket eden bir makinede doğar. Bir **firmware** genelde üreticinin HAL (hardware abstraction layer) kütüphanesi, bir RTOS, bir kriptografi kütüphanesi ve onlarca sürücüden derlenir — tıpkı `pip install` gibi, çoğunu sen yazmazsın, tedarikçiden alırsın. Buradaki **typosquatting** karşılığı: yanlış/sahte bir vendor deposundan sürücü çekmek; **dependency confusion** karşılığı: iç üretilen bir kart-destek paketinin adını taşıyan halka açık bir sürümün build'e sızması. **Lock + hash** doğrulaması firmware dünyasında **imzalı build ve secure/verified boot** olarak hayata geçer: cihaz yalnızca üreticinin anahtarıyla imzalanmış firmware'i çalıştırır — imza tutmuyorsa reddeder, tıpkı hash tutmayan paketi reddetmek gibi. **SBOM** ise otomotiv/tıbbi cihaz gibi regüle alanlarda artık zorunludur: bir kriptografi kütüphanesinde açık çıkınca "sahadaki hangi cihaz sürümleri etkilendi?" sorusunu geri çağırma (recall) kararı için saniyede yanıtlaman gerekir. Kısaca: senin kontrol algoritman kusursuz olsa bile, altındaki üçüncü parti bir sürücü ele geçmişse robot güvensizdir — güven kapıdan giren her bileşende sınanır.
+</Callout>
 
 ## 📝 Özet
 - Saldırgan senin koduna değil, **güvendiğin tedarikçilere** sızar (supply-chain)

@@ -26,6 +26,13 @@ Araç üç soruya cevap verecek:
 
 Akış her zaman aynı **kalıp**tır: `süz → sütun al → sırala → say → sırala`. Sonunda araç bir **exit code** döndürecek: 500 hatası varsa "dikkat" (exit 1), yoksa "temiz" (exit 0) — böylece bir CI adımı bu çıktıya göre alarm verebilir.
 
+**Neden bu kalıp işe yarar?** Log satırı aslında **boşlukla ayrılmış sütunlardan** oluşan bir tablodur; sadece başlık satırı yoktur. `awk '{print $1}'` o "görünmez tablonun" bir kolonunu seçer. `uniq -c` ise **yalnızca komşu** (bitişik) tekrarları sayabilir — bu yüzden saymadan önce `sort` ile aynı değerleri yan yana getirmek zorundasın. Son `sort -rn` ise sayıya göre (`-n` = numeric) tersten (`-r`) sıralar, böylece en sık görülen en üste çıkar. Kalıbın her adımı tek bir iş yapar; güç, bunları **pipe** (`|`) ile zincirlemekten gelir: her aracın çıktısı bir sonrakinin girdisi olur, ara dosya yazmadan.
+
+**Kenar durumları (edge case):**
+- **Boş log dosyası:** `awk` hiç satır üretmez, `head -5` boş çıktı verir — script çökmez, sadece boş rapor gelir. Bu doğrudur.
+- **Değişken sütun sayısı:** Gerçek Nginx log'unda IP hep `$1`'dir ama durum kodu satır formatına göre `$NF` (son alan) ya da sabit bir sütun olabilir. `$NF` "son sütun" demektir; format değişirse önce `awk` ile hangi kolonun ne olduğunu doğrula.
+- **`500` metninin yanlış yerde geçmesi:** `grep " 500"` (baştaki boşlukla) durum kodu sütununu hedefler; boşluksuz `grep 500` yazarsan `/urun/500` gibi URL'lerdeki `500`'ü de sayarsın — yanlış alarm.
+
 ## 🧩 Parçalar (bash script)
 
 Gerçek sunucuda çalışacak `log-dedektifi.sh` (tarayıcıda değil):
@@ -67,12 +74,14 @@ echo $?    # 0 = temiz, 1 = 500 var, 2 = dosya yok
 ```
 
 ## 🔬 Adım adım (kontrol listesi)
-1. **Argüman al:** `LOG="${1:-access.log}"` ile dosya yolunu dışarıdan al, varsayılan ver.
-2. **Doğrula:** Dosya yoksa anlaşılır mesaj + `exit 2`.
-3. **IP'leri çıkar:** `awk '{print $1}' | sort | uniq -c | sort -rn | head -5`.
-4. **Durum kodlarını say:** `awk '{print $NF}' | sort | uniq -c | sort -rn`.
-5. **500'leri say:** `grep -c " 500"`.
+1. **Argüman al:** `LOG="${1:-access.log}"` ile dosya yolunu dışarıdan al, varsayılan ver. `${1:-...}` sözdizimi "birinci argüman tanımsızsa şu varsayılanı kullan" demektir — böylece araç hem argümansız hem de yol verilerek çalışır.
+2. **Doğrula:** Dosya yoksa anlaşılır mesaj + `exit 2`. Farklı hataya farklı exit code vermek önemli: `1` = "iş yaptı ama sorun buldu", `2` = "hiç çalışamadı". CI bu ikisini ayırt edebilir.
+3. **IP'leri çıkar:** `awk '{print $1}' | sort | uniq -c | sort -rn | head -5`. Zincirin mantığını okurken sağa doğru "ve sonra" diye oku: birinci sütunu al **ve sonra** sırala **ve sonra** komşu tekrarları say **ve sonra** sayıya göre tersten sırala **ve sonra** ilk 5'i göster.
+4. **Durum kodlarını say:** `awk '{print $NF}' | sort | uniq -c | sort -rn`. Burada `head` yok çünkü durum kodu kümesi zaten küçüktür (200, 404, 500...); hepsini görmek istersin.
+5. **500'leri say:** `grep -c " 500"`. `-c` eşleşen satır **sayısını** verir, satırların kendisini değil.
 6. **Exit code ver:** 500 varsa `exit 1`, yoksa `exit 0`; CI bu sinyale göre alarm versin.
+
+**`set -euo pipefail` neden başta?** Bu satır script'i "katı mod"a alır: `-e` herhangi bir komut başarısız olursa hemen dur, `-u` tanımsız değişken kullanılırsa hata ver, `-o pipefail` bir pipe zincirinde **ortadaki** komut çökse bile tüm zinciri başarısız say. Katı mod, sessizce yanlış rapor üretmek yerine erken ve gürültülü şekilde çökmeni sağlar — üretimde tam istediğin davranış. Tek istisna: `grep -c` sıfır bulunca exit 1 döndürdüğü için onu `|| true` ile bilerek yumuşatırsın (aşağıdaki Sık Hatalar'a bak).
 
 Aynı analizin **referans uygulaması** saf Python'dur ve **gerçekten çalışır** (gerçek dosya yerine `io.StringIO`):
 
@@ -144,6 +153,10 @@ print("exit code:", exit_code)`} />
   hintOnFail={`en_cok = Counter(istekler).most_common(1)[0][0]`}
   solution={`from collections import Counter\nistekler = ["1.1.1.1", "2.2.2.2", "1.1.1.1"]\nen_cok = Counter(istekler).most_common(1)[0][0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolu ya da CNC tezgahı da tıpkı bir web sunucusu gibi durmadan **log satırı** üretir: `timestamp eksen hedef gerçek hata_kodu` biçiminde. Log Dedektifi'nin `awk | sort | uniq -c | sort -rn` kalıbı, saha kaydından "hangi eksen en çok arıza verdi?" (IP yerine eksen no), "hangi hata kodu baskın — overtemp mi, following-error mi?" (HTTP durum kodu yerine sürücü fault kodu) ve "kaç kez emniyet durması (E-stop) tetiklendi?" (500 yerine E-stop kodu) sorularını dakikalar içinde yanıtlar. Exit code mantığı burada daha da kritik: bakım pipeline'ın, script `exit 1` döndürünce tezgahı bakıma alır — yani `grep -c` ile saydığın fault sayısı, otomatik bir **koşullu bakım (condition-based maintenance)** kararına dönüşür. Sensör verisini metin log'a döküp bu tek kalıpla süzmek, gömülü tarafta pahalı bir zaman-serisi veritabanına ihtiyaç duymadan ilk teşhisi yapmanı sağlar.
+</Callout>
 
 ## 📝 Özet
 - **Log Dedektifi**: log'u süzüp en çok IP, durum kodu dağılımı ve 500 sayısını raporlayan CLI

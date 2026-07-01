@@ -28,6 +28,14 @@ Yazdığın masaüstü uygulamayı (Tkinter veya PyQt penceresi) **tek bir çal�
 
 **Neden cross-compile yok?** Çünkü PyInstaller o platformun **kendi** Python yorumlayıcısını ve sistem kütüphanelerini paketin içine koyar — Windows'un `.dll`'leri, Mac'in `.dylib`'leri farklıdır. Bir Mac'te Windows'un ikili dosyalarını üretemezsin. Bu yüzden her hedef işletim sistemi için build'i o sistemde (veya o sistemi taklit eden bir CI runner'ında) almak zorundasın. Bu, paketlemenin en çok şaşırtan ama en temel kuralıdır.
 
+**`--onefile` vs `--onedir` — sessiz bir bedel:** `--onefile` her çalıştırmada arşivi geçici bir klasöre (`sys._MEIPASS`) **açar**, iş bitince siler. Bu, tek-dosya rahatlığını **daha yavaş açılışla** takas eder — büyük uygulamalarda ilk pencerenin gelmesi birkaç saniye sürebilir. Hız kritikse `--onedir` (klasör modu) daha hızlı açılır ama "tek dosya" zarafetini kaybeder; kurumsal dağıtımda çoğu ekip `--onedir` + bir kurulum sihirbazı (installer) kullanır.
+
+**Sık karışan noktalar:**
+- **`python pencere.py` değil, `pencere.py`:** PyInstaller'a betiğin **yolunu** verirsin, `python`'ı değil. Giriş dosyası hatasız import ediliyor olmalı — önce `uv run python pencere.py` ile çalıştığını gör.
+- **Göreli yol tuzağı:** Kodda `open("veri.txt")` yazdıysan, paketlenince çalışma dizini değişir ve dosya bulunamaz. Veri dosyalarını `--add-data` ile gömüp `sys._MEIPASS` ile okumak gerekir (ileri derste).
+- **Antivirüs kilidi:** Bazı antivirüsler `dist/` içindeki taze `.exe`'yi tararken kilitler; "permission denied" alırsan taramanın bitmesini bekle ya da klasörü istisna listesine ekle.
+- **Mimari eşleşmesi:** 64-bit Python'la paketlersen çıktı 64-bit olur; 32-bit hedef makinede çalışmayabilir. Hedef donanımın mimarisiyle build makineni eşleştir.
+
 <Callout type="uyari">
 Paketleme bir **terminal/işletim sistemi** işidir — tarayıcıda çalışmaz. Aşağıdaki komutları kendi bilgisayarında çalıştıracaksın. Burada sadece **ne yapacağını** okuyup öğreniyoruz.
 </Callout>
@@ -87,6 +95,8 @@ paketleme_ozeti("pencere.py", ["--onefile", "--windowed"])`} />
 5. **Test et:** Dosyaya çift tıkla (veya terminalden çalıştır). Pencere açılmalı.
 6. **Paylaş:** Bu tek dosyayı, aynı işletim sistemini kullanan arkadaşlarına gönder.
 
+**İlk çalıştırma neden yavaş ve dosya neden bu kadar büyük?** Çıktı `.exe` içinde tüm Python yorumlayıcısı + kütüphaneler gömülü olduğundan onlarca MB olması normaldir; "50 satırlık kod neden 30 MB?" sorusunun cevabı budur — boyutun çoğu senin kodun değil, **yanında taşınan Python**tır. `--onefile` modunda ilk açılışta arşiv geçici klasöre çıkarıldığı için de ilk tıklama sonraki açılışlardan hissedilir ölçüde yavaştır; bu gecikme bir hata değil, tasarımın doğal bedelidir.
+
 <Callout type="ipucu">
 **Pro Mod ipuçları:**
 - İlk çalıştırma `dist/` ve `build/` klasörleriyle bir `.spec` dosyası üretir. `build/` ile `.spec` geçici/ayar dosyalarıdır; dağıtacağın asıl şey `dist/` içindeki dosyadır.
@@ -106,6 +116,10 @@ paketleme_ozeti("pencere.py", ["--onefile", "--windowed"])`} />
 
 <Callout type="uyari">
 **`dist/` yerine `build/` dağıtmak:** Arkadaşına göndereceğin dosya **`dist/`** klasöründedir. `build/` klasörü sadece PyInstaller'ın ara çalışma dosyalarını tutar; onu göndermek işe yaramaz.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir test tezgahı ya da montaj hattı operatörünün bilgisayarına Python kurulu değildir ve kurmasını da isteyemezsin. Servo kalibrasyonu, sensör okuma/loglama veya bir cihazın seri porttan (UART) yapılandırılması için yazdığın **HMI/teşhis aracını** `pyinstaller --onefile --windowed` ile tek çalıştırılabilir dosyaya paketlersin; operatör çift tıklar, açılır. `--windowed` burada özellikle kritiktir: hattaki bir dokunmatik panelde arkada açılan siyah konsol penceresi hem çirkin durur hem de operatörü şaşırtır. Platforma-özel build kuralı da doğrudan sahaya yansır — hattaki panel Windows ise build'i Windows'ta, mühendisin kendi Mac'i için ayrı build'i Mac'te almalısın; üstelik `pyserial`/`pymodbus` gibi donanım kütüphaneleri de hedef OS'un sürücüleriyle birlikte o OS'ta paketlenmelidir.
 </Callout>
 
 ## 📝 Özet

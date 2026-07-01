@@ -31,6 +31,14 @@ Birkaç temel terim (her biri ilk geçtiğinde açıklanıyor):
 - **Step** (adım): Job'ın içindeki tek tek işler. "Kodu çek", "Python kur", "testleri çalıştır" birer step'tir.
 - **Action** (hazır eylem): Başkalarının yazıp paylaştığı, `uses:` ile çağırdığın hazır step'ler. Örneğin `actions/checkout` kodu çeker — sen sıfırdan yazmazsın.
 
+**Neden her job "tertemiz" bir makinede çalışır?** Bu, "bende çalışıyordu" tuzağının panzehridir. GitHub her job için sıfırdan, boş bir sanal makine açar — senin makinende yıllar içinde birikmiş ayarlar, kurulu paketler, ortam değişkenleri **orada yoktur**. Bu yüzden workflow'da kodu çekmek, Python'u kurmak, paketleri yüklemek gibi her adımı **açıkça** yazman gerekir. Sıkıcı gibi görünür ama asıl kazanç budur: tarif eksiksizse, kod herkeste — senin makinende, arkadaşınınkinde, üretimde — aynı çalışır.
+
+**İki kavram daha:**
+- **Matrix** (matris): Aynı job'ı birden çok kombinasyonda (örn. Python 3.10, 3.11, 3.12) paralel çalıştırmak. Tek tarif yazarsın, robot hepsini ayrı ayrı dener.
+- **Secret** (sır): Parola/token gibi hassas değerleri YAML'a düz yazmazsın; repo ayarlarına "secret" olarak koyar, `${{ secrets.API_KEY }}` ile çağırırsın. GitHub bunları loglarda otomatik maskeler.
+
+**Job'lar bağımsızdır — bilinçli tasarım:** Varsayılan olarak job'lar birbirini beklemez, paralel koşar ve **hiçbir dosyayı paylaşmaz**. Bir job'ın diğerinden önce bitmesini istiyorsan `needs:` ile bağ kurarsın (örn. "önce test geçsin, sonra deploy çalışsın"). Bu ayrılık, hızlı geri bildirim (paralellik) ile güvenli sıralama (bağımlılık) arasında sana kontrol verir.
+
 ## 📄 YAML Workflow Örneği (statik, sadece okuma)
 
 Aşağıdaki dosya **tarayıcıda çalışmaz** — gerçek bir robot ve GitHub ortamı ister. Ama bir CI workflow'unun iskeleti tam olarak budur. Projede şu yola konur: `.github/workflows/test.yml`
@@ -95,6 +103,8 @@ Yani sıralama hep şu: bir **workflow** → bir veya daha çok **job** → her 
 4. **Sonucu gösterir:** Hepsi başarılıysa yanında yeşil ✓ çıkar. Bir step patlarsa kırmızı ✗ çıkar ve sonraki adımlar çalışmaz.
 5. **Deploy (isteğe bağlı):** İstersen testlerden sonra bir de "yayınla" job'ı eklersin; testler geçerse otomatik yayına alır.
 
+**Kenar durum — adım sırası ve "her zaman çalış":** Adımlar yukarıdan aşağıya sırayla koşar ve biri patlarsa **sonrakiler atlanır** (fail-fast). Ama bazen bir adımın önceki patlasa bile çalışmasını istersin — örneğin test raporunu yüklemek ya da geçici dosyaları temizlemek. Bunun için o adıma `if: always()` koşulu eklenir. Tersine, "önceki başarılıysa çalış" varsayılandır. Bu ayrım, "hata olsa da logu topla" gibi kritik temizlik adımlarını mümkün kılar.
+
 YAML bir "tarif"tir, **mantığı** Python'la canlandıralım. Bir adım listesini sırayla "çalıştıran" ve bir adım patlayınca **duran** bir robot taklit edelim:
 
 <PyCell code={`# Bir job'in adimlarini sirayla "calistiran" mini robot
@@ -150,6 +160,10 @@ Sonra `pytest` komutunu çalıştır. Kendi makinende geçiyorsa GitHub Actions'
   hintOnFail={`for ad, gecti in adimlar: if not gecti: return "kaldi"  ... dongu bitince return "gecti"`}
   solution={`def calistir(adimlar):\n    for ad, gecti in adimlar:\n        if not gecti:\n            return "kaldi"\n    return "gecti"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir insansız hava aracı (drone) için uçuş kontrol firmware'i yazdığını düşün. Her `git push` sonrası GitHub Actions'a şu tarifi verirsin: (1) kodu çek, (2) ARM derleyicisini (`arm-none-eabi-gcc`) kur, (3) firmware'i derle ki en ufak bir sözdizimi/tip hatası anında yakalansın, (4) kontrol matematiğinin (tamamlayıcı filtre, PID) host üzerinde çalışan birim testlerini koştur, (5) statik analizle (`cppcheck`, MISRA benzeri kurallar) tehlikeli C kalıplarını (taşan buffer, tanımsız davranış) tara. Bir **matrix** ile aynı firmware'i farklı kart hedefleri (STM32F4, STM32H7) için ayrı ayrı derletirsin. Gömülü dünyada bu özellikle değerlidir: derleme ortamı ("bende çalışıyordu") firmware'de en sinsi hata kaynağıdır, ve GitHub'ın tertemiz runner'ı her seferinde aynı derleyici sürümü ve bayraklarıyla derleyerek bu belirsizliği ortadan kaldırır.
+</Callout>
 
 ## 📝 Özet
 - **GitHub Actions:** GitHub'a yerleşik CI/CD robotu; bir **YAML** tarif dosyasını okur ve çalıştırır

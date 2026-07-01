@@ -33,7 +33,7 @@ Botu beş parçaya bölüyoruz:
 5. **Zamanlayıcı** — `schedule` ile tüm akışı belirli aralıklarla çalıştır.
 
 ## 🧩 Parça 1 — Fiyat ayıklayıcı (canlı)
-Sayfadan gelen ham metin `"1.299,90 TL"` gibidir. Bunu `1299.9` gibi bir sayıya çevirmeden karşılaştırma yapamayız. TR biçiminde **nokta binlik ayracı**, **virgül ondalık** demektir. Bu mantık saf Python'dur ve tarayıcıda çalışır:
+Sayfadan gelen ham metin `"1.299,90 TL"` gibidir. Bunu `1299.9` gibi bir sayıya çevirmeden karşılaştırma yapamayız. TR biçiminde **nokta binlik ayracı**, **virgül ondalık** demektir (US biçiminde tam tersi: `1,299.90`). Ayıklayıcının başı kenar durumlarla derttedir: para simgesi (`₺`, `TL`), sayfadan gelen **görünmez** karakterler (`&nbsp;` = bölünmez boşluk), ya da `"stokta yok"` gibi sayı **içermeyen** metin. Bu yüzden önce sadece rakam ve `.,` süzülür; hiç rakam yoksa `None` döner — çağıran taraf `None` gelince "fiyat okunamadı" deyip o turu atlayabilsin, çökmesin. Bu mantık saf Python'dur ve tarayıcıda çalışır:
 
 <PyCell code={`def fiyat_ayikla(metin):
     # "1.299,90 TL" -> 1299.9  (TR: nokta=binlik, virgul=ondalik)
@@ -78,7 +78,13 @@ def fiyati_oku(html):
 ```
 
 ## 🧩 Parça 3 — Geçmiş + karar (canlı)
-Botun kalbi burası. Her ölçümü SQLite'a yazar, **önceki** kayıtla karşılaştırır ve fiyat belirli bir eşikten fazla düştüyse "bildir" der. SQLite tarayıcıda gerçekten çalışır (`:memory:` veritabanı):
+Botun kalbi burası. Her ölçümü SQLite'a yazar, **önceki** kayıtla karşılaştırır ve fiyat belirli bir eşikten fazla düştüyse "bildir" der. Üç tasarım kararı önemli:
+
+- **Neden geçmiş tutmak?** Sadece anlık fiyatı saklarsan trendi göremezsin. Zaman-damgalı geçmiş, "son 30 günün en düşüğü mü?" gibi sorulara ve sonradan grafik çizmeye kapı açar.
+- **Neden eşik (`esik`)?** Kuruş kuruş oynayan fiyatta her düşüşe bildirim yağmuru olur. Eşik, bir **gürültü bastırma / histerezis** filtresidir: yalnızca anlamlı düşüşte tetikler.
+- **İlk ölçüm kenar durumu:** `onceki is None` ise karşılaştıracak bir şey yoktur — ilk turda asla bildirim gönderme, sessizce kaydet.
+
+SQLite tarayıcıda gerçekten çalışır (`:memory:` veritabanı):
 
 <PyCell code={`import sqlite3
 
@@ -203,6 +209,10 @@ while True:
 
 <Callout type="uyari">
 **CSS seçicisini "kalıcı" sanmak:** Siteler tasarımını değiştirir; `span.price` bir gün boş döner. Seçici boş gelince çökmek yerine "fiyat okunamadı" deyip atla ve gerekirse logla; bot ayakta kalsın.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu bot, aslında bir **eşik/alarm denetleme döngüsünün** (setpoint alarm loop) ta kendisidir. Fiyat yerine bir sensör koy — sıcaklık, basınç, titreşim RMS'i — akış birebir aynı: periyodik örnekle (schedule = örnekleme frekansı), her okumayı zaman-damgasıyla logla (SQLite = veri kaydedici), önceki değerle kıyasla ve **eşiği** aşınca alarm ver. "Her ölçümde bildirim gönderme" kuralı, kontrol mühendisliğindeki **histerezis** (dead-band) ile aynı fikirdir: rölenin/alarmın gürültüde takırdamasını (chattering) önler. Ana akışı `try/except` ile sarıp bir turun çökmemesini sağlaman da gömülü bir **watchdog** mantığıdır — tek bir hatalı okuma tüm izleme görevini durdurmamalı.
 </Callout>
 
 ## 📝 Özet

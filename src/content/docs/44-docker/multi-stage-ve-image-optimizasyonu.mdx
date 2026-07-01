@@ -39,6 +39,14 @@ Neden boyut aynı anda hem **maliyet** hem **güvenlik** meselesi? Boyut tarafı
 
 Bir kavramsal incelik — **base image seçimi bir denge**dir, "en küçük her zaman en iyi" değildir: `alpine` en küçüğüdür ama `musl libc` yüzünden numpy/pandas gibi C-uzantılı paketleri kaynaktan derletebilir (build saatlerce sürer, sonuç beklenenden büyük çıkar). `distroless` en güvenlidir ama debug için kabuk yoktur. Çoğu Python üretimi için `slim`, boyut-uyumluluk-debug üçgeninin **tatlı noktasıdır**.
 
+**Cache anahtarı (cache key) nasıl hesaplanır?** Layer cache'in "az değişen üstte" kuralı sihir değil; Docker'ın (BuildKit) her adım için bir **anahtar** üretip sakladığından çalışır. İki farklı kural var:
+- `COPY`/`ADD` için anahtar = kopyalanan **dosyaların içeriğinin özeti (hash)**. Yani `pyproject.toml` bir tek karakter bile değişmezse, `COPY pyproject.toml uv.lock ./` katmanı cache'ten gelir.
+- `RUN` için anahtar = **komut metni** + **üstteki katmanın (parent) anahtarı**. Komutun harfi harfine aynı olması yetmez; onun *üstündeki* katman değiştiyse `RUN` da yeniden koşar (cache zinciri kırılır).
+
+Bu ikisi birleşince "önce kilit dosyaları kopyala, sonra `uv sync`" sıralaması bir kurala dönüşür: `uv.lock` değişmedikçe `RUN uv sync` katmanının hem komutu hem parent'ı sabit kalır → pahalı kurulum **atlanır**. Kod değişse bile bu, kodun kopyalandığı **daha alttaki** katmanı etkiler; üstteki `uv sync` dokunulmaz.
+
+**Sık karışan bir kenar durum — cache'i farkında olmadan bozmak:** `COPY . .` içine giren, her build'de değişen bir dosya (ör. bir `build_id`, timestamp içeren bir dosya, veya izlenen bir `.git` dizini) `COPY` katmanının hash'ini her seferinde değiştirir. Bu tek başına zararsız görünür ama o katmanın *altındaki* her `RUN` da yeniden koşar. Bu yüzden `.dockerignore` sadece boyut için değil, **cache kararlılığı** için de kritiktir. Bir başka incelik: `--frozen` bayrağı (`uv sync --frozen`), kurulumun **yalnızca** `uv.lock`'a uymasını zorlar — lock ile `pyproject.toml` çelişirse build **çöker**. Bu iyi bir şeydir: üretim imajının, geliştiricinin makinesinde çözülmüş kilit dosyayla **birebir aynı** paketleri kurmasını (reproducibility) garanti eder.
+
 ## 📄 Örnek: uv ile multi-stage Dockerfile
 
 ```dockerfile
@@ -97,6 +105,10 @@ tests/
 
 Beşinci adımı atlama: optimizasyonu **ölçmeden** yapmak körlemesine tahmindir. `docker history <imaj>` sana katman katman kimin ne kadar yer kapladığını gösterir — çoğu zaman şaşırtıcı bir tek katman (yanlış yere konmuş bir `COPY . .` veya temizlenmemiş bir `apt` önbelleği) imajın yarısını yer. Optimizasyon döngüsü şudur: ölç → en büyük katmanı bul → düzelt → yeniden ölç.
 
+İkinci adımda bir incelik var: `uv sync --no-install-project`, bilerek **sadece bağımlılıkları** kurar, projenin kendisini kurmaz. Neden? Çünkü bağımlılıklar (üçüncü parti paketler) senin kodundan **çok daha seyrek** değişir. Bağımlılık kurulumunu kendi katmanına ayırıp kodu daha alta koyarsan, günlük kod değişikliklerinde bu ağır katman cache'ten gelir. Projeyi kuran ikinci `uv sync --frozen` ise kod kopyalandıktan **sonra** çalışır ve yalnızca hafif bir "projeyi kur" işi yapar. Ölçüm tarafında `docker history` yeterlidir ama katmanın *içinde* neyin şiştiğini görmek istersen `dive` aracı (Pro Mod) dosya ağacını katman katman gezdirir; genelde suçlu, final imaja sızmış bir `.venv` kopyası, bir pip cache veya unutulmuş bir `apt` listesidir.
+
+Kavramsal bir uyarı: `COPY --from=builder /app .` gibi geniş bir kopya, builder'daki **her şeyi** (test dizinleri, geçici dosyalar) final imaja sokabilir. Multi-stage'in kazancını korumak için final aşamaya *yalnızca* gerekeni taşı — ideal olarak `.venv` ve çalışma için şart olan kod. "Builder'da temiz olsun, final'e her şeyi atarım" düşüncesi multi-stage'in amacını boşa çıkarır.
+
 <Callout type="ipucu">
 **Kenar durum — `COPY --from` sadece dosya taşır, süreç değil:** Multi-stage'de builder aşamasında bir servis başlatıp final'e "çalışır hâlde" taşıyamazsın. `COPY --from=builder` yalnızca **dosyaları** (kurulu paketler, derlenmiş çıktı) kopyalar; builder'daki ortam değişkenleri, çalışan süreçler, `PATH` ayarları taşınmaz. Bu yüzden final aşamada `ENV PATH="/app/.venv/bin:$PATH"` gibi ayarları **yeniden** yazman gerekir — aksi halde kopyaladığın `.venv` orada durur ama `python` komutu onu bulamaz.
 </Callout>
@@ -153,6 +165,10 @@ print("DERS: pahali kurulumu, sik degisen 'COPY . .' USTUNE koy.")`} />
   hintOnFail={`Yeniden kurulan katman sayisi = toplam - degisen_index. Cunku degisen index'ten itibaren sona kadar her sey yeniden kurulur.`}
   solution={`def yeniden_kurulan_katman(toplam, degisen_index):\n    return toplam - degisen_index`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunu ya da bir kenar (edge) cihazını — Raspberry Pi, NVIDIA Jetson, endüstriyel gateway — Python konteyneriyle güncellediğini düşün. Bu cihazların **flash belleği kısıtlı** (ör. 8-32 GB eMMC), sahadaki **ağ bandı düşük** (LTE/mesh) ve OTA (over-the-air) güncelleme sırasında robot ya durur ya da yedek moda geçer. 1 GB'lık bir görüntü işleme imajı yerine ~180 MB'lık bir imaj: OTA güncellemeyi flash yıpranmasını azaltarak dakikalar yerine saniyelere indirir, düşük bantta filoya paralel dağıtımı mümkün kılar ve bir pod/konteyner çökünce **soğuk başlatmayı** (cold-start) hızlandırır — ki bir motor kontrol düğümünün yeniden ayağa kalkma süresi doğrudan güvenlik meselesidir. Güvenlik tarafı da somut: ağa bağlı bir robotta `gcc`, `git`, hatta `bash` bulunması saldırı yüzeyidir; `distroless` tabanlı bir imajda içeri sızan biri çalıştıracak bir kabuk bulamaz. Bu yüzden gömülü/robotik dağıtımda multi-stage build "şıklık" değil, **saha güvenilirliği** kararıdır.
+</Callout>
 
 ## 📝 Özet
 - **Multi-stage build:** builder aşamasında her şeyi kur, final aşamaya sadece `.venv` + kodu `COPY --from=` ile taşı

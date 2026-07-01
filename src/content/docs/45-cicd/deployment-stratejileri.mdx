@@ -45,6 +45,14 @@ dev  --->  staging  --->  [ ONAY ]  --->  production
             yakin test)    onaylar          kullanicilar)
 ```
 
+### Üç stratejiyi mümkün kılan görünmez oyuncular
+Bu stratejiler kağıt üstünde basit; onları **kesintisiz** yapan iki altyapı parçasıdır:
+
+- **Yük dengeleyici (load balancer):** Gelen istekleri hangi kopyalara yönlendireceğine karar veren trafik polisi. "Trafiği %5 yeni sürüme çevir" ya da "blue'dan green'e geç" dediğinde asıl işi yapan budur. Canary'nin "dilim" ayarı, load balancer'ın ağırlık ayarıdır.
+- **Health check (sağlık kontrolü):** Yeni kopya trafiğe alınmadan önce "hazır mısın?" diye sorulur. Kopya `/saglik` ucundan `200` dönene kadar load balancer ona istek göndermez. Bu olmadan, henüz başlamamış bir kopyaya istek gider ve kullanıcı hata görür.
+
+Bir nüans daha — **bağlantı boşaltma (connection draining):** Eski bir kopyayı kapatırken, üstünde hâlâ işlenen istekler olabilir. İyi bir deploy, yeni istekleri kesip mevcut olanların bitmesini **bekler**, sonra kopyayı kapatır. Yoksa kullanıcının yarıda kalan isteği patlar. "Kesintisiz" sözü ancak bu detaylar doğruysa gerçekleşir.
+
 ## 📊 Üç stratejinin karşılaştırması
 
 | Strateji | Downtime | Rollback hızı | Maliyet | Risk dağılımı |
@@ -108,6 +116,10 @@ kubectl argo rollouts get rollout benim-servis --watch
   hintOnFail={`if hata_orani > 0.02 or gecikme_ms > 300: return "rollback" — sonra else dalinda "ilerle"`}
   solution={`def canary_karar(hata_orani, gecikme_ms):\n    if hata_orani > 0.02 or gecikme_ms > 300:\n        return "rollback"\n    return "ilerle"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Depoda çalışan 200 otonom taşıma robotuna (AGV) yeni bir yol-planlama firmware'i **OTA** (over-the-air / kablosuz) göndereceksin. Bu, en tehlikeli deploy türüdür: bozuk bir firmware bir web sayfasını değil, koridorda 50 kg yük taşıyan gerçek bir aracı etkiler — çarpışma, "brick" olmuş (açılmayan) robot, hat durması. Bu yüzden strateji seçimi hayatidir. **Canary** burada birebir uygular: yeni firmware'i önce **5 robota** yüklersin, bir vardiya boyunca telemetrilerini izlersin (navigasyon hata oranı, acil-dur sayısı, motor akım profili normal mi?). Sağlıksa kademeli büyütür (%5 → %25 → tümü), bozulursa sadece o 5 robot etkilenmişken durursun. Kritik fark: her robotun **rollback**'i garanti olmalı — firmware'in A/B bölmeli (dual-bank) flash'ta tutulması, yeni imaj açılmazsa cihazın otomatik eski, çalışan bölmeye dönmesini sağlar. Fiziksel sistemlerde "geri dönebilmek" bir konfor değil, güvenlik gereğidir; canary + garantili rollback bu yüzden filo güncellemesinin standardıdır.
+</Callout>
 
 ## 📝 Özet
 - **Deployment stratejisi:** yeni sürümü canlı sisteme **kesintisiz** ve güvenle koyma planı

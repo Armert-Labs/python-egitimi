@@ -45,6 +45,12 @@ Veri DB'de değişince önbellekteki kopya **eskir**. "En zor iki problem: önbe
 ### Cache stampede / thundering herd
 Popüler bir anahtarın TTL'i dolduğu **tam o anda** binlerce istek aynı anda önbellekte boşluk görür ve **hepsi birden** DB'ye saldırır. DB çöker. Çözümler: **single-flight** (aynı anahtar için tek istek DB'ye gider, diğerleri bekler), TTL'e **jitter** (rastgele sapma) ekleme, süre dolmadan arka planda yenileme (early refresh).
 
+### Diğer iki sinsi tuzak: cache penetration ve coherence (derinlik)
+- **Cache penetration (delme):** *Var olmayan* bir anahtar sürekli sorulursa (ör. rastgele geçersiz id'ler), her sorgu cache'i ıskalar ve **hep DB'ye** gider — cache hiç işe yaramaz, hatta saldırı vektörü olur. Çözüm: **negatif önbellekleme** (yokluğu da kısa süreli cache'le: "bu id yok") veya girişte **bloom filter** ile var olmayanı ele.
+- **Cache coherence (çok kopya tutarlılığı):** Uygulamanın **her kopyasının kendi yerel** (in-process) cache'i varsa, biri veriyi güncelleyip kendi cache'ini temizlese bile diğer kopyalar **eski değeri** servis etmeye devam eder. Bu yüzden paylaşılan bir cache (Redis) veya kopyalar arası bir **invalidation yayını** (pub/sub ile "şu anahtarı düşür") gerekir.
+
+**Sık karışan nokta — invalidate mi, update mi?** Yazınca cache'i iki türlü tazeleyebilirsin: (1) **write-invalidate** (anahtarı sil, bir sonraki okuma DB'den tazeler) — basit ve güvenli, en yaygın; (2) **write-update** (yeni değeri doğrudan cache'e yaz) — bir sonraki okuma hızlı ama yarış durumunda **eski yazma yeni yazmayı ezebilir**. Emin değilsen invalidate et; güncelleme, tutarlılık düşünmeyi gerektirir.
+
 ## 📄 Canlı Örnek (cache-aside)
 
 Cache-aside'ı saf Python ile canlandıralım: "yavaş DB" çağrı sayacıyla temsil edilir; önbellek sayesinde aynı anahtar DB'ye yalnızca **bir kez** gider.
@@ -87,6 +93,7 @@ print(f"DB'ye giden okuma: {db_okuma_sayaci['sayi']}")`} />
 4. **Yazınca geçersizleştir:** Veri değiştiğinde ilgili önbellek anahtarını sil veya güncelle; eski veri servis etme.
 5. **Katmanı verinin tazelik ihtiyacına göre seç:** Çok değişen veri kısa TTL veya hiç önbellek; az değişen veri (kategori listesi) uzun TTL + CDN.
 6. **Stampede'e karşı koru:** Popüler anahtarlarda single-flight + TTL jitter kullan.
+7. **Yokluğu ve tutarlılığı düşün:** Var olmayan anahtarı kısa süre negatif cache'le (penetration); çok kopyada paylaşılan cache veya invalidation yayını kullan (coherence).
 
 <Callout type="ipucu">
 **Pro Mod:** Gerçek uygulamada önbellek katmanı Redis/Memcached olur. Yerel deneme için: `uv pip install redis`. Bir Redis sunucusu (`docker run -p 6379:6379 redis`) açıp `cache.get(key)` / `cache.setex(key, ttl, value)` çağırırsın. TTL'i her zaman ver; süresiz önbellek = eskimiş veri bombası.
@@ -116,6 +123,10 @@ print(f"DB'ye giden okuma: {db_okuma_sayaci['sayi']}")`} />
   hintOnFail={`Once 'if anahtar in onbellek: return onbellek[anahtar]'. Sonra deger = yukle(anahtar); onbellek[anahtar] = deger; return deger.`}
   solution={`def oku(onbellek, anahtar, yukle):\n    if anahtar in onbellek:\n        return onbellek[anahtar]\n    deger = yukle(anahtar)\n    onbellek[anahtar] = deger\n    return deger`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü sistemlerde önbelleğin en klasik hâli **lookup table (LUT)**'tur. Bir sensörün ham okumasını gerçek büyüklüğe çevirmek (linearizasyon, `sin/cos`, termistör → sıcaklık) her döngüde **pahalı** bir hesap gerektirebilir; bunun yerine sonuçları önceden hesaplayıp bir tabloda tutarsın (önbellek), döngüde sadece **hızlı okuma** yaparsın — kontrol döngüsünün deadline'ını korumanın yolu budur. Aynı şekilde **EEPROM/Flash'taki kalibrasyon/konfig** verisini okumak yavaştır; açılışta bir kez okuyup **RAM'e cache'lersin** (write-through mantığıyla: değişince hem RAM hem EEPROM güncellenir, güç kesilince kaybolmasın). **Cache coherence** burada da gerçek: çok çekirdekli bir MCU'da bir çekirdeğin güncellediği paylaşılan tampon, diğer çekirdeğin cache'inde **eski** kalabilir — bu yüzden gömülü kodda paylaşılan donanım register'ları `volatile` işaretlenir ve cache "invalidate/flush" edilir; tam da dağıtık cache tutarlılığı probleminin çip içindeki hâli.
+</Callout>
 
 ## 📝 Özet
 - **Önbellek:** pahalı işin sonucunu hızlı bir yere kopyalama; **hit** (isabet) hızlı, **miss** (ıska) yavaş kaynağa gider

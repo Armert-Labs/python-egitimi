@@ -54,6 +54,10 @@ Beş aşama:
 
 Çalıştırılabilir parçalarda (health-check toplayıcı, deploy karar mantığı) Python koşacağız. Dockerfile, compose, FastAPI ve gerçek deploy tarayıcıda çalışmaz → statik kod + Pro Mod.
 
+**Bir isteğin baştan sona yolculuğu:** Bu beş parça soyut kalmasın diye, tek bir değişikliğin tüm hattı nasıl kat ettiğini izleyelim. Bir geliştirici kod push eder → CI **quality + security gate**'lerinden geçer (aşama 2) → **multi-stage imaj** build edilip Trivy ile taranır (aşama 1) → temizse registry'ye push edilir → deploy başlar: önce **expand migration** çalışır (aşama 3, kod ayağa kalkmadan şema hazır) → yeni sürüm **canary** olarak %5'e açılır (aşama 4) → **observability** metrikleri (aşama 5) canary'nin sağlığını besler → iyiyse %100'e büyür, kötüyse otomatik rollback. Her ok bir kapıdır; herhangi biri kırmızıysa akış durur. Capstone'un özü, bu okların **kesintisiz** birbirine bağlanmasıdır.
+
+**Neden tek bir "release kararı"?** Track boyunca öğrendiğin her kontrol (gate, imaj tarama, health, canary) aslında tek bir soruya farklı açılardan cevap verir: "bu sürümü kullanıcıya vermek güvenli mi?" Parça 4'teki tek karar fonksiyonu, bu kontrolleri **sıralı bir VE zinciri** olarak birleştirir — her biri bir öncekine güvenerek ilerler. Senior'un zihnindeki model budur: dağınık araçlar değil, tek bir güven zinciri.
+
 ## 🧩 Parça 1 — Multi-stage Dockerfile (statik)
 
 İki aşamalı imaj: **build** aşamasında bağımlılıkları kurarız, **runtime** aşamasına sadece gerekeni kopyalarız → küçük ve güvenli imaj.
@@ -177,6 +181,10 @@ Production capstone'unu işaretle:
 - [ ] **Observability** kurulu mu? (metrik + log + trace)
 - [ ] Bulut erişimi **OIDC** ile keysiz mi, sırlar yönetiliyor mu?
 - [ ] Canary kararları gerçek **metriklerden** mi besleniyor?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu capstone yığınının birebir karşılığı, gerçek bir **robot filosu yönetim platformudur**. FastAPI = robotların bağlandığı telemetri/komut API'si; robotlar IMU, enkoder ve pil verisini buraya akıtır ve komutları buradan çeker. **Postgres** = zaman-serisi sensör kayıtları ve robot durumu (kalıcı veri). **Redis** = gelen sensör paketlerinin tamponu + sık okunan robot durumunun önbelleği. **Worker** = ağır işleri arka planda yapan süreç: filo geneli rota optimizasyonu, batarya sağlık analizi, anomali tespiti (bir enkoderin sapması). `/saglik` ucu ise tüm bileşenlerin (DB, Redis, worker) ayakta olduğunu doğrular — bir robot komut göndermeden önce sistemin gerçekten hazır olduğunu bilmelidir, yoksa kör uçar. Ve tüm track'in doruğu olan **canary + observability + otomatik rollback** döngüsü, sahaya firmware ya da platform güncellemesi yayarken can damarıdır: yeni sürümü önce birkaç robota açar, telemetriden okunan hata oranı/gecikme eşiği aşılırsa otomatik geri dönersin. Senior'luk tek bir sensörü okumak değil; sensörden eyleyiciye, koddan sahadaki cihaza kadar **uçtan uca akışı** güvenle yönetmektir — tıpkı bu capstone gibi.
+</Callout>
 
 ## 📝 Özet
 - Capstone = **multi-stage imaj + full CI/CD + zero-downtime migration + canary + observability** tek sistemde

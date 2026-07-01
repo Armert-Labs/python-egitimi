@@ -32,6 +32,15 @@ Injection ailesinin her üyesi, "dışarıdan gelen metin, bir yorumlayıcıya (
 
 **6. Güvensiz Deserialization (nesneye geri çevirme):** Dışarıdan gelen baytları `pickle.loads` ile nesneye çevirmek **kod çalıştırma** açar; `yaml.load` da rastgele nesne kurar. Çözüm: güvenilmeyen veride asla `pickle` kullanma; YAML için `yaml.safe_load` kullan.
 
+**Ortak kök, tek cümlede:** Bir yorumlayıcı "veri" ile "komut/kod"u aynı akışta alıyorsa injection mümkündür. Savunmanın altın kuralı bu ikisini **kanal olarak ayırmaktır** — SQL'de parametre kanalı, kabukta argüman dizisi, dosya sisteminde normalize edilmiş yol. Kaçış (escaping) ile temizlemek zayıf bir savunmadır: her yorumlayıcının kaçış kuralları farklıdır ve bir tek unutulan durum açığı geri açar. Bu yüzden "kaçır" değil, "ayır" tercih edilir.
+
+**Allowlist vs blocklist — neden allowlist kazanır:** Kötü olanı listeleyip engellemek (blocklist) her zaman eksiktir; saldırgan listede olmayan yeni bir varyant bulur (`../` engellendi ama `..%2f` ya da mutlak yol kaldı). İzin verileni listelemek (allowlist) ise "bilmediğim her şey reddedilir" der ve varsayılan olarak güvenlidir. SSRF'te izinli host listesi, path traversal'da izinli kök dizin, girdide izinli karakter kümesi hep bu mantıktır.
+
+**Kenar durumları (sık gözden kaçan):**
+- **SSRF'te DNS rebinding:** Host allowlist'te olsa bile alan adı, izin verilmeyen bir iç IP'ye çözümlenebilir. Gerçek savunma, bağlantının *gerçekten gittiği IP*'yi de kontrol eder, sadece adı değil.
+- **Path traversal ve Unicode/kodlama:** `..%2f`, `..\\` (Windows), ya da sembolik link (symlink) ile de dışarı çıkılabilir; bu yüzden yol `os.path.realpath` ile tam çözülüp izinli kökün altında kaldığı doğrulanır.
+- **ReDoS ve "girdi kısa görünüyor" yanılgısı:** Kısa bir girdi bile felaketçi backtracking'de saniyelerce CPU yakabilir; uzunluk sınırı gerekli ama yeterli değildir — asıl çözüm deseni düzeltmektir (nested quantifier `(a+)+` kalıbından kaçın).
+
 ## ▶️ Canlı Örnek: SSRF savunması (izin listesi + iç IP engeli)
 
 `urllib.parse` ve `ipaddress` standart kütüphane olduğu için tarayıcıda çalışır. Aşağıda gelen bir URL'yi güvenlik açısından değerlendiriyoruz.
@@ -123,11 +132,12 @@ bandit -r .
 </Callout>
 
 ## 🔬 Adım adım (injection savunma refleksi)
-1. **Kaynağı işaretle:** Dışarıdan gelen her metni (form, URL, başlık, dosya adı, başka servisin yanıtı) "kirli" kabul et.
-2. **Yorumlayıcıyı tanı:** Bu metin nereye gidiyor — veritabanına mı (SQL), kabuğa mı (komut), dosya sistemine mi (yol), ağa mı (URL), regex motoruna mı?
-3. **Veriyi koddan ayır:** Parametreli sorgu, argüman listesi, normalize edilmiş yol, izin listesi — metni asla komut/kod gibi birleştirme.
-4. **Sınırla:** Girdi uzunluğunu ve biçimini doğrula; ReDoS'a karşı uzun girdileri reddet, tehlikeli regex desenlerinden kaç.
-5. **Güvenilmeyen veride `pickle` yok:** Serileştirme için JSON gibi veri-yalnızca formatlar veya `yaml.safe_load` kullan.
+1. **Kaynağı işaretle:** Dışarıdan gelen her metni (form, URL, başlık, dosya adı, başka servisin yanıtı, seri porttan gelen bayt) "kirli" kabul et. Kural: güven sınırını (trust boundary) bir kez geçen veri, iç servisler arasında da kirli sayılır.
+2. **Yorumlayıcıyı tanı:** Bu metin nereye gidiyor — veritabanına mı (SQL), kabuğa mı (komut), dosya sistemine mi (yol), ağa mı (URL), regex motoruna mı, bir seri protokol çözümleyicisine mi? Her hedefin kendi injection sınıfı vardır.
+3. **Veriyi koddan ayır:** Parametreli sorgu, argüman listesi, normalize edilmiş yol, izin listesi — metni asla komut/kod gibi birleştirme. "Ayır" her zaman "kaçır"dan güçlüdür.
+4. **Sınırla ve biçime uygunluğu doğrula:** Uzunluk, tip ve biçimi kapıda doğrula (allowlist karakter kümesi); ReDoS'a karşı uzun girdileri reddet, tehlikeli regex desenlerinden kaç. Doğrulamayı **hem istemcide hem sunucuda** yap — istemci kontrolü kolayca atlanır.
+5. **Güvenilmeyen veride `pickle` yok:** Serileştirme için JSON gibi veri-yalnızca formatlar veya `yaml.safe_load` kullan. Şüphedeysen "bu format kod/nesne kurabiliyor mu?" diye sor; cevabı evetse güvenilmeyen veride kullanma.
+6. **Derinlemesine savunma (defense in depth):** Tek katmana güvenme. Girdi doğrulaması geçse bile en az yetki (least privilege) ver: veritabanı kullanıcısı sadece gereken tabloya erişsin, servis iç ağa çıkamasın; böylece bir katman delinse bile hasar sınırlı kalır.
 
 ## ⚠️ Sık Hatalar
 
@@ -153,6 +163,10 @@ bandit -r .
   hintOnFail={`def traversal_var_mi(yol):\n    return ".." in yol.split("/")`}
   solution={`def traversal_var_mi(yol):\n    return ".." in yol.split("/")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir CNC tezgahını ya da 3D yazıcıyı **UART/seri port** üzerinden süren bir denetleyici yaz. Dışarıdan gelen her satır aslında bir komut kanalıdır — G-code (`G1 X10 Y20 F1500`) ya da bir MQTT topic'inden düşen "hedef sıcaklık" mesajı. Burası injection ailesinin gömülü karşılığıdır: gelen metni doğrudan `subprocess` veya `eval` benzeri bir yürütücüye vermek **command injection**'dır; bir dosya adını (`../../firmware.bin`) doğrulamadan flash'a yazmak **path traversal**'dır; ağdan gelen bir yapılandırmayı `pickle.loads` ile açmak gömülü cihazda **uzaktan kod çalıştırma**dır. Savunma web'dekiyle birebir aynı köke iner: komutu **allowlist** ile karşıla (yalnızca tanınan G-code opcode'ları geçsin), sayısal parametreleri **aralık doğrula** (bir eksen hızı fiziksel limiti aşamaz — yoksa motoru yakarsın), ve komut kanalı ile veri kanalını ayır. Gerçek-zaman kısıtı ekstra bir tuzak getirir: doğrulama regex'i felaketçi backtracking'e (**ReDoS**) düşerse kontrol döngüsünün deadline'ını kaçırır ve tezgah tam ortada donar — bu yüzden gömülü tarafta desenler basit ve girdi uzunluğu sınırlı tutulur.
+</Callout>
 
 ## 📝 Özet
 - Tüm injection türleri aynı kökten gelir: **veri, bir yorumlayıcıya komut/kod gibi geçti**

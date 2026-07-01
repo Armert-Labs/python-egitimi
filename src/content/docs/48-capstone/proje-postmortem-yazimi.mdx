@@ -28,6 +28,12 @@ Post-mortem'in temel kavramları:
 - **Aksiyon maddesi (action item):** Aynı olayı önleyecek, **sahibi ve tarihi belli**, somut iş. Belirsiz değil ("daha dikkatli olalım"), ölçülebilir ("readiness check'e DB kontrolü ekle").
 - **Runbook:** Olay tekrarlarsa **adım adım** ne yapılacağını anlatan operasyon kılavuzu.
 
+Bu kavramların **neden** böyle tasarlandığını anlamak, post-mortem'i tören olmaktan çıkarıp gerçek bir öğrenme aracına çevirir. **Suçlamasızlığın** arkasında soğuk bir mühendislik gerçeği var: insanlar hata yapar, bu değişmez bir sabittir. O halde tek anlamlı soru "kim yaptı?" değil, "**sistem** nasıl olur da tek bir insan hatasının üretimi bozmasına izin verdi?" olur. Sağlam bir sistemde tek bir yanlış tık felakete yol açmamalıdır — açtıysa, kusur kişide değil, o hatayı yakalamayan **korumasız süreçtedir**. Suçlama kültürü ise ters teper: insanlar cezalandırılmaktan korkarsa hatayı **gizler**, ve gizlenen hata bir sonraki sefer daha büyük patlar.
+
+**5 Neden** tekniğinin inceliği, yüzeydeki belirtiyle (5xx arttı) gerçek neden (süreçte yük testi yok) arasındaki **katmanları** açığa çıkarmasıdır. Genellikle ilk 2-3 "neden" teknik (pool tükendi, trafik arttı), son 1-2 "neden" ise **örgütsel/süreçseldir** (kapasite planı yoktu, kimse sorumlu değildi). Kök neden neredeyse her zaman bu derin katmandadır; teknik katmanda durursan aynı olay farklı bir kılıkta geri gelir. Bir uyarı: "5" bir kural değil, bir sezgidir — kimi olayda 3 neden yeter, kimi olayda tek bir kök neden yerine **birden çok** katkıda bulunan faktör vardır (buna Swiss cheese modeli denir: birden çok savunma katmanının deliği aynı anda hizalanır).
+
+**MTTD ve MTTR** ayrımı da önemlidir: bir olayı 12 dakikada *fark edip* 47 dakikada *çözmek*, farklı iki problemi işaret eder. Yüksek MTTD → **gözlemlenebilirlik/alarm** zayıf (olay olurken görmüyorsun). Yüksek MTTR → **müdahale/runbook** zayıf (görüyorsun ama nasıl düzelteceğini bilmiyorsun). İkisini ayrı ölçmek, hangi tarafı iyileştireceğini söyler.
+
 ## 📄 Post-Mortem Şablonu (statik — projende doldur)
 
 ```text
@@ -129,6 +135,10 @@ print("Sonuc:", "TUMU gecerli" if not eksik else "DUZELT: yukaridakiler belirsiz
 8. **Runbook yaz:** Olay tekrarlarsa nöbetçinin izleyeceği adım adım kılavuzu ekle.
 9. **Paylaş:** Post-mortem'i ekibe açık yaz; öğrenme paylaşıldıkça değer kazanır.
 
+Bu adımlarda en çok atlanan iki nokta var. Birincisi, 2. adımdaki **kanıt toplama** sırasının önemi: zaman çizelgesini hafızadan yazma tuzağına düşme — insan hafızası olayı **düzeltilmiş** biçimde hatırlar ("aslında ben zaten şüphelenmiştim"). Çizelgenin her satırı bir **log satırı, metrik grafiği ya da trace** ile desteklenmeli; kanıt varsa çizelge tartışılmaz. İkincisi, 7. adımdaki aksiyon maddelerinin **kök nedene dokunması** şartı: belirtiyi düzelten madde ("sunucuya daha çok RAM ver") olayı ertelemekten öteye gitmez; kök nedene dokunan madde ("yük testini CI kapısına ekle") olayı **sınıf olarak** ortadan kaldırır. İyi bir sınama: "Bu aksiyon tamamlanırsa, aynı olay bir daha olabilir mi?" sorusuna "hayır" diyebiliyorsan madde doğrudur.
+
+Bir kenar durum: her aksiyon maddesi de "yapılacak iş" olmak zorunda değildir. Bazen doğru sonuç **"kabul edilen risk"**tir — düzeltmenin maliyeti, olayın nadirliği ve etkisi karşısında haklı değilse, bunu **bilinçli ve yazılı** olarak kabul etmek de meşru bir karardır. Önemli olan kararın sessizce unutulmuş değil, açıkça verilmiş olmasıdır.
+
 ## 📋 Kontrol Listesi
 
 ```text
@@ -154,6 +164,10 @@ print("Sonuc:", "TUMU gecerli" if not eksik else "DUZELT: yukaridakiler belirsiz
 
 <Callout type="uyari">
 **Belirtide durmak:** "5xx arttı, sunucuyu yeniden başlattık, düzeldi" bir kök neden değildir — sadece yangını söndürdün, kibriti bulmadın. **5 Neden** ile gerçek nedene (kapasite planı yok, yük testi süreçte değil) inmezsen olay tekrarlar.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Post-mortem'in kökeni zaten robotik/otomasyon ve havacılık gibi **fiziksel sistemlerdir** — orada bir hata ürün değil, insan ya da makine güvenliği demektir. Somut bir senaryo: bir depo AGV'si (otonom taşıyıcı) bir rafa çarptı ve hat 40 dakika durdu. Zaman çizelgesini **sensör loglarıyla** kurarsın: LIDAR mesafe değeri 10:03'te güncellenmeyi kesmiş ama araç **eski (stale) okumayla** ilerlemeye devam etmiş. 5 Neden: (1) Neden çarptı? → engeli görmedi. (2) Neden görmedi? → LIDAR verisi 2 sn boyunca tazelenmedi. (3) Neden tazelenmedi? → sürücü düğümü bir I2C hatası sonrası askıda kaldı. (4) Neden askıda kalış fark edilmedi? → sensör tazeliğini denetleyen **watchdog** yoktu. (5) Neden yoktu? → güvenlik gözden geçirmesi "sensör donması" senaryosunu kapsam dışı bırakmıştı ← **KÖK NEDEN**. Suçlamasız dil burada da esastır: "operatör dikkatsizdi" değil, "sistem, bayat sensör verisiyle hareket etmeyi engellemedi". Aksiyon maddesi somut olur: *sensör zaman damgasına watchdog ekle, eskiyse motoru güvenli-dur (fail-safe) moduna al.* MTTR ise bir üretim hattında **doğrudan para**dır: her dakika duruş, kaçırılan üretim demektir.
 </Callout>
 
 ## 📝 Özet

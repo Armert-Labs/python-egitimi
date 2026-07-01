@@ -27,6 +27,12 @@ import Callout from '../../../components/Callout.astro';
 - **`--collect-all paket`:** bir paketin tüm alt modül + verisini topla (örn. `--collect-all pandas`).
 - **Yol sorunu:** Paketlenince dosya yolları değişir; veri dosyasına ulaşmak için `sys._MEIPASS` (PyInstaller'ın geçici açılma klasörü) kullanılır.
 
+**Hidden import neden oluşur (mekanizmasını anla)?** PyInstaller kodunu **statik** analiz eder — yani çalıştırmadan, `import X` satırlarını okuyarak bağımlılık ağacını çıkarır. Ama Python bir modülü çalışma anında `importlib.import_module("x")` ya da bir string tablosuyla da yükleyebilir; işte bu **dinamik** yüklemeleri statik analiz göremez. `pandas`, `scipy`, `PyQt` gibi büyük paketler alt modüllerini böyle çağırdığından PyInstaller onları koliye koymaz → çalışınca "No module named ..." patlar. Çözüm ikisinden biri: modülü elle `--hidden-import` ile bildirmek ya da paketin tamamını `--collect-all` ile toplamak.
+
+**`datas` vs `binaries` ayrımı:** `datas` **veri** dosyalarıdır (görüntü, `.qss`, `.ui`, JSON, model ağırlıkları) — içerikleri yorumlanmaz, olduğu gibi kopyalanır. `binaries` ise **derlenmiş** kütüphanelerdir (`.dll`/`.so`/`.dylib`) — bir donanım sürücüsünü ya da C uzantısını pakete katmak için kullanılır. İkisini karıştırırsan yükleme davranışı bozulur.
+
+**Neden `--windowed` teşhisi zorlaştırır?** `--windowed`/`--noconsole`, uygulamanın `stdout`/`stderr` akışını **kapatır**; program bir istisnayla çökse bile hata mesajı hiçbir yere yazılmaz, pencere sessizce açılmaz. Bu yüzden teşhis sırasında konsolu **açık** bırakırsın; sorun çözülünce `--windowed` eklersin.
+
 <Callout type="uyari">
 PyInstaller bir **terminal/işletim sistemi** aracıdır → **tarayıcıda çalışmaz**. Komutları statik okuyacağız; "hangi modül koliye girdi mi?" teşhis mantığını saf-Python ile canlandıracağız.
 </Callout>
@@ -125,6 +131,8 @@ print("Paket calisir mi?", "EVET" if not eksik else "HAYIR")`} />
 5. **Yolu düzelt:** Veri dosyalarına `sys._MEIPASS` tabanlı `kaynak_yolu()` ile eriş.
 6. **Doğrula:** `dist/`'teki dosyayı **temiz** bir makinede/terminalde test et.
 
+**"Temiz makinede test et" neden şart?** Kendi geliştirme makinende ilgili kütüphaneler zaten kurulu olduğundan, paket eksik bir modülü **sistemden** bulup çalışıyormuş gibi görünebilir; ama arkadaşının bilgisayarında o modül olmadığından orada patlar. Bu yüzden gerçek testi, Python/kütüphane kurulu **olmayan** bir makinede (ya da temiz bir sanal makine/CI runner'ında) yaparsın. Bir de `--clean` bayrağını unutma: önceki `build/` önbelleği, düzelttiğin bir hatayı "hâlâ varmış gibi" gösterebilir.
+
 <Callout type="ipucu">
 **Pro Mod:** `uv pip install pyinstaller`. Bir `pandas`/`PyQt5` kullanan uygulamayı paketle; ilk denemede büyük olasılıkla hidden import hatası alırsın. `--collect-all pandas` ve `--collect-all PyQt5` ile çöz. `--clean` bayrağı önceki `build/` artıklarını temizleyerek hatalı önbelleği önler.
 </Callout>
@@ -155,6 +163,10 @@ Teşhis mantığını uygula: gerekenler ile pakete girenlerden eksikleri bul.
   hintOnFail={`eksik = gereken - pakete_giren\ncalisir = (len(eksik) == 0)`}
   solution={`gereken = {"json", "numpy", "scipy.special", "logo.png"}\npakete_giren = {"json", "numpy"}\neksik = gereken - pakete_giren\ncalisir = (len(eksik) == 0)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir seri port/alan veri yolu aracını (`pyserial`, `pymodbus`, `pyusb`) ya da sinyal filtreleyen bir `scipy` uygulamasını paketlediğinde bu ders tam da başına gelenleri anlatır: `scipy.special`, `scipy.signal` gibi alt modüller dinamik yüklendiği için PyInstaller onları göremez → `--hidden-import` ya da `--collect-all scipy` gerekir. USB-seri dönüştürücünün ya da bir CAN arayüzünün sürücü `.dll`/`.so`'su ise **`binaries`** olarak pakete katılır; kalibrasyon katsayıları veya cihaz profili gibi ölçüm verileri de **`datas`** ile gömülür ve sahada `sys._MEIPASS` üzerinden okunur. Sahaya vermeden önce mutlaka **konsollu** paketleyip gerçek donanıma bağla — "port bulundu ama modül eksik" hatasını ancak konsolda görürsün; `--windowed` ile o hata sessizce yutulur ve operatör sadece "açılmıyor" der.
+</Callout>
 
 ## 📝 Özet
 - **`.spec` dosyası:** paketleme tarifi; karmaşık ayarları bayrak yerine burada yönet

@@ -30,6 +30,12 @@ Sistemin parçaları ve her birinin görevi:
 
 Örnek proje: **Sipariş servisi** — sipariş alır (API), Postgres'e yazar, outbox üzerinden "sipariş_oluştu" olayını yayınlar, worker bu olayı işleyip stok düşer ve bildirim gönderir.
 
+Bu mimarinin kalbinde tek bir zor soru var: **iki ayrı sistemi tutarlı tutmak**. Sipariş Postgres'e yazılacak *ve* bir olay yayınlanacak. Bunları iki ayrı adımda yaparsan (önce DB'ye yaz, sonra kuyruğa gönder), arada süreç çökerse biri olur öteki olmaz — buna **dual-write** (çifte yazım) problemi denir ve dağıtık sistemlerin en sinsi tutarsızlık kaynağıdır. Outbox deseninin tüm zarafeti şudur: olayı da **aynı veritabanına, aynı transaction içinde** yazarsın. Transaction "ya hep ya hiç" garantisi verdiği için sipariş ve olay **atomik** olarak ya birlikte var olur ya hiç olmaz. Yayınlama işini sonra, ayrı bir **relay** güvenle üstlenir.
+
+Burada anlaşılması gereken kritik kavram **teslimat garantisi**dir. Kuyruklar pratikte "**en az bir kez**" (at-least-once) teslim eder — yani bir olay ağ aksaklığında **iki kez** gelebilir. "Tam bir kez" (exactly-once) teslim çoğu gerçek sistemde ya imkânsız ya çok pahalıdır. Bu yüzden çözüm teslimatı değil, **işlemeyi** güvenceye almaktır: worker **idempotent** olmalı, yani aynı olayı ikinci kez işlese bile sonuç değişmemeli. İşlenmiş `olay_id`'leri kaydedip tekrarı atlamak bunun en yalın halidir.
+
+Bir kenar durum: **observability** bu mimaride lüks değil, zorunluluktur. Tek bir istek API'den Postgres'e, oradan relay'e, Redis'e ve worker'a uzanır; bir yerde takılırsa **hangi** parçada takıldığını ancak isteği baştan sona izleyen bir **trace id** ile bulabilirsin. Dağıtık bir sistemde log/metric/trace olmadan hata ayıklamak, karanlık bir odada elle eşya aramaktır.
+
 ## 📄 Mimari (uçtan uca akış)
 
 ```text
@@ -154,6 +160,10 @@ uv pip install fastapi uvicorn sqlalchemy psycopg2-binary redis celery
 7. **SLO + dayanıklılık:** Timeout, retry (exponential backoff), circuit breaker ekle; bir SLO (örneğin p95 gecikme) belirle. (→ Resilience dersi)
 8. **Canary deploy:** Yeni sürümü önce küçük trafiğe ver, metrik eşiğiyle otomatik geri alma kur. (→ CI/CD track'i)
 
+Bu sıralamanın altında bir mantık var: her adım bir **dayanıklılık katmanı** ekler ve önceki katman olmadan sonrakinin anlamı yoktur. 2. adımda (outbox) tutarlılığı garantilemeden 3-4. adımda (relay + worker) olay işlemeye kalkarsan, işlediğin olaylar zaten güvenilmez olur. Aynı şekilde 6. adımda (observability) gözleri takmadan 8. adımda (canary) dağıtım yapamazsın — canary'nin tüm fikri "yeni sürüm kötü mü?" sorusunu **metriklerle** yanıtlamaktır; metrik yoksa canary sadece rastgele bir kumar olur.
+
+İki incelik: birincisi **cache invalidation** (5. adım) programcılıkta meşhur zor problemlerdendir — önbelleğe aldığın veri değiştiğinde önbelleği ne zaman tazeleyeceğine dair net bir kural yazmazsan, kullanıcılara **eski veri** sunarsın ve bu hatayı fark etmek çok zordur. İkincisi **retry'ın idempotency'e bağımlılığı** (7. adım): otomatik yeniden deneme (retry) ancak worker idempotent'se güvenlidir; değilse retry, hatayı düzeltmek yerine **çoğaltır** (aynı e-posta üç kez, stok üç kez düşer). Yani dayanıklılık desenleri yalnız çalışmaz, birbirine dayanır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -178,6 +188,10 @@ uv pip install fastapi uvicorn sqlalchemy psycopg2-binary redis celery
   hintOnFail={`for o in olaylar:\n    if o['id'] not in gorulen:\n        gorulen.add(o['id'])\n        sonuc.append(o['id'])\nreturn sonuc`}
   solution={`def isle(olaylar):\n    gorulen = set()\n    sonuc = []\n    for o in olaylar:\n        if o['id'] not in gorulen:\n            gorulen.add(o['id'])\n            sonuc.append(o['id'])\n    return sonuc`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Outbox + idempotent worker deseni, bir **robot komut dağıtım servisine** doğrudan uyar ve orada teslimat garantisi bir güvenlik meselesine dönüşür. Sipariş yerine "kol robotunu şu pozisyona hareket ettir" komutunu düşün: komut Postgres'e ve outbox'a **aynı transaction**'da yazılır, relay bunu robota ileten worker'a taşır. Kritik nokta şu: kuyruklar "en az bir kez" teslim ettiği için, bir "solenoidi tetikle" ya da "1 tur ilerle" komutu ağ tekrarında **iki kez** gelebilir — ve bir aktüatörü iki kez tetiklemek fiziksel dünyada geri alınamaz (parça iki kat ilerler, robot çarpar). Bu yüzden komut worker'ı **idempotent** olmalı: her komuta benzersiz bir `komut_id` ver, işlenmiş id'yi kaydet, tekrarı **sessizce atla**. Endüstriyel protokollerde (Modbus, CANopen) aynı fikir "komut sıra numarası" (sequence number) ile çözülür. Observability tarafında ise her isteğe eklediğin trace id, gerçek zamanlı sistemlerdeki **komut→hareket gecikmesini** (latency budget) uçtan uca izlemenin karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - Üretim sınıfı backend: **FastAPI + Postgres + Redis + worker + outbox + observability + canary**

@@ -56,6 +56,12 @@ Python kurulu olmayan bir kullanıcıya program vermek için **PyInstaller**, ko
 ### 6. Trusted Publishing (OIDC ile keysiz PyPI yayını)
 **PyPI** (Python Package Index) paketlerin yayınlandığı merkezi depodur. Eskiden yayın için PyPI'dan bir **API token** alıp GitHub Secrets'a koyardın. **Trusted Publishing** ile bunun yerine **OIDC** kullanılır: GitHub Actions kısa ömürlü bir kimlik kanıtı üretir, PyPI "bu workflow'a güveniyorum" der — **saklanan kalıcı token yoktur**.
 
+### Neden wheel çoğu zaman sdist'ten iyi?
+İkisi de aynı kodu taşır ama fark **kurulum anındadır**. sdist ham kaynaktır; içinde C uzantısı varsa kuran makinede derlenmesi gerekir — bu, derleyici, başlık dosyaları ve zaman ister, ve o makinede bir şey eksikse patlar. wheel ise **önceden pişmiştir**: `pip` onu sadece açıp yerine kopyalar. Bu yüzden wheel'ların adında platform etiketi olabilir (`...-cp312-manylinux_x86_64.whl`) — "bu wheel, Python 3.12 ve şu işletim sistemi için hazır" demektir. Saf Python paketlerde tek bir "any" wheel her yere uyar; C içeren paketlerde her platform için ayrı wheel üretilir.
+
+### Artefakt neden değişmez (immutable) olmalı?
+İyi bir paketin altın kuralı: bir kez yayınlanan bir sürüm **asla değişmez**. `1.2.0`'ı indiren herkes, dünyanın neresinde olursa olsun, **bit bit aynı** dosyayı alır. Bu değişmezlik, "bende çalışıyordu" sınıfı hataların kökünü kurutur ve güvenlik denetimini mümkün kılar: bir sürümün hash'i sabittir, sonradan içine kötü kod sızdırılamaz. PyPI'ın "aynı sürümü iki kez kabul etmeme" kuralı tam da bu güveni korumak içindir.
+
 ## 📄 Build ve keysiz yayın (statik, sadece okuma)
 
 Build komutları ve yayın workflow'u **tarayıcıda çalışmaz**; iskeleti şudur:
@@ -149,6 +155,10 @@ Test için **TestPyPI** (`test.pypi.org`) kullan — gerçek depoyu kirletmeden 
   hintOnFail={`Bir yardimci ile metni tuple'a cevir: tuple(int(x) for x in s.split(".")). Sonra all(yeni_t > tuple(...) for s in mevcut)`}
   solution={`def yayinlanabilir(yeni, mevcut):\n    def ayr(s):\n        return tuple(int(x) for x in s.split("."))\n    yt = ayr(yeni)\n    return all(yt > ayr(s) for s in mevcut)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir step motor sürücüsü için Python kütüphanesi yazdın: mikro-adım hesabı, ivme rampası, seri protokol sarmalayıcısı. Bunu ekipteki 6 farklı robot projesi kullanacak. "Klasörü kopyala-yapıştır" yaparsan kâbus başlar — bir projede düzelttiğin bir hata ötekilere geçmez, kimse hangi sürümü kullandığını bilmez. Çözüm paketlemedir: kütüphaneyi `motor_surucu` adıyla bir **wheel**'e dönüştürür, iç PyPI'ınıza yayınlarsın; her proje `pip install motor_surucu==1.4.2` ile **birebir aynı** sürücüyü alır. Burada **semver** bir sözleşmedir ve gömülü tarafta ekstra kritiktir: `PATCH` (`1.4.1→1.4.2`) sadece bir hata düzeltmesidir, güvenle güncellenir; ama ivme profili API'sini değiştirdiysen bu `MAJOR` (`2.0.0`) artıştır — "dikkat, bu güncelleme robot kolunun hareketini değiştirebilir, önce test et" uyarısıdır. Artefaktın **değişmezliği** de burada can alıcıdır: sahadaki bir robotta `1.4.2` çalışıyorsa, o sürüm sonsuza dek aynı davranışı üretir; kimse gizlice içeriğini değiştiremez, bu da bir hareket regresyonunu geri izlenebilir kılar.
+</Callout>
 
 ## 📝 Özet
 - **Artefakt:** dağıtılmaya hazır çıktı; **wheel** (önceden build, hızlı) ve **sdist** (kaynak)

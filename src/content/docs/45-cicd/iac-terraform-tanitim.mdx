@@ -45,6 +45,15 @@ KOD (istenen)        STATE (mevcut)
                        apply --> bulutta gercek degisiklik
 ```
 
+### Idempotency — aynı kodu iki kez çalıştırmak
+Bildirimsel yaklaşımın en güçlü sonucu **idempotency**'dir: aynı kodu bir kez de çalıştırsan on kez de, sonuç aynıdır. İlk `apply` üç sunucu kurar; ikinci `apply` "zaten var, yapacak bir şey yok" der ve hiçbir şeye dokunmaz. Emirsel bir betikte ise "sunucu oluştur" komutunu iki kez çalıştırırsan iki sunucu olur. IaC "istenen sonucu" tarif ettiği için, aracın işi mevcut durumu o sonuca **getirmektir** — zaten oradaysa boşuna iş yapmaz. Bu, `plan` çıktısının neden çoğu zaman "No changes" dediğini de açıklar: kod ile gerçek aynıysa fark yoktur.
+
+### plan neden pazarlık edilemez bir güvenlik ağıdır
+`plan` sadece bir önizleme değil, üretimde felaketi önleyen kapıdır. Tek bir yanlış karakter — mesela bir kaynağın adını değiştirmek — Terraform'a "eskisini **sil**, yenisini kur" dedirtir; bu, canlı bir veritabanının yok edilmesi demek olabilir. `plan` çıktısında `- destroy` ve `-/+ replace` satırlarını **okumak**, bu tür yıkıcı işlemleri apply'dan önce yakalamanın tek yoludur. Bu yüzden ekipler plan çıktısını tıpkı bir kod değişikliği gibi PR'da gözden geçirir.
+
+### Ortam eşitliği — tek kod, çok ortam
+IaC'nin pratikteki en büyük kazancı: aynı tarifi değişkenlerle (boyut, sayı) besleyerek **dev, staging ve production**'ı birbirinin kopyası olarak kurabilmen. "Staging'de çalışıyordu ama production farklıydı" sınıfı hataların çoğu, ortamların elle ve farklı kurulmasından doğar. Tek kaynaktan üretilen ortamlarda bu sürprizler kaybolur.
+
 ## 📄 Terraform örneği (statik HCL, sadece okuma)
 
 Aşağıdaki kod **tarayıcıda çalışmaz**; bir IaC tanımının iskeleti budur. Dikkat: "şu sunucu **var olsun**" diyoruz, "şu adımları yap" demiyoruz (bildirimsel).
@@ -126,6 +135,10 @@ Altın kural: **asla** `plan`'a bakmadan `apply` etme. Plan, üretimde neyin de�
   hintOnFail={`Sozlukler esitse fark yok. En basit: return istenen != mevcut`}
   solution={`def degisiklik_var_mi(istenen, mevcut):\n    return istenen != mevcut`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot hücresini (robot cell) test eden **HIL tezgahının** ya da üretim hattındaki test istasyonunun altyapısını düşün: her istasyonda bir endüstriyel PC, veri toplayan bir servis, sensör verisini biriktiren bir veritabanı ve gösterge paneli var. Bunları elle kurarsan her istasyon biraz farklı çıkar — birinde farklı bir kütüphane sürümü, ötekinde unutulan bir ayar. Sonra bir enkoder testi bir istasyonda geçip diğerinde kalır ve kimse nedenini bulamaz; çünkü "tarif kimsenin kafasında". IaC bunu çözer: test istasyonunun tüm bulut/sunucu tarafını (VM, DB, ağ, izinler) **kod olarak** tanımlarsın, `apply` ile 10 istasyonu **birebir aynı** kurarsın. Bir kalibrasyon parametresi değişince kodu güncelleyip `plan` ile "ne değişecek?"i görür, sonra tüm filoya tek komutla yayarsın. `plan`'ın yıkıcı işlemi (canlı ölçüm veritabanını silmek gibi) apply'dan önce göstermesi, fiziksel test verisinin kaybını önleyen güvenlik ağıdır — tıpkı bir robotu hareket ettirmeden önce simülasyonda denemek gibi.
+</Callout>
 
 ## 📝 Özet
 - **IaC:** altyapıyı (sunucu/DB/ağ) elle tıklamak yerine **kodla** tanımlamak → versiyonlu, tekrar üretilebilir

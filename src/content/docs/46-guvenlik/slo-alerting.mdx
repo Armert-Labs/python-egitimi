@@ -28,6 +28,12 @@ Bir sistemin "yeterince iyi" çalışıp çalışmadığını sayılarla nasıl 
 
 **Error budget (hata bütçesi):** "%100 mükemmel" imkânsız ve pahalıdır. SLO %99.9 ise, geriye kalan **%0.1 senin harcanabilir hata payındır**. Bu pay, "ne kadar riske girip yeni özellik yayınlayabiliriz" sorusunun cevabıdır. Bütçe dolmadıysa hızlı git; bütçe bittiyse dur, istikrara odaklan.
 
+**Neden SLO %100 olmamalı — sezginin özü:** İçgüdü "hata payı sıfır olsun" der ama bu hem imkânsız hem zararlıdır. %100 hedefi, hiçbir riskli değişikliğe izin vermez (her deploy bütçeyi tehdit eder) ve son "dokuz"ların maliyeti üstel büyür. Error budget bu yüzden bir *kısıt değil, bir izin belgesidir*: "şu kadar hata yapabilirsin, o yüzden cesurca yeni özellik yayınla". Bütçe, güvenilirlik ile geliştirme hızı arasındaki gerilimi **sayıya** dökerek çözer — tartışma "daha hızlı mı, daha güvenli mi" değil, "bütçe ne diyor" olur.
+
+**İyi SLI seçmek — kullanıcı deneyimini ölç:** Zayıf SLI iç bir şeyi ölçer ("CPU %"); iyi SLI kullanıcının hissettiğini ölçer ("isteklerin kaçı 300ms altında *ve* başarılı"). İyi bir SLI genelde bir orandır: `iyi olaylar / toplam olaylar`. Kenar durum — eşik seçimi: "300ms altında" derken bu eşik keyfi değil, kullanıcının fark ettiği sınır olmalı. Ayrıca "başarılı"nın tanımı nettir: 500 hata mı, yoksa 200 ama 5 saniyede gelen yanıt da mı başarısız sayılır?
+
+**Burn rate — bütçeyi ne hızla yakıyoruz:** Error budget statik bir sayı değil, *tüketim hızıyla* anlam kazanır. Aylık bütçeni 1 saatte bitiren bir olay ile 25 günde yavaşça sızdıran bir sorun aynı değildir. **Burn rate** = gerçek hata oranı / izin verilen hata oranı. Yüksek burn rate (örn. 14x) → bütçe saatler içinde biter → page. Düşük ama sürekli (örn. 2x) → günler içinde biter → ticket. Bu, "tek bir hata oldu" alarmından çok daha sağlıklı bir sinyaldir çünkü hem şiddeti hem aciliyeti tek sayıda birleştirir.
+
 ## 🧮 Sayısal örnek: %99.9 ne demek?
 
 ```text
@@ -58,6 +64,8 @@ Her ek "dokuz" maliyeti katlar. Çoğu uygulama için %99.9 fazlasıyla yeterlid
 3. **Önem seviyesi ayır.** Hemen müdahale gerektiren → telefonu çaldıran (page). Yarın bakılabilir → bir kayıt/bildirim (ticket). Her şeyi "acil" yaparsan hiçbiri acil olmaz.
 4. **Error budget'a göre uyar.** "Şu an 1 hata oldu" değil, "hata bütçemizi *hızla tüketiyoruz*" daha iyi bir sinyaldir. Bütçe tükenme hızına (burn rate) bak.
 5. **Alarm yorgunluğundan (alert fatigue) kaç.** Çok fazla yanlış alarm gelirse ekip alarmlara bakmayı bırakır — ve gerçek olanı kaçırır. Az ama anlamlı alarm, çok ama gürültülü alarmdan iyidir.
+6. **Çift eşikli burn-rate kullan.** Tek bir eşik ya çok geç ya çok erken çalar. Pratikte iki pencere birleştirilir: "kısa pencerede hızlı yanma" (hemen page) ve "uzun pencerede yavaş yanma" (ticket). Kısa pencere hızlı tepki verir, uzun pencere geçici sıçramaların boşuna page üretmesini engeller (flapping'e karşı).
+7. **Titreşimi (flapping) bastır.** Metrik eşiğin iki yanında gidip geliyorsa `for: 5m` gibi bir süre koşuluyla ya da açma/kapama için farklı eşiklerle (histerezis) alarmı sabitle; yoksa telefon aralıksız titrer ve güven kaybolur.
 
 <Callout type="ipucu">
 **Pro Mod (gerçek araçlar):** Üretimde alerting genelde metrics sistemine bağlanır. **Prometheus Alertmanager** kuralları, **Grafana** uyarıları yaygındır. Hata bütçesi ve burn-rate alarmları Google'ın **SRE** (Site Reliability Engineering) kitabında ayrıntılı anlatılır — gözlemlenebilirlik dersinde kurduğun metrics altyapısı bunun temelidir.
@@ -110,6 +118,10 @@ print("Durum:", "YENI SURUM YAYINLANABILIR" if kalan > 0 else "DUR - istikrara o
   hintOnFail={`def butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30):\n    izin = gun * 24 * 60 * (100 - slo_yuzde) / 100\n    return kullanilan_dk > izin`}
   solution={`def butce_tukendi_mi(slo_yuzde, kullanilan_dk, gun=30):\n    izin = gun * 24 * 60 * (100 - slo_yuzde) / 100\n    return kullanilan_dk > izin`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir üretim hattındaki robot hücresine SLO çerçevesini uygula. **SLI** burada iki katmanda yaşar: iş seviyesinde "başarıyla tamamlanan pick-and-place / toplam deneme" (kalite/başarı oranı), gerçek-zaman seviyesinde ise "hedeflenen 1 kHz kontrol döngüsünden kaçırılan deadline oranı". **SLO** bunlara iç hedeftir: örneğin "döngülerin %99.99'u deadline'ı tutmalı" — çünkü sık kaçırılan deadline kontrolü kararsızlaştırır. **SLA** ise fabrikanın müşteriye verdiği **OEE / uptime** taahhüdüdür (cezalı sözleşme), ve her zaman iç SLO'dan gevşektir ki içeride önce alarm çalsın. **Error budget** fiziksel bir karar aracına dönüşür: "bu ay planlı bakım + arıza duruşu için 43 dakika hakkın var; bütçe dolmadıysa yeni bir hareket profilini sahada dene, dolduysa dur ve istikrara odaklan" — tıpkı yazılımda yeni sürüm yayınlamayı durdurmak gibi. Ve **symptom vs cause** ayrımı burada da hayat kurtarır: "sürücü sıcaklığı 70 °C" bir sebeptir (dashboard), page çaldıran belirti ise "hat durdu / hurda oranı fırladı"dır. Burn-rate ise "kaçırılan deadline'lar normalin 14 katı hızla birikiyor → page" olarak fiziksel karşılık bulur.
+</Callout>
 
 ## 📝 Özet
 - **SLI:** ölçülen ham sayı; **SLO:** kendine koyduğun iç hedef; **SLA:** müşteriyle yapılan cezalı sözleşme (SLA < SLO)

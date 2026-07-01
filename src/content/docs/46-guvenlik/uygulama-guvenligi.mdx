@@ -28,6 +28,12 @@ Uygulama güvenliği koca bir alandır. Burada en sık karşına çıkacak dört
 
 **4. Supply-chain & bağımlılık güvenliği (dependency security):** **Bağımlılık** (dependency), `pip install` ile kurduğun hazır paketlerdir. **Supply-chain** (tedarik zinciri) saldırısı, bu paketlerden birinin içine gizlenmiş kötü kodla gelir. Paketlerini güncel tutmak ve bilinen açıkları taramak gerekir.
 
+**Dört başlığı birbirine bağlayan tek fikir — "güven sınırı":** Bu dört konu aslında tek bir ilkenin farklı yüzleridir: sistemine giren her şeyin nereden geldiğini ve güvenilir olup olmadığını sorgulamak. Kullanıcı girdisi bir güven sınırını geçer (dışarıdan içeriye) → doğrula. Veritabanı sorgusu veriyle komutu karıştırma sınırıdır → ayır. Secret, "koda gömülü" ile "güvenli depo" arasındaki sınırdır → gizle. Bağımlılık, "senin kodun" ile "başkasının kodu" sınırıdır → tara. Güvenliği ezberlenecek kurallar yığını değil, **"bu sınırın diğer tarafına güvenebilir miyim?"** refleksi olarak düşün.
+
+**Neden "en zayıf halka" — sezgi:** Güvenlik bir zincirdir; saldırgan en güçlü savunmana değil, **en zayıf noktaya** vurur. Mükemmel bir girdi doğrulaman olsa bile, secret'ı koda gömdüysen ya da bir bağımlılığın ele geçtiyse sistem güvensizdir. Bu yüzden savunma **katmanlıdır** (defense in depth): tek bir mükemmel önlem değil, üst üste binen makul önlemler. Bir katman delinse diğerleri hasarı sınırlar.
+
+**Kenar durum — "işe yarıyor" ≠ "güvenli":** Bir kod doğru çıktıyı üretiyor olabilir ama yine de açık taşır; SQL string birleştirme normal girdilerde kusursuz çalışır, açık yalnızca *kötü niyetli* girdide ortaya çıkar. Bu yüzden güvenlik, "beklenen girdi"yi değil **"düşmanca girdi"yi** hayal ederek test edilir: "bu alana bir noktalı virgül, bir `../`, bir `' OR '1'='1` koysam ne olur?"
+
 ## 📄 Örnek: Parametreli Sorgu (statik kod, okuma amaçlı)
 
 Aşağıdaki kod gerçek bir veritabanı bağlantısı gerektirdiği için tarayıcıda çalıştırılamaz, ama farkı görmen önemli.
@@ -68,11 +74,12 @@ pip-audit
 </Callout>
 
 ## 🔬 Adım adım (savunma refleksi)
-1. **Asla güvenme:** Dışarıdan gelen *her* veriyi (form, dosya, URL, başka servisten gelen yanıt) potansiyel saldırı kabul et.
-2. **Doğrula:** Beklediğin tip, uzunluk ve aralıkta mı? Sayı bekliyorsan sayıya çevrilebiliyor mu? Değilse reddet.
-3. **Ayır:** Veriyi koddan/komuttan ayrı tut. Sorgularda parametreli sorgu, komutlarda argüman listesi kullan — metin birleştirme (`+`) ile komut kurma.
-4. **Gizle:** Secret'ları koda yazma. Çevre değişkeninden oku (`os.environ`), kodu paylaşırken sızmasın.
-5. **Tara ve güncelle:** Bağımlılıklarını düzenli güncelle, `pip-audit` gibi araçlarla açık tara.
+1. **Asla güvenme:** Dışarıdan gelen *her* veriyi (form, dosya, URL, başka servisten gelen yanıt, seri porttan gelen komut) potansiyel saldırı kabul et. Bir kez güven sınırını geçen veri, iç akışta da temkinle taşınır.
+2. **Doğrula (allowlist ile):** Beklediğin tip, uzunluk ve aralıkta mı? Sayı bekliyorsan sayıya çevrilebiliyor mu, fiziksel/mantıksal olarak makul mü? İzin verileni tanımla ("yalnızca bunlar geçer"), yasakları saymaya çalışma; değilse reddet.
+3. **Ayır:** Veriyi koddan/komuttan ayrı tut. Sorgularda parametreli sorgu, komutlarda argüman listesi kullan — metin birleştirme (`+`) ile komut kurma. "Ayır" her zaman "kaçır/temizle"den güçlüdür.
+4. **Gizle:** Secret'ları koda yazma. Çevre değişkeninden oku (`os.environ`), `.env`'i `.gitignore`'a ekle; kodu paylaşırken sızmasın. En az yetki (least privilege) ver.
+5. **Tara ve güncelle:** Bağımlılıklarını düzenli güncelle, `pip-audit` gibi araçlarla açık tara — tek seferlik değil, CI'da sürekli.
+6. **Katmanla:** Tek önleme yaslanma; girdi doğrulama + parametreli sorgu + least privilege üst üste binerse bir katman delinse bile hasar sınırlı kalır (defense in depth).
 
 Şimdi saf Python ile basit bir **girdi doğrulama** mantığını çalıştıralım — kullanıcı yaşının geçerli olup olmadığını kontrol eden bir fonksiyon:
 
@@ -120,6 +127,10 @@ for o in ornekler:
   hintOnFail={`def kullanici_adi_dogrula(ad):\n    if not (3 <= len(ad) <= 20):\n        return False\n    for ch in ad:\n        if not (ch.isalnum() or ch == '_'):\n            return False\n    return True`}
   solution={`def kullanici_adi_dogrula(ad):\n    if not (3 <= len(ad) <= 20):\n        return False\n    for ch in ad:\n        if not (ch.isalnum() or ch == '_'):\n            return False\n    return True`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot hücresini ya da üretim hattını yöneten **HMI/SCADA arayüzünü** düşün — operatörün hız, tork, hedef pozisyon girdiği ekran. Bu dersin dört başlığı burada birebir yaşar ve sonuçları fizikseldir. **Girdi doğrulama:** operatörün girdiği `hedef_hiz`, biçim olarak sayı olmakla kalmaz, *fiziksel limitin* içinde olmalı (bir eksen anma hızını aşarsa motoru yakar ya da insanı tehlikeye atar) — "makul aralık" kontrolü hayat güvenliğidir. **Injection:** panelden ya da bir Modbus/MQTT komut kanalından gelen metni doğrudan bir alt sisteme geçirmek, robotik dünyanın SQL injection'ıdır; komut kanalı ile veri kanalı ayrılır ve yalnızca tanınan komutlar (allowlist) geçer. **Secret:** PLC/robot kontrolcüsüne bağlanan servisin kimlik bilgisi koda gömülmez — ele geçen tek bir kontrolcü tüm hattı açmasın. **Bağımlılık:** kontrol yazılımının altındaki sürücü/kütüphaneler taranmalı, çünkü bir zafiyet artık ekranda değil hareket eden bir makinede sonuç doğurur. Ve altın kural aynı: bir güven sınırının diğer tarafına — operatöre, ağa, üçüncü parti sürücüye — körlemesine güvenme; fiziksel dünyada bunun bedeli veri kaybı değil, kırılan bir makine ya da yaralanan bir insandır.
+</Callout>
 
 ## 📝 Özet
 - Dışarıdan gelen **her veriyi düşmanca** kabul et; kullanmadan önce doğrula

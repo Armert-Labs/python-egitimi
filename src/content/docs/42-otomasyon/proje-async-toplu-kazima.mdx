@@ -33,7 +33,12 @@ Aracı dört parçaya bölüyoruz:
 4. **CLI arayüzü** — `typer` ile argümanlar, `rich` ile tablo/ilerleme.
 
 ## 🧩 Parça 1 — Async çekirdek (STATİK)
-`asyncio` olay döngüsü ve gerçek ağ tarayıcıda çalışmaz; bu kod kendi makinende çalışır. Hatayı **görev içinde** yakalıyoruz ki bir kötü URL diğer 499'u götürmesin:
+`asyncio` olay döngüsü ve gerçek ağ tarayıcıda çalışmaz; bu kod kendi makinende çalışır. Neden async? Kazıma işi **I/O-bağımlı**dır: zamanın çoğu CPU hesaplamada değil, sunucunun cevabını **beklemekle** geçer. Tek iş parçacığında `asyncio`, bir istek beklerken diğerlerini ilerletir — 500 URL'yi 500 kat hızlandırmasa da, beklemeleri **üst üste bindirerek** dramatik hızlanma sağlar. İki ince nokta:
+
+- **`Semaphore` = eşzamanlılık tavanı.** `gather` bütün görevleri *aynı anda* başlatır; semaphore olmadan bu 500 açık soket demektir. `async with sem` her göreve "sıra bende" jetonu aldırır; havuzda en fazla N jeton vardır, N. bittiğinde sıradaki görev jeton boşalana kadar bekler.
+- **Exponential backoff + jitter.** `0.5 * 2 ** deneme` her denemede beklemeyi katlar; buna küçük rastgelelik (jitter) eklemek, tüm görevlerin **aynı anda** yeniden denemesini (thundering herd) önler. `min(..., 8)` ile de bekleme sınırsız büyümez.
+
+Hatayı **görev içinde** yakalıyoruz ki bir kötü URL diğer 499'u götürmesin:
 
 ```python
 # uv pip install httpx
@@ -91,7 +96,7 @@ print("--- JSON ---")
 print(json.dumps(sonuclar, ensure_ascii=False, indent=2))`} />
 
 ## 🧩 Parça 3 — Rapor özeti (canlı)
-Kazıma bitince kullanıcı tek tek 500 satıra bakmaz; bir **özet** ister: kaç başarı, kaç hata, ortalama sayfa boyutu. Bu saf Python ve tarayıcıda çalışır:
+Kazıma bitince kullanıcı tek tek 500 satıra bakmaz; bir **özet** ister: kaç başarı, kaç hata, ortalama sayfa boyutu. Dikkat edilecek kenar durum **sıfıra bölme**: hiç başarılı sonuç yoksa `len(basari)`'ye, hiç sonuç yoksa `len(sonuclar)`'a bölmek `ZeroDivisionError` fırlatır — bu yüzden `if basari else 0` koruması şarttır. Bu saf Python ve tarayıcıda çalışır:
 
 <PyCell code={`def rapor_ozeti(sonuclar):
     basari = [s for s in sonuclar if s["durum"] == "ok"]
@@ -178,6 +183,10 @@ if __name__ == "__main__":
 
 <Callout type="uyari">
 **Sonucu sadece ekrana basmak:** 500 sonucu `print`'leyip kapatırsan veri uçar. Mutlaka **kalıcı** bir çıktıya (CSV/JSON) yaz; ekrana ise sadece özeti bas. UTF-8 ver ki Türkçe karakterler bozulmasın.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı desen, bir tesis ağındaki **onlarca cihazı eşzamanlı yoklamak** için kullanılır: HTTP/Modbus-TCP konuşan ESP32 sensör düğümleri, PLC'ler ya da REST arayüzlü ROS düğümleri. `asyncio.Semaphore(n)` burada iki işi birden yapar: hem paylaşılan ağı/veri yolunu doyurmamayı (aynı anda en fazla n açık bağlantı) hem de cihazların istek kuyruğunu taşırmamayı sağlar — tıpkı bir I2C/SPI veri yolunda aynı anda tek ustanın (master) konuşması gibi. Geçici hatalarda (zaman aşımı, meşgul cihaz) **backoff'lu retry**, gürültülü sanayi ortamında düşen tek bir okumanın tüm tarama turunu çökertmesini engeller; sonucu CSV/JSON'a yazman ise bakım için bir **denetim izi** (audit trail) bırakır.
 </Callout>
 
 ## 📝 Özet

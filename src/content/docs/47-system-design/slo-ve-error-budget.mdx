@@ -50,6 +50,21 @@ Gecikmeyi ölçerken **başarılı** ve **başarısız** istekleri ayır: hatala
 - **On-call (nöbet):** Birinin telefonu açık, sırayla nöbet tutar. Her alarmın **eyleme dönük** olması şart — uyandıran her alarm gerçek olmalı.
 - **Runbook (kurtarma kılavuzu):** "Bu alarm çaldığında sırayla şunu yap" diyen adım adım belge. İyi runbook gece 3'te yarı uykulu birinin bile izleyebileceği kadar net olmalı. Her alarmın bir runbook linki olmalı.
 
+### "Dokuzlar" ve burn rate matematiği (derinlik)
+SLO'yu **somut kesinti süresine** çevirebilmek şart, yoksa "%99.9" soyut kalır:
+
+| SLO | İzin verilen kesinti / **ay** | / **yıl** |
+|-----|------------------------------|-----------|
+| %99 ("iki dokuz") | ~7.2 saat | ~3.65 gün |
+| %99.9 ("üç dokuz") | ~43 dakika | ~8.76 saat |
+| %99.99 ("dört dokuz") | ~4.3 dakika | ~52.6 dakika |
+
+Her dokuz eklemek maliyeti kabaca **10 katına** çıkarır; "kaç dokuz?" bir mühendislik değil, **iş** kararıdır. **SLI'yi** genelde `iyi_olay / toplam_olay` oranı olarak tanımla (ör. başarılı istek / toplam istek) — net ve tartışmasız olsun.
+
+**Burn rate (yakım hızı):** Error budget'ı **ne kadar hızlı** tükettiğinin katsayısıdır. `1x` yakım = bütçeyi tam pencere sonunda bitirir (normal). `10x` yakım = bütçeyi 10 kat hızlı bitiriyorsun → aylık bütçe birkaç günde biter, **hemen** müdahale. Bu yüzden alarmı ham hata sayısına değil **burn rate'e** kurarsın: yüksek burn (örn. 14x, 1 saatlik pencere) → **hemen sayfa çağır**; düşük burn (örn. 1.5x, 6 saatlik pencere) → ticket aç, sabah bak. Buna **multi-window, multi-burn-rate** denir ve hem hızlı felaketi hem yavaş sızıntıyı yakalar.
+
+**Error budget policy:** Sayının bir de **yaptırımı** olmalı: "bütçe biterse ne olur?" önceden yazılır — ör. "bütçe tükendiğinde tüm yeni özellik dağıtımı durur, ekip yalnızca güvenilirlik işine bakar." Yaptırımsız SLO sadece bir slayttır.
+
 ## 📄 Canlı Örnek (error budget yakımı)
 
 30 günlük pencerede hata bütçesinin ne kadarını yaktığımızı hesaplayalım (saf Python, gerçek metrik yok).
@@ -80,6 +95,7 @@ print("KARAR:", "DAGITIMI DURDUR (butce asildi)" if oran >= 1 else "Risk alabili
 4. **Error budget hesapla:** `(1 − SLO) × toplam` = izin verilen hata. Bütçe dolu mu boş mu, sürekli bak.
 5. **Semptom uyarısı kur:** CPU'ya değil, **bütçe yakım hızına** uyar; hızlı yakımda hemen, yavaşta gündüz.
 6. **Runbook yaz:** Her uyaranın yanına adım adım kurtarma kılavuzu koy; on-call'ı eyleme dönük alarmlarla koru.
+7. **Yaptırım tanımla:** "Bütçe biterse ne olur?" politikasını önceden yaz (ör. dağıtım durur); multi-burn-rate ile hem hızlı hem yavaş yakımı ayrı eşiklerle yakala.
 
 <Callout type="ipucu">
 **Pro Mod:** Üretimde SLO'lar **Prometheus** + **Grafana** ile izlenir; burn-rate uyarıları Prometheus `alerting rules` ile yazılır. Google'ın ücretsiz "SRE Book" ve "SRE Workbook" kitapları (sre.google) bu konunun standardıdır. Çoklu pencere burn-rate örneği: 1 saatte bütçenin %2'si **ve** 5 dakikada %2'si yandıysa sayfayı çağır (page); sadece 6 saatte yavaş yanıyorsa ticket aç.
@@ -109,6 +125,10 @@ print("KARAR:", "DAGITIMI DURDUR (butce asildi)" if oran >= 1 else "Risk alabili
   hintOnFail={`izin = round((1 - slo) * toplam); return izin - basarisiz`}
   solution={`def kalan_hata_butcesi(slo, toplam, basarisiz):\n    izin = round((1 - slo) * toplam)\n    return izin - basarisiz`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun/kontrolcünün güvenilirliğini de sayıyla konuşursun. **SLI** örnekleri: "konumlandırma hatası tolerans içinde olan çevrimlerin oranı" veya "kontrol döngüsü **deadline'ını** kaçırmayan tik oranı". Gerçek-zaman sistemlerde en kritik SLI **deadline miss** oranıdır: her kontrol döngüsü (örn. 1 kHz = 1 ms) süresinde bitmeli; bir miktar kaçırma tolere edilebilir (**error budget**: "milyon tikte en fazla 10 deadline miss") ama bütçe tükendiyse yeni özellik/hesap eklemeyi durdurup **timing'i** düzeltirsin — birebir SLO mantığı. **Dört altın sinyalin** motor karşılığı: **latency** = kontrol döngüsü **jitter'ı** (gecikme dağılımı, p99 kritik!); **traffic** = saniyedeki komut/örnek sayısı; **errors** = fault/hata bayrağı sayısı; **saturation** = motor akımı/PWM duty'nin sınıra yakınlığı (doyma). Ve **ortalama değil p99**: ortalama jitter iyi görünse de, ara sıra gelen büyük gecikme tepeleri (birkaç geç tik) kararlılığı bozar — tıpkı ortalamanın yavaş istekleri gizlemesi gibi.
+</Callout>
 
 ## 📝 Özet
 - **SLI** = ölçülen sinyal, **SLO** = iç hedef, **SLA** = cezalı müşteri sözleşmesi (SLO'dan gevşek)

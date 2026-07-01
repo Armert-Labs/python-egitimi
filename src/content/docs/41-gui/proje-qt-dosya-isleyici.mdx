@@ -30,6 +30,8 @@ Parçalara bölelim; her biri önceki Qt derslerine dayanır:
 | **QSS** ile görünüm | ttk/QSS stil dersi |
 | **PyInstaller** ile paket | paketleme dersleri |
 
+**Neden iş mantığını arayüzden ayırıyoruz?** Dosya işleme çekirdeğini saf bir fonksiyon yaparsan onu Qt hiç açmadan test edebilir, worker'ı ise sadece "bu fonksiyonu arka planda çağırıp sonucu sinyalle ileten" ince bir kabuğa indirgeyebilirsin. Bu ayrım, iki farklı soruyu (iş doğru mu? / arayüz akıcı mı?) birbirinden bağımsız çözmeni sağlar — worker'ın tek görevi *iş parçacığı yönetimi*, arayüzün tek görevi *gösterim* olur.
+
 İş mantığını (dosya işleme) arayüzden ayrı, **saf-Python** bir fonksiyon olarak yazacağız — o tarayıcıda çalışır ve test edilir.
 
 ## 🧩 Parça 1: Saf İş Mantığı (çalışır)
@@ -167,6 +169,8 @@ print("Islenen dosyalar:")
 for b in bitenler:
     print(" ", b)`} />
 
+Dikkat et: `view_ilerleme` burada gerçek bir çubuk değil, sadece yüzdeleri **biriktiren** bir fonksiyon — çekirdek mantığı Qt olmadan doğrulamanın yolu budur. Gerçek uygulamada bu geri-çağrının yerini `self.ilerleme.emit(...)` sinyali alır; ama hesap (kaçıncı dosya / toplam × 100) aynen kalır. Kenar durum: `toplam` sıfırsa `i / toplam` **sıfıra bölme** hatası verir — boş dosya listesini işlemeye başlamadan önce kontrol etmelisin.
+
 ## ✅ Kontrol Listesi
 Uygulaman tamamsa:
 
@@ -202,6 +206,10 @@ Büyük bir klasörle dene; ilerleme çubuğu dolarken pencereyi sürükleyebild
   hintOnFail={`yuzde = int(islenen / toplam * 100)\ntam = int(islenen2 / toplam2 * 100)`}
   solution={`islenen, toplam = 6, 8\nyuzde = int(islenen / toplam * 100)\n\nislenen2, toplam2 = 4, 4\ntam = int(islenen2 / toplam2 * 100)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu araç iskeleti, bir test kampanyasından dönen **yüzlerce ölçüm log dosyasını toplu işlemek** için birebir kalıptır: bir klasördeki IMU/enkoder CSV'lerini oku, filtrele (örn. hareketli ortalama), ortak bir formata çevir ve rapor üret. Ağır iş `QThread` içindeki worker'da koşarken **`QProgressBar`** her dosya bittikçe sinyalle dolar — operatör 800 dosyanın 340'ının bittiğini görür ve pencere donmadığı için gerekirse iptal edebilir. Aynı desen bir **toplu firmware yükleme** aracında da geçerlidir: sıradaki her karta flash'la, `dosya_bitti` sinyaliyle "kart 12/40 tamam" yaz. Kritik kural değişmez: worker donanımla veya dosyayla uğraşır ama arayüze **asla doğrudan dokunmaz**, sonucu yalnızca sinyalle main thread'e taşır.
+</Callout>
 
 ## 📝 Özet
 - İş mantığını **arayüzsüz** saf fonksiyon yap → test edilebilir, taşınabilir

@@ -43,6 +43,10 @@ Yaygın dağıtım kuralları:
 - **Least connections** (en az bağlantı): O an en boş sunucuya gönder.
 - **IP hash**: Aynı kullanıcı hep aynı sunucuya gitsin (oturum tutarlılığı için).
 
+**Neden çalışır (derinlik):** Yük dengeleyicinin "adil dağıtım"ı aslında "**sağlıklı** sunuculara adil dağıtım"dır. Arkadaki her sunucuyu düzenli bir **sağlık yoklamasıyla** (health check) dener; cevap vermeyeni havuzdan otomatik çıkarır, düzelince geri alır. İki katmanda çalışır: **L4** (yalnızca IP/port'a bakar, hızlı ama "akılsız") ve **L7** (HTTP yolunu/başlığını görür, `/api` şuraya `/video` buraya diyebilir).
+
+**Sık karışan nokta — sticky session:** IP hash "aynı kullanıcı hep aynı sunucu" diyerek oturum tutmayı kolaylaştırır; ama o sunucu çökünce o kullanıcıların oturumu **uçar** ve yük yeniden dağılırken dengesizlik doğar. Bu yüzden olgun tasarım oturumu sunucunun belleğinde değil **paylaşılan** bir yerde (Redis) tutar — böylece her istek herhangi bir sunucuya gidebilir (**stateless**). Kural: durumu sunucudan dışarı çıkar, sunucuları eşdeğer (fungible) yap.
+
 ### CAP teoremi
 Birden çok sunucu veriyi kopyalayınca (replication) bir ikilem doğar. **CAP teoremi** der ki: dağıtık bir sistemde aynı anda en fazla **üçten ikisini** garanti edebilirsin:
 
@@ -70,6 +74,10 @@ Veri kopyaları arasında "ne kadar taze" garantisi verdiğimizi tutarlılık mo
 
 - **Strong consistency (güçlü tutarlılık):** Yazdığın anda herkes yeni değeri görür. Yavaş ama güvenli.
 - **Eventual consistency (sonunda tutarlılık):** Kopyalar bir süre sonra eşitlenir; arada eski değer okunabilir. Hızlı ama "biraz eski" veri riski var.
+
+**İki uç arasındaki ara tonlar (derinlik):** "Güçlü" ve "sonunda" arasında pratikte çok kullanılan garantiler vardır. **Read-your-writes** (kendi yazdığını oku): en azından *kendi* yazmanı hemen görürsün (profil fotoğrafını değiştirince sana eski görünmez, başkasına birkaç saniye eski görünebilir). **Monotonic reads** (geriye gitmeyen okuma): bir kez yeni değeri gördüysen, sonraki okumada eskiye düşmezsin. Bunlar genelde **quorum** (çoğunluk) okuma/yazma ile kurulur: `W + R > N` ise (yazılan kopya + okunan kopya, toplam kopyadan fazla) en az bir güncel kopyaya *mutlaka* değersin.
+
+**Sık karışan nokta — CAP yalnızca ağ koparken geçerli:** CAP, ancak **partition anında** C-A ikilemini dayatır. Ağ sağlamken zaten hem tutarlı hem erişilebilir olabilirsin; asıl günlük ödünleşim **PACELC** ile anlaşılır: partition yoksa (**E**lse) bile tutarlılık (**C**) ile **gecikme** (**L**atency) arasında seçim yaparsın. Yani "senkron kopyala, hep taze" dersen normal günde bile her yazma yavaşlar.
 
 ## 📄 Diyagram / Örnek (kavramsal)
 
@@ -104,7 +112,8 @@ for istek in istekler:
 3. **Önüne yük dengeleyici koy:** Gelen istekleri sunuculara dağıtsın; istemci tek adres bilsin.
 4. **CAP ikilemini gör:** Ağ kopması kaçınılmaz (P zorunlu). Geriye C mi A mı kalır.
 5. **Veriye göre seç:** Banka/stok → CP (tutarlılık). Beğeni/yorum → AP (erişilebilirlik).
-6. **Tutarlılık modelini belirle:** Güçlü tutarlılık (yavaş, güvenli) veya sonunda tutarlılık (hızlı, biraz eski).
+6. **Tutarlılık modelini belirle:** Güçlü tutarlılık (yavaş, güvenli) veya sonunda tutarlılık (hızlı, biraz eski). Ara ihtiyaç için read-your-writes / quorum düşün.
+7. **Durumu dışarı çıkar:** Sunucuları eşdeğer (stateless) yap; oturumu/durumu paylaşılan bir katmana (Redis/DB) taşı ki her istek her sunucuya gidebilsin ve tek sunucu çökünce oturum uçmasın.
 
 <Callout type="ipucu">
 **Pro Mod:** CAP'i tek cümleyle hatırla: "Ağ koptuğunda, eski veriyi mi gösterirsin (AP), yoksa hiç göstermez misin (CP)?" Banka eski bakiyeyi göstermez (CP); Twitter eski beğeni sayısını gösterir (AP).
@@ -134,6 +143,10 @@ for istek in istekler:
   hintOnFail={`Modulo (%) kullan: i. istek -> sunucular[i % len(sunucular)]`}
   solution={`def sirayla_dagit(sunucular, istek_sayisi):\n    return [sunucular[i % len(sunucular)] for i in range(istek_sayisi)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir depo/fabrika **otonom robot filosunu** (AGV — otomatik güdümlü araç) düşün. Merkezî bir **filo yöneticisi**, gelen taşıma görevlerini boştaki robota dağıtır — bu birebir **yük dengelemedir** (round-robin yerine "en yakın/en boş robot" = least connections). Robotun WiFi bağlantısı bir an koparsa (**partition**, mekatronikte kaçınılmaz) CAP ikilemi somutlaşır: robot elindeki **eski harita/hedefle** yola devam mı etsin (**AP** — hareketli kalsın ama bayat veriyle çarpışma riski), yoksa güvenli konumda **durup** merkezle yeniden senkron olmayı mı beklesin (**CP** — güvenli ama duraklar)? Güvenlik-kritik hareketlerde neredeyse her zaman **CP** seçilir: emin olmadığın veriyle motor sürmektense dur. Konum/harita güncellemesini tek robotun yerel belleğine gömmek yerine paylaşılan bir "dünya modeli"nde tutmak ise robotu **stateless** yapar — biri arızalanınca görevini başka robot devralır.
+</Callout>
 
 ## 📝 Özet
 - **Sistem tasarımı:** çok kullanıcılı uygulamayı parçalara bölüp ölçek ve dayanıklılık kazandırma planı

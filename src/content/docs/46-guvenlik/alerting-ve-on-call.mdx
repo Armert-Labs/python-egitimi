@@ -35,6 +35,14 @@ Sağlıklı **alerting** (uyarı) ve **on-call** (nöbet) kültürünü öğrene
 
 **Burn-rate alarm (SLO bağlantısı):** "Şu an 1 hata oldu" zayıf bir sinyaldir. Daha iyisi: "hata bütçemizi **ne kadar hızlı** tüketiyoruz?" Hızlı yanma → page, yavaş yanma → ticket.
 
+**Neden belirti "kullanıcıyı" ölçmeli — bir adım derinlik:** Belirti alarmı, sistemin *dışından bakan gözle* tanımlanır. "İç sağlık" göstergeleri (CPU, bellek, kuyruk) yanıltıcıdır çünkü sistem bunlarda kötü görünüp kullanıcıya hiç dokunmayabilir (örneğin CPU %90 ama otomatik ölçekleme devrede, gecikme normal) ya da tam tersi: CPU rahat ama bir kilitlenme (deadlock) yüzünden kullanıcılar cevap alamıyor. Bu yüzden **page seviyesi** alarmlar mümkün olduğunca "kullanıcının hissettiği" metriklere (hata oranı, gecikme, başarı yüzdesi) bağlanır; sebep göstergeleri page çaldıktan **sonra** teşhis için bakılır.
+
+**Ölçülen iki temel süre — MTTA ve MTTR:** **MTTA** (Mean Time To Acknowledge) alarmın çalmasıyla birinin onu sahiplenmesi arasındaki ortalama süredir; nöbet rotasyonunun ve eskalasyonun ne kadar iyi çalıştığını ölçer. **MTTR** (Mean Time To Recover) olayın başlamasıyla kullanıcının acısının dinmesi arasındaki süredir; runbook kalitesini ve mimarinin toparlanma hızını ölçer. İyi bir on-call kültürü bu iki sayıyı düşürmeye çalışır — alarmı azaltıp *anlamlılığını* artırmak MTTA'yı, iyi runbook + hızlı rollback MTTR'yi kısaltır.
+
+**Eskalasyon zinciri ve "dead man's switch":** Primary alarmı `ack` etmezse (örneğin uyuyor, telefonu sessizde) sistem otomatik olarak secondary'ye, sonra yöneticiye tırmanır — bu **eskalasyon politikasıdır**. Ayrıca kritik bir bileşenin *hiç sinyal göndermemesi* de bir alarmdır (heartbeat kesildi = "dead man's switch"): sessizlik bazen en tehlikeli belirtidir, çünkü "hiç istek gelmiyor" da bir arıza olabilir.
+
+**Sık karışan nokta — flapping (titreşen alarm):** Bir metrik eşiğin hemen altında ve üstünde gidip gelirse alarm sürekli açılıp kapanır ve gürültü üretir. Bunu `for: 5m` gibi bir **süre koşuluyla** (alarm ancak 5 dakika boyunca doğruysa çalsın) veya histerezis (açma ve kapama için farklı eşik) ile bastırırsın.
+
 ## ▶️ Canlı Örnek: Burn-rate ile alarm kararı
 
 SLO %99.9 ise izin verilen hata oranı binde birdir (0.001). Gerçek hata oranını buna bölünce **yanma hızını** (burn rate) buluruz: bütçeyi normalin kaç katı hızla tüketiyoruz?
@@ -79,12 +87,12 @@ groups:
 </Callout>
 
 ## 🔬 Adım adım (bir olayın akışı)
-1. **Alarm çalar (page):** Belirtiye dayalı, eyleme dönük bir alarm primary'yi uyandırır.
-2. **Ack (sahiplen):** Nöbetçi alarmı üstlenir; ikinci kişi devreye girmesin diye işaretler.
-3. **Teşhis (runbook):** Runbook adımlarıyla log + metric + trace'e bakıp kök nedene iner.
-4. **Mitigate (geçici çözüm):** Önce kullanıcının acısını dindir (rollback, ölçek artır, devre kes) — kalıcı çözüm sonra.
-5. **Resolve (kapat):** Belirti düzelince olayı kapat.
-6. **Post-mortem:** Zaman çizelgesi, kök neden, eylem maddeleri — **suçsuz** dille yaz, takip et.
+1. **Alarm çalar (page):** Belirtiye dayalı, eyleme dönük bir alarm primary'yi uyandırır. Alarmın yanında **severity** ve **runbook linki** gelir; kişi daha ilk saniyede "ne kadar acil, nereden başlayacağım" bilir.
+2. **Ack (sahiplen):** Nöbetçi alarmı üstlenir; ikinci kişi devreye girmesin diye işaretler. Ack gelmezse eskalasyon zinciri devreye girer (secondary → yönetici). Bu adımın süresi **MTTA**'dır.
+3. **Teşhis (runbook):** Runbook adımlarıyla log + metric + trace'e bakıp kök nedene iner. Önce "ne değişti?" sorusunu sor — çoğu olay yeni bir **deploy**, config değişikliği ya da trafik artışıyla başlar.
+4. **Mitigate (geçici çözüm):** Önce kullanıcının acısını dindir (rollback, ölçek artır, devre kes) — kalıcı çözüm sonra. **Kritik ayrım:** mitigation (acıyı durdur) ile fix (kök nedeni çöz) farklı işlerdir; gece yarısı önce mitigate edilir, kalıcı düzeltme gündüz sakin kafayla yapılır.
+5. **Resolve (kapat):** Belirti düzelince olayı kapat. Kapatmadan önce metriklerin gerçekten normale döndüğünü doğrula — erken kapatma "zombi olay"a yol açar.
+6. **Post-mortem:** Zaman çizelgesi, kök neden, etki, eylem maddeleri — **suçsuz** dille yaz, takip et. Eylem maddeleri sahipli ve tarihli olmalı; yoksa aynı olay tekrar eder. Bu adımın hedefi tek bir olayı değil, **olay sınıfını** ortadan kaldırmaktır.
 
 ## ⚠️ Sık Hatalar
 
@@ -110,6 +118,10 @@ groups:
   hintOnFail={`def alarm_yonlendir(kullanici_etkili, onem):\n    if not kullanici_etkili:\n        return "log"\n    return "page" if onem == "yuksek" else "ticket"`}
   solution={`def alarm_yonlendir(kullanici_etkili, onem):\n    if not kullanici_etkili:\n        return "log"\n    return "page" if onem == "yuksek" else "ticket"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom robot filosunu (AGV'ler) izleyen kontrol merkezini düşün. Her robotun **motor sürücü sıcaklığı**, **batarya gerilimi** ve **enkoder hız hatası** telemetri olarak gelir. Bu ders tam da burada ayrım ister: sürücü sıcaklığının 70 °C olması bir **sebeptir (cause)** — robot hâlâ görevini yapıyorsa gece kimseyi uyandırmaz, dashboard'da izlenir. Ama "robot 12 dakikadır aynı koridorda takıldı" ya da "sipariş tamamlama oranı %98'den %70'e düştü" bir **belirtidir (symptom)** ve page çaldırır çünkü üretim hattı duruyor. Enkoderin hiç tick göndermemesi (heartbeat kesilmesi) ise "dead man's switch" alarmıdır: sessizlik, motorun kilitlendiğini ya da sürücünün öldüğünü söyler. Sıcaklık eşiğini `for: 5m` ile korursan, PWM dalgalanmasından gelen anlık sıçramalar (flapping) boşuna alarm üretmez; ve her page'in runbook'u "önce e-stop / güvenli duruşa al, sonra teşhis et" (mitigate before fix) diye başlar — gerçek bir robotta önce insan güvenliği, sonra kök neden.
+</Callout>
 
 ## 📝 Özet
 - **Symptom üzerinden** page at (kullanıcıya dokunan belirti); **cause** (CPU vb.) araştırma içindir

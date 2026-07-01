@@ -28,6 +28,12 @@ Bir listeye 100 bin satır koyman gerekiyor. Hepsini tek tek widget olarak ekler
   - `data(index, role)` → o satır/sütundaki değeri döndürür (`role` neyin istendiğini söyler: gösterilecek metin, hizalama, renk...).
 - **Veri-görünüm ayrımı:** Aynı modeli birden çok view paylaşabilir; veri değişince tüm view'lar güncellenir.
 
+**Model/View neden bu kadar ölçekler?** Sır, view'ın **tembel (lazy)** olmasında: ekrana kaç satır sığıyorsa (`viewport`) yalnızca onlar için `data()` çağrılır. 100 bin satırlık veride bile bir anda ~30 hücre sorulur; kaydırdıkça eskiler bırakılır, yeniler istenir (recycling). Widget tabanlı yaklaşım (`QTableWidget`) ise her hücre için gerçek bir C++ nesnesi + Python sarmalayıcı yaratır — 100 bin satır = yüz binlerce nesne = saniyelerce donma ve şişen bellek. Model/View'de veri **modelde** durur, view onun sadece bir *penceresidir*.
+
+**`role` neden var?** `data(index, role)` çağrısındaki `role`, view'ın "bu hücreden **neyi** istediğini" söyler: `Qt.DisplayRole` gösterilecek metni, `Qt.TextAlignmentRole` hizalamayı, `Qt.BackgroundRole` arka plan rengini, `Qt.ToolTipRole` ipucu metnini ister. Tek bir `data()` metodu, gelen `role`'e göre farklı değer döndürerek aynı hücrenin metnini, rengini ve hizasını ayrı ayrı besler; ilgilenmediğin `role` için `None` döndürürsün.
+
+**`index` (QModelIndex) nedir?** `data()`'ya gelen `index`, "hangi hücre" sorusunun cevabıdır: `index.row()` ve `index.column()` ile satır/sütunu okursun. View bu index'i her görünür hücre için tek tek üretip modele uzatır; model de o koordinattaki değeri döndürür. Yani view asla "tümünü ver" demez, hep **tek hücre** sorulur — ölçeklenmenin temeli budur.
+
 <Callout type="uyari">
 Gerçek `QTableView` **tarayıcıda çalışmaz**. Qt model kodunu statik okuyacağız; "sadece görünür satırı iste" mantığını saf-Python ile canlandıracağız.
 </Callout>
@@ -115,6 +121,8 @@ Toplam 100 bin satır olmasına rağmen `data()` yalnızca **20 kez** çağrıld
 4. **View'a bağla:** `tablo = QTableView(); tablo.setModel(model)`.
 5. **Veri değişince haber ver:** Satır eklerken `beginInsertRows`/`endInsertRows`, tümü değişince `beginResetModel`/`endResetModel` çağır ki view yenilensin.
 
+**`data()` neden "hafif" kalmalı?** Bu metot, kaydırdıkça görünür her hücre için **defalarca** çağrılır — saniyede yüzlerce kez tetiklenebilir. İçinde dosya okuma, ağ isteği ya da hesap yaparsan kaydırma takılır. Kural: `data()` yalnızca **hazır** veriyi döndürür, üretmez. Ağır dönüşümü (formatlama, filtreleme) veriyi modele koymadan **önce** bir kez yaparsın; `data()` sadece raftan alır.
+
 <Callout type="ipucu">
 **Pro Mod:** `uv pip install pyqt5`. Bir `QTableView` + `KisiModeli` ile 100 bin satırlık veriyi yükle ve **anında** açıldığını gör. Karşılaştır: aynı veriyi `QTableWidget`'a tek tek `setItem` ile koymayı dene — saniyelerce donar. Model/View'in farkı budur.
 </Callout>
@@ -145,6 +153,10 @@ View'in sadece görünür aralığı modelden istediğini doğrula: belirli bir 
   hintOnFail={`view.ciz(30)\ncagri = model.cagri_sayisi`}
   solution={`class Model:\n    def __init__(self, veri):\n        self._veri = veri\n        self.cagri_sayisi = 0\n    def row_count(self): return len(self._veri)\n    def data(self, s):\n        self.cagri_sayisi += 1\n        return self._veri[s]\n\nclass View:\n    def __init__(self, model):\n        self.model = model\n        self.ust = 0\n    def ciz(self, gorunur):\n        alt = min(self.ust + gorunur, self.model.row_count())\n        return [self.model.data(s) for s in range(self.ust, alt)]\n\nveri = [i for i in range(50_000)]\nmodel = Model(veri)\nview = View(model)\nview.ciz(30)\ncagri = model.cagri_sayisi`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Yüksek frekanslı bir veri akışını (CAN bus mesajları, 1 kHz IMU örnekleri, enkoder/kuvvet-tork logu) canlı bir tabloda göstermek isteyen her arayüz bu derse muhtaçtır. Birkaç dakikalık kayıt bile yüz binlerce satır eder; `QTableWidget`'a tek tek `setItem` ile koymaya kalkarsan uygulama donar ve bellek şişer, gerçek zamanlı örnekleri kaçırırsın. Doğru yol: ölçüm verisini bir **modelde** (örn. bir `numpy` dizisini saran `QAbstractTableModel`) tutmak; view yalnızca ekrandaki ~30 satırı `data()` ile ister, gerisine dokunmaz. Böylece kaydırma akıcı kalır, DAQ döngüsü kesintisiz sürer. Yeni örnekler geldikçe `beginInsertRows`/`endInsertRows` ile view'a haber verirsin — tıpkı bir osiloskop ekranının kayan penceresi gibi.
+</Callout>
 
 ## 📝 Özet
 - **Model/View:** veri modelde durur, view yalnızca **görünür** satırları ister → büyük veride donmaz

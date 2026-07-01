@@ -26,6 +26,10 @@ Hattı dört aşamada kuracağız:
 
 Çalıştırılabilir parçalarda (gate karar mantığı) tarayıcıda Python koşacağız. GitHub Actions, Docker ve tarama araçları tarayıcıda çalışmaz → statik workflow + Pro Mod.
 
+**Sıralama neden bu şekilde — "ucuzdan pahalıya, erken dur":** Kapıların dizilişi rastgele değil, bilinçli bir maliyet stratejisidir. Önce **saniyeler** süren, ucuz kontroller gelir (lint, tip); sonra **dakikalar** süren testler ve taramalar; en sonda ise en pahalı adım — Docker imajı **build etmek ve taramak**. Amaç: bir sorun varsa onu mümkün olan en ucuz noktada yakalayıp durmak. Bir lint hatası yüzünden koca imajı build edip sonra atmak zaman ve para israfıdır. Bu yüzden imaj job'ı `needs:` ile kapılara bağlıdır — kapılar yeşil olmadan pahalı adım **hiç başlamaz**.
+
+**Shift-left güvenlik:** Bu pipeline'ın asıl felsefesi, güvenlik kontrollerini üretimden geliştirme anına doğru "sola kaydırmaktır" (shift-left). Bir açığı üretimde bulmak yerine, kod daha PR aşamasındayken Bandit/pip-audit/gitleaks ile yakalarsın. Bulunması ne kadar erkense, düzeltmesi o kadar ucuz ve zararsızdır.
+
 ## 🧩 Parça 1 — Gate orkestrasyonu (çalışır)
 
 Önce tüm kapıları çalıştırıp **tek bir kararı** üreten beyni yazalım. Pipeline'ın özü budur: her kapının sonucunu topla, hepsi geçmedikçe ilerleme.
@@ -148,6 +152,10 @@ Güvenli bir pipeline kurarken şunları işaretle:
 - [ ] Action'lar **sha'ya pinli** mi?
 - [ ] İmaj job'ı `needs:` ile kapılara **bağlı** mı? (kapılar geçmeden çalışmaz)
 - [ ] Registry/bulut erişimi **OIDC** ile keysiz mi?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kontrol servisinin (örneğin ROS düğümlerini paketleyen bir konteyner) güvenli pipeline'ını düşün. Buradaki "çok kapılı giriş" gömülü/robotik bağlamda ekstra ağırlık kazanır, çünkü bu imaj gerçek eyleyicileri (aktüatör) süren bir sisteme gidecek. **Kalite kapıları** kontrol matematiğini korur: `pytest` ile ters kinematik ve PID birim testleri, `--cov-fail-under` ile güvenlik-kritik hareket kodunun test edilmemiş kalmamasını zorlar (bir robotta test edilmemiş bir dal, koridorda beklenmedik bir hareket demektir). **Güvenlik kapıları** tedarik zincirini korur: `pip-audit` kullandığın bir sensör sürücüsü kütüphanesindeki bilinen açığı yakalar; `gitleaks` yanlışlıkla koda gömülmüş bir robot API anahtarını ya da fabrika ağı parolasını bulur. **Trivy** ise imajın taban katmanındaki (OS paketleri) açıkları tarar — sahaya gidecek bir konteynerin işletim sistemi katmanında kritik bir açık varsa registry'ye giremez. Zincirin özü aynı: yalnızca **tertemiz ve güvenli** kod imaja dönüşür, ve o imaj gerçek bir makineyi sürmeden önce her kapıdan geçmiş olur.
+</Callout>
 
 ## 📝 Özet
 - Güvenli pipeline = **kalite kapıları + güvenlik kapıları + imaj tarama + koşullu push** zinciri

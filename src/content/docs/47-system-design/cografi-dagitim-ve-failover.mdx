@@ -39,6 +39,14 @@ Birincil bölge sağlıksızsa trafiği yedek bölgeye yönlendirmek.
 - **RPO (Recovery Point Objective):** Kabul edilebilir **veri kaybı penceresi**. "En fazla son 5 dakikalık veriyi kaybedebiliriz." Düşük RPO → senkron replikasyon veya sık yedek gerekir.
 - İkisi de düşük = pahalı. İş gereksinimine göre seç; çoğu sistemde her veri aynı RTO/RPO'yu hak etmez.
 
+### Split-brain: failover'ın en tehlikeli tuzağı (derinlik)
+Failover'da asıl kâbus, birincil bölgenin *gerçekten* çökmesi değil, **ağın kopmuş ama birincil hâlâ çalışıyor** olmasıdır. Yedek "birincil öldü" sanıp devralır; ama eski birincil de yaşadığından **iki birincil** aynı anda yazma kabul eder — buna **split-brain** (bölünmüş beyin) denir ve veri **çatallanır**, birleştirilemez. Korunma yolları:
+
+- **Quorum (çoğunluk oylaması):** Bir düğüm ancak kümenin **çoğunluğuyla** iletişim kurabiliyorsa birincil olur; azınlıkta kalan taraf kendini otomatik pasifleştirir. Bu yüzden küme boyutu genelde **tek sayıdır** (3, 5) — çoğunluk hep net olsun.
+- **Fencing (STONITH):** Yeni birincil devralmadan önce eskisinin yazmasını **fiziksel/mantıksal olarak keser** ("kafayı vur").
+
+**Sık karışan nokta — DNS TTL:** Failover'ı DNS ile yapıyorsan, istemciler eski IP'yi **TTL süresi** boyunca önbellekte tutar. TTL 1 saatse, "otomatik failover"ın olsa bile kullanıcıların bir kısmı 1 saat çökük bölgeye gitmeye devam eder. Düşük RTO istiyorsan TTL'i düşük tut (ör. 30-60 sn) — yoksa RTO hedefin kâğıt üstünde kalır.
+
 ## 📄 Canlı Örnek (sağlık-bilinçli failover seçimi)
 
 Birincil bölge düştüğünde, sağlıklı bölgeler arasından **en düşük gecikmeliyi** seçen failover mantığı (saf Python).
@@ -68,6 +76,7 @@ Birincil (Frankfurt) çökmüş; sağlıklı olanlar arasından en düşük geci
 4. **Failover kur:** Sağlık yoklaması + otomatik yönlendirme; sağlıklı en yakın bölgeye geç.
 5. **Tatbikat yap:** DR planını **gerçekten test et** (game day); test edilmemiş yedek = yedek değildir.
 6. **Failback planla:** Birincil dönünce trafiği nasıl geri alacağını ve veriyi nasıl senkronlayacağını tanımla.
+7. **Split-brain'i engelle:** Devralmayı **quorum** (çoğunluk) kararına bağla; azınlık taraf kendini pasifleştirsin, gerekirse eski birincili fence'le. DNS ile yönlendiriyorsan TTL'i düşük tut.
 
 <Callout type="ipucu">
 **Pro Mod:** Bulutta bölgeler arası yönlendirme **DNS failover** (AWS Route 53 health check), **global load balancer** (GCP/Cloudflare) veya **anycast** ile yapılır. Veritabanı tarafında **PostgreSQL streaming replication**, **read replica**'lar ve managed çözümler (Aurora Global, Cloud Spanner) kullanılır. RPO için replication lag'i sürekli izle; lag RPO bütçeni aşarsa uyar.
@@ -97,6 +106,10 @@ Birincil (Frankfurt) çökmüş; sağlıklı olanlar arasından en düşük geci
   hintOnFail={`saglikli = [x for x in bolgeler if x[1]]; if not saglikli: return None; return min(saglikli, key=lambda x: x[2])[0]`}
   solution={`def failover_hedef(bolgeler):\n    saglikli = [b for b in bolgeler if b[1]]\n    if not saglikli:\n        return None\n    return min(saglikli, key=lambda b: b[2])[0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Güvenlik-kritik bir aracın (drone, otonom robot, uçuş kontrol) **yedekli kontrolcü** mimarisi, coğrafi failover'ın birebir karşılığıdır. Birincil uçuş kontrolcüsü (flight controller) arızalanırsa, **hot-standby** bir yedek anında devralır — bu senin **RTO**'n: yedeğin devralması kaç milisaniye sürer? **RPO** ise "birincil düşerken en son hangi sensör/durum verisini kaybettim" penceresidir; bu yüzden iki kontrolcü sürekli **senkron** durum kopyalar (IMU tahmini, hedef konum). Split-brain buradaki en ölümcül risktir: iki kontrolcü aynı anda motorlara **çelişen** komut verirse araç kontrolden çıkar — çözüm birebir aynı: bir **oylama/quorum** mantığı (örn. **TMR — Triple Modular Redundancy**, üç kontrolcünün çoğunluk oyu) ve arızalıyı hattan **fence**'leyip motor çıkışından koparmak. Sensör tarafında da aynı desen var: birincil GPS/IMU bozulunca sağlıklı yedeğe **failover** ve "test edilmemiş yedek = yedek değildir" kuralıyla düzenli **failover tatbikatı** (uçuş öncesi self-test).
+</Callout>
 
 ## 📝 Özet
 - **Çok bölge** üç sebep: dayanıklılık (felakete karşı), gecikme (data locality), yasa (data residency)

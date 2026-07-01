@@ -45,6 +45,11 @@ Sonra `minReplicas`/`maxReplicas` sınırlarına kırpılır.
 ### Graceful shutdown (SIGTERM)
 K8s bir pod'u durdururken önce **SIGTERM** sinyali yollar ve bir süre (`terminationGracePeriodSeconds`, vars. 30sn) bekler. Uygulaman bu sinyali yakalayıp: yeni istek **almayı kes**, eldeki istekleri **bitir**, bağlantıları **kapat**, sonra çık. Yakalamazsan süre dolunca **SIGKILL** gelir ve istekler yarıda kesilir.
 
+### Üçüncü probe, QoS ve kapanış yarışı (derinlik)
+- **startupProbe (üçüncü probe):** Yavaş açılan uygulamalarda (JVM ısınması, büyük model yükleme) liveness'ı **erken** çalıştırırsan, henüz açılmamış pod'u "takıldı" sanıp öldürür → sonsuz restart. `startupProbe` "açılış bitene kadar liveness'ı beklet" der; açılış tamamlanınca normal probe'lar devreye girer.
+- **QoS sınıfı:** request=limit ise pod **Guaranteed** (en son öldürülür); sadece request varsa **Burstable**; hiçbiri yoksa **BestEffort** (düğüm belleği daralınca **ilk** öldürülen). Kritik servise request/limit'i eşit ver.
+- **Kapanış yarışı (en ince nokta):** SIGTERM geldiğinde, Service'in seni endpoint listesinden çıkarması **asenkrondur** — yani sen kapanmaya başladıktan sonra bile bir süre **yeni istek** gelmeye devam edebilir. Doğru sıralama: önce **readiness'i başarısız yap** (trafik kesilsin) → kısa bir `preStop` beklemesi/`sleep` → sonra sunucuyu kapat. Aksi halde "graceful" kapanışta bile 502 sızar.
+
 ## 📄 Canlı Örnek (HPA ölçekleme kararı)
 
 HPA'nın replica hesabını saf Python'la canlandıralım (gerçek K8s yok).
@@ -105,6 +110,7 @@ spec:
 4. **HPA tanımla:** Hedef CPU/metrik + min/max replica; ani yükte otomatik büyüsün.
 5. **SIGTERM yakala:** Uygulamada sinyal işleyici koy; yeni istek alma, eldekini bitir, sonra çık.
 6. **İzle:** `kubectl describe pod` ile `OOMKilled`, `CrashLoopBackOff`, probe başarısızlıklarını oku.
+7. **Yavaş açılışı koru:** Uzun ısınan uygulamada `startupProbe` kullan (liveness'ı beklet); SIGTERM'de önce readiness'i düşür, kısa bekle, sonra kapat.
 
 <Callout type="ipucu">
 **Pro Mod:** Yerelde **minikube** veya **kind** ile küme kur: `kubectl apply -f deployment.yaml`, `kubectl get pods -w`, `kubectl describe pod <ad>` (OOMKilled/restart sebebi burada), `kubectl logs <ad> --previous` (çöken konteynerin son logu), `kubectl top pod` (canlı CPU/bellek). HPA için `metrics-server` gerekir. SIGTERM testini Python'da `signal.signal(signal.SIGTERM, handler)` ile kurarsın.
@@ -134,6 +140,10 @@ spec:
   hintOnFail={`import math; ham = math.ceil(mevcut * mevcut_cpu / hedef_cpu); return max(min_k, min(ham, max_k))`}
   solution={`def hpa_kopya(mevcut, mevcut_cpu, hedef_cpu, min_k, max_k):\n    import math\n    ham = math.ceil(mevcut * mevcut_cpu / hedef_cpu)\n    return max(min_k, min(ham, max_k))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** K8s probe'ları ve zarif kapanış, gömülü/gerçek-zaman dünyasının **watchdog** ve **safe-state** kavramlarının birebir karşılığıdır. **livenessProbe** = **donanım watchdog timer**'ı: uygulama belirli sürede timer'ı "besleyemezse" (donma/deadlock), watchdog MCU'yu **resetler** — tıpkı K8s'in takılan pod'u yeniden başlatması gibi. **readinessProbe** = "sistem komut almaya **hazır mı**?": sensörler kalibre olana, IMU oturana, referans alınana kadar robot motion komutu **kabul etmemeli** (öldürülmez, sadece "hazır değil" der). **startupProbe** = uzun **açılış/kalibrasyon** süreci; bu bitmeden watchdog'u sıkı tutarsan cihaz sonsuz reset döngüsüne girer. **graceful shutdown (SIGTERM)** ise **kontrollü kapanıştır**: güç kesme sinyali gelince robot eldeki hareketi bitirir, aktüatörleri **güvenli konuma park eder** (kol düşmesin), durumu NVRAM'e yazar, sonra gücü keser — yakalamazsan "SIGKILL" gibi ani kesinti kolu havada bırakır. **OOMKilled**'ın gömülü karşılığı da **stack/heap taşması**dır: bellek tavanını gerçekçi ölçmezsen sistem çöker.
+</Callout>
 
 ## 📝 Özet
 - **Deployment** replica'yı ayakta tutar; **Service** pod'lara sabit adres + yük dengeleme verir

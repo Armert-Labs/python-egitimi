@@ -46,6 +46,16 @@ hedef = kok / "veri" / "rapor.txt"   # işletim sistemine uygun ayırıcıyı ke
 ### Atomik yazma neden gerekir?
 Bir dosyaya doğrudan yazarken program çökerse (elektrik, hata) dosya **yarı yazılmış** kalır — bozuk veri. Çözüm: önce geçici bir dosyaya yaz, sonra `os.replace(gecici, asil)` ile **tek hamlede** yerine koy. İşletim sistemi `os.replace`'i atomik garanti eder: ya eski hâli ya yeni hâli görünür, arada bir an yoktur.
 
+### Yol oluşturma ve gezinme refleksleri
+- **Klasörü hazırla:** `hedef.parent.mkdir(parents=True, exist_ok=True)` — ara klasörleri de üretir, zaten varsa hata vermez. Yazmadan önce bu satırı yazmak, "klasör yok" hatalarını baştan keser.
+- **Görece ↔ mutlak:** `Path("veri.txt").resolve()` yolu, çalışma dizinine göre tam (mutlak) adrese çevirir. Betiğin nereden çalıştırıldığından bağımsız sabit yol istiyorsan `Path(__file__).parent` iyi bir çıpadır.
+- **Desenle arama:** `klasor.glob("*.csv")` o klasördeki, `klasor.rglob("*.csv")` alt klasörler dâhil tüm eşleşmeleri bir üretici (generator) olarak verir — büyük ağaçlarda belleği şişirmez.
+- **Metin/bayt:** `read_text(encoding="utf-8")` / `write_text(...)` metin, `read_bytes()` / `write_bytes()` ham ikili veri içindir (sensör dökümü, firmware).
+
+<Callout type="ipucu">
+`os.fsync` yalnızca dosya içeriğini diske zorlar; kritik senaryolarda dosyanın **klasör kaydının** da kalıcı olması için üst klasörü açıp `os.fsync` etmek gerekir. Çoğu uygulamada içerik fsync'i + `os.replace` yeterlidir; bu ince ayrıntıyı yalnızca "asla kaybolmamalı" verilerde düşün.
+</Callout>
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from pathlib import Path
@@ -94,6 +104,7 @@ print("Yazildi:", hedef.read_text(encoding="utf-8").strip())`} />
 3. `tempfile.mkstemp(dir=...)` → **asıl dosyayla aynı klasörde** geçici bir dosya açar. Aynı klasör (aynı disk) şart; çünkü `os.replace` ancak aynı disk içinde atomik çalışır.
 4. `os.fsync(...)` → veriyi işletim sisteminin tamponundan **fiziksel diske** zorlar. Bu olmadan "yazdım" desen de güç kesilince kaybolabilir.
 5. `os.replace(gecici, yol)` → asıl dosyayı tek hamlede yenisiyle değiştirir. Okuyan başka bir program ya eski hâli ya yeni hâli görür, asla yarısını.
+6. Kenar durumu: geçici dosyayı **asıl dosyayla aynı diskte** açmak şarttır (`dir=yol.parent`). Farklı disklerde (örneğin `/tmp` başka bir bölümdeyse) `os.replace` "atomik yeniden adlandırma" yapamaz, veriyi kopyalayıp silmek zorunda kalır ve tam bu kopyalama sırasında çökme yine bozuk dosya bırakır. Aynı klasör = aynı dosya sistemi = gerçek atomiklik.
 
 ## ⚠️ Sık Hatalar
 
@@ -131,6 +142,10 @@ except FileNotFoundError:
   hintOnFail={`yol = Path("logs") / "app.log" yaz. Sonra sonuc = str(yol.with_suffix(".txt")). with_suffix uzantiyi degistirir.`}
   solution={`from pathlib import Path\nyol = Path("logs") / "app.log"\nsonuc = str(yol.with_suffix(".txt"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun **kalibrasyon dosyasını** (enkoder ofsetleri, IMU bias değerleri, kamera iç parametreleri) düşün. Robot her açılışta bu dosyayı okur; değerler bozuksa kol yanlış konuma gider. Kalibrasyonu güncellerken tam o an güç kesilirse ve dosyaya doğrudan yazıyorsan, dosya **yarım** kalır ve robot bir daha düzgün açılmaz — sahada tuğlalaşmış (bricked) bir cihaz. Çözüm bu dersin kalbi: geçici dosyaya yaz → `os.fsync` (flash belleğe fiziksel olarak insin) → `os.replace` ile tek hamlede yerine koy. Böylece güç kesintisi olsa bile ya **eski geçerli** kalibrasyon ya **yeni tam** kalibrasyon görünür, asla yarısı. Aynı desen; PID kazançları, waypoint listeleri ve firmware ayar dosyaları için de gömülü Linux (Raspberry Pi, BeagleBone) tabanlı sistemlerde standarttır. `Path(__file__).parent` çıpası da robotu farklı dizinlerden başlatsan bile kalibrasyon dosyasını doğru bulmanı sağlar.
+</Callout>
 
 ## 📝 Özet
 - `pathlib.Path` yolu nesne gibi tutar; `/` ile birleştirilir, işletim sistemine uygun ayırıcıyı kendi koyar.

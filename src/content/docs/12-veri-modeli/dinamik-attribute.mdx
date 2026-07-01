@@ -34,6 +34,10 @@ Yani **`__getattr__` sadece "bulunamadı" durumunda** çalışır; `__getattribu
 
 **`__set_name__`**: Bir descriptor bir sınıfa konduğunda Python otomatik olarak `descriptor.__set_name__(sahip_sinif, "alan_adi")` çağırır. Böylece descriptor **hangi isimle** kullanıldığını öğrenir — değeri nereye saklayacağını bilmek için şarttır.
 
+**Tam arama zincirini görselleştir:** `nesne.x` yazınca sıra şudur — (1) `type(nesne).__mro__` boyunca `x` aranır ve **data descriptor** ise onun `__get__`'i çağrılır (en yüksek öncelik); (2) yoksa `nesne.__dict__["x"]`'e bakılır; (3) yoksa MRO'daki **non-data descriptor** ya da düz sınıf değeri; (4) hiçbiri yoksa, tam `AttributeError` fırlayacakken **`__getattr__`** yedeği devreye girer. Bu sıralamayı bilmek "neden benim descriptor kontrolüm atlanıyor?" sorusunun cevabıdır: kontrolün asla atlanmaması için descriptor'ın **data** olması (yani `__set__` içermesi) gerekir.
+
+**`__getattr__` neden neredeyse her zaman doğru seçim?** Çünkü **sadece bir kez**, arama başarısız olunca çağrılır — var olan attribute'lara hiç dokunmaz, dolayısıyla performansı düşürmez ve döngü riski düşüktür. `__getattribute__` ise **her** erişimde çalışır; içinde en ufak bir hata ya da dikkatsiz `self.x` erişimi nesnenin tamamını kilitler. Lazy loading, proxy, "eksik alanı hesapla" gibi ihtiyaçların neredeyse tamamı `__getattr__` ile çözülür.
+
 ## ▶️ Canlı Örnek: __getattr__ ile tembel yükleme
 
 <PyCell code={`class TembelAyar:
@@ -58,6 +62,8 @@ print("1. erisim:", a.port)   # yeni alan -> tekrar hesaplanir`} />
 2. `__getattr__` değeri hesaplar ve `self.__dict__["host"]`'a **yazar**. Artık gerçek bir attribute oldu.
 3. İkinci `a.host` erişiminde değer `__dict__`'te bulunur; `__getattr__` **hiç çağrılmaz**. İşte tembel yükleme: pahalı işi sadece bir kez yaparsın.
 4. `a.port` yeni bir isim olduğundan tekrar `__getattr__`'a düşer. Her isim ilk erişimde bir kez hesaplanır.
+
+**Kenar durumu — `__getattr__` yalnızca "gerçekten yok" olanı yakalar:** Eğer aranan isim `__dict__`'te **varsa ama değeri `None` ise**, arama başarılı sayılır ve `__getattr__` **çağrılmaz** (isim mevcut, sadece değeri `None`). `__getattr__` yalnızca isim hiç bulunamadığında tetiklenir. Ayrıca dikkat: dunder metotlar (`__len__`, `__iter__` gibi) örnek üzerinden değil **sınıf** üzerinden arandığı için, bunları `__getattr__` ile "uydurmaya" çalışmak çoğu zaman işe yaramaz — özel metot desteği vermek istiyorsan onları sınıfa gerçek metot olarak koymalısın.
 
 ## ▶️ Canlı Örnek: __set_name__ ve data descriptor önceliği
 
@@ -120,6 +126,10 @@ Burada `Pozitif` bir **data descriptor**'dır (`__set__` var). Bu yüzden `u.fiy
   hintOnFail={`def __getattr__(self, ad): try: return self._veri[ad] except KeyError: raise AttributeError(ad). _veri'ye self.__dict__ uzerinden degil, dogrudan eristigin icin guvenli (cunku _veri __init__'te tanimli).`}
   solution={`class Sozluk:\n    def __init__(self, veri):\n        self._veri = veri\n    def __getattr__(self, ad):\n        try:\n            return self._veri[ad]\n        except KeyError:\n            raise AttributeError(ad)\n\nd = Sozluk({'ad': 'Ali', 'yas': 30})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyici çevrebiriminin (peripheral) yazmaç haritasını (register map) sarmalayan bir vekil (proxy) nesne, `__getattr__`/descriptor'ın en somut kullanımıdır. `cihaz.CTRL` yazdığında arka planda I2C/SPI üzerinden ilgili yazmaç adresini okuyan, `cihaz.CTRL = 0x3F` yazdığında o adrese yazan bir sınıf tasarlarsın — donanım erişimini okunur, alan-adı tabanlı bir arayüze çevirirsin. Bir **data descriptor** (`__set__` içeren) ile her yazmaya bit-maskesi doğrulaması koyarsan, geçersiz bir bit deseni donanıma **hiç** inemez (kontrol atlanamaz). `__getattr__` ise pahalı bir kalibrasyon tablosunu ya da EEPROM'dan okunan bir konfigürasyonu **ilk erişimde bir kez** yükleyip (`__dict__`'e yazarak) sonraki okumaları bedavaya getirir — açılışta her şeyi yüklemek yerine tembel yükleme, gömülü sistemin başlangıç süresini kısaltır.
+</Callout>
 
 ## 📝 Özet
 - `nesne.x` önce **`__getattribute__`** (her erişimde) çağırır; o bulamazsa yedek olarak **`__getattr__`** (sadece bulunamayınca) çağrılır.

@@ -47,6 +47,10 @@ Burada üç kavram var:
 
 **Neden `_derece`?** Çünkü dıştaki isim (`derece`) artık bir property; gerçek değeri ayrı bir kutuda (`_derece`) tutmazsak property kendi kendini sonsuz döngüye sokar (`derece` okurken yine `derece`'yi çağırırdı).
 
+**Property'nin çalışma anı:** `@property`, `derece`'yi sınıf düzeyinde bir **descriptor** nesnesine çevirir (bu dersin sonunda göreceğin mekanizma). `s.derece` yazdığında Python önce sınıfta `derece`'yi bulur, bunun bir descriptor olduğunu görür ve getter'ı çağırır. Yani property **tek bir yerde** (sınıfta) tanımlıdır ama **her** örnek için çalışır; örneğe özel veri `_derece` kutusunda durur. Dahası property bir **data descriptor** olduğu için önceliği yüksektir: birisi `s.__dict__["derece"] = 99` yazsa bile getter/setter atlanamaz — kontrolün her zaman devrede kalmasının sırrı budur.
+
+**Hesaplanan (computed) property maliyeti:** `fahrenheit` gibi her erişimde yeniden hesaplayan bir property, ucuz hesaplarda idealdir çünkü asla "bayat" veri tutmaz — kaynak `_derece` değişince sonuç otomatik güncel gelir. Ama hesap pahalıysa her okuma onu tekrar öder; o durumda `functools.cached_property` ile sonucu bir kez hesaplayıp saklayabilirsin (kaynak değişmediği sürece geçerli kalır).
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`class Sicaklik:
@@ -86,6 +90,8 @@ except ValueError as hata:
 4. `s.fahrenheit` → yalnızca getter'ı olan bir property. Değer saklamaz, her seferinde `_derece`'den **hesaplar**. Buna sadece-okunur (read-only) türetilmiş özellik denir.
 5. `s.derece = -300` → setter `-300 < -273.15` doğru olduğu için `ValueError` fırlatır. Kötü veri nesnenin içine **hiç giremez**.
 
+**Kenar durumu — `__init__` içindeki atama da setter'dan geçer:** `self.derece = derece` satırı doğrudan `_derece`'ye yazmaz; property setter'ını tetikler. Bu çok değerlidir çünkü doğrulama nesne daha **doğarken** çalışır — geçersiz bir sıcaklıkla nesne hiç oluşamaz. Eğer `__init__`'te bilerek `self._derece = derece` yazsaydın kontrolü **atlar**, geçersiz bir nesne üretebilirdin. Kural olarak kuruluşta da setter'ı tetiklemek (yani `self.derece = ...`) daha güvenlidir.
+
 <Callout type="ipucu">
 `fahrenheit`'in setter'ı yok; bu yüzden `s.fahrenheit = 100` yazarsan Python `AttributeError: can't set attribute` der. Bilerek sadece-okunur yaptık. İstersen ona da setter ekleyip Fahrenheit'tan Celsius'a geri çevirebilirsin.
 </Callout>
@@ -119,6 +125,10 @@ Yani: **`property`, Python'un sana hazır verdiği bir descriptor'dır.** Aynı 
   hintOnFail={`@property def bakiye(self): return self._bakiye. @bakiye.setter def bakiye(self, deger): if deger < 0: raise ValueError("negatif olamaz"); self._bakiye = deger.`}
   solution={`class Hesap:\n    def __init__(self, baslangic):\n        self.bakiye = baslangic\n    @property\n    def bakiye(self):\n        return self._bakiye\n    @bakiye.setter\n    def bakiye(self, deger):\n        if deger < 0:\n            raise ValueError("negatif olamaz")\n        self._bakiye = deger\n\nh = Hesap(100)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** `property`, aktüatör sürücülerinde fiziksel sınırları koda gömmenin en temiz yoludur. Bir servo sürücü sınıfında `aci` bir property olsun; setter gelen değeri `0–180°` aralığına kelepçelesin (clamp) veya aralık dışında `ValueError` versin. Böylece kodun neresinden `servo.aci = X` yazılırsa yazılsın, mekanik limitleri aşan bir komut **motora hiç ulaşamaz** — dişli sıyırma, aşırı akım veya mekanik kilitlenmeyi kaynağında engellersin. Aynı kalıp motor PWM doluluk oranını `0–100` arasında tutmak, sıcaklık eşiği koymak ya da `radyan`/`derece` gibi türetilmiş bir değeri (setter'sız, sadece-okunur hesaplanan property) sunmak için birebirdir. Kontrol yazılımında "geçersiz komut asla donanıma inmesin" ilkesinin somut aracıdır.
+</Callout>
 
 ## 📝 Özet
 - **property**: attribute gibi görünür, arka planda getter/setter fonksiyonu çalıştırır.

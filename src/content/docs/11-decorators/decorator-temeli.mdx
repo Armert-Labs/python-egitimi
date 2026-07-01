@@ -58,6 +58,13 @@ def selamla(isim):
 
 İki yazım **tamamen aynı** işi yapar. `@loglayici`, "bu fonksiyonu tanımladıktan hemen sonra `loglayici`'den geçir" demektir.
 
+Burada anlaşılması kritik iki nokta var:
+
+- **Ne zaman çalışır?** Decorator, fonksiyon **tanımlandığı an** (yani modül `import` edilirken) bir kez uygulanır — fonksiyon çağrıldığında değil. `@loglayici` satırından geçtiğin anda `selamla` adı artık `sarmal`'a bağlanmıştır. Asıl loglama işi ise `sarmal` her çağrıldığında tekrar tekrar olur. Bu ayrım (bir kez sarma, defalarca çalıştırma) decorator'ların bütün gücünün kaynağıdır.
+- **Kimlik değişir.** `@loglayici` uygulandıktan sonra `selamla` gerçekte `sarmal`'dır. Dışarıdan `selamla.__name__` yazarsan `"sarmal"` görürsün, `"selamla"` değil. Bu, hata ayıklamayı zorlaştırabilir; bir sonraki derslerde `functools.wraps` ile bu kimliği nasıl koruyacağını göreceksin. Şimdilik "sarmalayınca isim kayboluyor" olgusunu aklında tut.
+
+Decorator'ın döndürdüğü şeyin **çağrılabilir** (callable) olması gerektiğini de unutma: `return sarmal` ile bir fonksiyon döndürüyoruz. Yanlışlıkla `return sarmal()` (parantezli) yazarsan fonksiyonu değil, onun **sonucunu** döndürürsün ve `@` uyguladığın ismi çağırırken `TypeError` alırsın.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import time
@@ -86,6 +93,11 @@ print("Sonuç:", sonuc)`} />
 4. `sarmal`, başlangıç zamanını ölçer, asıl `fonk`'u (closure'da saklanan gerçek `toplam_hesapla`) çağırır, sonra geçen süreyi yazar.
 5. `return sonuc` ile asıl fonksiyonun sonucunu geri verir. Bu yüzden `sonuc` değişkeninde doğru toplam vardır.
 
+Kenar durumlar ve sık karışan noktalar:
+- **`fonk` closure'da yaşar.** `sarmal`, `zaman_olcer` çalıştıktan sonra bile asıl `fonk`'a erişebilir; çünkü `fonk` `sarmal`'ın closure çantasındadır (önceki dersteki fikir). Decorator aslında closure'ın en yaygın pratik uygulamasıdır.
+- **Argümanları neden `*args, **kwargs` ile geçiriyoruz?** `sarmal`, hangi fonksiyonu sardığını önceden bilmez. Bu iki toplayıcı sayesinde çağrıya gelen tüm konumsal ve anahtar kelimeli argümanları olduğu gibi asıl fonksiyona iletir — böylece tek `zaman_olcer` her imzaya uyar.
+- **Exception'lar da geçer.** Asıl fonksiyon hata fırlatırsa, `sarmal` bunu yakalamadığı sürece hata olduğu gibi yukarı iletilir. Yani decorator, davranışı bozmadan sadece "etrafını" giydirir. (İstersen `try/except` ile araya girebilirsin — retry gibi kalıpların temeli budur.)
+
 <Callout type="ipucu">
 `*args, **kwargs` ikilisini her sarmalda kullan. Böylece decorator'ın; argümansız, tek argümanlı, çok argümanlı, hatta anahtar kelimeli argüman alan tüm fonksiyonlarla çalışır. Tek bir kalıp, her fonksiyona uyar.
 </Callout>
@@ -110,6 +122,10 @@ print("Sonuç:", sonuc)`} />
   hintOnFail={`def iki_katla(fonk): içinde def sarmal(*args, **kwargs): return fonk(*args, **kwargs) * 2 tanımla, return sarmal de.`}
   solution={`def iki_katla(fonk):\n    def sarmal(*args, **kwargs):\n        return fonk(*args, **kwargs) * 2\n    return sarmal\n\n@iki_katla\ndef arttir(n):\n    return n + 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kontrol döngüsünde (control loop) her adımın süresini bilmek hayatidir — 1 kHz'de koşan bir PID döngüsü, adım başına en fazla 1 ms bütçesine sahiptir. Sensör okuma fonksiyonun `oku_imu()`'nun etrafına tam da bu dersteki `zaman_olcer` gibi bir decorator koyarsan, kaynak fonksiyonun **tek satırına dokunmadan** her okumanın kaç ms sürdüğünü loglayabilirsin. Böylece "hangi sensör okuması döngü bütçesini aşıyor?" sorusunu, ölçüm kodunu ana mantığın içine serpiştirmeden yanıtlarsın. Decorator'ın tanım anında bir kez uygulanıp her çağrıda tekrar çalışması, tam da her döngü iterasyonunda süre ölçmek isteyen bir gömülü yazılımcı için biçilmiş kaftandır.
+</Callout>
 
 ## 📝 Özet
 - **Decorator**, bir fonksiyonu alıp onun sarmalanmış (ek davranışlı) halini döndüren fonksiyondur.

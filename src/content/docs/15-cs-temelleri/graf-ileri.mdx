@@ -35,6 +35,15 @@ Kenarların bir **maliyeti/ağırlığı** (weight) vardır: mesafe, süre, ücr
 ### Döngü tespiti
 Topolojik sıralama **yalnızca döngüsüz** yönlü grafta (DAG: Directed Acyclic Graph) mümkündür. Eğer A → B → C → A gibi bir **döngü** varsa, hiçbir düğüm "bağımlılığı bitmiş" olamaz → sıralama çıkmaz. Kahn algoritmasında işin sonunda hâlâ sıraya giremeyen düğüm kaldıysa, **döngü vardır.**
 
+### Gevşetme (relaxation) — Dijkstra'nın kalbi
+"Gevşetme", bir düğüme bilinen en kısa mesafeyi daha ucuz bir yol bulununca **aşağı çekmektir**: `yeni = mesafe[u] + agirlik`, eğer `yeni < mesafe[komsu]` ise güncelle. Dijkstra'nın açgözlü (greedy) sezgisi şudur: **her zaman en ucuz açılmamış düğümü aç.** Bir düğümü heap'ten en küçük mesafeyle çektiğinde, ona daha ucuz ulaşmanın yolu kalmamıştır (negatif kenar yoksa) — o düğüm artık "kesinleşmiştir". `heapq` sayesinde "en ucuz düğüm" her adımda `O(log V)`'de bulunur; işte Dijkstra'nın hızını heap verir.
+
+### Neden heap? Naif Dijkstra da mümkün
+En ucuz düğümü her adımda listeden **lineer** tarayarak da bulabilirsin (`O(V)`), toplam `O(V^2)`. Yoğun (dense) graflarda bu kabul edilebilir; ama seyrek (sparse) graflarda heap ile `O((V+E) log V)` çok daha hızlıdır. Heap'in katkısı, "minimum bul-çıkar" işini `O(V)`'den `O(log V)`'ye indirmesidir.
+
+### Topolojik sıralama: Kahn vs DFS
+İki klasik yöntem vardır. **Kahn** (bu ders): gelen derecesi 0 olanları sırayla al — sezgisel, döngüyü doğal yakalar. **DFS tabanlı**: her düğümü derinlemesine gez, "işi biten"i bir yığına at, sonunda listeyi tersine çevir. İkisi de geçerli bir sıra üretir; Kahn'ın pratik üstünlüğü, döngü tespitinin (`len(sira) != V`) apaçık olmasıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import heapq
@@ -104,6 +113,7 @@ print("dongulu graf sonucu:", topolojik_sirala(dongulu))`} />
 3. Sonuç: `A→B` (1), `A→B→C` (1+2=3, doğrudan `A→C`=4'ten ucuz), `A→B→C→D` (3+1=4).
 4. **Topolojik (Kahn):** Her işin "kaç önkoşulu var" (gelen sayısı) hesaplanır. Önkoşulu 0 olanlar kuyruğa girer; biri bitince ona bağlı işlerin sayacı azalır, 0'a düşen kuyruğa eklenir.
 5. **Döngü tespiti:** Eğer sonunda sıraya giren iş sayısı toplam iş sayısından azsa, geriye hep birbirini bekleyen işler kalmıştır → **döngü var**, `None` döner.
+6. **`heapq`'ya aynı düğüm birden çok kez girebilir.** Bir komşuya her daha ucuz yol bulduğumuzda heap'e **yeni** bir kayıt ekleriz; eskisini silmeyiz (heap'ten rastgele eleman silmek pahalıdır). Düğümü çektiğimizde `if d > mesafe[u]: continue` satırı bayat (stale) kaydı atlar. Bu, Dijkstra'nın en çok gözden kaçan ama doğruluğu için şart olan satırıdır.
 
 <Callout type="ipucu">
 "X, Y'ye bağımlı" ifadesini koda çevirirken yön karışır. Net bir kural seç: bu derste `bagimliliklar[x] = [x'in beklediği işler]`. Yumurtayı kırmadan çırpamayacağın için `cirp`'in listesinde `yumurta_kir` var.
@@ -133,6 +143,10 @@ print("dongulu graf sonucu:", topolojik_sirala(dongulu))`} />
   hintOnFail={`gelen sayilarini hesapla: temel=0, duvar=1, cati=1. Once gelen=0 olani (temel) al, bagli olani (duvar) azalt, 0 olunca kuyruga ekle. Sonuc temel->duvar->cati.`}
   solution={`from collections import deque, defaultdict\nbagimliliklar = {"temel": [], "duvar": ["temel"], "cati": ["duvar"]}\ngelen = {d: 0 for d in bagimliliklar}\ncikan = defaultdict(list)\nfor isim, onlar in bagimliliklar.items():\n    for on in onlar:\n        cikan[on].append(isim)\n        gelen[isim] += 1\nkuyruk = deque([d for d in bagimliliklar if gelen[d] == 0])\nsira = []\nwhile kuyruk:\n    d = kuyruk.popleft()\n    sira.append(d)\n    for s in cikan[d]:\n        gelen[s] -= 1\n        if gelen[s] == 0:\n            kuyruk.append(s)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Otonom bir mobil robotta (AGV) fabrika zeminini **ağırlıklı graf** olarak modellersin: düğümler yol noktaları (waypoint), kenar ağırlıkları o segmenti geçme süresi ya da enerjisi. A istasyonundan B'ye **en az enerjili/en hızlı** rotayı **Dijkstra** (ya da sezgiyle hızlandırılmış hâli A*) bulur. Aynı robotun açılış (boot) mantığı ise **topolojik sıralamadır**: IMU kalibre olmadan sensör füzyonu başlayamaz, motor sürücüleri hazır olmadan hareket denetleyicisi devreye giremez — alt sistemlerin bir bağımlılık sırası vardır. Bu başlatma grafında bir **döngü** (A, B'yi bekliyor; B de A'yı) oluşursa sistem hiç ayağa kalkamaz; Kahn'ın `len(sira) != V` kontrolü tam da bu ölümcül "deadlock"u sistem çalışmadan önce yakalar. Yol planlama → Dijkstra, başlatma/kalibrasyon sırası → topolojik sıralama + döngü tespiti.
+</Callout>
 
 ## 📝 Özet
 - **Ağırlıklı graf:** Kenarların maliyeti vardır; komşuluğu `{dugum: [(komsu, agirlik)]}` ile tutarız.

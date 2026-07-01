@@ -63,6 +63,25 @@ def nerede(n: Nokta) -> str:
 - `y=_` → "y ne olursa olsun" (jokeri alan içinde de kullanırız).
 - Bu, iç içe `if/elif` yığınından çok daha okunaklıdır.
 
+**Yakalama (capture) — eşleşirken değeri de al.** Pattern sadece kontrol etmez, aynı anda **değişkene bağlayabilir**. `case Nokta(x=0, y=deger):` yazarsan, y'nin ne olduğunu kontrol etmez ama onu `deger` adıyla yakalar; dal içinde `deger`'i kullanırsın. Bu, `if` + ayrı atama işini tek satıra indirir:
+
+```
+match n:
+    case Nokta(x=0, y=deger):
+        return f"Y ekseninde, yukseklik {deger}"
+```
+
+**Muhafız (guard) — `if` ile ek koşul.** Bir pattern'e `if` ekleyerek yapısal eşleşmeye mantıksal koşul koyarsın:
+
+```
+case Nokta(x=xk, y=yk) if xk == yk:
+    return "Kosegen uzerinde"
+```
+
+Önce şekil (`Nokta` ve alanlar) eşleşir, sonra muhafız (`xk == yk`) sınanır; ikisi de geçerse dal çalışır. Muhafız, "class pattern"in ifade edemediği ilişkileri (iki alanın eşitliği gibi) ekler.
+
+**Diğer pattern türleri (kısa harita):** `case [a, b]` → iki elemanlı liste; `case {"tip": t}` → içinde `tip` anahtarı olan sözlük; `case 1 | 2 | 3` → bu üç değerden biri (VEYA pattern); `case str()` → herhangi bir metin. `match` tek bir mekanizmayla değere, şekle ve türe göre dallanır.
+
 ### Tiplerle dataclass
 `@dataclass`, sadece veri tutan sınıfları **otomatik** yazmanı sağlar. Sen alanları tiplerle yazarsın, Python `__init__`'i, eşitlik karşılaştırmasını ve güzel `print` çıktısını senin için üretir:
 
@@ -129,6 +148,12 @@ print(a == b)       # otomatik eşitlik -> True`} />
 5. `case Nokta()` → alan koşulu olmayan son dal; yukarıdakiler uymazsa her Nokta'yı yakalar.
 6. `a == b` → dataclass otomatik eşitlik sayesinde alanlar aynıysa `True`.
 
+**Kenar durum — pozisyonel eşleşme `__match_args__` ister.** `case Nokta(0, 0)` (alan adı yazmadan, konuma göre) yazabilmen için dataclass'ın alan sırasını bilmesi gerekir; `@dataclass` bunu `__match_args__ = ("x", "y")` olarak **otomatik** üretir. Elle yazılmış sıradan bir sınıfta bu yoksa `case Sinif(0, 0)` çalışmaz — o yüzden class pattern dataclass'la en pürüzsüz iş görür.
+
+**Kenar durum — `case _` her zaman en sonda.** `_` "her şeyi yakalar"; onu ortaya koyarsan altındaki dallara Python hiç bakmaz (hatta bazı denetleyiciler "erişilemez kod" uyarısı verir). Joker daima son dal olmalı; unutursan `match` her girdiyi ilk gördüğü `_`'a düşürür.
+
+**Kenar durum — dataclass alanında değişebilir (mutable) varsayılan.** `@dataclass` içinde `etiketler: list[str] = []` yazamazsın — tüm örnekler aynı listeyi paylaşır, bu klasik bir buga yol açar. Doğrusu `field(default_factory=list)` kullanmaktır (`from dataclasses import field`). Python bu tuzağı fark edip doğrudan hata verir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -153,6 +178,24 @@ print(a == b)       # otomatik eşitlik -> True`} />
   hintOnFail={`@dataclass\nclass Kisi:\n    ad: str\n    yas: int\n\ndef tur(k):\n    match k:\n        case Kisi(yas=y) if y < 18:\n            return "cocuk"\n        case _:\n            return "yetiskin"`}
   solution={`from dataclasses import dataclass\n\n@dataclass\nclass Kisi:\n    ad: str\n    yas: int\n\ndef tur(k):\n    match k:\n        case Kisi(yas=y) if y < 18:\n            return "cocuk"\n        case _:\n            return "yetiskin"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun durum makinesini (state machine) düşün: `BOSTA`, `HAREKET`, `ENGEL`, `HATA`. Her döngüde gelen bir komut paketini işlemen gerekir. `match-case` + class pattern, bu tür **komut paketi ayrıştırması** için biçilmiş kaftandır. Her komutu bir `dataclass` yaparsın (`Ilerle(hiz: float)`, `Don(aci: float)`, `Dur()`) ve `match` ile hem türü hem alanları tek yerde ayırırsın:
+
+```
+match komut:
+    case Ilerle(hiz=h) if h > MAX_HIZ:
+        return "hiz limiti asildi"
+    case Ilerle(hiz=h):
+        motoru_sur(h)
+    case Don(aci=a):
+        gyro_don(a)
+    case Dur():
+        acil_dur()
+```
+
+Muhafız (`if h > MAX_HIZ`) tam da bir güvenlik sınırı kontrolüdür; `dataclass` alanları paketin **doğrulanmış** yapısıdır. Bu desen, iç içe `if/elif` yığınına kıyasla hem daha okunur hem de yeni komut türü eklerken hangi durumların ele alındığını göz önünde tutar — bir sonraki derste göreceğin `assert_never` ile birleşince "yeni komut ekledim ama işlemeyi unuttum" hatası bile derleme zamanında yakalanır.
+</Callout>
 
 ## 📝 Özet
 - **match-case** sadece değerle değil, nesnenin **şekliyle** (class pattern) eşleşebilir; iç içe `if/elif`'ten daha okunaklıdır.

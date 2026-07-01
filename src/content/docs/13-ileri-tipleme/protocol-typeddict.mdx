@@ -60,6 +60,17 @@ def hareket(yon: Literal["sol", "sag", "yukari", "asagi"]) -> str:
 
 `yon` artık herhangi bir metin değil, **yalnızca** bu dört değerden biri olabilir. `hareket("geri")` editörde uyarı verir. Trafik ışığı gibi sabit seçenekler için harikadır.
 
+### Nominal vs yapısal: neden bu ayrım güçlü?
+**Nominal** tipleme (miras temelli) senden "önce benim sınıfımdan türe" der; bu, sahip olmadığın kodla (üçüncü parti kütüphaneler, donanım sürücüleri) çalışırken tıkanır — onların sınıfını değiştiremezsin. **Yapısal** tipleme (Protocol) bu zinciri kırar: bir nesnenin `ses()` metodu varsa, kim yazmış olursa olsun uyar. Böylece **var olan** sınıflara sonradan sözleşme uygulayabilirsin. Kural şu: Protocol "gerekli **şekli**" tanımlar, nesne o şekli **doldurursa** (metot adı, parametreleri, dönüşü uyuyorsa) geçer — hiçbir `import` bağı ya da miras gerekmez.
+
+### TypedDict'in ince ayrıntıları (edge case)
+- **total=False:** Varsayılan olarak TypedDict'teki her anahtar **zorunludur**. `class Ayar(TypedDict, total=False):` yazarsan hepsi isteğe bağlı olur. Tek tek belirtmek için `Required[...]`/`NotRequired[...]` kullanılır.
+- **Erişim iki türlüdür:** `ogrenci["ad"]` (köşeli parantez) denetlenir; ama `ogrenci.ad` **çalışmaz** çünkü altta yatan hâlâ bir `dict`'tir, nokta erişimi yoktur.
+- **Fazladan anahtar:** Şemada olmayan bir anahtar (`{"ad": "Ali", "boy": 170}`) mypy tarafından "beklenmeyen anahtar" diye işaretlenir; TypedDict şekli hem eksiği hem fazlayı yakalar.
+
+### Literal'in gücü: exhaustiveness kapısı
+`Literal` sadece "yanlış değeri engelle" değildir; ileride göreceğin `assert_never` ile birleşince **tüm seçenekleri ele aldığını** derleme zamanında garantiler. `Literal["kirmizi", "sari", "yesil"]` üç değerlik bir küme tanımlar; bir `match`/`if` zincirinde üçünü de işlemezsen denetleyici uyarır. Yani Literal, sabit bir seçenek kümesinin "sözleşmesidir".
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from typing import Protocol, TypedDict, Literal
@@ -104,6 +115,10 @@ print(isik("yesil"))`} />
 4. `class Ogrenci(TypedDict)` → "bu sözlükte `ad: str` ve `puan: int` olmalı" der. `ali` çalışma anında düpedüz bir `dict`'tir.
 5. `Literal["kirmizi", "sari", "yesil"]` → `renk` yalnızca bu üç metinden biri olabilir. `isik("mor")` editörde uyarı alırdı.
 
+**Kenar durum — Protocol imzası tam uymalı.** `SesCikaran` `ses(self) -> str` ister. Bir sınıfta `ses(self) -> int` (yanlış dönüş) ya da `ses(self, yuksek: bool)` (fazladan zorunlu parametre) varsa, o sınıf Protocol'ü **karşılamaz** — sadece isim değil, imzanın tamamı (parametreler + dönüş) uymalıdır. Yapısal tipleme "şekli" bütün olarak kıyaslar.
+
+**Kenar durum — `@runtime_checkable` ile isinstance.** Normalde bir Protocol'e karşı `isinstance(x, SesCikaran)` **çalışmaz** (Protocol'ler statik araçtır). `@runtime_checkable` dekoratörünü eklersen çalışma anında `isinstance` mümkün olur ama bu yalnızca **metot adlarının varlığını** denetler, imzaları/dönüş türlerini değil — kısmi bir kontroldür, ona tam güvenme.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -128,6 +143,10 @@ print(isik("yesil"))`} />
   hintOnFail={`class Urun(TypedDict):\n    ad: str\n    fiyat: int\nSonra elma: Urun = {"ad": "Elma", "fiyat": 12}`}
   solution={`from typing import TypedDict\n\nclass Urun(TypedDict):\n    ad: str\n    fiyat: int\n\nelma: Urun = {"ad": "Elma", "fiyat": 12}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta genellikle farklı üreticilerden, farklı sınıf hiyerarşilerinden sensörler bulunur: `MPU6050` (IMU), `BME280` (basınç), `VL53L0X` (mesafe). Hepsinin ortak yanı bir `oku() -> float` metoduna sahip olmasıdır — ama hiçbiri ortak bir taban sınıftan miras almaz (kütüphaneleri sen yazmadın). İşte **Protocol** tam buraya oturur: `class Sensor(Protocol): def oku(self) -> float: ...` tanımlarsan, bu üç sürücünün üçü de — miras zorunluluğu olmadan — bir `Sensor` sayılır ve tek bir `telemetri_topla(sensorler: list[Sensor])` fonksiyonuna hepsini verebilirsin. **TypedDict** ise bu sensörlerden derlediğin **telemetri paketini** tipler: `class Telemetri(TypedDict): zaman: float; sicaklik: float; mesafe: float` — seri porttan gönderdiğin paketin şeklini tek yerde belgeler. **Literal** de motor yönü (`Literal["ileri", "geri", "dur"]`) ya da bir röle durumu gibi sabit komut kümelerini güvenceye alır; `motor("sag")` gibi bir yazım hatasını daha yazarken yakalar. Üçü birlikte, gömülü kodun donanım çeşitliliğini tip düzeyinde düzene sokar.
+</Callout>
 
 ## 📝 Özet
 - **Protocol** → yapısal tipleme (duck typing): class adı değil, sahip olunan metotlar önemlidir; miras almak gerekmez.

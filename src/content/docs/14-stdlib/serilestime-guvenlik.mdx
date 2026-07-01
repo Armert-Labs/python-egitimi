@@ -43,6 +43,18 @@ json.dumps({"t": datetime.datetime.now()})   # TypeError!
 
 > **Güvenilmeyen kaynaktan gelen pickle'ı asla `load` etme.** Dış veri için `json` kullan.
 
+### `dump`/`load` (dosya) vs `dumps`/`loads` (string)
+İsimdeki `s` **string** demektir: `json.dumps(veri)` bir metin döndürür, `json.dump(veri, dosya)` doğrudan bir dosyaya yazar. Aynı ikilik `pickle` ve `tomllib`'de de var. Okunaklı çıktı için `indent=2`, deterministik (imzalanabilir) çıktı için `sort_keys=True` ekle.
+
+### JSON'u geri okurken tip geri kazanımı
+`json.loads` sana düz `dict`/`list` verir; `date`'i `str` olarak yazdıysan geri okurken **kendin** `date`'e çevirmelisin. Bunu otomatikleştirmek için `object_hook=...` (her sözlük çözülürken çağrılan fonksiyon) kullanılır. Yani serileştirme çift yönlüdür: yazarken `default`, okurken `object_hook`.
+
+### csv: sözlük tabanlı okuma/yazma
+`csv.DictReader` her satırı başlık→değer **sözlüğüne** çevirir (`satir["sicaklik"]`), `csv.DictWriter` ise sözlükten yazar. Sütun sırasına değil isme göre erişmek, sütunlar değişince kodun kırılmamasını sağlar — sensör log formatları zamanla genişlediğinde çok değerli.
+
+### pickle yerine ne?
+Sadece Python içindeyse ve **kaynak güveniliyorsa** pickle hızlıdır. Diller/sistemler arası güvenli veri için `json`; ikili verimlilik gerekiyorsa imzalı bir format ya da MessagePack gibi güvenli seri hâller tercih edilir. Kural değişmez: **dışarıdan gelen pickle = tehlike**.
+
 ## ▶️ Canlı Örnek: json custom encoder
 
 <PyCell code={`import json, datetime
@@ -117,6 +129,7 @@ class Kotu:
 3. csv tarafında `newline=""` → satır sonlarının ikiye katlanmasını önler. Bu kural Windows'ta kritik.
 4. csv otomatik **tırnaklama** yapar: içinde virgül veya yeni satır olan hücreyi `"..."` içine alır; böylece sütunlar kaymaz.
 5. pickle örneğinde `__reduce__` → nesne "load edildiğinde şunu çalıştır" der. Saldırgan buraya komut koyar. Bu yüzden dış veri pickle'la **değil** json'la taşınır.
+6. Kenar durumu: `json.dumps` sözlük anahtarlarını her zaman **string**'e çevirir — `{1: "a"}` yazıp geri okuyunca anahtar `"1"` (metin) olur, `1` (sayı) değil. Ayrıca JSON `set`, `tuple`, `bytes` bilmez; `tuple` sessizce `list`'e döner. Veri "gidip gelince aynı mı kaldı?" sorusunu (round-trip) kritik yerlerde test et; tip kaybı sessizdir.
 
 ## ⚠️ Sık Hatalar
 
@@ -146,6 +159,10 @@ class Kotu:
   hintOnFail={`def kodla(o): return o.isoformat() yaz. Sonra metin = json.dumps(veri, default=kodla). default, json'in bilmedigi tipte cagrilir.`}
   solution={`import json, datetime\nveri = {"g": datetime.date(2024, 1, 15)}\ndef kodla(o):\n    return o.isoformat()\nmetin = json.dumps(veri, default=kodla)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot günlük telemetriyi (zaman damgası, hız, sıcaklık, batarya) genellikle **CSV**'ye kaydeder; sonra bilgisayarda pandas/Excel ile analiz edersin. Burada `newline=""` kuralı gömülü Linux'ta bile satırların ikiye katlanmasını önler, `csv.DictWriter` ise yeni bir sensör sütunu eklendiğinde eski analiz kodunu kırmaz. Robot ile masaüstü kontrol arayüzü arasında ayar/durum alışverişi **JSON** ile yapılır: dil ve platform bağımsız, insan da okuyabilir. En kritik güvenlik dersi ise `pickle`: bir robotun waypoint listesini, öğrenilmiş bir modeli ya da harita dosyasını ağdan indirip `pickle.load` ile açarsan ve dosya kurcalanmışsa, `__reduce__` içindeki komut robotun bilgisayarında çalışır — yani uzaktan kod çalıştırma (RCE), gerçek bir cihazın ele geçirilmesi demektir. Cihazlar arası veya güvenilmeyen kaynaktan gelen her veriyi `json` (mümkünse imzalı — bkz. HMAC dersi) ile taşı, `pickle`'ı sadece kendi güvendiğin, yerel ve geçici veride kullan. Para/hassas kalibrasyon sabitlerini JSON'a yazarken `Decimal`'i `str` olarak sakla, `float`'a çevirip hassasiyet kaybetme.
+</Callout>
 
 ## 📝 Özet
 - **json** evrenseldir ama sadece basit tipleri bilir; `datetime`/`Decimal` için `default=` ile custom encoder yaz.

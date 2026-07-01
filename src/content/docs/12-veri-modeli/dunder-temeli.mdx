@@ -34,6 +34,10 @@ En sık kullanılan 5 tanesi:
 
 **`__str__` vs `__repr__` farkı:** `__str__` son kullanıcıya gösterilen güzel metin, `__repr__` ise geliştiriciye nesneyi **tanımlayan** kesin metin. `__str__` yoksa Python `__repr__`'i kullanır; o yüzden en azından `__repr__` yazmak iyi alışkanlıktır.
 
+**Neden "gizli metot" mantığı var?** Python operatörleri ve yerleşik fonksiyonları senin sınıfını tek tek tanımaz; bunun yerine bir **protokol** izler: "Bu işi yapacaksam nesneye şu isimde bir metot sorayım." `len(x)` gördüğünde Python `type(x).__len__(x)` çağırır, `print(x)` gördüğünde `type(x).__str__(x)`. Yani dunder'lar bir **sözleşmedir**: doğru isimde metodu koyarsan nesnen o davranışa "abone" olur. Bu sayede `len`, `print`, `==` gibi onlarca komut, her tipi ayrı ayrı bilmeden çalışır — herkes aynı protokole uyar.
+
+**İnce ama kritik nokta:** Python bu dunder'ları **örnekte değil, sınıfta** arar. `k1.__len__ = ...` diye örneğe elle bir fonksiyon iliştirirsen `len(k1)` bunu **kullanmaz**; `len()` daima `type(k1).__len__`'e bakar. O yüzden dunder davranışını değiştireceksen metodu her zaman `class` gövdesinde tanımla, örneğe sonradan yapıştırma.
+
 ```
 class Kitap:
     def __init__(self, ad, sayfa):
@@ -81,6 +85,8 @@ print([k1, k2])      # liste içinde __repr__ kullanılır`} />
 4. `len(k1)` → Python `k1.__len__()` çağırır; biz `self.sayfa` döndürdüğümüz için 1200 gelir.
 5. `k1 == k2` → Python `k1.__eq__(k2)` çağırır. Bizim kuralımız "ad ve sayfa aynıysa eşit". İki ayrı nesne olsalar da içerikleri aynı, sonuç `True`.
 
+**Kenar durumu — `__len__` tamsayı döndürmeli:** `len()` yalnızca **negatif olmayan tamsayı** kabul eder. `__len__`'de `float` ya da negatif değer döndürürsen Python `TypeError`/`ValueError` verir. Ayrıca öğretici bir sürpriz: `__bool__` yazmadıysan Python bir nesnenin doğruluğunu (`if k1:`) `__len__`'e sorar; uzunluk 0 ise nesne "yanlış" (falsy) sayılır. Yani `Kitap("", 0)` bir `if` içinde `False` gibi davranır — beklemediğin bir hata kaynağı olabilir.
+
 <Callout type="ipucu">
 Bir metot her zaman bir değer **döndürmeli** (`return`). `__str__` ve `__repr__` mutlaka `str` döndürmeli; sayı döndürürsen Python `TypeError` verir.
 </Callout>
@@ -109,6 +115,10 @@ Bir metot her zaman bir değer **döndürmeli** (`return`). `__str__` ve `__repr
   hintOnFail={`__init__(self, kurus) içinde self.kurus = kurus de. __repr__ içinde return f"Para({self.kurus})". __eq__ içinde return self.kurus == other.kurus. __len__ içinde return self.kurus.`}
   solution={`class Para:\n    def __init__(self, kurus):\n        self.kurus = kurus\n    def __repr__(self):\n        return f"Para({self.kurus})"\n    def __eq__(self, other):\n        return self.kurus == other.kurus\n    def __len__(self):\n        return self.kurus\n\na = Para(250)\nb = Para(250)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU sürücüsü yazdığını düşün; sensörden gelen ham örneği bir `ImuOrnegi` sınıfında tutuyorsun (ivme x/y/z, açısal hız, zaman damgası). `__repr__` yazmazsan log dosyasına `<ImuOrnegi object at 0x7f...>` düşer ve kalibrasyon hatası ayıklarken işe yaramaz; `__repr__` ile `ImuOrnegi(ax=0.02, ay=-9.79, t=1712.4)` yazdırırsan seri port logları ve traceback'ler anında okunur hale gelir. `__eq__` ise iki ardışık örneğin "aynı ölçüm mü" (sensör takıldı mı, veri tazelenmiyor mu) kontrolünü tek satıra indirir. Gömülü tarafta yaygın ayrım: `__str__`'i insan-okur telemetri ekranına, `__repr__`'i ham kayıt/replay dosyasına ayır.
+</Callout>
 
 ## 📝 Özet
 - **Dunder metot**: çift alt çizgili özel metot; Python'un komutlarına nesnenin verdiği cevaptır.

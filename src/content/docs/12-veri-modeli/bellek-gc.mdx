@@ -30,6 +30,12 @@ Bu derste Python'un belleği nasıl temizlediğini öğreneceksin: **referans sa
 
 **`__slots__`:** Bir sınıfta hangi attribute'ların olacağını sabitlersen, Python her örnek için esnek bir `__dict__` ayırmaz; yer sabitlenir → **belirgin bellek tasarrufu** (milyonlarca örnekte kritik).
 
+**Neden iki mekanizma (refcount + GC) birden var?** Referans sayımı **hızlı ve deterministiktir** — nesne son referansını kaybettiği **an** ölür, bellek anında geri döner. Ama tek başına bir kör noktası vardır: **döngüler**. Bu yüzden CPython ikinci bir katman ekler: döngüleri arayan generational GC. İkisi bir arada hem anlık temizlik hem döngü güvenliği sağlar. (Not: refcount CPython'a özgü bir uygulama detayıdır; PyPy gibi başka Python'lar yalnızca GC kullanır — bu yüzden `del` sonrası kaynağın "hemen" kapanacağına asla güvenme.)
+
+**GC ne zaman tetiklenir?** Generational GC sürekli çalışmaz; bir **eşik** (threshold) mantığıyla devreye girer. Program yeni konteyner nesneleri (list/dict/örnek) yarattıkça bir sayaç artar; belirli sayıyı aşınca genç kuşak taranır. Uzun yaşayan nesneler daha yaşlı kuşağa "terfi eder" ve daha seyrek taranır — çünkü istatistiksel olarak "yaşlı nesne uzun yaşamaya devam eder." `gc.collect()` ile bu taramayı elle de zorlayabilirsin (genelde sadece teşhis/test için).
+
+**`weakref` gerçekte neyi çözer?** İki tipik sızıntı: (1) **cache** — nesneleri anahtarlarsın ama artık kimse kullanmasa da cache onları canlı tutar; (2) **observer/callback** — bir yayıncı, dinleyicilere güçlü referans tutarsa dinleyiciler asla ölmez. Zayıf referans, "biliyorum ama sahiplenmiyorum" diyerek bu iki kalıpta nesnelerin doğal ölümüne izin verir.
+
 ## ▶️ Canlı Örnek: referans sayımı ve döngü
 
 <PyCell code={`import sys, gc
@@ -117,6 +123,8 @@ except AttributeError as e:
 4. Cache/observer'da nesneyi canlı tutmak istemiyorsan **`weakref`** kullan.
 5. Çok sayıda küçük nesne → **`__slots__`** ile `__dict__` yükünü kaldır.
 
+Bu modeli teşhis için tersten de kullanabilirsin: bir uzun-çalışan süreçte bellek sürekli **büyüyorsa** (ör. bir gün açık kalan bir kontrol servisi), sorulacak sıra şudur — nesneler bir yerde (liste/dict/cache) **birikiyor** mu (mantıksal sızıntı)? Yoksa erişilemeyen ama refcount'u sıfıra inmeyen **döngüler** mi var? `gc.collect()` çağırınca bellek düşüyorsa sorun döngüdedir; düşmüyorsa hâlâ **canlı** bir referans tutuyorsundur ve onu bulmalısın. `import gc; gc.set_debug(gc.DEBUG_LEAK)` ve `objgraph` gibi araçlar bu ayrımı yapmaya yarar.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -141,6 +149,10 @@ except AttributeError as e:
   hintOnFail={`def zayif_cache_yap(): return weakref.WeakValueDictionary(). Sadece bos bir WeakValueDictionary olusturup dondur.`}
   solution={`import weakref\n\ndef zayif_cache_yap():\n    return weakref.WeakValueDictionary()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bellek yönetimi, günlerce kesintisiz çalışması gereken gömülü/edge kontrol yazılımında hayati önem taşır — RAM'i sınırlı bir Raspberry Pi ya da Jetson üzerinde sızıntı, saatler sonra sistemi çökertir ve robotu ortada bırakır. Klasik tuzak: telemetri ya da sensör geçmişini sınırsız büyüyen bir listede biriktirmek; çözüm `collections.deque(maxlen=N)` ile sabit pencere. LIDAR nokta bulutu ya da IMU örnekleri gibi saniyede binlerce üretilen küçük nesnelerde `__slots__`, örnek başına `__dict__` yükünü kaldırarak ciddi RAM kazandırır. Bir düğüm grafiğinde (node graph) düğümler birbirine `ebeveyn`/`cocuk` referansı tutuyorsa **referans döngüsü** oluşur; bunu kırmak için geri (parent) yönü `weakref` ile tutmak yaygın bir kalıptır. Ve donanım temizliğini (motoru durdur, portu kapat) asla `__del__`'e bağlama — çağrılma zamanı GC'ye bağlı ve belirsizdir; `with`/context manager ile deterministik yap.
+</Callout>
 
 ## 📝 Özet
 - **Referans sayımı**: sayaç sıfıra inince nesne **anında** temizlenir (hızlı, deterministik). CPython'un birincil mekanizması.

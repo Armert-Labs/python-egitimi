@@ -24,6 +24,10 @@ Python bir nesnede `x.metot()` çağırınca, metodu önce nesnenin kendi sını
 
 `super()` çağrısı, "şu anki sınıfın MRO'daki **bir sonraki** sınıfının" metodunu çağırır. Bu yüzden `super()`'e **cooperative** (işbirlikçi) denir: her sınıf zincirdeki bir sonrakine pas verir, kimse zinciri kırmaz.
 
+**MRO nasıl hesaplanır? (C3 linearizasyonu):** Python, MRO'yu rastgele değil, **C3 linearizasyonu** denen bir algoritmayla üretir. Bu algoritma iki kuralı korur: (1) bir çocuk, ebeveynlerinden **önce** gelir; (2) ebeveynlerin listedeki **soldan sağa sırası** bozulmaz. `class Ordek(Ucan, Yuzen)` yazarsan `Ucan`, `Yuzen`'den önce denenir. Bu iki kuralı aynı anda sağlayan tutarlı bir sıra yoksa Python sınıfı **tanımlarken** `TypeError: Cannot create a consistent MRO` verir — tutarsız bir hiyerarşiyi çalıştırmadan reddeder.
+
+**"Elmas problemi" (diamond) nedir?** `Ucan` ve `Yuzen` ortak bir atadan (`Canli`) türeyip `Ordek` de ikisinden türeyince, kalıtım grafiği bir **elmas** şeklini alır: `Canli`'ye iki farklı yoldan ulaşılır. Naif bir sistemde ortak ata (`Canli.__init__`) **iki kez** çalışırdı. C3 MRO, `Canli`'yi listede **tek bir kez** ve **en sona** (tüm çocuklarından sonra) koyar; `super()` bu sırayı izlediği için her ata tam bir kez çalışır. İşte cooperative `super()`'in çözdüğü asıl problem budur.
+
 ```
 class A:
     def selam(self):
@@ -73,6 +77,8 @@ Yukarıdaki MRO şudur: `Ordek -> Ucan -> Yuzen -> Canli -> object`. Şimdi `Ord
 4. `Canli.__init__` çalışır, "Canli.__init__" yazar. Onun `super()`'i `object`'tir (sessizce biter).
 5. Şimdi zincir geri sarılır: önce "Yuzen bitti", sonra "Ucan bitti", en son "Ordek bitti" yazılır. Her sınıf tam **bir kez** çalıştı — `super()`'in işbirlikçi gücü budur.
 
+**Kenar durumu — argümanları zincirde nasıl taşırsın?** Cooperative kalıtımda her `__init__` farklı parametreler bekleyebilir; zincirin ortasındaki bir sınıf, tanımadığı argümanları bir üst kata geçirebilmeli. Yaygın çözüm, `def __init__(self, *args, **kwargs): super().__init__(*args, **kwargs)` kalıbıyla her sınıfın kendi alacağını alıp gerisini olduğu gibi pas etmesidir. Zincirin en sonundaki `object.__init__` fazladan argüman kabul etmez; bu yüzden her sınıfın kendine düşen parametreyi **tüketip** kalanı iletmesi, `super()` zincirinin `TypeError` almadan tamamlanmasını sağlar.
+
 <Callout type="ipucu">
 `Ucan.__init__`'in `super()`'i, `Ordek` üzerinden gelindiğinde `Yuzen`'i gösterir. Ama `Ucan`'ı tek başına kullansaydın aynı `super()` doğrudan `Canli`'yi gösterirdi. Yani `super()`'in hedefi **sabit değildir**; çağrının başladığı nesnenin MRO'suna göre belirlenir. Bu yüzden `Ucan.__init__()` diye sınıf adını sabit yazmak yerine `super()` kullanmak çoklu kalıtımda kritiktir.
 </Callout>
@@ -104,6 +110,10 @@ Yukarıdaki MRO şudur: `Ordek -> Ucan -> Yuzen -> Canli -> object`. Şimdi `Ord
   hintOnFail={`Orta.__init__ icinde once super().__init__() (Temel listeyi kurar), sonra self.log.append('Orta'). Ust'te de once super().__init__(), sonra self.log.append('Ust').`}
   solution={`class Temel:\n    def __init__(self):\n        self.log = ['Temel']\n\nclass Orta(Temel):\n    def __init__(self):\n        super().__init__()\n        self.log.append('Orta')\n\nclass Ust(Orta):\n    def __init__(self):\n        super().__init__()\n        self.log.append('Ust')\n\nu = Ust()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çoklu kalıtım ve `super()`, robotik yazılımında **mixin** tabanlı bileşen tasarımının motorudur. Bir aktüatör düğümünü düşün: `class ServoDugumu(Loglanabilir, Kalibreli, SeriPortlu)` gibi birden çok yetenek karışımından (mixin) türeyebilir — her mixin `__init__`'inde kendi kurulumunu yapıp `super().__init__()` ile zinciri sürdürür. Cooperative `super()` sayesinde log altyapısı, kalibrasyon yükleme ve seri port açma **tam bir kez ve doğru sırada** kurulur; birini elle `Loglanabilir.__init__(self)` diye sabit çağırsaydın diğer mixin atlanır ya da ortak ata iki kez kurulup portu iki kez açmaya çalışırdı. Gerçek dünyada ROS düğüm hiyerarşileri ve donanım soyutlama katmanları (HAL) bu kalıbı yoğun kullanır; MRO'yu (`ServoDugumu.__mro__`) okuyabilmek, "hangi kurulum neden çalışmadı" hatalarını çözmenin anahtarıdır.
+</Callout>
 
 ## 📝 Özet
 - **Çoklu kalıtım**: bir sınıf birden çok sınıftan miras alabilir.

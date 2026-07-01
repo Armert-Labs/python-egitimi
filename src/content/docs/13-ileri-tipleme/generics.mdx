@@ -82,6 +82,21 @@ class Kutu[T]:
 İki yazım da **aynı işi** yapar. Eski kodda `TypeVar` import'lu hâli, yeni kodda `def f[T]` köşeli parantezli hâli görürsün. Çalışma davranışı birebir aynıdır.
 </Callout>
 
+### Neden `Any` değil de TypeVar? (asıl mesele bağ kurmak)
+"İlk elemanı döndür" fonksiyonuna `def ilk(liste: list[Any]) -> Any` yazsan da çalışır. Fark şu: `Any` **her bağı koparır** — `ilk([1,2,3])` sonucu `Any` olur, üzerinde `.upper()` çağırsan editör susar (oysa `int`). `TypeVar` ise **girdiyle çıktıyı birbirine bağlar**: `list[int]` girersen çıkış `int`'e kilitlenir. Yani `Any` "bilmiyorum, umursamıyorum", `TypeVar` ise "şimdi bilmiyorum ama **tutarlı** kalacak" der. Bir jenerik fonksiyonda aynı `T` birden çok yerde geçiyorsa (`def es(a: T, b: T) -> T`), hepsi **aynı** tür olmak zorundadır — `es(1, "x")` uyarı verir.
+
+### Kısıtlı ve sınırlı TypeVar (edge case)
+Bazen "herhangi bir tür" fazla geniştir; türü **daraltmak** istersin:
+
+- **Kısıtlı (constrained):** `T = TypeVar("T", int, float)` → T yalnızca `int` **ya da** `float` olabilir, başkası değil. Sayısal fonksiyonlar için idealdir.
+- **Sınırlı (bound):** `T = TypeVar("T", bound=Sized)` → T, `Sized`'in bir alt türü olmalı (yani `len()` desteklemeli). PEP 695 sözdiziminde bu `def f[T: Sized](...)` diye yazılır.
+
+Bu, "kabın içine ne koyabileceğini" sınırlamak gibidir: şeffaf kap ama sadece sıvı geçiren bir kapak.
+
+<Callout type="ipucu">
+`Kutu[int](5)` yazımındaki köşeli parantez **isteğe bağlıdır** — `Kutu(5)` yazsan da denetleyici `T`'yi `5`'ten `int` diye çıkarır (type inference). Köşeli parantezi yalnızca çıkarımın belirsiz kaldığı ya da boş bir kap yarattığın durumlarda (`Kutu[int]()` gibi) elle verirsin.
+</Callout>
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# Modern PEP 695 sözdizimi (Python 3.12+)
@@ -115,6 +130,10 @@ print(kelimeler.ac())           # merhaba`} />
 4. `class Kutu[T]:` → kutunun içeriğinin türü `T`. `Kutu(42)` ile `T` = `int`, `Kutu("merhaba")` ile `T` = `str`.
 5. `sayilar.ac()` → `T` döndürür; bu kutuda `int` olduğu için `42`. İçerik türü baştan sona korunur.
 
+**Kenar durum — boş listede T ne olur?** `ilk([])` çağrısında liste boştur; denetleyici `T`'yi somutlaştıracak bir eleman bulamaz, çıkarım belirsizleşir (çoğu zaman `T` = `Never`/hiçbir şey olur) **ve** çalışma anında `liste[0]` bir `IndexError` fırlatır. Jenerik imza türü korur ama "liste boş olabilir" gerçeğini çözmez — bunu `def ilk[T](liste: list[T]) -> T | None` yaparak veya çağrıdan önce doluluk kontrolü ekleyerek yönetirsin.
+
+**Kenar durum — iki farklı tür, tek T.** `class Cift[T]` yerine iki bağımsız tür istiyorsan iki tür değişkeni tanımlarsın: `class Cift[K, V]`. Tek `T` ile `Cift(1, "x")` yazamazsın çünkü `T` hem `int` hem `str` olamaz; `K, V` ile her ikisi ayrı korunur (tıpkı `dict[str, int]`'teki gibi).
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -139,6 +158,37 @@ print(kelimeler.ac())           # merhaba`} />
   hintOnFail={`def ikiye_katla[T](deger: T) -> tuple[T, T]:\n    return (deger, deger)\nSonra ciftli = ikiye_katla(7)`}
   solution={`def ikiye_katla[T](deger: T) -> tuple[T, T]:\n    return (deger, deger)\n\nciftli = ikiye_katla(7)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü sistemlerde çok kullanılan bir yapı **halka tampon** (ring buffer): sensör örneklerini sabit boyutlu bir dizide dönerek saklarsın. Aynı tampon mantığını farklı sensörlerle kullanmak istersin — ADC ham sayaçları (`int`), voltaj değerleri (`float`), hatta paketlenmiş IMU okumaları (`dataclass`). Jenerik bir `SensorTampon[T]` yazarsan tek kod, türü koruyarak hepsine yarar: `SensorTampon[int]`'ten `int` çıkar, `SensorTampon[float]`'tan `float`. `Any` kullansaydın, tampondan çektiğin voltajı yanlışlıkla bir metinle toplasan editör susardı; `TypeVar` sayesinde bu hata daha yazarken yakalanır. Aşağıdaki örnek, jenerik bir tamponun türü baştan sona nasıl koruduğunu gösterir.
+</Callout>
+
+<PyCell code={`from collections import deque
+
+class SensorTampon[T]:
+    def __init__(self, kapasite: int) -> None:
+        self._veri: deque[T] = deque(maxlen=kapasite)
+    def ekle(self, ornek: T) -> None:
+        self._veri.append(ornek)
+    def son(self) -> T:
+        return self._veri[-1]
+    def hepsi(self) -> list[T]:
+        return list(self._veri)
+
+# int ADC sayaclari icin tampon
+adc = SensorTampon[int](3)
+for ham in (500, 512, 498, 505):   # kapasite 3: en eski dusuyor
+    adc.ekle(ham)
+print("ADC penceresi:", adc.hepsi())   # [512, 498, 505]
+print("Son sayac:", adc.son())          # 505 (int)
+
+# float voltajlar icin ayni sinif, tur korunur
+volt = SensorTampon[float](2)
+volt.ekle(3.28)
+volt.ekle(3.31)
+print("Voltaj penceresi:", volt.hepsi())  # [3.28, 3.31]
+# Ortalama voltaj: son() bir float oldugu icin aritmetik guvenli
+print("Ort voltaj:", sum(volt.hepsi()) / len(volt.hepsi()))`} />
 
 ## 📝 Özet
 - **Generics**, aynı kodu farklı türlerle, türü kaybetmeden çalıştırmanı sağlar.

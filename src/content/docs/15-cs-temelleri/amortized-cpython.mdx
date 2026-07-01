@@ -37,6 +37,15 @@ Liste dolduğunda CPython, ihtiyacın olandan **biraz fazla** yer ayırır (over
 ### String `+` neden tehlikeli? `O(n²)` tuzağı
 Python string'leri **değişmezdir** (immutable: oluşunca değiştirilemez). `s = s + parca` her seferinde **yeni** bir string yaratıp her şeyi kopyalar. Bunu bir döngüde `n` kez yaparsan, kopyalanan toplam karakter `1 + 2 + 3 + ... + n ≈ n²/2` olur — yani `O(n²)`. Doğru yol: parçaları bir listede toplayıp **sonunda** `"".join(...)` ile birleştirmek — bu `O(n)`'dir.
 
+### Büyüme faktörü ve "neden tam `O(1)` değil de amortize `O(1)`?"
+CPython bir listeyi büyütürken ihtiyacından biraz fazla yer ayırır (kabaca `yeni ≈ eski * 1.125 + sabit`). Liste her dolduğunda belirli bir oranla büyüdüğü için, `n` ekleme boyunca toplam **taşıma** işi `n + n/2 + n/4 + ... ≈ 2n`, yani `O(n)`'dir. Bunu `n` eklemeye bölünce eleman başına maliyet **sabit** kalır. Tek tek bakınca bazı `append`'ler pahalıdır (taşıma anı), ama **ortalama** `O(1)`'dir — "amortize" kelimesinin tam anlamı budur.
+
+### Hash çakışması olunca ne olur?
+İki farklı anahtar aynı gözeye düşerse (collision), CPython bir sonraki uygun boş gözeyi arar (open addressing / probing). Çakışma seyrek kaldığı sürece arama **ortalama `O(1)`** kalır. Tablo ~2/3 dolunca CPython onu büyütüp tüm anahtarları **yeniden yerleştirir** (rehash) — bu nadir ama pahalı adım da yine amortize edilir. "En kötü durum teorik olarak `O(n)`"dur, ama iyi hash dağılımı sayesinde pratikte neredeyse hiç görülmez.
+
+### `join` içeriden neden `O(n)`?
+`"".join(parcalar)` iki geçiş yapar: önce tüm parçaların toplam uzunluğunu hesaplar, **tek** bir bellek bloğu ayırır, sonra her parçayı bu bloğa **bir kez** kopyalar. Toplam kopyalanan karakter = parçaların toplamı = `O(n)`. `+=` ise her adımda o ana kadarki metnin tamamını yeniden kopyaladığı için toplam `O(n²)` olur — fark tam olarak buradan doğar.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import time
@@ -79,6 +88,7 @@ print("set in  :", round(time.perf_counter() - t0, 4), "sn")`} />
 2. `"".join(parcalar)` ise toplam uzunluğu bir kez hesaplar, tek bir bellek bloğu ayırır ve parçaları **bir kez** kopyalar → `O(n)`.
 3. **`in` testi:** `aranan in veri` (liste) baştan 49999'a kadar tek tek bakar → `O(n)`. `aranan in veri_set` hash'i hesaplayıp doğrudan gözeye bakar → `O(1)`.
 4. `append`'i ölçmedik ama mantığı aynı: nadir "büyüme" anları araya sığan çok sayıda ucuz eklemeye yayılır → **amortize `O(1)`**.
+5. **Sayıları büyüt, oranı gözle.** `n`'i 20.000'den 40.000'e çıkarırsan `+=` süresi kabaca **dört katına** çıkar (girdi iki kat → `n²` dört kat), `join` ise yalnızca **iki katına** (`n` doğrusal). Bu oran farkı, `O(n²)` ile `O(n)` arasındaki uçurumu gözünle görmenin en pratik yoludur.
 
 <Callout type="ipucu">
 Pratik refleks:
@@ -111,6 +121,10 @@ Pratik refleks:
   hintOnFail={`Liste birlestirmenin verimli yolu join'dir: sonuc = "".join(parcalar). Bu O(n)'dir, += ise O(n^2).`}
   solution={`parcalar = ["mer", "ha", "ba", " ", "dun", "ya"]\nsonuc = "".join(parcalar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** 1 kHz'de çalışan bir veri toplama (data-logging) döngüsünde her tur bir telemetri satırı (zaman damgası, IMU, motor akımı...) üretirsin. Bu satırları döngü boyunca `metin += yeni_parca` ile biriktirirsen, gizli `O(n²)` maliyet birkaç saniye sonra tek bir turu deadline'ının üstüne taşır ve örnek kaçırmaya (sample drop) yol açar. Doğrusu: her parçayı bir `list`'e `append` edip (amortize `O(1)`) kaydı **blok sonunda** `"".join(...)` ya da bir `bytearray` ile tek seferde diske yazmaktır. Aynı disiplin sınırlı RAM'li bir mikrodenetleyicide de geçerlidir: büyüyen tamponu sona ekleyerek büyüt (`append`), başa ekleme (`insert(0, ...)`) ve döngü-içi string birleştirmeden kaçın — yoksa hem zaman bütçen hem belleğin taşar.
+</Callout>
 
 ## 📝 Özet
 - **Amortize maliyet:** Tek adım bazen pahalı olabilir ama uzun seride ortalaması ucuzsa, o ortalamayı sayarız.

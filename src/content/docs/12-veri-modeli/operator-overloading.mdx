@@ -46,6 +46,12 @@ class Vektor:
 
 Dikkat: `__add__` yeni bir `Vektor` **döndürür**, mevcut nesneyi değiştirmez. Bu, sayılarla aynı mantıktır: `3 + 4`, `3`'ü değiştirmez, yeni bir `7` üretir.
 
+**Sol operand kuralı ve `__radd__`:** `a + b` çağrıldığında Python **önce** `a.__add__(b)` dener. Sol taraftaki nesne bu işlemi bilmiyorsa (`NotImplemented` döndürürse), Python **sağ taraftakine** `b.__radd__(a)` (reflected/ters metot) diye sorar. Örneğin `3 * v` yazmak istersen `v.__rmul__` gerekir; çünkü `int.__mul__(3, v)` bir vektörü nasıl çarpacağını bilmez ve pes eder, top sana atılır. `__mul__` yalnızca `v * 3` (vektör solda) durumunu çözer.
+
+**`NotImplemented` neden `raise` değil?** Desteklemediğin bir işlemde `raise TypeError` yazmak yerine `return NotImplemented` döndürürsün. Bu Python'a "ben yapamadım, diğer tarafı da dene" der; her iki taraf da pes ederse Python **temiz ve doğru** bir `TypeError` üretir. Kendin erken `raise` edersen bu ters-operatör mekanizmasını kırarsın.
+
+**Yerinde işlem `__iadd__`:** `a += b` varsayılan olarak `a = a + b` gibi davranır (yeni nesne üretir). `__iadd__` yazarsan `+=` nesneyi **yerinde** değiştirebilir. Immutable bir değer nesnesinde `__iadd__` yazma; yalnızca mutable bir konteynerde (ör. bir tampon sınıfı) mantıklıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import math
@@ -89,6 +95,10 @@ print(sorted([b, a])) # __lt__ sayesinde siralanir`} />
 4. `a < b` → `a.__lt__(b)`. İki vektörün uzunluğunu kıyaslarız. `a` uzunluğu ≈ 2.24, `b` ≈ 5.0, sonuç `True`.
 5. `sorted([b, a])` → `sorted` elemanları `<` ile kıyaslar, yani `__lt__`'i kullanır. `a` daha kısa olduğu için başa geçer.
 
+**Kenar durumu — `__getitem__` gizli bir döngü motorudur:** `for x in v` yazdığında, `v`'nin `__iter__`'i yoksa Python **yedek plana** geçer: `v[0]`, `v[1]`, `v[2]`... diye `__getitem__`'i artan indekslerle çağırır ve `IndexError` gelince durur. Yani sadece `__getitem__` yazarak nesnen hem indekslenir hem de döngülenebilir olur — ama sınır dışı indekste `IndexError` fırlatman şart, yoksa döngü sonsuza gider.
+
+**Sıralama tutarlılığı:** `__lt__` tek başına `sorted` için yeter ama `a > b`, `a >= b` gibi tüm karşılaştırmaları istersen ya hepsini elle yazarsın ya da `functools.total_ordering` süslemesini kullanırsın: `__eq__` + `__lt__` verirsen gerisini o türetir. Karşılaştırma mantığın çelişkisiz olmalı (`a < b` ile `b < a` aynı anda `True` olamaz), yoksa `sorted` bozuk sonuç üretir.
+
 <Callout type="ipucu">
 **Aşırı yükleme anlamı bozmamalı.** `+`'yı toplama gibi, `<`'i kıyaslama gibi davranacak şekilde yaz. `__add__` içinde çıkarma yaparsan kodun okunmaz olur. Operatörler okuyucunun beklediği şeyi yapmalı.
 </Callout>
@@ -113,6 +123,10 @@ print(sorted([b, a])) # __lt__ sayesinde siralanir`} />
   hintOnFail={`def __sub__(self, other): return Vektor(self.x - other.x, self.y - other.y). Yeni nesne dondur, self'i degistirme.`}
   solution={`class Vektor:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n    def __repr__(self):\n        return f"Vektor({self.x}, {self.y})"\n    def __sub__(self, other):\n        return Vektor(self.x - other.x, self.y - other.y)\n\na = Vektor(5, 7)\nb = Vektor(2, 3)\nfark = a - b`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Operatör aşırı yükleme, robot kinematiğinde okunabilirliğin altın anahtarıdır. Bir mobil robotun konumunu `Vektor(x, y)`, hızını da vektör olarak tuttuğunu düşün: her kontrol döngüsünde `yeni_konum = konum + hiz * dt` yazabilmek, bunu `konum_x = konum_x + hiz_x * dt` ve `konum_y = ...` diye bileşen bileşen yazmaktan hem kısa hem daha az hatalıdır. Aynı `__add__`/`__mul__`, net kuvvet hesabı (kuvvet vektörlerinin toplamı), enkoder farkından hız kestirimi ya da iki IMU okuması arasındaki delta için de geçer. Skaler çarpımda `dt * hiz` (skaler solda) yazmak istersen `__rmul__` eklemen gerektiğini unutma — kontrol kodunda zaman adımı `dt` çoğu zaman soldadır.
+</Callout>
 
 ## 📝 Özet
 - Her operatörün arkasında bir dunder metot vardır: `+` → `__add__`, `<` → `__lt__`, `[]` → `__getitem__`.

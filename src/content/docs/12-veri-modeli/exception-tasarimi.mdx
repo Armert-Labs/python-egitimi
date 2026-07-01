@@ -36,6 +36,10 @@ class StokYok(UygulamaHatasi): ...             # baska dal
 - **EAFP** (Easier to Ask Forgiveness than Permission): "Önce dene, hata olursa yakala." Pythonic olan budur (`try/except`).
 - **LBYL** (Look Before You Leap): "Önce koşulu kontrol et, sonra yap" (`if`'lerle). Yarış koşulu (race condition) riski taşır ve daha gürültülüdür.
 
+**Doğru granülarite (incelik) sanattır:** Hiyerarşin ne çok kaba (`class Hata(Exception)` ve her şey bu) ne de aşırı ince (her satır için ayrı sınıf) olmalı. İyi ölçü: çağıran kodun **farklı davranması gereken** her durum için ayrı bir exception. Stok yokluğuna "tekrar dene" derken geçersiz girdiye "kullanıcıya sor" diyeceksen bunlar ayrı sınıf olmalı; ama ikisine de aynı tepkiyi vereceksen tek sınıf yeter. Sınıfı "davranış farkı" belirler, "isim farkı" değil.
+
+**`__cause__` vs `__context__` (ince ama önemli):** Bir `except` bloğu içinde yeni bir exception fırlattığında Python **otomatik** olarak eskisini `__context__`'e koyar ("bunu işlerken şu oldu"). `raise ... from e` yazdığındaysa ayrıca `__cause__`'u ayarlarsın ("bu, açıkça şunun **yüzünden** oldu"). İkisi de traceback'te görünür, ama `from` ile bağladığın **niyeti** ("bilerek dönüştürdüm") ifade eder; `from None` ise zinciri **bilerek keser** (alt seviye detayını gizlemek istediğinde). Otomatik `__context__` her zaman vardır; `__cause__`'u sen kontrol edersin.
+
 ## ▶️ Canlı Örnek: hiyerarşi + spesifik yakalama
 
 <PyCell code={`class UygulamaHatasi(Exception):
@@ -155,6 +159,10 @@ print("EAFP:", yas)`} />
   hintOnFail={`class UygulamaHatasi(Exception): pass  ve  class NegatifBakiye(UygulamaHatasi): pass. Fonksiyonda: if miktar > bakiye: raise NegatifBakiye("yetersiz"); return bakiye - miktar.`}
   solution={`class UygulamaHatasi(Exception):\n    pass\n\nclass NegatifBakiye(UygulamaHatasi):\n    pass\n\ndef para_cek(bakiye, miktar):\n    if miktar > bakiye:\n        raise NegatifBakiye("yetersiz bakiye")\n    return bakiye - miktar`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kontrol sisteminde exception hiyerarşisi, arıza yönetiminin (fault handling) omurgasıdır. Tek bir kök (`RobotHatasi`) altında `SensorHatasi`, `AktuatorHatasi`, `HaberlesmeHatasi` gibi dallar tanımlarsın; çünkü her dal **farklı kurtarma stratejisi** gerektirir: haberleşme hatasında portu yeniden bağla, sensör hatasında son geçerli okumaya düş, aktüatör hatasında acil durdur (e-stop). Düşük seviye bir `serial.SerialException`'ı yakalayıp `raise HaberlesmeHatasi("BNO055 yanit vermiyor") from e` ile sarmalarsan, üst kontrol katmanı temiz bir sözleşme görür ama `__cause__` sayesinde asıl UART hatası debug için korunur. `ExceptionGroup` ise açılışta tüm sensörleri **topluca** yoklarken ("ilk arızada durma, hepsini raporla") birden çok arızayı tek seferde toplamana yarar. Kritik kural: çıplak `except:` ile `KeyboardInterrupt`'ı yutma — operatörün acil durdurma tuşunu (Ctrl+C) engellemek gömülü/robotik yazılımda bir güvenlik ihlalidir.
+</Callout>
 
 ## 📝 Özet
 - Uygulaman için **tek kök** exception tanımla, diğerlerini ondan türet; çağıran spesifikten genele (`except StokYok` → `except UygulamaHatasi`) yakalar.

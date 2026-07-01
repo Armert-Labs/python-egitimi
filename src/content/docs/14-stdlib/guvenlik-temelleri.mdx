@@ -50,7 +50,13 @@ hash_ = hashlib.pbkdf2_hmac("sha256", parola.encode(), salt, 200_000)
 İki gizli değeri `==` ile karşılaştırma! `==` ilk farklı karakterde **hemen** durur; saldırgan cevap süresini ölçerek doğru karakterleri tek tek bulabilir (timing attack). `hmac.compare_digest` her zaman **aynı süre** çalışır.
 
 ### 4. `uuid` — benzersiz kimlik
-`uuid.uuid4()` rastgele, neredeyse asla çakışmayan bir kimlik üretir (kullanıcı id, dosya adı). **Not:** uuid4 benzersizdir ama güvenli token yerine geçmez; gizli anahtar için yine `secrets`.
+`uuid.uuid4()` rastgele, neredeyse asla çakışmayan bir kimlik üretir (kullanıcı id, dosya adı). **Not:** uuid4 benzersizdir ama güvenli token yerine geçmez; gizli anahtar için yine `secrets`. Ayrıca `uuid1()` içinde **MAC adresi ve zaman** taşır (izlenebilir, tahmin edilebilir olabilir) — kimlik için `uuid4`'ü tercih et.
+
+### Token uzunluğu = entropi
+Bir token'ın gücü uzunluğuyla değil, **entropisiyle** (tahmin edilemez bit sayısı) ölçülür. `secrets.token_hex(16)` 16 **bayt** = 128 bit entropi üretir (32 hex karakter olarak görünür). 128 bit, kaba kuvvetle kırılması pratikte imkânsız kabul edilen eşiktir; oturum/API token'ları için 16-32 bayt arası seç. "Kısa ve akılda kalıcı" token güvenlik değil, açık demektir.
+
+### Salt neden gizli değil ama zorunlu?
+Salt'ın işi gizlilik değil, **benzersizlik**tir: aynı parolayı kullanan iki kişinin hash'inin farklı olmasını sağlar, böylece önceden hesaplanmış "rainbow table"lar işe yaramaz. Bu yüzden salt, hash ile birlikte açıkça saklanır. Asıl güvenlik iterasyon sayısında (`pbkdf2`) veya bellek maliyetinde (`scrypt`) gizlidir: hesabı **kasten yavaşlatarak** saldırganın saniyede yapabileceği tahmin sayısını düşürür. İterasyonu donanım güçlendikçe zamanla artırman gerekir.
 
 ## ▶️ Canlı Örnek
 
@@ -87,6 +93,7 @@ print("UUID :", uuid.uuid4())`} />
 3. `pbkdf2_hmac("sha256", ..., 200_000)` → 200 bin tur döner; kasten yavaştır. Saldırgan saniyede çok az tahmin yapabilir.
 4. Doğrulamada **aynı salt** ile tekrar hashlersin; saklanan parola değil, parolanın hash'idir.
 5. `hmac.compare_digest(yeni, kayitli)` → ilk farkta durmaz, hep aynı sürede biter; timing attack'i engeller.
+6. Kenar durumu: doğrulamada saklanan **düz parola** değil, parolanın hash'idir — yani sistem kullanıcının parolasını hiçbir zaman bilmez, sadece "bu deneme, kayıtlı hash'i üretiyor mu?" sorusunu yanıtlar. Bu yüzden parolayı geri getiremezsin (sıfırlama = yeni parola belirletme). Ayrıca `compare_digest`, uzunlukları farklı iki değerde bile sabit-zaman garantisini korumaya çalışır ama en güvenlisi karşılaştırılanların **aynı türde** (ikisi de `bytes` veya ikisi de `str`) olmasıdır.
 
 ## ⚠️ Sık Hatalar
 
@@ -116,6 +123,10 @@ print("UUID :", uuid.uuid4())`} />
   hintOnFail={`esit = hmac.compare_digest(a, b) yaz. compare_digest sabit zamanli karsilastirir; == kullanma.`}
   solution={`import hmac\na = b"gizli"\nb = b"gizli"\nesit = hmac.compare_digest(a, b)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IoT cihazına veya robota ağ üzerinden komut gönderdiğini düşün — "kolu 90 dereceye getir", "acil dur". Saldırgan bu paketleri taklit edebilirse (spoofing) cihazı ele geçirir. Savunma bu dersin araçlarıdır: her komut paketini paylaşılan bir gizli anahtarla `hmac.new(...)` ile **imzalar**, alıcı cihaz da `hmac.compare_digest` ile imzayı **sabit-zamanlı** doğrular; imza tutmayan komut sessizce reddedilir ve motor kıpırdamaz. Cihaz sağlama/provisioning aşamasında her cihaza `secrets.token_bytes(32)` ile üretilmiş benzersiz bir anahtar gömülür (`random` **değil** — tahmin edilebilir anahtar tüm filoyu açık eder). OTA (kablosuz firmware) güncellemesinde de aynı mantık: firmware imzalanır, cihaz yüklemeden önce imzayı doğrular, böylece kötü niyetli bir binary flash'a yazılamaz. `compare_digest`'in sabit-zaman garantisi burada özellikle kritiktir: zayıf bir mikrodenetleyicide `==` ile imza karşılaştırmak, saldırganın yanıt süresini ölçerek geçerli imzayı bayt bayt tahmin etmesine kapı aralar.
+</Callout>
 
 ## 📝 Özet
 - **Token = `secrets`**, `random` değil. `random` tahmin edilebilir; güvenlik gereken her değer `secrets` ile.

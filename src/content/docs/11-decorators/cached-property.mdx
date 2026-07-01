@@ -50,6 +50,8 @@ class Hesap:
         return x * x
 ```
 
+Neden bu kadar sinsi? Çünkü `lru_cache` **sınıf düzeyinde**, yani tüm örnekler için **tek** bir cache tutar (metot sınıfın niteliğidir, decorator bir kez uygulanır). O tek cache, anahtarlarında gördüğü her `self`'i canlı tutar. Kısa ömürlü bir betikte fark etmezsin; ama günlerce ayakta duran bir servis (web sunucu, ROS düğümü, veri toplama daemon'u) her yeni nesneyi cache'e mühürler ve bellek **monoton artar**. Klasik "sızıntı yok gibi görünen ama gerçek olan" bir bellek sızıntısıdır — profiler'da fark edene kadar sistemi OOM'a sürükler.
+
 ### 3) Doğru çözümler
 - Özellik (parametresiz) için: **`cached_property`**.
 - Argümanlı metot için: cache'i **örnek başına** tut (ör. `self._cache = {}`) veya `cached_property` + ayrı yardımcı kullan; modülün serbest fonksiyonuna `lru_cache` koy ve metottan onu çağır.
@@ -107,6 +109,12 @@ print("ikinci kez:", h.kare(5))   # cache'ten`} />
 3. **lru_cache metotta:** `s.kare(5)` çağrılınca cache, `(s, 5)` anahtarını saklar. Bu `s`'e bir referanstır; `sys.getrefcount(s)` çağrıdan sonra **artar**. `s`'i silmeye çalışsan bile cache tuttuğu için bellekte kalır.
 4. **Doğru çözüm:** `self._cache` örnek içinde yaşar. Cache nesneye **dışarıdan** tutunmaz; nesne ölünce `_cache` de ölür. Sızıntı olmaz.
 
+Ayrımı bir cümlede özetle: **kim kimi tutuyor?** `lru_cache` metotta → *cache nesneyi tutar* (dışarıdan bağ, sızıntı). `cached_property` veya `self._cache` → *nesne cache'i tutar* (içeriden bağ, nesne ölünce cache de ölür). Referans yönü her şeyi belirler.
+
+İki önemli kenar durum:
+- **cached_property "eskir".** Değeri **bir kez** hesaplayıp `__dict__`'e yazar; `self.satirlar` sonradan değişirse `ozet` hâlâ eski değeri döndürür. Yani `cached_property` yalnızca nesne ömrü boyunca **değişmeyen** türetilmiş değerler içindir. Değişebilen veride cache'i elle geçersiz kılman (ör. `del r.__dict__["ozet"]`) gerekir.
+- **Argümanlı metotta doğru `lru_cache` kullanımı.** Cache'i tamamen kaybetmek istemiyorsan, mantığı sınıf dışında **serbest bir fonksiyona** taşı ve ona `@lru_cache` uygula; metot da onu çağırsın. Böylece cache anahtarında `self` yer almaz, sadece gerçek argümanlar olur — ne sızıntı olur ne de cache'ten vazgeçmiş olursun.
+
 <Callout type="ipucu">
 `cached_property` değeri `__dict__`'e yazdığı için, sınıfın `__slots__` (sabit alan listesi, RAM tasarrufu) tanımı varsa ve içinde `__dict__` yoksa **çalışmaz** — yazacak yer bulamaz. `__slots__` kullanıyorsan ya `__dict__`'i slots'a ekle ya da `cached_property` yerine elle cache yöntemini seç.
 </Callout>
@@ -131,6 +139,10 @@ print("ikinci kez:", h.kare(5))   # cache'ten`} />
   hintOnFail={`@cached_property\\ndef ortalama(self):\\n    return sum(self.sayilar) / len(self.sayilar) yaz. İlk erişimde hesaplanıp __dict__'e yazılır.`}
   solution={`from functools import cached_property\n\nclass Veri:\n    def __init__(self, sayilar):\n        self.sayilar = sayilar\n    @cached_property\n    def ortalama(self):\n        return sum(self.sayilar) / len(self.sayilar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Uzun süre ayakta duran bir ROS düğümü ya da veri toplama servisi düşün — her gelen sensör çerçevesi için bir `Ölçüm` nesnesi üretiyorsun (saniyede yüzlerce). Bu nesnenin `agirlik_merkezi` gibi pahalı ama nesne ömrü boyunca sabit bir türetilmiş değeri varsa, `@cached_property` mükemmeldir: ilk erişimde hesaplar, nesnenin kendi `__dict__`'ine yazar, nesne çöpe gidince değer de gider. Ama aynı hesabı hızlandırayım diye metoda `@lru_cache` koyarsan **felaket**: o tek sınıf-cache, saniyede yüzlerce `Ölçüm` nesnesini `self` üzerinden canlı tutar ve düğümün RAM'i saatler içinde şişip OOM ile çöker — sahada teşhisi en zor hatalardandır. Ayrıca gömülü tarafta RAM tasarrufu için `__slots__` kullandığın sınıflarda `cached_property`'nin **çalışmayacağını** unutma (yazacak `__dict__` yoktur); orada elle `self._cache` deseni ya da önceden hesaplanmış bir alan tercih et. Kural: kısa ömürlü, değişmeyen türetilmiş değer → `cached_property`; uzun ömürlü servis + argümanlı hesap → serbest fonksiyona `lru_cache`.
+</Callout>
 
 ## 📝 Özet
 - **`cached_property`:** Bir nesnenin pahalı, parametresiz özelliğini ilk erişimde hesaplar, sonucu `instance.__dict__`'e yazar; nesne ölünce cache de ölür — sızıntı yok.

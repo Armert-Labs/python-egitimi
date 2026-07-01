@@ -35,6 +35,10 @@ Bir `class` ifadesi çalışırken metaclass'ta şu sıra işler:
 
 **`__init_subclass__`:** Bir base sınıfa koyarsın; **her alt sınıf tanımlandığında** otomatik çağrılır. Metaclass'ın çözdüğü işlerin çoğunu (alt sınıf kaydı, doğrulama, varsayılan ayar) çok daha basit çözer.
 
+**Neden "sınıfın sınıfı" diye bir şey var?** Python'da tutarlılık için **her şey nesnedir** — sayılar, fonksiyonlar, hatta sınıflar. Bir nesnenin tipi onu üreten sınıftır; peki `Kedi` sınıfının "tipi" nedir? Cevap: `type`. Yani `type`, sınıfları üreten sınıftır — bu yüzden ona **metaclass** denir. Bu döngü sonsuza gitmez: `type`'ın tipi yine `type`'tır (kendini üreten kök). Metaclass yazmak, `type`'ın yerine kendi "sınıf fabrikanı" koymak demektir.
+
+**Metaclass nereden belirlenir?** Bir `class` ifadesinde metaclass şöyle seçilir: `metaclass=...` verdiysen o kullanılır; vermediysen **base sınıfların** metaclass'ı miras alınır (hepsi `type` ise `type`). `abc.ABC`'den türeyen bir sınıfın otomatik olarak `ABCMeta` metaclass'ına sahip olmasının sebebi budur — sen `metaclass=` yazmasan da atadan gelir. Bu yüzden dört adımlı (`__prepare__` → gövde → `__new__` → `__init__`) süreç, sıradan sınıflarda bile arka planda `type` tarafından işletilir; sen sadece görmezsin.
+
 ## ▶️ Canlı Örnek: type() ile sınıfı elle üretmek
 
 <PyCell code={`# Asagidaki iki yol AYNI seyi yapar:
@@ -102,6 +106,8 @@ Eski Python'da "alt sınıfları otomatik kaydet" için **metaclass** gerekirdi.
 - **Django ORM `Model`**: alan tanımlarını (`models.CharField()`) tabloya/SQL'e metaclass ile bağlar.
 - **`type`**: her sınıfın varsayılan metaclass'ı.
 
+Bu örneklerin ortak yanı şu: hepsi **kütüphane/framework** koddur ve amaç, kullanıcının yazdığı **sınıf gövdesini** (alan tanımları, üye listeleri) otomatik olarak başka bir şeye dönüştürmektir — `models.CharField()` bir SQL sütununa, `enum` üyeleri tekil sabit nesnelere. Yani metaclass'ın "meşru" yeri, çok sayıda kullanıcının aynı sözdizimini yazacağı ve senin bunu sahne arkasında yorumlayacağın durumdur. Kendi uygulama kodunda bu koşul nadiren oluşur; oluştuğunu sandığın anların çoğu `__init_subclass__` ile çözülür.
+
 ## 📖 Senior'ın Yargısı: hangisini seç?
 | İhtiyaç | Önce dene |
 |---|---|
@@ -137,6 +143,10 @@ Pratik kural: "Bunu `__init_subclass__` veya bir class decorator ile yapabilir m
   hintOnFail={`def selam(self): return 'bip bip'  sonra  return type('Robot', (), {'selam': selam}). bases bos tuple (), namespace metod iceren dict.`}
   solution={`def sinif_uret():\n    def selam(self):\n        return 'bip bip'\n    return type('Robot', (), {'selam': selam})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot platformunda onlarca sensör/aktüatör sürücüsü olur ve bunları konfigürasyon dosyasındaki bir isimle (`"imu_bno055"`, `"motor_tb6612"`) dinamik seçmek istersin. `__init_subclass__`, tam da bu **sürücü kayıt (registry) fabrikası** için biçilmiş kaftandır: bir `Surucu` taban sınıfına `__init_subclass__` koyarsın, her yeni sürücü sınıfı tanımlandığında kendini merkezi bir sözlüğe otomatik kaydeder ve fabrika config'teki isme bakıp doğru sürücüyü örnekler — yeni bir sürücü eklemek için tek yapman gereken sınıfı yazmak, elle kayıt satırı eklemek gerekmez. Django ORM'in `Model`'i bunu metaclass ile yapar; senin gömülü HAL katmanında `__init_subclass__` aynı sonucu çatışma riski ve okunmazlık olmadan verir. Metaclass'ı ise gerçekten bir framework (kendi ORM'in, kendi durum-makinesi DSL'in) yazmadıkça saklı tut.
+</Callout>
 
 ## 📝 Özet
 - **Sınıflar da nesnedir**; onları `type` üretir. `class X:` aslında `type("X", bases, ns)` çağrısıdır.

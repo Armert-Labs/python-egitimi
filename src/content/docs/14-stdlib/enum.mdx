@@ -62,6 +62,12 @@ print(Izin.YAZ in yetki)         # True
 ### Sentinel
 Bazen "değer verilmedi"yi `None`'dan ayırmak gerekir (çünkü `None` geçerli bir değer olabilir). Bunun için benzersiz bir **sentinel** (nöbetçi işaret) üretirsin; durum makinelerinde "başlangıç" işareti olarak da kullanılır.
 
+### Enum üyeleriyle çalışmak
+Her üyenin iki yüzü vardır: `.name` (yazılı adı, örn. `"ONAYLANDI"`) ve `.value` (altındaki değer). Bir enum'un **tüm üyelerini** gezmek için üzerinde dönebilirsin: `for d in Durum:` sıralı üyeleri verir. Ham bir değerden üyeye ulaşmak için `Durum("onaylandi")` (değerden), isimden ulaşmak için `Durum["ONAYLANDI"]` kullanılır — dışarıdan (JSON, seri port) gelen bir metni güvenle enum'a çevirmenin yolu budur; geçersiz değer `ValueError` fırlatır, yani hatalı girdi baştan yakalanır.
+
+### `IntEnum`/`IntFlag` neden pratiktir?
+Donanım register'ları, protokol durum kodları ve C kütüphaneleriyle konuşurken değerler zaten **tam sayıdır**. `IntEnum` üyesi hem isimli sabittir hem doğrudan int gibi davranır (`Kod.HAZIR == 0` çalışır), bu yüzden ham sayısal arayüzlere isim giydirmek için birebirdir. Düz `Enum`'da bu eşitlik `False` döner — aradaki farkı bilinçli seç.
+
 ## ▶️ Canlı Örnek: durum makinesi
 
 <PyCell code={`from enum import Enum, auto
@@ -114,6 +120,7 @@ print("yeni izinler        :", yeni)`} />
 3. Durum makinesinde **geçiş tablosu** (`GECISLER` sözlüğü) hangi durumdan hangisine geçilebileceğini tutar; geçersiz geçiş (SEPETTE → TESLIM) baştan engellenir.
 4. `Flag` + `|` → izinleri tek değerde birleştirir; `in` ile "bu yetki var mı?" sorulur.
 5. `Izin.HEPSI = OKU | YAZ | SIL` → birden çok bayrağın birleşimini bir isimle saklayabilirsin.
+6. Kenar durumu: `Flag`'te boş yetkiyi temsil etmek için `Izin(0)` kullanılır (hiçbir bit set değil); bir bayrağı **çıkarmak** için `yetki & ~Izin.SIL` yazarsın (`~` tersini, `&` kesişimi alır). Geçiş tablosunda son duruma `set()` (boş küme) koymak, "buradan hiçbir yere gidilemez" demektir ve bir sonraki adımın geçersiz olduğunu garanti eder.
 
 ## ⚠️ Sık Hatalar
 
@@ -139,6 +146,10 @@ print("yeni izinler        :", yeni)`} />
   hintOnFail={`silebilir = Izin.SIL in editor yaz. Flag'te 'in' operatoru bayragin var olup olmadigini sorar; editor'da SIL yok.`}
   solution={`from enum import Flag, auto\nclass Izin(Flag):\n    OKU = auto()\n    YAZ = auto()\n    SIL = auto()\neditor = Izin.OKU | Izin.YAZ\nsilebilir = Izin.SIL in editor`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun davranışı özünde bir **durum makinesidir**: `IDLE → HOMING → READY → MOVING → FAULT`. Bu durumları `Enum` ile modelleyip bir `GECISLER` tablosuyla hangi geçişin yasal olduğunu tanımlarsan, örneğin `HOMING` tamamlanmadan `MOVING`'e atlamayı **fiziksel olarak imkânsız** kılarsın — yani yazılım hatası motoru referanssız hareket ettiremez. `Flag`/`IntFlag` ise sürücü **hata register'ını** modellemek için idealdir: `AsiriAkim | AsiriSicaklik | EnkoderHatasi` bit bayraklarını `|` ile birleştirip tek bir 16-bit sözcükte tutar, `if hata & Fault.ASIRI_AKIM:` ile tek bir arızayı sorgularsın. GPIO pin maskeleri, servo izin bayrakları ve Modbus durum kodları da aynı desenle ham sayılardan okunur isimlere dönüşür; `IntEnum` sayesinde bu enum'lar C API'leri ve register değerleriyle doğrudan karşılaştırılabilir.
+</Callout>
 
 ## 📝 Özet
 - **`Enum`** sihirli string/number yerine isimli sabitler verir; geçersiz değeri baştan imkânsız kılar.

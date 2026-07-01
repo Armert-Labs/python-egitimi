@@ -30,6 +30,14 @@ Bu projede bir **event/komut dispatcher** (olay dağıtıcısı: gelen farklı t
 - `Event = KullaniciKatildi | MesajGonderildi | KullaniciAyrildi` → birleşim.
 - `dispatch(olay: Event) -> str` → narrowing + `assert_never` ile işleyen çekirdek.
 
+### Neden "etiketli birleşim" (tagged union) güçlüdür?
+Her event'i ayrı bir `dataclass` yapıp bir `|` birleşiminde toplamak, fonksiyonel dillerdeki **cebirsel veri tipi** (algebraic data type) kalıbının Python'daki karşılığıdır. Fikir şudur: "geçerli bir olay, **kesinlikle** şu sonlu türlerden biridir" — ne eksik ne fazla. Bu kapalı küme sayesinde denetleyici, dispatch fonksiyonunda kaç dal olması gerektiğini **bilir** ve eksik olanı yakalayabilir. Alternatif olan "her olay tek bir büyük dict/dinamik nesne" yaklaşımında bu güvence kaybolur; hangi alanların hangi olayda geçerli olduğu belirsizleşir ve yazım hataları çalışma anına ertelenir.
+
+### Dispatch'in üç güvence katmanı
+1. **Yapı:** Her event kendi alanlarını taşır (`MesajGonderildi.metin`), yanlış alana erişim (`KullaniciKatildi.metin`) denetleyicide anında yakalanır.
+2. **Daraltma:** `isinstance` her dalda türü kesinleştirir; dal içinde nesne artık o kesin türdür.
+3. **Bütünlük (exhaustiveness):** `assert_never` "kalan tür yok" der; birleşime yeni bir üye eklersen ama dal yazmazsan, derleme zamanında uyarılırsın.
+
 ## ▶️ Kod
 
 <PyCell code={`from dataclasses import dataclass
@@ -77,6 +85,10 @@ for e in akim:
 4. Her tür için bir dal → `MesajGonderildi` dalında `olay.gonderen`/`olay.metin`, başka türde olmayan alanlara erişim olmaz.
 5. `assert_never(olay)` → üç türün hepsi elendikten sonra `olay`'ın tipi `Never` (hiçbir şey) olur. Yeni bir event türü eklersen ama dalını yazmazsan, o tür buraya "ulaşabilir" ve mypy **derleme hatası** verir — unutmayı imkânsız kılar.
 
+**Kenar durum — dal sırası burada güvenlidir.** Config dersindeki `match` pattern sırasının aksine, burada `isinstance` dalları **birbirini dışlayan** somut türler olduğu için sıra sonucu değiştirmez; bir olay yalnızca tek bir `isinstance`'ı geçer. Yine de her `if`'ten sonra `return` olması önemlidir — `return` yerine düz `if` bloğu kullanıp altına düşersen daraltma bilgisi sonraki dallarla çakışabilir. "Kontrol et, işle, hemen dön" ritmi kodu hem okunur hem güvenli tutar.
+
+**Kenar durum — `assert_never` çalışma anında da bir güvenlik ağıdır.** Statik denetimin asıl amacıdır ama diyelim ki tip sistemini atlatan bir yol buldun (örn. `cast` ile yanlış bir tür zorladın) ve gerçekten oraya bir olay ulaştı. `assert_never` çalışma anında bir `AssertionError` fırlatır — yani "imkânsız" durum sessizce `None` döndürmek yerine gürültülü biçimde patlar. Bu, sahada bir bug'ı gizlemek yerine hemen görünür kılar.
+
 ## ✅ Kontrol Listesi
 - [ ] Her event ayrı `dataclass`, anlamlı alanlarla.
 - [ ] `Event` birleşimi tüm event türlerini içeriyor.
@@ -113,6 +125,10 @@ Bir event türü ekleyip dalını yazmadan dene — mypy `assert_never` satırı
   hintOnFail={`if isinstance(k, Topla): return k.a + k.b ; if isinstance(k, Cikar): return k.a - k.b ; assert_never(k)`}
   solution={`from dataclasses import dataclass\nfrom typing import assert_never\n\n@dataclass\nclass Topla:\n    a: int\n    b: int\n\n@dataclass\nclass Cikar:\n    a: int\n    b: int\n\nKomut = Topla | Cikar\n\ndef hesapla(k: Komut) -> int:\n    if isinstance(k, Topla):\n        return k.a + k.b\n    if isinstance(k, Cikar):\n        return k.a - k.b\n    assert_never(k)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu dispatcher deseni, bir robotun **komut/olay döngüsünün** tam kalbidir. Bir mobil robot düşün: üst kontrolcüden ya da bir kuyruktan `Ilerle(mesafe)`, `Don(aci)`, `Dur()`, `AcilDur()` gibi komutlar gelir. Her komut ayrı bir `dataclass`, hepsi tek bir `Komut` birleşimi altında toplanır ve `dispatch` her birini doğru aktüatör eylemine yönlendirir — `AcilDur` motorları keser, `Ilerle` hız profili üretir. Buradaki `assert_never` güvencesi robotikte hayati önemdedir: donanıma yeni bir yetenek eklediğinde (örn. `KolKaldir(yukseklik)` komutu) ve onu dispatch'te işlemeyi unuttuğunda, sistem sahaya çıkmadan **derleme zamanında** seni uyarır. Tip sistemi olmadan bu hata ancak robot o komutu alıp hiçbir şey yapmadığında (ya da beklenmedik davrandığında) fark edilir — ki gerçek donanımda bu tehlikeli ve pahalıdır. Aynı desen ROS mesaj işleyicilerinde, CAN çerçeve ayrıştırıcılarında ve durum makinesi geçişlerinde tekrar tekrar karşına çıkar: sonlu bir olay kümesini eksiksiz, tip-güvenli işlemek.
+</Callout>
 
 ## 📝 Özet
 - **Dispatcher**, farklı event türlerini doğru işleyiciye yönlendiren tip-güvenli bir yapıdır.

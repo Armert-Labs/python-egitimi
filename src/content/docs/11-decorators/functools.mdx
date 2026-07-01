@@ -50,6 +50,8 @@ def fib(n):
     return fib(n - 1) + fib(n - 2)
 ```
 
+Adındaki **LRU** = "Least Recently Used" (en az yakında kullanılan). Cache sonsuz büyümesin diye bir üst sınır vardır: `@lru_cache(maxsize=128)`. Sınır dolduğunda, en uzun süredir dokunulmayan giriş atılır. `@lru_cache` (parantezsiz) ile `@lru_cache(maxsize=None)` sınırsızdır — dikkatli kullan, çünkü sınırsız cache uzun yaşayan bir programda yavaşça bir bellek sızıntısına dönüşebilir. `fib` örneğinde özyineleme neden O(2ⁿ)'den O(n)'e düşer? Çünkü `fib(30)` hesaplanırken `fib(28)`, `fib(27)`... değerleri **bir kez** hesaplanıp deftere yazılır; ağaçtaki milyonlarca tekrar dal, artık deftere tek bir bakışa iner.
+
 ### 3) `functools.partial` — argüman sabitleme
 `partial`, bir fonksiyonun bazı argümanlarını **önceden doldurup** yeni bir fonksiyon üretir:
 
@@ -107,6 +109,11 @@ print("kup(2):", kup(2))`} />
 3. `fib.cache_info()` → kaç kez defterden okundu (hits) / kaç kez yeni hesaplandı (misses) bilgisini verir. Bu, önbelleğin gerçekten çalıştığının kanıtıdır.
 4. **partial:** `partial(us_al, us=2)`, `us_al`'ın `us` parametresini 2'ye sabitler. Geriye sadece `taban` ister. `kare(5)` aslında `us_al(5, us=2)` demektir.
 
+Birkaç kenar durum ve incelik:
+- **`cache_info` neden değerlidir?** `hits/misses` oranı, önbelleğin gerçekten işe yarayıp yaramadığının ölçüsüdür. `misses` çok yüksekse (girdiler hep farklıysa) cache sana yarardan çok bellek maliyeti getirir. Ölçmeden "cache koydum, hızlandı" varsayma.
+- **`partial` konumsal argümanı soldan doldurur.** `partial(f, 10)` ilk konumsal argümanı 10 yapar; anahtar kelimeyle (`us=2`) doldurursan o isimli parametreyi sabitler. Anahtar kelimeyle sabitlemek genelde daha güvenlidir, çünkü argüman sırasına bağımlı kalmazsın.
+- **`partial` bir "kısmi uygulama" (partial application) aracıdır.** Aynı işi bir `lambda` ile de yapabilirsin (`kare = lambda t: us_al(t, 2)`), ama `partial` daha hızlıdır, `__name__`/`func`/`keywords` gibi introspection alanları taşır ve `pickle` edilebilir — callback kaydederken bu fark önemli olur.
+
 <Callout type="ipucu">
 `lru_cache`'in çalışması için fonksiyonun argümanları **hashlenebilir** (değişmez: sayı, metin, tuple gibi) olmalıdır. `list` ya da `dict` gibi değiştirilebilir argümanlarla doğrudan kullanılamaz; bu durumda argümanı `tuple`'a çevirebilirsin.
 </Callout>
@@ -131,6 +138,10 @@ print("kup(2):", kup(2))`} />
   hintOnFail={`Taban durum: if n == 0: return 1. Diğer durumda: return n * faktoriyel(n - 1). @lru_cache satırını fonksiyonun hemen üstünde bırak.`}
   solution={`from functools import lru_cache\n\n@lru_cache\ndef faktoriyel(n):\n    if n == 0:\n        return 1\n    return n * faktoriyel(n - 1)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun ters kinematiğinde (inverse kinematics) ya da bir kontrol döngüsünde `sin`/`cos`/`atan2` çağrıları döngü zamanının ciddi bir kısmını yer. Eklem açıları belirli bir çözünürlükte ayrıklaştırılıyorsa (ör. 0.5°'lik adımlar), `@lru_cache` ile bir açı → trig değeri **lookup tablosu** kurarsın: ilk hesaptan sonra her tekrar eden açı deftere iner, pahalı `math` çağrısı bir daha çalışmaz — bu, gömülü sistemlerde elle yazdığın "trig LUT"un Python'daki temiz karşılığıdır. `partial` ise sürücü katmanında parlar: `oku = partial(spi_transfer, cihaz=0x1A, hiz=1_000_000)` yazıp her sensör okumasında aynı SPI adres/hız argümanlarını tekrar yazmaktan kurtulursun. `wraps` ise `@zaman_olcer`, `@retry` gibi enstrümantasyon decorator'larında fonksiyon kimliğini koruyarak log ve hata izlerinin doğru sensör/aktüatör adını göstermesini sağlar. Tek uyarı: `lru_cache`'i yalnızca **saf** (aynı açı → aynı trig) hesaplarda kullan; canlı sensör okuması gibi her çağrıda değişen değerlerde asla.
+</Callout>
 
 ## 📝 Özet
 - **`functools.wraps`**: Kendi decorator'ında sarmal fonksiyonun başına `@wraps(fonk)` koyarsın; asıl fonksiyonun adını ve docstring'ini korur. Pratikte şarttır.

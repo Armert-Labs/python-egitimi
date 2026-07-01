@@ -52,6 +52,14 @@ Python `anlat(5)` çağrısında **ilk argümanın tipine** (int) bakar, kayıtl
 ### 3) `singledispatchmethod`
 Aynı mekanizmayı bir sınıf metodunda kullanmak istersen `singledispatchmethod` kullanırsın; `self`'i atlayıp ilk **gerçek** argümana bakar.
 
+### 4) Nasıl tip seçilir? (MRO ve alt sınıflar)
+`singledispatch`, argümanın tipini alıp **kayıt tablosunda en özel eşleşmeyi** arar. Tam tip kayıtlı değilse, tipin **MRO**'suna (Method Resolution Order — miras zinciri) bakıp en yakın atayı bulur. Bu iki ince kenar durumu doğurur:
+
+- **Alt sınıf, atasının kaydına düşer.** `int` için kayıt varsa ama `bool` için yoksa, `bool` bir `int` alt türü olduğu için `int` dalına gider. İkisini de kaydedersen, `bool` daha özel olduğu için `bool` çağrıları `bool` dalına gider — MRO en özelden başlar.
+- **Soyut taban tipleri de kaydedilebilir.** `@register(numbers.Number)` ya da `@register(list)` gibi genel bir taban kaydedersen, tüm alt türleri o dala düşer. Böylece tek bir kayıtla bütün bir tip ailesini yakalayabilirsin.
+
+Beklenmedik bir dal çalışıyorsa, tahmin etmek yerine `fonksiyon.dispatch(tip)` ile o tip için **gerçekte** hangi uygulamanın seçildiğini doğrula.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from functools import singledispatch
@@ -95,6 +103,13 @@ print("int için:", bicimle.dispatch(int).__name__)`} />
 5. `bool` için sonradan kayıt ekledik — ana fonksiyon ve diğer dallar hiç değişmedi. Bu, **Open/Closed**'un canlı kanıtıdır. (Not: `bool`, `int`'in alt tipidir; en özel kayıt olduğu için `bool` dalı seçilir.)
 6. `bicimle.dispatch(int)` belirli bir tip için hangi uygulamanın seçileceğini gösterir — hata ayıklarken çok işe yarar.
 
+Neden bu, dev bir `if isinstance(...)` zincirinden üstün? Üç somut sebep:
+- **Genişletme merkezi kodu bozmaz.** Yeni bir tip desteklemek `bicimle`'nin gövdesini hiç değiştirmeden bir `@register` eklemek demektir. `isinstance` zincirinde ise her yeni tip için o dev `if/elif` bloğunu açıp düzenlersin — her dokunuş, çalışan dalları kırma riskidir.
+- **Her tip kendi küçük fonksiyonunda yaşar.** Mantık dağılmaz; `int` biçimlemesini ararken 200 satırlık bir koşul ağacını taramazsın, doğrudan ilgili `register`'a gidersin.
+- **Kütüphane sınırını aşar.** Senin yazdığın bir tipi, başka bir modül (hatta bir üçüncü taraf paket) sonradan `@bicimle.register(BenimTip)` ile kaydedebilir. `isinstance` zinciriyle bu imkânsızdır — o zinciri sadece onu yazan değiştirebilir.
+
+Sınır: bu güç yalnızca **ilk argümanın tipiyle** çalışır. Karar iki argümanın tipine birden bağlıysa (örneğin `çarp(matris, vektör)` vs `çarp(vektör, matris)`) singledispatch yetmez; `multipledispatch` gibi bir kütüphaneye veya elle tasarıma geçmen gerekir.
+
 <Callout type="ipucu">
 Type hint koymak istemiyorsan eski stil de geçerlidir: `@bicimle.register(int)` şeklinde tipi parantez içinde verebilirsin. Modern kodda type hint'li biçim (`def _(deger: int):`) tercih edilir çünkü hem dağıtımı hem de okunabilirliği sağlar.
 </Callout>
@@ -119,6 +134,10 @@ Type hint koymak istemiyorsan eski stil de geçerlidir: `@bicimle.register(int)`
   hintOnFail={`İki @alan.register ekle. Biri def _(sekil: int): return sekil * sekil. Diğeri def _(sekil: tuple): return sekil[0] * sekil[1]. Type hint şart.`}
   solution={`from functools import singledispatch\n\n@singledispatch\ndef alan(sekil):\n    return "desteklenmiyor"\n\n@alan.register\ndef _(sekil: int):\n    return sekil * sekil\n\n@alan.register\ndef _(sekil: tuple):\n    return sekil[0] * sekil[1]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta farklı sensörler farklı mesaj türleri üretir — IMU'dan bir `Imu` paketi, enkoderden bir `Enkoder` paketi, GPS'ten bir `Gps` paketi gelir. Bu paketleri işleyen bir `isle()` fonksiyonunu `@singledispatch` ile tipe göre dallandırırsan, her sensör türünün ayrıştırma/füzyon mantığı kendi küçük `@register` fonksiyonunda yaşar; dev bir `if isinstance(msg, Imu): ... elif isinstance(msg, Gps): ...` bloğu yerine temiz, genişletilebilir bir işleyici tablosu elde edersin. En büyük kazanç saha genişlemesinde ortaya çıkar: yeni bir sensör (ör. bir Lidar) eklediğinde merkezi işleyiciye **hiç dokunmadan** yalnızca yeni bir `@isle.register` yazarsın — Open/Closed prensibi, birden çok sensör tipini birleştiren füzyon düğümlerinde kod karmaşasını önler. Aynı desen, farklı aktüatör komut türlerini (`HızKomutu`, `KonumKomutu`, `TorkKomutu`) doğru sürücü rutinine yönlendirmek için de kullanılır. Unutma: singledispatch yalnızca ilk argümanın tipine bakar, bu yüzden mesaj/komut nesnesini her zaman **ilk parametre** yap.
+</Callout>
 
 ## 📝 Özet
 - **`singledispatch`** bir fonksiyonu **ilk argümanın tipine** göre dallandırır; uzun `isinstance` zincirinin temiz alternatifidir.

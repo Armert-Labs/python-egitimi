@@ -124,6 +124,13 @@ print("3. çağrı:", agir_hesap(7))    # yeni argüman, taze hesap`} />
 4. **3. çağrı `agir_hesap(7)`:** cache'te `(7,)` yok → retry'a iner. `sayac` artık 2'den büyük, ilk denemede başarılı, 49 döner ve cache'lenir.
 5. **Sıra neden önemli?** `retry` en içte olmalı ki yalnızca **gerçek hesap** tekrar denensin. `cache` retry'ı sarmalı ki başarılı sonuç bir daha hiç hesaplanmasın. `timing` en dışta ki **tüm zinciri** ölçsün.
 
+Bu sıralamayı bir "sorumluluk merdiveni" olarak düşün, içten dışa:
+- **En iç (retry):** İşin en pahalı ve en kırılgan kısmıdır — gerçek hesap/okuma. Sadece bu katman tekrar denenmeli; dış katmanların (ölçme, hatırlama) tekrar denenmesinin anlamı yok.
+- **Orta (cache):** retry'ı sardığı için, retry'ın **nihai başarılı** sonucunu saklar. Böylece ikinci çağrıda ne retry döngüsü kurulur ne de gerçek hesap çalışır. Cache'i retry'ın içine koysaydın, her deneme ayrı ayrı cache'e bakardı — hem gereksiz hem de yanlış.
+- **En dış (timing):** Tüm zincirin toplam maliyetini ölçer. İçeride cache-isabeti olduysa süre çok küçük çıkar; retry devreye girdiyse büyük — yani timing sana zincirin o çağrıdaki gerçek davranışını raporlar.
+
+Kenar durum: `cache` yalnızca `*a` (konumsal argümanlar) üzerinden anahtar üretir; `**k` (anahtar kelimeli argümanlar) bu basit sürümde cache anahtarına girmez. Gerçek `lru_cache` her ikisini de dikkate alır. Ayrıca cache anahtarının `tuple` olması, argümanların **hashlenebilir** olmasını gerektirir — `list`/`dict` argümanla bu sade cache patlar. Bunlar, "neden kendi cache'imi değil de `functools.lru_cache`'i kullanmalıyım?" sorusunun cevabıdır.
+
 ## ✅ Kontrol Listesi
 - [ ] Dört decorator da `@wraps(fonk)` kullanıyor.
 - [ ] `retry` son deneme de başarısızsa hatayı `raise` ile iletiyor (yutmuyor).
@@ -138,6 +145,10 @@ print("3. çağrı:", agir_hesap(7))    # yeni argüman, taze hesap`} />
 
 <Callout type="ipucu">
 **Pro Mod (gerçek dayanıklılık):** Tarayıcıda `time.sleep` ile gerçek backoff/rate-limit çalışmaz. Kendi makinende `uv add tenacity` ile `@retry(stop=stop_after_attempt(3), wait=wait_exponential())`, rate-limit için `uv add ratelimit` ile `@limits(calls=5, period=60)` kullan. Çalıştırmak: `uv run python dayaniklilik.py`.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu araç kutusu, bir telemetri/sensör toplama hattının tam kalbidir. Bir aracın CAN veya seri hattından gelen ölçümleri okurken hat anlık kopabilir: **retry** geçici okuma hatalarında yeniden dener, **cache** aynı register/adresin kısa süre içinde tekrar sorgulanmasında pahalı bir bus turunu atlar, **rate_limit** yavaş bir sürücüyü komut seliyle boğmanı önler, **timing** ise her okumanın gecikmesini ölçüp döngü bütçesini aştığında seni uyarır. Sıralama burada da kritik ve tam olarak dersteki gibi: en içte gerçek bus okuması (retry), onu saran hatırlama (cache), en dışta gözlem (timing). Uyarı: gerçek gömülü sistemde retry'ı yalnızca **geçici** hat hatalarına uygula — bir sensörün fiziksel arızasını sonsuz tekrar denemek gerçek-zaman döngünü kilitler; birkaç denemeden sonra fail-safe'e düşmelisin. Tarayıcıda gerçek backoff/rate-limit `time.sleep` gerektirdiği için yukarıdaki Pro Mod komutlarıyla kendi makinende dene.
 </Callout>
 
 ## 📝 Özet

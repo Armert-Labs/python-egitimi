@@ -38,6 +38,21 @@ Loglar diske/ağa yazılırken yavaş olabilir; bu ana programı **bekletir** (b
 ### PII maskeleme
 E-posta, T.C. kimlik, kredi kartı gibi **kişisel veri** loga düşmemeli. Bir **Filter** ekleyerek bu alanları `***` ile maskelersin.
 
+### Handler türleri: log nereye gider?
+`dictConfig`'te en çok kullanılan handler'lar:
+- `StreamHandler` → konsola (stdout/stderr),
+- `FileHandler` → sabit bir dosyaya,
+- `RotatingFileHandler` → dosya belli **boyuta** ulaşınca yenisine geçer, eskiyi arşivler (`app.log.1`, `app.log.2`) — disk dolmasını önler,
+- `TimedRotatingFileHandler` → **zamanla** döner (her gün/saat yeni dosya).
+
+Uzun çalışan gömülü sistemlerde rotasyon şart: yoksa tek log dosyası diski doldurup cihazı kilitler.
+
+### Handler'ın kendi seviyesi vardır
+Kafa karıştıran ama güçlü bir ayrıntı: hem **logger**'ın hem **handler**'ın ayrı seviyesi olabilir. Mesaj önce logger eşiğini, sonra handler eşiğini geçmeli. Böylece aynı logger'dan gelen mesajları bir handler'a (dosya) `DEBUG`, başka bir handler'a (konsol) sadece `WARNING` gönderebilirsin — biri her şeyi kaydeder, diğeri sadece önemliyi gösterir.
+
+### `disable_existing_loggers`
+`dictConfig`'te bu bayrağı `False` yapmak neredeyse her zaman doğrudur; `True` (varsayılan) olursa, config'ten **önce** oluşturulmuş logger'lar (örn. bir kütüphanenin) sessizleştirilir ve "loglarım kayboldu" dersin.
+
 ## ▶️ Canlı Örnek: dictConfig + JSON formatter
 
 <PyCell code={`import logging, logging.config, json
@@ -103,6 +118,7 @@ app.warning("bu mesaj BIR kez cikar")`} />
 3. `extra={"kullanici_id": 42}` → log kaydına ek alan iliştirir; JSON formatter bunu okuyup yapılandırılmış log üretir.
 4. `propagate=False` → mesajın üst (root) logger'a iletilmesini durdurur; çift-log biter.
 5. Gerçek production'da `QueueHandler` + arka plan thread ile yazma işini ana akıştan ayırırsın (aşağıda Pro Mod).
+6. Kenar durumu: `extra={...}` ile eklediğin alan adları, `LogRecord`'un mevcut alanlarıyla (`message`, `name`, `levelname`, `args` gibi) **çakışmamalı** — çakışırsa `KeyError` alırsın. Bu yüzden `kullanici_id`, `olay` gibi özgün adlar seç. Ayrıca JSON formatter'da hassas alanları maskeleme işini formatter'da değil bir `Filter`'da yapmak daha temizdir: filtre, kayıt formatlanmadan önce alanı `***` ile değiştirir.
 
 <Callout type="ipucu" title="Pro Mod">
 Yüksek trafikte bloklamayan log için `QueueHandler` + `QueueListener` kullanılır:
@@ -149,6 +165,10 @@ log.info("hizli: ana akis beklemez")
   hintOnFail={`log.addHandler(logging.StreamHandler()) ekle, log.propagate = False yap, sonra sonuc = log.propagate. propagate=False cift-logu onler.`}
   solution={`import logging\nlog = logging.getLogger("app")\nlog.handlers.clear()\nlog.addHandler(logging.StreamHandler())\nlog.propagate = False\nsonuc = log.propagate`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunu (ya da tek bir otonom aracı) sahada izlerken, insan cümlesi log işe yaramaz — yüzlerce cihazdan gelen milyonlarca satırı **makinenin** araması gerekir. Bu yüzden her olayı `{"cihaz": "amr-07", "olay": "engel_algilandi", "mesafe_cm": 42, "hiz": 0.8}` gibi **JSON (structured) log** olarak yazar, bir observability platformuna (Grafana Loki, Elastic) gönderirsin; sonra "hangi robot, kaç kez acil durdu?" sorusunu alanlara göre filtreleyerek yanıtlarsın. `dictConfig` bu yapılandırmayı koddan ayırır, `RotatingFileHandler` gömülü cihazın diskini doldurmadan logu döndürür. En kritik parça `QueueHandler`: kontrol döngüsü (örn. motor PID'i) bir log satırını diske/ağa yazmak için **bloklanamaz** — bu, döngü süresini kaçırıp aracı kararsızlaştırır. QueueHandler logu bir kuyruğa atıp gerçek yazmayı ayrı bir thread'e devreder, böylece kontrol döngüsü zamanlamasını (real-time timing) korur. Operatör kimliği/konum gibi kişisel verileri de bir `Filter` ile maskele; telemetri dışarı çıkarken PII sızdırmasın.
+</Callout>
 
 ## 📝 Özet
 - **`dictConfig`**: tüm log yapılandırmasını tek sözlükte tanımlar; ayarı koddan ayırır (production standardı).

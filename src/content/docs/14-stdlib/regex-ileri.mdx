@@ -41,6 +41,16 @@ Tehlike, **iç içe tekrar** + örtüşen seçeneklerde doğar: `(a+)+`, `(a|a)*
 ### VERBOSE (re.X)
 Uzun desenleri **yorumlu ve boşluklu** yazmanı sağlar; karmaşık regex'i bakımı mümkün hâle getirir.
 
+### Yakalayan vs yakalamayan grup
+`(...)` bir grup **yakalar** (sonradan `group(n)` ile okunur). Ama bazen gruba sadece niceleyici (`+`, `?`) uygulamak istersin, değeri saklamana gerek yok. O zaman `(?:...)` (non-capturing) kullan: `(?:ab)+` "ab tekrar eder" der ama grup numarası tüketmez. Bu, karmaşık desende grup numaralarının kaymasını önler ve niyeti netleştirir.
+
+### Bayraklar: DOTALL ve MULTILINE
+- `re.DOTALL` (`re.S`) → `.` artık **yeni satırı da** eşler (normalde eşlemez). Çok satırlı bloğu tek desende yakalamak için.
+- `re.MULTILINE` (`re.M`) → `^` ve `$` artık her satırın başı/sonuyla eşleşir, sadece metnin değil. Satır-satır log işlerken kritik.
+
+### Possessive / atomic: backtracking'i kesmek (3.11+)
+Python 3.11 ile gelen **possessive niceleyiciler** (`a++`, `.*+`) ve **atomik gruplar** (`(?>...)`), motorun geri dönmesini (backtracking) **yasaklar**. Bu, ReDoS'a karşı güçlü bir savunmadır: `(?>\d+)` bir kez eşleşince geri dönüp alternatif denemez, dolayısıyla üstel patlama olamaz. Güvenilmeyen girdiye desen uygularken bu araçları hatırla.
+
 ## ▶️ Canlı Örnek: named group + lookahead + VERBOSE
 
 <PyCell code={`import re
@@ -77,6 +87,7 @@ for m in re.finditer(r"(?<!@)\\b[a-z]+\\b", metin):
 3. `(?=TL)` → lookahead. "TL" ileride **varsa** eşleşir ama "TL"yi sonuca **almaz** (tüketmez). Bu yüzden `100 TL` eşleşir, `50USD` eşleşmez.
 4. `(?<!@)` → negatif lookbehind. Kelimenin hemen öncesinde `@` **yoksa** eşleşir; `@ali` ve `@veli` atlanır.
 5. ReDoS örneği vermiyoruz çünkü tarayıcıyı kilitler; ama kural: iç içe niceleyiciden kaçın.
+6. Kenar durumu: lookahead/lookbehind eşleşmeyi **tüketmez** (sıfır genişlikli); yani `(?=TL)` konumu ilerletmez, sadece "ileride TL var mı?" diye bakar. Python'da lookbehind'ın (`(?<=...)`) **sabit uzunlukta** olması gerekir — `(?<=\d+)` gibi değişken uzunluklu lookbehind hata verir; bunun yerine `(?<=\d)` gibi sabit uzunluk kullan ya da deseni yeniden kurgula.
 
 ## ⚠️ Sık Hatalar
 
@@ -106,6 +117,10 @@ for m in re.finditer(r"(?<!@)\\b[a-z]+\\b", metin):
   hintOnFail={`m = re.search(r"(\\d+)\\s*(?=TL)", metin) yaz. (?=TL) lookahead'dir: TL'yi almaz. Sonra tutar = int(m.group(1)).`}
   solution={`import re\nmetin = "fiyat: 250 TL"\nm = re.search(r"(\\d+)\\s*(?=TL)", metin)\ntutar = int(m.group(1))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir GPS modülünden gelen NMEA cümlelerini (`$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,...`) parse ederken **isimli gruplar** (`(?P<enlem>...)`, `(?P<boylam>...)`) kodu okunur tutar; sayı saymaktan kurtulursun. GSM modemlerinin `AT` yanıtları, LiDAR'ın metin protokolü, PLC'lerin durum satırları da aynı şekilde çözülür. Kritik güvenlik boyutu şu: bu veri **seri hattan, dışarıdan** gelir ve bozuk/kötü niyetli olabilir. Kötü yazılmış bir desen (`(\d+)+` gibi iç içe niceleyici) uzun bir çöp satırda **catastrophic backtracking**'e girip parse thread'ini dakikalarca kilitlerse, o sırada gelen sensör verilerini kaçırır ve kontrol döngüsü kör kalır — gömülü bir sistemde bu, çarpma demek olabilir. Bu yüzden: net sınırlı desenler (`[^,]+` gibi "virgüle kadar al") kullan, gelen satır uzunluğunu sınırla, Python 3.11+ possessive niceleyicilerle (`\d++`) backtracking'i tamamen kes. Ve NMEA/JSON gibi yapılı formatları elle regex'le tam çözmeye çalışma; alanlara ayırmada regex, tam parse'ta özel kütüphane doğru araçtır.
+</Callout>
 
 ## 📝 Özet
 - **ReDoS**: iç içe niceleyici (`(a+)+`) kötü girdide programı kilitler; net sınırlı desen + girdi uzunluğu sınırı kullan.

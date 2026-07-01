@@ -42,6 +42,10 @@ for i in range(3):
     fonksiyonlar.append(lambda i=i: i)   # i, o anki değeriyle donduruldu
 ```
 
+Neden işe yarıyor? Çünkü `lambda i=i:` yazdığında **sağdaki** `i` (varsayılan değer) lambda **oluşturulduğu anda** hesaplanır — yani o döngü turundaki güncel değer anında yakalanıp lambda'nın kendi yerel `i` parametresine kopyalanır. Artık lambda dış döngü değişkenine değil, kendi dondurulmuş kopyasına bakar. Alternatif ve bazen daha okunur çözüm, bir **factory fonksiyonu** kullanmaktır: `def yap(x): return lambda: x` — burada `yap(i)` her çağrıda `x`'i taze bir closure'a kapatır, döngü değişkeni paylaşımı hiç oluşmaz.
+
+Küçük bir uyarı: Bu tuzak yalnızca döngü değişkenini **okuyan** closure'larda görülür. `enumerate`, comprehension veya `functools.partial` gibi araçlar da aynı prensiple çalışır; kural her zaman aynı: "değeri ne zaman okuyorum?"
+
 ### 2) Mutable default argument
 Python'da varsayılan argüman **bir kez**, fonksiyon tanımlandığında değerlendirilir — her çağrıda değil. Eğer varsayılan değiştirilebilir (mutable: `list`, `dict`, `set`) bir nesneyse, **tüm çağrılar aynı nesneyi paylaşır** ve değişiklikler birikir:
 
@@ -100,6 +104,10 @@ print("Dogru 2:", ekle_dogru(2))    # [2]  -> taze`} />
 3. **Mutable default:** `def ekle_hatali(eleman, liste=[])` satırı çalışırken `[]` **bir kez** üretilir ve fonksiyon nesnesine yapıştırılır. `ekle_hatali(1)` bu listeye 1 ekler; `ekle_hatali(2)` **aynı** listeye 2 ekler. Sonuç birikir.
 4. **Düzeltme:** `liste=None` zararsız bir varsayılandır (immutable). Gövdede `if liste is None: liste = []` her çağrıda taze bir liste yaratır. Artık çağrılar birbirini etkilemez.
 
+İki tuzağın **ortak kökü** aynıdır: Python bazı ifadeleri "her kullanımda" değil, "bir kez tanım anında" değerlendirir. Late-binding'de closure değişkeni **çağrı anında** okur (geç); mutable default'ta varsayılan **tanım anında** üretilir (erken) ve paylaşılır. İkisi de "ne zaman?" sorusunun cevabını yanlış varsaymaktan doğar.
+
+Ek kenar durum: Bu davranışın her zaman kötü olmadığını da bil. Mutable default'ın "bir kez üretilip paylaşılması", bilinçli kullanıldığında bir **çağrılar-arası önbellek** (memoization) numarasıdır — ör. `def f(x, _cache={}):` deseni kasıtlı olarak kalıcı bir cache tutar. Fark, bunu **bilerek** mi yoksa yanlışlıkla mı yaptığındır. Senior farkı, dilin ne zaman değerlendirdiğini bilip bu davranışı ya kaçınılacak bir bug ya da kullanışlı bir araç olarak seçebilmektir.
+
 <Callout type="ipucu">
 Varsayılan argümanların ne zaman değerlendiğini `fonksiyon.__defaults__` ile görebilirsin. `ekle_hatali.__defaults__` her çağrıdan sonra büyüyen aynı listeyi gösterir — tuzağın canlı kanıtı.
 </Callout>
@@ -124,6 +132,10 @@ Varsayılan argümanların ne zaman değerlendiğini `fonksiyon.__defaults__` il
   hintOnFail={`fonksiyonlar.append(lambda i=i: i * i) yaz. Soldaki i=i değeri o anki döngü değeriyle dondurur; lambda gövdesi i * i döndürür.`}
   solution={`def kareler():\n    fonksiyonlar = []\n    for i in range(4):\n        fonksiyonlar.append(lambda i=i: i * i)\n    return fonksiyonlar`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** GPIO pinlerine buton kesme (interrupt) callback'i bağlarken bu tuzak klasik bir sahne. Sekiz pini bir döngüde gezip `for pin in pinler: gpio.on_edge(pin, lambda: bas(pin))` yazarsan, late-binding yüzünden **hangi butona basarsan bas** callback her zaman son pini (`pinler[-1]`) raporlar — sinsi ve donanımda debug'ı çok zor bir hata. Doğrusu `lambda pin=pin: bas(pin)` ile pini o an dondurmaktır. Aynı tuzak, bir döngüde motor kanalları için timer callback'i ya da CAN mesaj handler'ı üretirken de çıkar. Mutable default tarafında ise `def oku(ornek, tampon=[])` gibi bir sensör okuma fonksiyonu, tüm çağrılarda **aynı** tamponu paylaşıp eski örnekleri biriktirir — filtre penceresini kirletir. Gömülü ve gerçek-zaman kodunda "ne zaman değerlendiriliyor?" sorusu, sessizce yanlış ölçüm üreten bug'ların önündeki tek settir.
+</Callout>
 
 ## 📝 Özet
 - **Late-binding:** Closure değişkenin değerini değil, kendisini yakalar; fonksiyon çağrıldığı an okunur. Döngüde üretilen fonksiyonlar son değeri paylaşır.

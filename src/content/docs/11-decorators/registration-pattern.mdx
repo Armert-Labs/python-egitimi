@@ -45,6 +45,10 @@ Artık `KAYIT["topla"]` ile fonksiyona ulaşırsın. Bu, parametreli decorator'�
 ### 2) Plugin / dispatch sistemi
 Kayıt defteri sayesinde, gelen bir komut/yolu çalışma zamanında doğru fonksiyona yönlendirebilirsin (dispatch). Yeni bir özellik eklemek için sadece yeni bir `@kaydet(...)` fonksiyonu yazarsın — merkezi kodu (dispatcher'ı) hiç değiştirmezsin. Bu, **Open/Closed prensibidir** (genişlemeye açık, değişikliğe kapalı).
 
+Registration pattern'in diğer decorator'lardan ayrıldığı can alıcı nokta şudur: **decorator fonksiyonu sarmalamaz, geri döndürdüğü şey birebir asıl fonksiyondur.** `@loglayici` gibi klasik bir decorator `sarmal` döndürüp davranışı değiştirirken, `@kaydet` fonksiyonu hiç değiştirmez — tek "yan etkisi" onu deftere yazmaktır ve sonra `return fonk` ile aynen iade eder. Bu yüzden `topla` adı hâlâ gerçek `topla`'dır; onu hem defterden hem de doğrudan çağırabilirsin.
+
+Bir başka önemli sezgi: kaydın **ne zaman** olduğu. `@kaydet(...)` satırı, modül **import edildiği an** çalışır — yani defterin dolması bir "import yan etkisidir". Framework'lerin (Flask, pytest, Click) "sen sadece dekore et, biz bulup çağıralım" büyüsü tamamen buna dayanır: dosya yüklendiği anda tüm handler'lar sessizce kendilerini kaydeder, merkezi kodun hiçbirini ismen bilmesine gerek kalmaz.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# Basit bir komut kayıt sistemi (mini CLI / plugin mantığı)
@@ -89,6 +93,11 @@ print(calistir("ucmak", "Zeynep"))   # kayıtsız komut`} />
 4. `calistir("selam", "Ayşe")` dispatcher'dır: defterden `selam` fonksiyonunu bulur, çağırır. Merkezi kod hangi fonksiyonların var olduğunu **bilmek zorunda değildir**.
 5. Yeni komut eklemek? Sadece yeni bir `@komut("...")` fonksiyonu yaz. `calistir`'a dokunmazsın.
 
+Kenar durumlar ve ölçekleme notları:
+- **Çift kayıt sessizce ezer.** İki fonksiyon aynı `"selam"` anahtarıyla kaydedilirse, ikincisi birincinin üstüne yazar ve Python hiç uyarmaz. Büyük plugin sistemlerinde bu sinsi bir bug'dır; profesyonel kod, kayıttan önce `if isim in KOMUTLAR: raise ValueError(...)` kontrolü koyar.
+- **Global dict yerine sınıf örneği.** Burada `KOMUTLAR` global bir sözlük; gerçek framework'lerde defter genelde bir nesne içinde tutulur (Flask'ta `app`). Mantık birebir aynı, sadece kapsam daha temiz ve birden fazla bağımsız "uygulama" üretebilirsin. Bir sonraki mini-framework projesinde tam bunu yapacaksın.
+- **Kayıt anahtarı fonksiyonun kendisi olabilir.** `@kaydet("isim")` gibi bir string yerine, tipe/sınıfa göre de kayıt yapılabilir — bu, bir sonraki `singledispatch` dersinde göreceğin "tip → uygulama" defterinin ta kendisidir. Registration pattern, dispatch'in genel iskeletidir; anahtarın ne olduğu (yol, komut adı, tip) değişir, fikir sabit kalır.
+
 <Callout type="ipucu">
 Gerçek framework'lerde kayıt defteri genelde bir sınıf örneğinde tutulur: Flask'ta `app = Flask(__name__)` nesnesi rehberi taşır, `@app.route(...)` o nesnenin metodudur. Mantık birebir aynıdır — sadece global dict yerine örnek özelliği kullanılır.
 </Callout>
@@ -113,6 +122,10 @@ Gerçek framework'lerde kayıt defteri genelde bir sınıf örneğinde tutulur: 
   hintOnFail={`dekorator içinde önce ISLEMCILER[tip] = fonk yaz, sonra return fonk de. Fonksiyonu sarmalama, sadece kaydet ve aynen geri döndür.`}
   solution={`ISLEMCILER = {}\n\ndef islemci(tip):\n    def dekorator(fonk):\n        ISLEMCILER[tip] = fonk\n        return fonk\n    return dekorator\n\n@islemci("json")\ndef json_isle(veri):\n    return "json: " + veri`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Farklı sensör/cihaz türlerini tek bir veri toplama hattında yönetirken registration pattern paha biçilmezdir. Her sürücü modülü, kendi paket ayrıştırıcısını (parser) bir cihaz-ID veya mesaj-tipi anahtarıyla merkezi bir deftere kaydeder: `@parser_kaydet(0x21)` bir IMU çözücüsünü, `@parser_kaydet(0x33)` bir enkoder çözücüsünü deftere yazar. Seri/CAN hattından bir çerçeve geldiğinde dispatcher, başlıktaki ID'ye bakıp doğru çözücüyü çağırır — dev bir `if id == 0x21: ... elif id == 0x33: ...` bloğu yerine temiz bir sürücü kayıt tablosu. En büyük kazanç: yeni bir sensör desteklemek için **merkezi okuma döngüsüne hiç dokunmadan**, sadece yeni bir `@parser_kaydet(...)` fonksiyonu (yeni bir sürücü dosyası) eklersin — donanım genişledikçe kod değil, defter büyür. Bu tam olarak Linux çekirdeğindeki cihaz sürücü kayıt mekanizmasının Python'daki minyatürüdür. Tek uyarı: iki sürücü aynı ID'yi kaydederse sessizce biri diğerini ezer; gömülü bir üründe bunu erken yakalamak için kayıtta çakışma denetimi şarttır.
+</Callout>
 
 ## 📝 Özet
 - **Registration pattern:** Decorator fonksiyonu sarmalamaz, onu bir **kayıt defterine** (dict/list) ekler ve **değiştirmeden** geri döndürür.

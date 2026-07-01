@@ -26,6 +26,10 @@ Bu projede, Django ORM'in "sihir" gibi görünen alan tanımlama mekanizmasını
 4. **`Dogrulanabilir`** Protocol: "validate() metodu olan herkes" sözleşmesi.
 5. Kontrol listesi.
 
+**Bu üç parça neden birlikte bir ORM'in özünü verir?** Bir alan tanımı (`ad = Metin()`) aslında iki soruya cevap verir: "bu alan **nasıl doğrulanır**?" ve "sınıfın **hangi alanları** var?". Descriptor birinci soruyu çözer — validasyon mantığı alanın kendi içindedir ve `__set__` her atamada zorlanır (data descriptor, atlanamaz). `__set_name__` her alanın **adını kendi öğrenmesini** sağlar, böylece `ad = Metin("ad")` gibi ismi iki kez yazmazsın (DRY). `__init_subclass__` ise ikinci soruyu çözer: alt sınıf tanımlandığı anda gövdesini tarayıp `Alan` tipindeki tüm nitelikleri toplar. Django ORM bu toplamayı bir **metaclass** ile yapar; bizim gösterdiğimiz nokta, aynı sonucun metaclass'ın karmaşası ve çakışma riski olmadan elde edilebilmesidir.
+
+**Neden Protocol da var?** `Dogrulanabilir` Protocol'ü, "doğrulanabilir bir model" sözleşmesini **yapısal** olarak tanımlar: bir nesnenin `validate()` metodu varsa, `Model`'den türeyip türemediğine bakılmaksızın bu sözleşmeye uyar. Bu, sistemin başka bir yerinde "doğrulanabilir her şeyi kabul et" diyen genel bir fonksiyon yazmanı sağlar — sıkı kalıtım bağı kurmadan.
+
 ## ▶️ Parça 1-2: Alan descriptor'ları
 
 <PyCell code={`class Alan:
@@ -182,6 +186,10 @@ Aynı işi metaclass ile de yazabilirdik ama gereksizdi. `__init_subclass__` + d
   hintOnFail={`__get__(self, n, s=None): return self if n is None else getattr(n, self.depo). __set__(self, n, d): if not isinstance(d,(int,float)): raise TypeError(...); if d<0: raise ValueError(...); setattr(n, self.depo, d).`}
   solution={`class PozitifSayi:\n    def __set_name__(self, sahip, ad):\n        self.depo = "_" + ad\n    def __get__(self, nesne, sahip=None):\n        if nesne is None:\n            return self\n        return getattr(nesne, self.depo)\n    def __set__(self, nesne, deger):\n        if not isinstance(deger, (int, float)):\n            raise TypeError("sayi olmali")\n        if deger < 0:\n            raise ValueError("negatif olamaz")\n        setattr(nesne, self.depo, deger)\n\nclass Urun:\n    fiyat = PozitifSayi()\n    def __init__(self, fiyat):\n        self.fiyat = fiyat\n\nu = Urun(10)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu mini-ORM kalıbı, robotik yazılımda **parametre/konfigürasyon doğrulama katmanı** olarak birebir işe yarar. Bir robotun her alt sistemi (motor sürücü, PID kontrolcü, sensör) bir dizi parametreyle kurulur: `max_hiz`, `pid_kp`, `akim_limiti`, `port_adi`... Bunları `class MotorAyari(Model): max_hiz = Sayi(min=0); pid_kp = Sayi(min=0)` gibi tanımlarsan, YAML/JSON config dosyasından gelen değerler nesne **doğarken** doğrulanır — negatif bir akım limiti ya da yanlış tip bir katsayı, henüz motora tek komut gitmeden `ValueError`/`TypeError` ile yakalanır. Bu, "kötü parametre donanıma inmeden yakalansın" ilkesinin sistem geneline yayılmış halidir. `pydantic` gerçek projelerde bu işi olgun biçimde yapar; ama mekanizmanın **nasıl** çalıştığını (descriptor + `__set_name__` + `__init_subclass__`) bilmek, bir config katmanını gerektiğinde kendin kurabilmeni ve hazır kütüphanelerin "sihrini" güvenle okuyabilmeni sağlar.
+</Callout>
 
 ## 📝 Özet
 - **Descriptor** her alanın validasyonunu kendi içinde tutar; `__set__` kontrolü her atamada zorlar (data descriptor → atlanamaz).

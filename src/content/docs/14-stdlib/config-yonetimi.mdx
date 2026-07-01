@@ -46,6 +46,15 @@ En düşükten en yükseğe öncelik:
 
 Sonraki katman, öncekinin aynı anahtarını **ezer** (override). Sözlük birleştirmenin güzel kullanım yeri.
 
+### Ortam değişkeninden tip çevirme: bool tuzağı
+`os.environ` her zaman **string** verir ve en sinsi hata bool'dadır: `bool(os.environ["DEBUG"])` yazarsan, string boş olmadığı sürece hep `True` döner — yani `"False"` bile `True` olur! Doğrusu açık karşılaştırma: `os.environ.get("DEBUG", "false").lower() in ("1", "true", "yes")`. Sayılar için `int(...)`/`float(...)`, ama önce anahtarın var olduğundan emin ol (`os.environ.get(anahtar, varsayilan)`).
+
+### `load` vs `loads`, ve iç içe (nested) config
+`tomllib.load(dosya)` bir **dosya nesnesi** (binary, `"rb"`) alır; `tomllib.loads(metin)` bir **string** alır. TOML iç içe tablolar da destekler (`[veritabani]` altında ayarlar); bunlar Python'da **iç içe sözlük** olur. Dikkat: `dict.update` **sığ** (shallow) birleştirir — iç içe sözlükte alt anahtarları tek tek değil, alt sözlüğü **tümüyle** değiştirir. Katmanları iç içe yapıda birleştireceksen anahtar anahtar (derin/deep merge) birleştirmen gerekir.
+
+### `.env` dosyaları
+Geliştirmede sırları her seferinde elle `export` etmemek için `.env` dosyası kullanılır (`KEY=deger` satırları). Bunu okumak için `python-dotenv` (pip) yaygındır; ama `.env` dosyası **asla git'e girmez** (`.gitignore`'a eklenir) — çünkü içinde sır vardır.
+
 ## ▶️ Canlı Örnek: TOML okuma + katmanlı birleştirme
 
 <PyCell code={`import tomllib, os, io
@@ -101,7 +110,8 @@ print("parola  :", os.environ.get("DB_PASSWORD", "(yok)"))`} />
 2. `tomllib.loads(...)` → TOML metnini sözlüğe çevirir. `config.update(dosya)` ile varsayılanı ezer. (Not: `tomllib` sadece **okur**, yazmaz; yazmak için `tomli_w`/üçüncü parti.)
 3. `os.environ["APP_PORT"]` → ortam değişkeni hep **string**'tir; `int(...)` ile tip çevir. Bu adım sırları taşımak için idealdir.
 4. CLI (argparse) en üstte: kullanıcı `--port` verirse her şeyi ezer. En spesifik niyet en öncelikli.
-5. `configparser.getint(...)` → INI dosyasından sayı okurken otomatik tip çevirir; düz `["port"]` string verir.
+5. `configparser.getint(...)` → INI dosyasından sayı okurken otomatik tip çevirir; düz `["port"]` string verir. `getboolean(...)` de `"yes"/"no"/"true"/"false"/"1"/"0"` gibi ifadeleri doğru bool'a çevirir — el ile bool parse etmekten daha güvenlidir.
+6. Kenar durumu: katmanları birleştirirken CLI'den gelen değerin `None` olması "kullanıcı vermedi" demektir; bu durumda alt katmanı **ezmemelisin**. Örnekteki `if deger is not None:` kontrolü tam bunun içindir — yoksa verilmeyen bir CLI argümanı, dosyadan gelen geçerli değeri `None` ile silip config'i bozar.
 
 ## ⚠️ Sık Hatalar
 
@@ -131,6 +141,10 @@ Katman sırasını hep sabit tut: **varsayılan → dosya → env → CLI**. Bö
   hintOnFail={`config = dict(varsayilan) ile kopyala. Sonra config.update(tomllib.loads(metin)). Boylece dosya katmani varsayilani ezer ama 'debug' korunur.`}
   solution={`import tomllib\nvarsayilan = {"port": 80, "debug": False}\nmetin = 'port = 8080\\nhost = "web"'\nconfig = dict(varsayilan)\nconfig.update(tomllib.loads(metin))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı robot yazılımını on farklı fiziksel robota yüklersin; ama her robotun **PID kazançları** (Kp, Ki, Kd), motor akım limitleri, enkoder çözünürlüğü ve IMU bias değerleri birbirinden biraz farklıdır. Bu ayarları koda gömersen her robot için ayrı firmware derlemen gerekir — sürdürülemez. Doğrusu: makine parametrelerini bir `robot.toml` dosyasında tut (`[pid]` kp = 2.5, ki = 0.1 ...), varsayılanları koda koy, sahaya özel değeri ortam değişkeninden ezmeye izin ver. Böylece **tek** firmware, farklı config'lerle farklı robotları sürer; bir kazancı sahada denemek için kodu değil dosyayı değiştirirsin. Kritik iki nokta: kazançlar ondalıklı olduğu için ortam değişkeninden okurken mutlaka `float(...)`'a çevir (string ile PID hesabı çöker), ve motor sürücü şifresi/telemetri API anahtarı gibi **sırları** config dosyasına değil ortam değişkenine koy — aksi halde git'e sızıp tüm filoyu riske atar. Katman sırası (varsayılan → dosya → env → CLI) "bu robot neden farklı davranıyor?" sorusunu izlenebilir kılar.
+</Callout>
 
 ## 📝 Özet
 - Config'i koddan ayır: port/adres/sır koda gömülmez (termostat, kazana kaynak değil) — **12-factor**.

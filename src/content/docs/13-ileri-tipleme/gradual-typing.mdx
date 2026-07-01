@@ -56,6 +56,30 @@ sonuc = eski_kutuphane.veri()  # type: ignore[no-untyped-call]
 ### strict mod — boyalı odanın kilidi
 `mypy --strict` (ya da `pyright` strict), örtük `Any`'yi yasaklar: her fonksiyonun tipi olmalı, tipsiz çağrı uyarı verir. Bu yüzden **tüm projeyi birden strict yapma** — bitmiş modülleri tek tek katılaştır.
 
+### Any nereden "sızar"? (görünmez kaynaklar)
+En sinsi `Any`'ler senin yazmadığın, ama koda sessizce giren türlerdir. Bilmen gereken üç ana giriş kapısı:
+
+1. **Tipsiz kütüphaneler:** `import eski_surucu` yaptığında, o paketin tipi yoksa ondan gelen her şey `Any`'dir. Denetleyici o sınırda kör olur.
+2. **Deserialization:** `json.loads(...)` dönüşü `Any`'dir; `data["hiz"]` yazınca ne alacağını kimse bilmez. Ağdan/dosyadan gelen her veri bir `Any` pınarıdır.
+3. **Örtük dönüş:** Tipsiz bir fonksiyonun (`def f(): ...`) dönüşü örtük `Any`'dir. `strict` modun ilk yakaladığı şey tam da budur.
+
+Kural: `Any` bir **sınır** kavramıdır. İçeride üretmezsin; dışarıdan gelir. İşin, onu **kapıda** karşılayıp daraltmaktır — tıpkı bir gümrük memurunun malı içeri almadan kontrol etmesi gibi.
+
+### mypy config ile modül modül katılaştırma
+Terminalde her seferinde bayrak yazmak yerine `pyproject.toml`/`mypy.ini` içinde dosya bazlı katılık ayarlarsın:
+
+```
+[[tool.mypy.overrides]]
+module = "surucu.sensor"     # bu modul bitti
+strict = true                # sadece burayi kilitle
+
+[[tool.mypy.overrides]]
+module = "eski.legacy_io"    # henuz elden gecmedi
+ignore_errors = true         # gecici olarak sustur
+```
+
+Böylece "boyanmış odalar" kilitli, "sırası gelmemiş odalar" işaretli kalır; ekip her odayı ayrı ayrı bitirir.
+
 ## ▶️ Örnek
 
 <PyCell code={`from typing import Any
@@ -91,6 +115,10 @@ print(guvenli_oku("7"))     # 7
 4. `isinstance(ham, int)` geçtikten sonra → dönüş `int`'tir. Belirsizlik kapıda durduruldu, içeri girmedi.
 5. Çağıran taraf artık temiz `int` alır → `Any` adası fonksiyonun içinde kaldı, dışarı yayılmadı.
 
+**Kenar durum — daraltmanın "kapanmaz kapıları".** `guvenli_oku` üç durumu ele alır: `int`, rakamsal `str` ve gerisi (`raise`). Eğer `raise` dalını unutup fonksiyonun sonuna düşseydin, dönüş örtük `None` olur ve `-> int` sözleşmesini ihlal ederdin. Bir sınır fonksiyonunun **her** yol için ya geçerli bir `T` döndürmesi ya da açıkça hata fırlatması gerekir — "sessizce düşmek" `Any`'den bile sinsi bir buga yol açar.
+
+**Kenar durum — `float`/`bool` tuzağı.** `isinstance(ham, int)` kontrolü `True`/`False` için de geçer (çünkü `bool`, `int`'in alt tipidir) ve `3.0` gibi bir `float` için geçmez. Ham veri bir sensörden `3.0` diye gelirse rakam olmasına rağmen `int` dalına girmez. Sınırda daraltırken hangi türleri kabul ettiğini bilinçli seçmelisin — daraltma "her makul şeyi kabul et" değil, "sözleşmeyi tam karşıla" demektir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -115,6 +143,10 @@ print(guvenli_oku("7"))     # 7
   hintOnFail={`isinstance(deger, int) ise return deger; isinstance(deger, str) and deger.isdigit() ise return int(deger); degilse raise ValueError(...)`}
   solution={`from typing import Any\n\ndef kesin_int(deger: Any) -> int:\n    if isinstance(deger, int):\n        return deger\n    if isinstance(deger, str) and deger.isdigit():\n        return int(deger)\n    raise ValueError(f"int'e cevrilemez: {deger!r}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot projesinde tipik durum: yıllar önce yazılmış, tipsiz bir C-benzeri `motor_driver.py` sürücü katmanın var; bir de yeni yazdığın, temiz tipli bir `control_loop.py` kontrol katmanın. Sürücüden gelen her şey (`pos = motor.read_encoder()`) örtük `Any`'dir — çünkü sürücünün tipi yok. Bu `Any`, kontrol döngüne sızarsa PID hesabındaki `hata = hedef - pos` işlemi sessizce `Any` olur ve mypy seni artık korumaz. Doğru gradual-typing hamlesi: sürücü sınırında bir **adaptör** yaz — `def enkoder_oku() -> int: return int(motor.read_encoder())` — ham `Any`'yi tam orada `int`'e daralt. Böylece UART/SPI'dan gelen güvenilmez veri "kirli oda"da kalır, kontrol döngün "boyalı oda" olarak temiz ve `mypy --strict` altında kalır. Gömülü kod tabanlarında tipleri hep aynı sırayla eklersin: önce donanım sürücüsünün **ince kabuğunu** tiple, sonra üstteki kontrol mantığını katılaştır.
+</Callout>
 
 ## 📝 Özet
 - **Gradual typing** → tipleri projeye parça parça ekle; bitmiş modülleri katılaştır, kalanı işaretli bırak.

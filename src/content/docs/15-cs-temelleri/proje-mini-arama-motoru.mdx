@@ -48,6 +48,21 @@ indeks[kelime][belge_id] += 1   # defaultdict ile
 ### Parça 3 — Skorlama + top-k (heap)
 Basit relevans: sorgudaki kelimelerin o belgedeki **toplam frekansı**. En yüksek skorlu k belgeyi `heapq.nlargest` ile alırız — hepsini sıralamaktan (`O(n log n)`) daha verimli (`O(n log k)`).
 
+### Neden bu yapılar? (tasarım gerekçesi)
+Her parçadaki seçim rastgele değil, bir maliyet hesabına dayanır:
+- **Ters indeks (`dict`-içinde-`dict`):** Sorgu kelimesini `O(1)`'de bulmak için. Alternatif — her sorguda tüm belgeleri taramak — `O(belge × kelime)`'dir; arama motorunun tüm varlık sebebi bu maliyetten kaçınmaktır.
+- **Durak kelimeler (`set`):** `k not in duraklar` üyelik testi `O(1)`. Liste olsaydı her kelime için `O(durak_sayısı)` olurdu.
+- **Skor tablosu (`defaultdict(int)`):** "anahtar var mı?" kontrolü olmadan doğrudan `+= frekans`.
+- **Top-k (`heap`):** k küçük, belge çok olduğunda `nlargest` (`O(n log k)`) tam sıralamadan (`O(n log n)`) belirgin biçimde hızlıdır.
+
+### Ham frekanstan daha akıllı skor: TF-IDF sezgisi
+Ham frekans yanıltıcı olabilir: neredeyse her belgede geçen bir kelime (ör. "veri") ayırt edici değildir. Gerçek arama motorları **TF-IDF** kullanır: bir kelimenin skoru o belgedeki frekansıyla (TF) **doğru**, o kelimenin geçtiği belge sayısıyla (IDF) **ters** orantılıdır — yani "nadir ama bu belgede sık geçen" kelime en değerlidir. Bu projede sadeliği korumak için ham frekans kullanıyoruz; ölçeklenince sıradaki doğal adım TF-IDF'tir.
+
+### Kenar durumları
+- **Boş sorgu / hiç eşleşme:** `ara` boş liste döndürmeli, çökmemeli (kodda `if not skor: return []`).
+- **Büyük/küçük harf ve noktalama:** `belirtecle` her şeyi küçük harfe indirip noktalamayı boşluğa çevirir; yoksa "Python" ile "python" ayrı kelime sayılırdı.
+- **Tek harfli gürültü:** `len(k) > 1` filtresi "a", "ı" gibi anlamsız belirteçleri eler.
+
 ## ▶️ Tam Çözüm
 
 <PyCell code={`import io
@@ -108,6 +123,7 @@ for belge_id, skor in ara(indeks, "python veri", k=3):
 3. **Ters indeks:** `indeks[kelime][belge_id] += 1` ile `kelime → {belge: frekans}` kurulur. `defaultdict` sayesinde "anahtar var mı?" kontrolü gerekmez.
 4. **Sorgu:** Sorgu kelimelerinin geçtiği belgeleri indeksten **doğrudan** (O(1)) buluruz; skorları frekansla toplarız. Hiç eşleşme yoksa boş döner.
 5. **Top-k (heap):** `heapq.nlargest(k, ...)` en yüksek skorlu k belgeyi verir — tüm belgeleri sıralamadan (`O(n log k)`). Sonuçta `d2` (Python iki kez) en üstte.
+6. **Kenar durumu — hiç eşleşme:** Sorgu hiçbir belgede geçmezse `skor` boş kalır; `if not skor: return []` sayesinde motor boş liste döndürür, `heapq.nlargest`'ı boş veriyle çağırıp saçmalamaz ya da çökmez. Gerçek arama motorlarında bu, "sonuç bulunamadı" durumudur.
 
 ## ✅ Kontrol Listesi
 - [ ] Belgeleri **akışla** (satır satır) mı okuyorsun, yoksa hepsini birden mi belleğe alıyorsun?
@@ -144,6 +160,10 @@ for belge_id, skor in ara(indeks, "python veri", k=3):
   hintOnFail={`top2 = heapq.nlargest(2, frekans.items(), key=lambda c: c[1]). items() (kelime, sayi) cifti verir; key ile sayiya gore en buyuk 2.`}
   solution={`import heapq\nfrom collections import defaultdict\nkelimeler = ["python", "veri", "python", "kod", "python", "veri"]\nfrekans = defaultdict(int)\nfor k in kelimeler:\n    frekans[k] += 1\ntop2 = heapq.nlargest(2, frekans.items(), key=lambda c: c[1])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı ters-indeks mimarisini bir robotun ya da üretim hattının **bakım/arıza kayıtları** üzerinde kurabilirsin: her bakım kaydını (belge) belirteçlere ayırıp `arıza_belirtisi/parça → kayıtlar` indeksini oluşturursun. Bir teknisyen "titreşim rulman" diye sorguladığında, geçmişte bu belirtilerin birlikte geçtiği en alakalı **top-k** vakayı `heapq.nlargest` ile anında getirirsin — binlerce kaydı baştan taramadan. Aynı fikir, bir aracın DTC (Diagnostic Trouble Code) geçmişini ya da telemetri olay günlüklerini indekslemek için de geçerlidir. `set` (O(1) üyelik), `dict` indeks (O(1) erişim) ve heap (verimli top-k) üçlüsü, kısıtlı kaynaklı bir kenar (edge) cihazında bile hızlı arıza teşhisini mümkün kılar.
+</Callout>
 
 ## 📝 Özet
 - Çalışan bir arama motoru çekirdeği kurdun: **ters indeks (hash table) → sorgu → skorlama → top-k (heap)**.

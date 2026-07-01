@@ -46,6 +46,15 @@ Tekrar eden veriyi daha az yer kaplayacak şekilde paketlemek (gzip, zstd...). D
 ### Atomik yazma
 Dosyayı doğrudan üzerine yazmak risklidir: yazma yarıda kesilirse (çökme, elektrik) dosya **bozuk** kalır. Atomik yöntem: **geçici dosyaya yaz → bittiğinde `os.replace` ile yeniden adlandır.** `replace` işletim sisteminde tek, bölünemez bir adımdır → ya tümüyle eski ya tümüyle yeni dosya görünür; arada bozuk hal olmaz.
 
+### Metin mi, ikili (binary) mi?
+Dosyayı `"w"`/`"r"` (metin) modunda açarsan Python, bytes ↔ str dönüşümünü encoding ile yapar ve satır sonlarını platforma göre çevirir. `"wb"`/`"rb"` (binary) modunda ise **ham bayt** okur/yazarsın — hiç dönüşüm yok. Resim, ses, Parquet, sıkıştırılmış dosya gibi ikili verileri **her zaman** binary modda aç; metin modunda açarsan encoding çevirisi veriyi sessizce bozar. Metin için encoding'i her zaman **açıkça** ver (`encoding="utf-8"`); varsayılana güvenme, platforma göre değişir.
+
+### Bayt sırası (endianness) ve şema
+İkili sayıları ham yazarken bayt sırası önemlidir: küçük-endian mı büyük-endian mı? Farklı makineler farklı sırayla yazabilir; bu yüzden ikili protokollerde sıra **anlaşmayla sabitlenir** (`struct` modülünde `<` little-endian, `>` big-endian). CSV/JSON gibi metin formatlarında bu sorun yoktur ama tip bilgisi de kaybolur (her şey string'e döner). Parquet/protobuf gibi formatlar hem tipi hem şemayı taşır — büyük ve uzun ömürlü veride bu yüzden tercih edilirler.
+
+### `fsync` neden şart? İşletim sistemi seni "kandırır"
+`f.write(...)` çağrısı veriyi genelde bir **işletim sistemi tamponuna** koyar; disk henüz yazılmamış olabilir. O anda elektrik kesilirse veri kaybolur. `os.fsync(fd)`, işletim sistemine "bunu **gerçekten** diske yaz, bitmeden dönme" der. Atomik yazmada `fsync` + `os.replace` ikilisi, "ya eski ya yeni, arada asla bozuk" garantisinin iki yarısıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import io, csv, json, hashlib
@@ -111,6 +120,7 @@ def atomik_yaz(yol, veri):
 3. **Streaming:** `DictReader` üzerinde `for satir in ...` döngüsü dosyayı **satır satır** verir — tüm dosyayı belleğe almadan filtreleriz; gigabaytlık veride bu şart.
 4. **Hash:** `sha256(...).hexdigest()` verinin parmak izini üretir. Tek bir boşluk eklediğimizde hash **tamamen** değişir → bütünlük kontrolünün neden işe yaradığını gösterir.
 5. **Atomik yazma (statik):** Önce geçici dosyaya yaz, `fsync` ile diske oturt, sonra `os.replace` ile tek adımda yerine koy → yarım/bozuk dosya hiç görünmez.
+6. **Neden `StringIO`?** Tarayıcıda (Pyodide) gerçek disk yok; `io.StringIO` belleği bir dosya gibi davrandırır, böylece `csv`/`json` kodları gerçek `open(...)` ile bire bir aynı çalışır. Gerçek projede tek fark, `io.StringIO(...)` yerine `open("dosya.csv", encoding="utf-8")` yazman olurdu — akıştaki (streaming) `for satir in ...` mantığı hiç değişmez.
 
 ## ⚠️ Sık Hatalar
 
@@ -136,6 +146,10 @@ def atomik_yaz(yol, veri):
   hintOnFail={`imza = hashlib.sha256(metin.encode("utf-8")).hexdigest(). Once encode ile baytlara cevir, sonra sha256, sonra hexdigest.`}
   solution={`import hashlib\nmetin = "merhaba"\nimza = hashlib.sha256(metin.encode("utf-8")).hexdigest()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun ya da ölçüm cihazının **kalibrasyon dosyası** (sensör ofsetleri, motor PID katsayıları) altın değerindedir: yazarken elektrik kesilir ve dosya yarım kalırsa cihaz bir daha düzgün açılamaz. Bu yüzden kalibrasyonu **atomik yazma** ile (geçici dosya → `fsync` → `os.replace`) güncellersin — "ya tümüyle eski ya tümüyle yeni" garantisi burada fiziksel güvenlik demektir. Yüksek frekanslı IMU/enkoder loglarını ise CSV yerine **Parquet** ile (sütunlu, sıkıştırılmış) yazmak diskten ve okuma süresinden büyük tasarruf sağlar; büyük logları **streaming** ile satır satır işler, hepsini belleğe almazsın. Firmware ya da konfigürasyonu seri hat üzerinden cihaza gönderirken de bir **checksum/hash** (ör. CRC ya da SHA-256) ile bütünlüğü doğrularsın: tek bir bozuk bayt bile motoru yanlış sürebilir.
+</Callout>
 
 ## 📝 Özet
 - **Format seçimi:** CSV (düz tablo, evrensel), JSON (iç içe, API/config), Parquet (büyük analitik, sütunlu+sıkıştırılmış), binary/pickle (sadece geçici kendi verin).

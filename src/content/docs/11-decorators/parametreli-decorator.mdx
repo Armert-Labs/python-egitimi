@@ -50,6 +50,12 @@ def selam():
 
 `@tekrarla(3)` önce `tekrarla(3)`'ü çalıştırır; bu bir decorator döndürür; o decorator `selam`'ı sarmalar. Yani `selam = tekrarla(3)(selam)`.
 
+Katları neden bu sırayla düşünmek gerektiğini netleştirelim:
+
+- **`@` her zaman "tek bir fonksiyon alan" bir şey bekler.** `@tekrarla` yazsaydın, Python `tekrarla`'yı doğrudan decorator sanıp `selam`'ı ona `fonk` diye geçirirdi — ama `tekrarla`'nın ilk parametresi `sayi`, `fonk` değil. Bu yüzden **önce çağırıp** (`tekrarla(3)`) gerçek decorator'ı üretmemiz, sonra `@`'in onu uygulaması gerekir. Parantez, "önce ayarı ver" demenin ta kendisidir.
+- **`sarmal`, iki farklı katmandan gelen değeri aynı anda hatırlar.** `sayi` en dış kattan (1. kat), `fonk` orta kattan (2. kat) closure ile taşınır. `sarmal` çağrıldığında her ikisine de erişebilir — çünkü her iç fonksiyon, kendini çevreleyen tüm kapsamları çantasında taşır (LEGB'deki "E" katmanının zincirlenmesi).
+- **Bir kat = bir sorumluluk.** 1. kat "ayar toplama", 2. kat "asıl fonksiyonu alma", 3. kat "her çağrıyı sarma". Bu ayrım kafa karıştırıcı görünse de, her katın tek bir işi olduğunu bilmek yazarken ve okurken yolunu bulmanı sağlar.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`def tekrarla(sayi):
@@ -85,6 +91,11 @@ print("Sonuç:", deger)`} />
 4. `kare` örneğinde `sayi = 2`'dir; fonksiyon 2 kez çalışır. `return sonuc` sayesinde **son** çağrının sonucu (`25`) geri döner.
 5. Özetle: parantezli `@tekrarla(3)`, parantezsiz `@zaman_olcer`'den farkı, ekstra bir "ayar yakalama" katıdır.
 
+Kenar durumlar ve profesyonel incelikler:
+- **Varsayılan ayarlı decorator.** `def tekrarla(sayi=1):` yazarsan `@tekrarla()` (boş parantez) da geçerli olur — ama `@tekrarla` (parantezsiz) hâlâ bozulur, çünkü o zaman `sayi` yerine fonksiyon geçer. "Hem parantezli hem parantezsiz çalışan" decorator yazmak ileri bir tekniktir ve genelde parametreyi `*, kez=3` gibi anahtar-kelime-zorunlu yaparak veya `if callable(sayi)` kontrolüyle çözülür.
+- **`sarmal`'a `@wraps` eklemeyi ihmal etme.** Bu derste basitlik için atlandı, ama gerçek parametreli decorator'larda 3. kattaki `sarmal`'ın başına `@wraps(fonk)` koyman gerekir; yoksa sarılan fonksiyonun adı/docstring'i kaybolur. Bunu bir sonraki `functools` dersinde göreceksin.
+- **`sonuc = None` neden var?** `tekrarla(0)` gibi `sayi=0` verilirse döngü hiç dönmez; `sonuc` önceden tanımlı olmasa `UnboundLocalError` alırdın. Canlı örnekteki `sonuc = None` bu kenar durumu güvene alır — küçük ama gerçek bir savunmacı programlama detayı.
+
 <Callout type="ipucu">
 Karıştırırsan şu kuralı hatırla: **Decorator'ın `@` yanında parantez varsa**, o decorator parametre alıyordur ve mutlaka üç katlıdır (ayar → fonksiyon → çağrı). **Parantez yoksa** iki katlıdır (fonksiyon → çağrı).
 </Callout>
@@ -109,6 +120,10 @@ Karıştırırsan şu kuralı hatırla: **Decorator'ın `@` yanında parantez va
   hintOnFail={`def carp_decorator(k): içinde def decorator(fonk): içinde def sarmal(*args, **kwargs): return fonk(*args, **kwargs) * k tanımla. Üç return: return sarmal, return decorator (ve dış fonksiyon decorator'ı döndürür).`}
   solution={`def carp_decorator(k):\n    def decorator(fonk):\n        def sarmal(*args, **kwargs):\n            return fonk(*args, **kwargs) * k\n        return sarmal\n    return decorator\n\n@carp_decorator(10)\ndef kimlik(n):\n    return n`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** UART/I2C üzerinden sensör okumak, doğası gereği kararsızdır — bir çerçeve (frame) bozuk gelir, checksum tutmaz, hat gürültülüdür. Tam bu dersteki `tekrarla(sayi)` kalıbı, `@yeniden_dene(kez=3)` adıyla bir sensör okuma fonksiyonunun etrafına sarıldığında, okuma başarısız olursa belirtilen sayıda otomatik tekrar dener. "Kaç kez denesin?" bir **ayardır**: hızlı bir enkoder için 2, gürültülü bir uzaklık sensörü için 5 verirsin — aynı decorator, farklı ayarlarla her sensöre uyar. Bu "ayarlanabilirlik" tam da parametreli decorator'ın (decorator fabrikası) varlık sebebidir: tek bir tekrar-deneme mantığını yazıp, her donanım kanalına farklı sabırla uygularsın. (Gerçek gömülü kodda denemeler arasına küçük bir bekleme koyarsın; bunu ilerideki `pratik-decoratorler` dersinde backoff olarak göreceksin.)
+</Callout>
 
 ## 📝 Özet
 - **Parametreli decorator** (decorator fabrikası), ayar alıp ona göre bir decorator üreten fonksiyondur.

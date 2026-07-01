@@ -48,6 +48,17 @@ def metin_mi(x: object) -> TypeIs[str]:
 
 Kural: Daraltıcı fonksiyon gerçekten "`T` olan = True" eşitliğini sağlıyorsa **`TypeIs`** seç (iki yönlü, daha güçlü). Sadece bir alt kümeyi işaretliyorsan (örn. "boş olmayan liste") `TypeGuard` kullan.
 
+**Neden ikisi ayrı var?** Bir örnek farkı netleştirir: "boş olmayan liste mi?" daraltıcısı `True` dönünce "dolu liste" olduğunu bilirsin, ama `False` dönünce liste **hâlâ bir listedir** (sadece boştur) — yani `False` tarafında "list değil" diyemezsin. Bu yüzden o daraltıcı `TypeGuard` olmalıdır (tek yön). Oysa "str mi?" daraltıcısı `False` dönünce değerin kesinlikle "str olmadığını" bilirsin — bu iki yönlü tam eşdeğerlik `TypeIs`'e uygundur. Kısaca: daraltılan tür, girdi türünün **tam** bir "şu-türdür/değildir" bölünmesiyse `TypeIs`; yalnızca bir **alt küme** işaretiyse `TypeGuard`.
+
+### Daraltmanın diğer yolları (isinstance tek araç değil)
+Denetleyici birçok kontrolü izler ve türü otomatik daraltır:
+
+- **`is None` / `is not None`:** `x: str | None` iken `if x is not None:` dalında `x` artık `str`.
+- **`==` ile Literal:** `if yon == "sol":` dalında `yon` `Literal["sol"]`'e daralır.
+- **`assert`:** `assert isinstance(x, int)` satırından sonra `x` tüm alt kapsamda `int` kabul edilir.
+- **truthiness:** `if liste:` dalında boş-olmama bilinir (ama tür değişmez, sadece değer bilgisi).
+- **erken çıkış:** `if x is None: return` deyip devam edersen, alttaki kod `x`'i daraltılmış (None olmayan) görür — buna "narrowing by early return" denir.
+
 ### assert_never ile exhaustiveness
 Bir `Literal` ya da sınıf kümesinin **tüm** durumlarını ele aldığından emin olmak istersin. `assert_never`, "buraya asla ulaşılmamalı" der; bir durumu unutursan denetleyici **derleme zamanında** uyarır:
 
@@ -101,6 +112,10 @@ print(isaret("sag"))`} />
 4. `isaret` içinde `"sol"` ve `"sag"` ele alınır → `Literal`'in tüm değerleri bitti.
 5. `assert_never(yon)` → eğer ileride `Literal`'e `"yukari"` eklersen, o dal işlenmediği için mypy bu satırda **derleme hatası** verir. Unutmayı imkânsız kılar.
 
+**Kenar durum — daraltma "unutulabilir".** Denetleyici daraltmayı bir değişkene **yeniden atama** yaparsan sıfırlar. `if isinstance(x, str): x = disari_don(x)` gibi bir satırda `x`'e yeni bir değer atarsan, daraltma bilgisi kaybolur ve `x` tekrar geniş tipe döner. Daraltma "o değişkenin o andaki değeri" hakkındadır; değeri değiştirirsen garanti bozulur.
+
+**Kenar durum — `assert_never` argümanı `Never` olmalı.** `assert_never(x)` yalnızca `x`'in tipi o noktada `Never` (tükenmiş, hiçbir olasılık kalmamış) ise **statik olarak** geçer. Eğer bir durumu ele almayı unuttuysan `x`'in tipi hâlâ o unutulan `Literal`/sınıf olur ve mypy "Argument has incompatible type" der. Yani hata mesajı sana **tam olarak hangi durumu** unuttuğunu söyler — bu, exhaustiveness'ın en pratik faydasıdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -125,6 +140,10 @@ print(isaret("sag"))`} />
   hintOnFail={`if isinstance(x, str): return len(x) ; sonra return x // 2 (else tarafinda x kesinlikle int)`}
   solution={`def ikiye_bol(x: int | str) -> int:\n    if isinstance(x, str):\n        return len(x)\n    return x // 2`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir CAN veri yolundan ya da UART hattından gelen mesajları işleyen bir düğüm (ROS node gibi) düşün: mesaj `HizKomutu | KonumKomutu | AcilDur` birleşiminden biri olabilir. Her gelen çerçeveyi `isinstance` ile daraltırsın — `HizKomutu` dalında güvenle `.hedef_hiz`'e, `AcilDur` dalında motoru kesmeye erişirsin; yanlış dalda olmayan bir alana dokunmaya kalkarsan denetleyici seni durdurur. Asıl kritik nokta `assert_never`: robota **yeni bir komut türü** (örn. `Kalibrasyon`) eklediğinde ve onu dispatch fonksiyonunda işlemeyi unuttuğunda, `assert_never` satırı derleme zamanında hata verir. Gömülü/gerçek-zamanlı sistemlerde "bir komut sessizce ele alınmadı" hatası sahada tehlikelidir (robot komuta yanıt vermez); exhaustiveness denetimi bu sınıf hatayı daha kodu çalıştırmadan imkânsız kılar. `TypeIs` ise "bu çerçeve geçerli bir hız komutu mu?" gibi kendi daraltıcı yardımcı fonksiyonlarını yazarken filtrelerinin hem doğru hem tip-bilgili olmasını sağlar.
+</Callout>
 
 ## 📝 Özet
 - **Type narrowing** → `isinstance` gibi kontrollerle geniş tipi adım adım kesin tipe indirir; denetleyici dalları takip eder.

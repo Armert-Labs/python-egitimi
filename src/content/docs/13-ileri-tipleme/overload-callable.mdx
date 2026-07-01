@@ -68,6 +68,20 @@ def kayit(fn: Callable[P, R]) -> Callable[P, R]:
 
 `P.args`/`P.kwargs` → "fn ne alıyorsa sarmal da aynısını alsın". `Concatenate[int, P]` ise imzanın **başına** ek parametre ekler (örn. ilk argümanı enjekte eden decorator'lar için).
 
+### @overload neden gövdesiz? (nasıl çalıştığını aç)
+Kafa karıştıran nokta şudur: `@overload`'lı satırlar **çalışma anında hiç kullanılmaz**. Onlar yalnızca denetleyiciye verilen bir "imza kataloğu"dur. Python bir çağrı yaptığında **her zaman** en alttaki, anotasyonsuz gerçek gövdeyi çalıştırır. Denetleyici ise çağrıyı görünce yukarıdaki overload'ları sırayla dener ve **ilk uyanı** seçip dönüş türünü ondan okur. Yani iki ayrı dünya vardır: çalışma dünyası (tek gövde) ve tip dünyası (çoklu imza). Bu yüzden overload satırlarının gövdesi `...`'tır — orada iş yapılmaz.
+
+**Sıra önemlidir:** Overload'lar yukarıdan aşağı denenir. Daha **dar** (özgül) imzayı üste, geniş olanı alta koy. `int` overload'ı `bool` overload'ından sonra gelmeli (çünkü `bool`, `int`'in alt türüdür); tersi sırada `bool` çağrıları yanlışlıkla `int` overload'ına düşer.
+
+### Callable'ın anatomisi ve kısayolları
+`Callable[[int, str], bool]` → "iki argüman (`int`, `str`) alıp `bool` döndüren fonksiyon". Köşeli parantezli ilk liste **parametre türleridir**, ikinci kısım dönüştür. Sık kullanılan biçimler:
+
+- `Callable[[], int]` → argümansız, `int` döndüren (örn. bir zamanlayıcı okuması).
+- `Callable[..., int]` → "**herhangi** imza ama `int` döndüren" — `...` parametreleri **unutur** (esneklik pahasına güvenlik kaybı).
+- Argümansız-dönüşsüz basit geri çağrı için `Callable[[Event], None]` gibi.
+
+`Callable[..., R]` ile `Callable[P, R]` arasındaki fark bu dersin can alıcı noktasıdır: birincisi imzayı siler, ikincisi korur.
+
 ## ▶️ Örnek
 
 <PyCell code={`from typing import overload, Callable, ParamSpec, TypeVar
@@ -107,6 +121,10 @@ print(topla(3, 4))     # once log, sonra 7`} />
 4. `sarmal(*args: P.args, **kwargs: P.kwargs)` → sarılan fonksiyonun imzasını **birebir** geçirir; `topla` (int, int)→int kalır.
 5. `topla(3, 4)` → önce log basılır, sonra `7` döner. `ParamSpec` sayesinde editör hâlâ iki int beklediğini bilir; `topla(3)` uyarı verirdi.
 
+**Kenar durum — overload uyuşmazsa denetleyici hata verir.** Eğer gerçek gövdenin davranışı ilan ettiğin overload'ları karşılamıyorsa (`iki_kat` bir yerde `None` döndürseydi ama `-> int` ilan etmişsen), mypy "overload imzası gövdeyle uyumsuz" der. Overload'lar bir söz verir; gövde o sözü tutmak zorundadır — imza kataloğu ile gerçek iş arasındaki tutarlılığı denetleyici zorlar.
+
+**Kenar durum — `Concatenate` ilk parametreyi enjekte eder.** `def f(fn: Callable[Concatenate[int, P], R]) -> Callable[P, R]` biçimi, sarılan fonksiyonun **ilk** argümanını decorator'ın kendisi doldurduğu (örn. bir bağlantı/context nesnesi enjekte eden) durumlar içindir. Dışarıdan çağıran o ilk parametreyi artık vermez; `ParamSpec` geri kalanı korur. Bu ileri bir kalıptır — burada sadece "böyle bir şey var" farkındalığı yeterli.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -131,6 +149,63 @@ print(topla(3, 4))     # once log, sonra 7`} />
   hintOnFail={`return f(deger) — f bir int alip int donduren fonksiyon, deger ona verilir`}
   solution={`from typing import Callable\n\ndef uygula(f: Callable[[int], int], deger: int) -> int:\n    return f(deger)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü ve robotik kodda sık ihtiyaç duyulan iki desen tam da bu dersin konusudur. Birincisi **geri çağrı (callback)**: bir zamanlayıcı ya da kesme (interrupt) kurarken "her tik'te şu fonksiyonu çağır" dersin — o fonksiyonun tipi `Callable[[float], None]` gibidir (örn. `dt` alıp durumu güncelleyen kontrol adımı). Fonksiyonu veri gibi geçirmeyi tiplemek, yanlış imzalı bir callback'i daha bağlarken yakalar. İkincisi **imza-koruyan decorator**: bir sensör okumasını `@yeniden_dene` (hata olursa 3 kez dene) veya `@zamanla` (süreyi ölç) ile sarmak istersin ama sarılan `oku(kanal: int) -> float` fonksiyonunun imzası **korunmalı** ki çağıran taraf hâlâ doğru argümanları versin. `ParamSpec` olmadan decorator imzayı silerdi ve `oku()` yanlış çağrılabilirdi. Aşağıdaki statik örnek, bir kontrol callback'inin ve imza-koruyan bir "yeniden dene" decorator'ının tiplenişini gösterir — donanım olmadığı için gerçek zamanlayıcı yerine düz çağrı kullanır.
+</Callout>
+
+<PyCell code={`from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+# --- Kontrol callback'i: dt alip yeni komut donduren fonksiyon tipi ---
+KontrolAdimi = Callable[[float], float]
+
+def dongu_calistir(adim: KontrolAdimi, dt: float, tekrar: int) -> list[float]:
+    ciktilar: list[float] = []
+    for _ in range(tekrar):
+        ciktilar.append(adim(dt))
+    return ciktilar
+
+# Basit bir orantisal (P) kontrolcu adimi
+hedef = 100.0
+konum = 0.0
+def p_adimi(dt: float) -> float:
+    global konum
+    hata = hedef - konum
+    komut = 0.5 * hata          # Kp = 0.5
+    konum += komut * dt         # basit entegrasyon (simulasyon)
+    return komut
+
+print("Komutlar:", [round(k, 2) for k in dongu_calistir(p_adimi, 1.0, 4)])
+
+# --- Imza-koruyan 'yeniden dene' decorator'i ---
+def yeniden_dene(kez: int) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def dekorator(fn: Callable[P, R]) -> Callable[P, R]:
+        def sarmal(*args: P.args, **kwargs: P.kwargs) -> R:
+            son_hata: Exception | None = None
+            for _ in range(kez):
+                try:
+                    return fn(*args, **kwargs)
+                except Exception as e:
+                    son_hata = e
+            raise son_hata  # type: ignore[misc]
+        return sarmal
+    return dekorator
+
+_sayac = {"n": 0}
+
+@yeniden_dene(3)
+def titrek_sensor(kanal: int) -> float:
+    # ilk iki cagride 'ariza', ucuncude basarili (simulasyon)
+    _sayac["n"] += 1
+    if _sayac["n"] < 3:
+        raise IOError("sensor yanit vermedi")
+    return 3.30
+
+# imza korundu: titrek_sensor hala (int) -> float gibi cagrilir
+print("Okuma:", titrek_sensor(0))   # 3.3 (2 basarisiz denemeden sonra)`} />
 
 ## 📝 Özet
 - **`@overload`** tek fonksiyona girdiye göre farklı dönüş imzaları verir; overload satırları `...` gövdelidir, gerçek iş en alttaki anotasyonsuz fonksiyondadır.

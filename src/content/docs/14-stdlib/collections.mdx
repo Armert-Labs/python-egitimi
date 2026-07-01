@@ -61,6 +61,25 @@ p = Nokta(3, 4)
 print(p.x, p.y)   # 3 4
 ```
 
+### Hangisini ne zaman? Hızlı karar rehberi
+- "Bir şeyleri **sayıyor** muyum?" → **Counter**
+- "Olmayan anahtara **otomatik değer** mi istiyorum (gruplama/sayaç)?" → **defaultdict**
+- "Listenin **başına/sonuna** sürekli ekleyip çıkarıyor muyum, ya da **son N elemanı** mı tutuyorum?" → **deque**
+- "Alanları **isimle** erişilen, küçük ve salt-okunur bir **kayıt** mı?" → **namedtuple**
+
+### `deque(maxlen=...)` — sabit boyutlu tampon (kaydırmalı pencere)
+`deque`'in en güçlü özelliği `maxlen`'dir. Kapasite dolunca bir uçtan ekleyince öbür uçtaki eleman **otomatik düşer**. Bu, "son 20 ölçümü tut" gibi **kaydırmalı pencere** (sliding window) mantığının tam karşılığıdır; bellek sabit kalır, sen elle eleman silmezsin:
+```
+from collections import deque
+pencere = deque(maxlen=3)
+for x in [1, 2, 3, 4, 5]:
+    pencere.append(x)
+print(pencere)   # deque([3, 4, 5]) — ilk ikisi düştü
+```
+
+### Counter aritmetiği ve `most_common()` sırası
+Counter'lar birbirine `+` ve `-` ile toplanıp çıkarılabilir, `&` (kesişim) ve `|` (birleşim) desteklenir. `most_common()` çoktan aza sıralar; eşit sayıda geçenlerin sırası **ekleniş sırasını** korur (Python 3.7+). Kritik fark: Counter'da **olmayan** bir anahtarı okumak `KeyError` değil `0` döndürür — bu, sayaç mantığını kolaylaştırır ama düz `dict`'ten farklı davranır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from collections import Counter, defaultdict, deque, namedtuple
@@ -91,7 +110,9 @@ print(o.ad, "->", o.puan)`} />
 1. `Counter(...)` listedeki her elemanı gezer ve bir sayaç dict'i kurar. `"muz"` üç kez geçtiği için değeri 3 olur. `most_common(1)` en sık geçen ilk elemanı `(eleman, sayı)` çifti olarak verir.
 2. `defaultdict(list)` → her yeni anahtar için otomatik `[]` üretir. `gruplar["e"].append("elma")` derken `"e"` daha önce yoksa Python önce `[]` koyar, sonra `append` çalışır. `KeyError` riski yok.
 3. `deque` ile `appendleft` başa, `append` sona ekler. `popleft()` baştaki elemanı çıkarıp döndürür; sıra mantığı (ilk giren ilk çıkar) tam burada işe yarar.
-4. `namedtuple("Ogrenci", [...])` yeni bir tuple "kalıbı" üretir. `o.ad` yazınca `o[0]` ile aynı değeri alırsın ama kod okuyan herkes ne olduğunu anlar.
+4. `namedtuple("Ogrenci", [...])` yeni bir tuple "kalıbı" üretir. `o.ad` yazınca `o[0]` ile aynı değeri alırsın ama kod okuyan herkes ne olduğunu anlar. Ek yetenekler: `o._asdict()` sözlüğe çevirir, `o._replace(puan=100)` değiştirilmiş **yeni** bir kopya döndürür (orijinal sabit kalır).
+5. `deque(maxlen=n)` kapasiteyi sabitler: dolduktan sonra `append` bir uçtan ekler, diğer uçtan **otomatik atar**. "Son N ölçüm" tamponu için idealdir; bellek büyümez.
+6. Kenar durumu (sık karışır): `Counter`'da olmayan anahtar `0` döndürür, ama `defaultdict`'te olmayan bir anahtarı **okumak** bile onu sözlüğe ekler (yan etki). Sadece varlığını kontrol edeceksen indeksleme yapma, `if anahtar in d:` kullan.
 
 ## ⚠️ Sık Hatalar
 
@@ -117,6 +138,10 @@ print(o.ad, "->", o.puan)`} />
   hintOnFail={`Counter(oylar).most_common(1) sana [('kedi', 3)] gibi bir liste verir. İlk elemanın ilk öğesini al: most_common(1)[0][0]`}
   solution={`from collections import Counter\noylar = ['kedi','kopek','kedi','kus','kedi','kopek']\nkazanan = Counter(oylar).most_common(1)[0][0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU'dan (ivmeölçer + jiroskop) saniyede yüzlerce ham örnek gelir ve veri gürültülüdür. `deque(maxlen=20)` ile son 20 örneği tutan bir **kaydırmalı pencere** kurarsın: her yeni örnekte en eski değer otomatik düşer, `sum(pencere)/len(pencere)` ile anlık **hareketli ortalama (moving average) filtresi** elde edersin — hem de sabit bellekle, kayan bir listeyi elle yönetmeden. Aynı refleks başka yerde de işe yarar: motor sürücüsünden gelen arıza kodlarını `Counter` ile sayıp "en sık hangi hata?" sorusunu bir satırda yanıtlar, gelen komutları `deque` ile FIFO kuyruğa (ilk giren ilk işlenir) alırsın. Kritik nokta: gerçek zamanlı kontrol döngüsünde `list.insert(0, x)` her çağrıda tüm diziyi kaydırdığı için O(n) gecikme yaratır ve döngü süresini (loop time) kararsız kılar; `deque.appendleft` O(1)'dir ve timing'i öngörülebilir tutar.
+</Callout>
 
 ## 📝 Özet
 - **defaultdict**: olmayan anahtar için otomatik boş değer (`list`, `int`, `set`). Gruplama ve sayma kodunu kısaltır.

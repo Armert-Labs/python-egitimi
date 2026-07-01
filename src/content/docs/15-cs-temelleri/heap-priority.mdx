@@ -43,6 +43,15 @@ Python'da ayrı bir "heap tipi" yoktur; `heapq` modülü **normal bir `list`'i**
 2. **Zamanlama (scheduling):** Görevleri "bir sonraki çalışma zamanına" göre çıkar. Heap'in tepesi hep "en yakın iş"tir.
 3. **Birleştirme (merge):** Birden çok **sıralı** listeyi tek sıralı akışta birleştir. `heapq.merge(...)` her listenin başını karşılaştırarak en küçüğü akıtır.
 
+### Heap içeriden: neden dizi, neden `O(log n)`?
+Heap aslında sıradan bir **liste** olarak saklanır ama zihinde bir ikili ağaçtır: `liste[0]` kök (en küçük), `liste[i]`'nin çocukları `liste[2i+1]` ve `liste[2i+2]`. Ekleme (`heappush`): elemanı sona koy, sonra ebeveyniyle karşılaştırıp gerekirse yukarı "kabart" (sift-up) — ağacın yüksekliği kadar, yani `O(log n)`. Çıkarma (`heappop`): kökü al, son elemanı köke taşı, çocuklarıyla karşılaştırıp aşağı "batır" (sift-down) — yine `O(log n)`. Her iki işlemde de yalnızca **tek bir dal** boyunca iner/çıkarsın; tüm ağacı gezmezsin. En küçüğe bakmak (`h[0]`) ise doğrudan kök olduğu için `O(1)`.
+
+### `heapify` neden `O(n)`, `O(n log n)` değil?
+Sezgi "n elemanı tek tek ekle = `n × log n`" der; ama `heapq.heapify` daha akıllıdır: yapraklardan başlayıp aşağıdan yukarı düzeltir. Alttaki düğümlerin çoğu çok az iner, matematik toplandığında sonuç `O(n)` çıkar. Elinde tüm veri baştan varsa `heapify`, tek tek `heappush`'tan hızlıdır.
+
+### Tuple neden öncelik sıralamasını çözer?
+Python tuple'ları **sözlük sırası** (lexicographic) ile karşılaştırır: önce ilk eleman, eşitse ikinci... `(oncelik, veri)` atınca heap yalnızca `oncelik`'e bakar. Ama öncelikler eşitse `veri`'yi karşılaştırmaya kalkar — `veri` karşılaştırılamayan bir nesneyse (ör. iki `dict`) `TypeError` fırlar. Çözüm: araya benzersiz artan bir sayaç koymak → `(oncelik, sayac, veri)`; sayaç asla eşit olmayacağı için `veri`'ye hiç sıra gelmez.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`import heapq
@@ -81,6 +90,7 @@ print("\\nbirlesik sirali:", list(heapq.merge(a, b)))`} />
 2. **Top-k:** `nlargest(3, ...)` tüm listeyi sıralamak yerine boyutu 3'lük bir heap tutar → büyük veride `O(n log k)` ile kazanır.
 3. **Öncelik kuyruğu:** Heap'e `(oncelik, gorev)` **tuple**'ı atıyoruz. Heap tuple'ları ilk elemana göre sıralar; küçük sayı önce çıkar → "yangını söndür" (1) ilk.
 4. **Merge:** `heapq.merge` zaten **sıralı** iki listeyi, başlarını karşılaştırarak tek sıralı akışa çevirir. Bellekte hepsini birden tutmadan akıtabilir (büyük dosyalarda kritik).
+5. **Heap tam sıralı değildir!** `h[0]` her zaman en küçüktür, ama `h`'nin geri kalanı sıralı **değildir** — sadece "her ebeveyn çocuğundan küçük" kuralı tutar. Baştan sona sıralı çıktı istiyorsan arka arkaya `heappop` yaparsın (örnekteki gibi). Heap'i olduğu gibi `print` edersen yarı-düzenli bir liste görürsün; bu bir hata değil, heap'in doğal hâlidir.
 
 <Callout type="ipucu">
 Öncelik kuyruğunda öğeyi `(oncelik, sayac, veri)` üçlüsü yapmak iyi bir alışkanlıktır. Araya artan bir `sayac` koyarsan, öncelikler eşit olduğunda heap `veri`'yi karşılaştırmaya çalışıp hata vermez — eşitlikte ekleme sırası belirler.
@@ -110,6 +120,10 @@ print("\\nbirlesik sirali:", list(heapq.merge(a, b)))`} />
   hintOnFail={`heapq.nlargest(k, veri) zaten buyukten kucuge sirali verir: top3 = heapq.nlargest(3, puanlar)`}
   solution={`import heapq\npuanlar = [42, 91, 53, 12, 88, 31, 75]\ntop3 = heapq.nlargest(3, puanlar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir gömülü sistemde ya da RTOS-benzeri bir görev zamanlayıcıda "sırada hangi iş var?" sorusunun cevabı **en yakın son teslim zamanına (deadline) sahip** iştir — tam bir öncelik kuyruğu. Görevleri `(sonraki_calisma_zamani, gorev)` tuple'ları hâlinde bir min-heap'te tutarsan, `heappop` sana her zaman **en acil** işi `O(log n)`'de verir; işi çalıştırıp bir sonraki periyodunu hesaplayıp tekrar `heappush` edersin — periyodik görev zamanlaması (rate-monotonic benzeri) tam böyle kurulur. Aynı yapı olay-güdümlü (event-driven) motor/servo simülasyonlarında "bir sonraki olay" kuyruğu, A* yol planlamada ise "açık düğümler" (open set) kümesi olarak karşına çıkar. Heap, "her an en öncelikliyi ucuza ver" gereken her gerçek-zaman kararının çekirdeğidir.
+</Callout>
 
 ## 📝 Özet
 - **Heap** "en küçüğü hep tepede tut" diyen ağaç yapısıdır; ekleme/çıkarma `O(log n)`, tepeye bakma `O(1)`.

@@ -27,6 +27,10 @@ Sınıfı katman katman kuracağız:
 4. **Descriptor ile validasyon**: koordinatların sayı olmasını zorlamak (alternatif: `__post_init__`).
 5. Kontrol listesi ile doğrulama.
 
+**Neden bu katmanlama?** Bir value object'in üç bağımsız güvenlik özelliği vardır ve her katman birini sağlar: (1) **immutability** (`frozen=True`) — nesne bir kez doğduktan sonra kimse içini bozamaz, bu yüzden paylaşmak güvenlidir ve hata ayıklamak kolaydır; (2) **değer eşitliği + hash sözleşmesi** — iki `(3,4)` her yerde aynı sayılır, `set`/`dict` içinde doğru çalışır; (3) **doğrulama** — geçersiz bir koordinat nesnenin içine hiç giremez. Sırayla ekliyoruz çünkü her katman bir öncekinin üstüne oturur: önce immutable iskelet, sonra davranış (operatörler), en sonra giriş kapısındaki bekçi (validasyon). Bu sıra, gerçek bir kütüphane tipi tasarlarken izlenen düşünce akışıdır.
+
+**`__hash__` sözleşmesinin önemi:** Mutable bir nesneyi hash'lemek felakettir — nesne bir `set` içindeyken değişirse hash'i değişir ve `set` onu bir daha **bulamaz** (görünmez bir kayıp). `frozen=True`'nun değeri tam da budur: değişmezliği garanti ettiği için hash'in ömür boyu sabit kalacağını da garanti eder. "Eşit nesnelerin hash'i eşit olmalı" kuralının diğer yarısı budur.
+
 ## ▶️ Parça 1-2-3: frozen dataclass + operatörler
 
 <PyCell code={`from dataclasses import dataclass
@@ -139,6 +143,10 @@ Pratikte küçük value object'lerde `@dataclass(frozen=True)` + `__post_init__`
   hintOnFail={`def __add__(self, o): return Vektor(self.x+o.x, self.y+o.y). def __mul__(self, s): return Vektor(self.x*s, self.y*s). def __abs__(self): return math.hypot(self.x, self.y).`}
   solution={`from dataclasses import dataclass\nimport math\n\n@dataclass(frozen=True)\nclass Vektor:\n    x: float\n    y: float\n    def __add__(self, o):\n        return Vektor(self.x + o.x, self.y + o.y)\n    def __mul__(self, skaler):\n        return Vektor(self.x * skaler, self.y * skaler)\n    def __abs__(self):\n        return math.hypot(self.x, self.y)\n\nv = Vektor(3, 4)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** `Vektor` bu track'in en "donanıma yakın" örneğidir; robotikte konum, hız, ivme ve kuvvet doğrudan 2B/3B vektörlerdir. `frozen=True` bir value object, bir yol planındaki (path planning) ara noktaları (waypoint) temsil etmek için idealdir: her nokta değişmez, güvenle paylaşılır ve `hash`'lenebilir olduğu için "ziyaret edilmiş grid hücreleri" gibi bir `set` içinde tutulabilir — A* / Dijkstra gibi algoritmaların tam ihtiyacı budur. Operatör aşırı yükleme sayesinde `hedef - konum` ile hata vektörünü (error), `birim * hiz` ile hız komutunu tek satırda yazarsın; `abs(v)` ise iki nokta arası mesafeyi (öklit normu) verir. Koordinat validasyonu (descriptor ya da `__post_init__`) ise sensör füzyonunda `NaN`/yanlış tip bir okumanın konum kestirimine sızmasını kaynağında engeller — kontrol matematiğine giren her sayının gerçekten sayı olduğundan emin olursun.
+</Callout>
 
 ## 📝 Özet
 - **`@dataclass(frozen=True)`** value object iskeletini bedava verir: `__init__`, `__repr__`, `__eq__`, **tutarlı `__hash__`**.

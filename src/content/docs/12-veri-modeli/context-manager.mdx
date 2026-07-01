@@ -40,6 +40,12 @@ Bir nesnenin `with` ile kullanılabilmesi için iki dunder metoda ihtiyacı vard
 - **`__enter__(self)`**: `with` bloğuna girerken çalışır. `as x` ifadesindeki `x`'e ne verileceğini **döndürür**.
 - **`__exit__(self, tip, deger, iz)`**: blok bitince çalışır — normal bitişte de, hata çıktığında da. Üç parametre çıkan hatanın bilgisidir (hata yoksa hepsi `None`).
 
+**`with`'in tam protokolü, adım adım:** `with ifade as x:` yazdığında Python (1) `ifade`'yi değerlendirip bir context manager nesnesi elde eder, (2) `nesne.__enter__()` çağırır ve dönen değeri `x`'e bağlar, (3) blok gövdesini çalıştırır, (4) blok **nasıl biterse bitsin** (normal bitiş, `return`, `break` veya exception) `nesne.__exit__(...)` çağırır. Kritik nokta: `__enter__`'in **döndürdüğü** değer `x` olur — bu çoğu zaman `self`'tir ama başka bir şey de olabilir (`open` bir dosya nesnesi döndürür).
+
+**`__exit__`'in dönüş değeri neden bu kadar önemli?** Blok içinde hata çıktıysa, `__exit__`'in dönüşü Python'a "bu hatayı ne yapayım?" der. **Yanlış** sayılan bir değer (`False`, `None`) → hata **dışarı iletilir** (normal davranış). **Doğru** bir değer (`True`) → hata **bastırılır**, sanki hiç olmamış gibi program `with`'ten sonra devam eder. Bu yüzden `return True` tehlikelidir: yanlışlıkla yazarsan gerçek hatalar sessizce kaybolur.
+
+**Birden çok kaynak:** `with A() as a, B() as b:` yazabilirsin; Python `a`'yı, sonra `b`'yi açar, çıkışta **ters sırada** (önce `b`, sonra `a`) kapatır — tıpkı iç içe bloklar gibi. Bu "önce açılan en son kapanır" (LIFO) kuralıdır ve kaynak bağımlılıklarında (önce portu aç, sonra oturumu aç) doğru temizlik sırasını garanti eder.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`class Zamanlayici:
@@ -76,6 +82,8 @@ except ZeroDivisionError:
 3. Blok bitince Python `__exit__(None, None, None)` çağırır (hata yok). `tip is None` doğru, "sorunsuz bitti" yazılır.
 4. İkinci blokta `1 / 0` `ZeroDivisionError` fırlatır. Python **hemen** `__exit__`'i çağırır; bu kez `tip`, `deger`, `iz` hatanın bilgileriyle dolu. "HATA ile bitti" yazılır.
 5. `__exit__` `False` döndürdüğü için hata **yutulmaz**, dışarı iletilir ve `except ZeroDivisionError` onu yakalar. `True` döndürseydik hata "yutulur", sanki hiç olmamış gibi devam ederdi.
+
+**Kenar durumu — `__enter__` içinde hata çıkarsa `__exit__` çağrılmaz:** Kaynak açma (`__enter__`) sırasında exception olursa Python henüz "girilmediğini" kabul eder ve `__exit__`'i **çağırmaz**. Bu yüzden `__enter__`'i mümkün olduğunca kısa ve tek adımlı tut; içeride birden fazla kaynak açıyorsan ve ikincisi patlarsa, ilkini elle kapatman gerekir. Ayrıca `__exit__` çalışırken **kendisi** bir hata fırlatırsa, o yeni hata orijinalin yerine geçebilir — temizlik kodunu sağlam yazmak önemlidir.
 
 <Callout type="ipucu">
 `__exit__` `True` döndürürse içerideki hata **bastırılır**. Bunu çok dikkatli kullan; çoğu zaman hatayı saklamak değil, kaynağı temizleyip hatayı dışarı bırakmak istersin. O yüzden `return False` (veya hiç `return` yazmamak, ki o da `None`/yalansıdır) güvenli varsayılandır.
@@ -130,6 +138,10 @@ except ValueError:
   hintOnFail={`def __enter__(self): print("kapi acildi"); return self. def __exit__(self, t, d, i): print("kapi kapandi"); return False. Sirayla: enter -> blok ici print -> exit calisir.`}
   solution={`class Kapi:\n    def __enter__(self):\n        print("kapi acildi")\n        return self\n    def __exit__(self, t, d, i):\n        print("kapi kapandi")\n        return False\n\nwith Kapi() as k:\n    print("iceri girildi")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Context manager, donanım güvenliğinin en güçlü yazılım aracıdır. Bir motor sürücüsünü `with MotorSurucu(pin) as m:` bloğuyla sarmalarsan, `__enter__` sürücüyü etkinleştirir (enable), `__exit__` ise blok **nasıl biterse bitsin** — kontrol döngüsünde bir `ZeroDivisionError` olsa, kullanıcı Ctrl+C yapsa, hatta beklenmedik bir exception fırlasa bile — motoru durdurup fren/serbest moduna alır. "Program çöktü ama motor hâlâ tam gazda dönüyor" kâbusunu ortadan kaldırır. Aynı garanti seri port (`__exit__`'te `close()`), GPIO hattı, bir I2C/SPI oturumu ya da bir ROS düğüm kaynağı için de geçerlidir. Gömülü sistemlerde altın kural: her `enable`'ın garantili bir `disable`'ı olmalı — `with` bunu dilin kendisine yaptırır.
+</Callout>
 
 ## 📝 Özet
 - **Context manager**: `with` ile kaynağı güvenle açıp kapatan yapı; kapatmayı unutma derdini bitirir.

@@ -41,6 +41,10 @@ print(n == Nokta(3, 4)) # True             -> __eq__ otomatik
 - **`slots=True`** (3.10+): `__dict__` yerine sabit `__slots__` kullanır; daha az bellek, biraz daha hızlı erişim.
 - **`__post_init__`**: `__init__` bittikten **sonra** otomatik çağrılır; doğrulama/türetilmiş alan hesaplama için ideal.
 
+**Perde arkasında ne olur?** `@dataclass` sihir değildir: sınıf tanımlanırken alan **anotasyonlarını** (`x: int`) okur, bunlardan bir `__init__` metninin kaynağını **string olarak üretip** derler ve sınıfa yapıştırır. Yani elle yazacağın kodun aynısını senin yerine yazar — çalışma anında ekstra maliyet yoktur. Bu yüzden alan **sırası** önemlidir: `__init__` parametreleri tanımlama sırasıyla dizilir ve tıpkı fonksiyonlarda olduğu gibi **varsayılanı olan alan, varsayılanı olmayandan sonra** gelmelidir; aksi halde `TypeError` alırsın.
+
+**`eq` ve `order` ayrı şeylerdir:** `@dataclass` varsayılan olarak `eq=True` ile `__eq__` üretir (alanları bir demet gibi karşılaştırır). Ama `<`, `>` gibi **sıralama** istiyorsan `order=True` eklemelisin; o zaman dataclass alanları soldan sağa demet gibi kıyaslar. `field(compare=False)` ile bir alanı eşitlik/sıralama dışında bırakabilirsin (ör. bir zaman damgasının kimliğe girmesini istemiyorsan).
+
 ## ▶️ Canlı Örnek: mutable default tuzağı ve çözümü
 
 <PyCell code={`from dataclasses import dataclass, field
@@ -123,6 +127,8 @@ print("dataclass alan:", dc.x)        # 1
 3. Değiştirilemez değer nesnesi (eşitlik + hash + güvenlik) → **`@dataclass(frozen=True)`**.
 4. Çok sayıda örnek üretilecek, bellek önemli → **`slots=True`** ekle.
 
+Bu karar merdiveninde yukarı çıktıkça "kısıt" artar ama güvenlik de artar. Pratik akış: önce sade `@dataclass` yaz; nesnenin değişmemesi gerektiğini fark edince `frozen=True` ekle; nesneyi `set`/`dict` anahtarı yapman gerektiğinde `frozen`'ın sana bedava verdiği hash'i kullan; profil sonucu bellek darboğazı görürsen `slots=True` at. Her adımı **bir gerekçeyle** ekle — "olur da lazım olur" diye baştan hepsini açma.
+
 ## 📖 Ne Zaman attrs / pydantic?
 - **`dataclass`** (stdlib): bağımlılık yok, basit veri sınıfları için yeterli. Varsayılan tercih.
 - **`attrs`**: dataclass'tan daha eski/güçlü; `__slots__`, validator'lar, converter'lar daha olgun. dataclass'ın kısıtlarına çarpınca düşün.
@@ -156,6 +162,10 @@ Pratik kural: **iç domain** (kendi kodunun ürettiği veri) → `dataclass`. **
   hintOnFail={`@dataclass(frozen=True) class Kullanici: ad: str; roller: list = field(default_factory=list, compare=False). compare=False olmazsa mutable liste hash'e girip TypeError verir.`}
   solution={`from dataclasses import dataclass, field\n\n@dataclass(frozen=True)\nclass Kullanici:\n    ad: str\n    roller: list = field(default_factory=list, compare=False)\n\nk = Kullanici('Ali')`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robotik yazılımında bir robotun anlık durumunu (`RobotDurumu`: konum, hız, batarya, mod) ya da bir sensör paketini modellemek için `@dataclass` neredeyse standarttır — `__init__`/`__repr__`/`__eq__`'ı bedava verir, log ve test okunur olur. Kalibrasyon sabitleri (`@dataclass(frozen=True)` ile tekerlek yarıçapı, dişli oranı, IMU ofsetleri) **değiştirilemez** olmalı; frozen bunu garanti eder ve bu sabitleri `dict` anahtarı ya da `set` üyesi yapabilmeni sağlar. `field(default_factory=list)` ise bir düğümün abone listesi gibi mutable alanlarda her örneğin kendi listesine sahip olmasını sağlar — sensör örnekleri arasında liste sızıntısını önler. Yüksek frekanslı döngüde milyonlarca örnek üreten bir kayıt/replay sisteminde `slots=True` belirgin bellek kazandırır.
+</Callout>
 
 ## 📝 Özet
 - `@dataclass` `__init__`/`__repr__`/`__eq__`'ı senin için üretir; az kod, doğru kalıp.

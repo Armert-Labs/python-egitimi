@@ -59,6 +59,17 @@ Pydantic tam da bunu yapar: alanın `list[int]` olduğunu görür, her elemanı 
 - **`cast(T, x)`** → çalışmada `x`'i aynen döndürür ama denetleyiciye "bunu `T` say" der. Hiçbir kontrol yapmaz, sadece statik görüşü değiştirir. Dikkatli kullan: yalan söylersen denetleyici de kanar.
 - **`reveal_type(x)`** → çalıştırmada yok; sadece `mypy`/`pyright` bunu görünce "şu an x'i `int` görüyorum" diye **rapor verir**. Hata ayıklama aracıdır.
 
+### Neden anotasyon zorlanmaz? (tasarım kararını aç)
+Bu bir hata değil, bilinçli bir tasarımdır. Python'un tip ipuçları **isteğe bağlı** (opt-in) olacak şekilde tasarlandı: her satırda tip kontrolü yapmak programı yavaşlatırdı ve dilin "hızlı yaz, esnek çalış" ruhuna aykırı olurdu. Bu yüzden anotasyonlar çalışma anında yalnızca **veri olarak** (`__annotations__` sözlüğü) durur; onları bir doğrulamaya çevirmek isteyen araçlar (pydantic, dataclass, attrs) bu veriyi okuyup **kendi** kontrolünü ekler. Yani "etiket" ile "bekçi" ayrı şeylerdir: dil etiketi koyar, araç bekçiyi kurar.
+
+### `__annotations__` neden bazen metin tutar?
+`from __future__ import annotations` etkinse ya da bir tip henüz tanımlanmamış bir sınıfa atıfta bulunuyorsa (ileri referans), anotasyon çalışma anında bir **metin** (`"int"`, `"Kisi"`) olarak saklanır — buna "lazy/string annotation" denir. `__annotations__`'a doğrudan bakarsan `str` görürsün. `get_type_hints` işte bu yüzden gereklidir: metinleri gerçek tip nesnelerine (`<class 'int'>`) **çözer**, doğru modül kapsamında değerlendirir. Ham `__annotations__` yerine `get_type_hints` kullanmanın asıl sebebi budur.
+
+### get_origin/get_args'ın kenar durumları
+- `get_origin(int)` → `None` (çünkü `int` bileşik değil, çıplak bir türdür). Bir tipin "generic mi çıplak mı" olduğunu böyle anlarsın.
+- `get_origin(int | str)` → `types.UnionType`; `get_args(int | str)` → `(int, str)`. Union'lar da parçalanabilir.
+- `get_args(list[int])[0]` → `int`. İç içe tiplerde (`list[dict[str, int]]`) parçalama özyinelemeli (recursive) yapılır: her parçayı tekrar `get_origin`/`get_args`'a sokarsın.
+
 ## ▶️ Örnek
 
 <PyCell code={`from typing import get_type_hints, get_origin, get_args
@@ -100,6 +111,10 @@ print(dogrula(Kisi, {"ad": "Ela", "yas": "9"}))   # False (yas str)`} />
 4. `dogrula` → `get_type_hints` ile beklenen tipleri çeker, her alanı `isinstance` ile **çalışma anında** denetler. İşte pydantic'in çekirdek fikri.
 5. `{"yas": "9"}` → `isinstance("9", int)` `False` olur; doğrulama `False` döner. Etiketi araç okuyup uyguladı.
 
+**Kenar durum — bileşik tiplerde `isinstance` çöker.** `dogrula` fonksiyonundaki `isinstance(deger, beklenen)`, `beklenen` çıplak bir tür (`int`, `str`) ise çalışır. Ama beklenen `list[int]` gibi bileşikse `isinstance(x, list[int])` **TypeError** fırlatır — `isinstance` parametreli generic kabul etmez. Gerçek bir doğrulayıcı (pydantic gibi) burada `get_origin`/`get_args` ile önce dış kabuğu (`list`) `isinstance` ile, sonra her elemanı iç türle (`int`) **özyinelemeli** denetler. Bu, oyuncak doğrulayıcının neden basit tiplerle sınırlı olduğunu açıklar.
+
+**Kenar durum — `get_type_hints` çalıştırılabilir olmalı.** Metin anotasyonları çözerken `get_type_hints`, adları ilgili modülün ad alanında **arar**. Eğer bir tip yalnızca `if TYPE_CHECKING:` altında import edilmişse çalışma anında bulunmaz ve `NameError` alırsın. Runtime'da tip okuyan kod, ihtiyaç duyduğu türlerin gerçekten import edilmiş olmasına dikkat etmelidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -124,6 +139,36 @@ print(dogrula(Kisi, {"ad": "Ela", "yas": "9"}))   # False (yas str)`} />
   hintOnFail={`return (get_origin(tip), get_args(tip)) — origin dis kabuk, args ic parcalar tuple olarak doner`}
   solution={`from typing import get_origin, get_args\n\ndef cikar_icerik(tip):\n    return (get_origin(tip), get_args(tip))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyiciden UART/seri hat üzerinden JSON telemetri geldiğini düşün: `{"sicaklik": 24.5, "nem": 60, "durum": "ok"}`. Bu veri `json.loads` ile çözülür ve türü **tamamen güvenilmezdir** — hattaki bir gürültü `sicaklik`'i `"24.5"` (metin) yapabilir, bir alan hiç gelmeyebilir. Fonksiyonuna `def isle(paket: Telemetri)` yazman bu veriyi **hiç doğrulamaz**; anotasyon sadece bir etikettir, seri porttan gelen baytları denetlemez. Doğru yaklaşım, tam da bu dersteki mini doğrulayıcı gibi, paketi sınırda `get_type_hints` + `isinstance` ile (ya da pydantic ile) denetleyip geçerse içeri almaktır. Gömülü sistemlerde bu kritiktir: doğrulanmamış bir `float` yerine gelen metin, PID hesabını ya da bir eşik karşılaştırmasını sessizce bozar. Aşağıdaki örnek, seri hattan gelen bir telemetri sözlüğünü anotasyonlara dayalı denetleyen küçük bir kapıyı gösterir.
+</Callout>
+
+<PyCell code={`from typing import get_type_hints
+
+class Telemetri:
+    sicaklik: float
+    nem: int
+    durum: str
+
+def telemetri_dogrula(veri: dict) -> tuple[bool, str]:
+    ipuclari = get_type_hints(Telemetri)
+    for alan, beklenen in ipuclari.items():
+        if alan not in veri:
+            return (False, f"eksik alan: {alan}")
+        deger = veri[alan]
+        # bool, int'in alt tipidir; sayisal alanlarda ayikla
+        if beklenen is int and isinstance(deger, bool):
+            return (False, f"{alan}: int bekleniyordu, bool geldi")
+        if not isinstance(deger, beklenen):
+            return (False, f"{alan}: {beklenen.__name__} bekleniyordu, "
+                           f"{type(deger).__name__} geldi")
+    return (True, "gecerli")
+
+# Seri hattan gelmis gibi ornek paketler
+print(telemetri_dogrula({"sicaklik": 24.5, "nem": 60, "durum": "ok"}))
+print(telemetri_dogrula({"sicaklik": "24.5", "nem": 60, "durum": "ok"}))  # sicaklik metin
+print(telemetri_dogrula({"sicaklik": 24.5, "durum": "ok"}))               # nem eksik`} />
 
 ## 📝 Özet
 - **Anotasyon ≠ çalışma-anı kontrolü:** `x: int` Python'u zorlamaz; sadece denetleyici için bir etikettir.

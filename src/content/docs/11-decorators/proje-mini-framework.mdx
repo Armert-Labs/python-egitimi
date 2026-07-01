@@ -103,6 +103,11 @@ print("Ad korundu mu?:", app.rotalar["/"].__name__)`} />
 4. `app.handle("/")` defterde `/` anahtarını bulur, fonksiyonu çağırır. `app.handle("/yok")` bulamaz → `404` döndürür.
 5. `wraps` sayesinde `app.rotalar["/"].__name__` hâlâ `"anasayfa"`.
 
+Bu mini framework'ün özündeki fikri iyice oturtalım:
+- **Kayıt "import yan etkisi" ile olur.** `@app.route("/")` satırları modül **yüklenirken** çalışır; dosya import edildiği anda `rotalar` defteri kendiliğinden dolar. Gerçek Flask/pytest/Click'in "sen sadece dekore et, gerisini biz hallederiz" hissi tam olarak budur — merkezi kod hiçbir fonksiyonu ismen bilmez, sadece deftere bakar.
+- **`route` neden `@wraps`'li bir `sarmal` döndürüyor?** Burada `sarmal` sadece asıl fonksiyonu çağırıp sonucu iletiyor; ama bu ekstra katman sana bir **kanca noktası** verir — ileride her isteğin öncesinde/sonrasında ortak iş (kimlik doğrulama, loglama, zaman ölçme) yapmak istersen kodu tam buraya eklersin. `@wraps` de kaydedilen sürümün adını/docstring'ini koruyarak hata izlerinde doğru handler adını görmeni sağlar.
+- **Dispatcher, kontrolü tersine çevirir (Inversion of Control).** Sen "bu istek gelince şunu çağır" diye tek tek `if/elif` yazmazsın; framework, gelen yola göre doğru fonksiyonu **defterden** seçer. Yeni bir yol eklemek, `handle`'a hiç dokunmadan yeni bir `@app.route(...)` fonksiyonu yazmak demektir — Open/Closed prensibinin canlı hâli.
+
 ## ✅ Kontrol Listesi
 - [ ] `App.__init__` boş bir `rotalar` sözlüğü kuruyor.
 - [ ] `route(yol)` parametreli bir decorator döndürüyor (üç katmanlı: `route` → `dekorator` → `sarmal`).
@@ -123,6 +128,10 @@ print("Ad korundu mu?:", app.rotalar["/"].__name__)`} />
 
 <Callout type="uyari">
 **Stacking sırasını karıştırmak.** `@app.route` ve bir middleware'i üst üste koyarken hangisinin dışta olduğuna dikkat et. `route` en üstteyse, **zaten sarılmış** (middleware'li) fonksiyonu kaydeder — istenen budur. Sırayı değiştirirsen middleware route'un dışına çıkar ve dispatch sırasında çalışmayabilir.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı `@app.route("/yol")` deseni, bir robotun **komut arayüzü** için birebir kullanılır. Seri porttan veya bir mesaj kuyruğundan gelen komutları (`"MOVE"`, `"STOP"`, `"CALIBRATE"`, `"STATUS"`) düşün: her komut handler'ını `@robot.command("MOVE")` ile bir `Robot` nesnesinin komut defterine kaydedersin, gelen paket `dispatch("MOVE", ...)` ile doğru fonksiyona yönlenir, tanımsız komut için "bilinmeyen komut" (bir tür 404) dönersin. Bu, elle yazılmış dev bir `if komut == "MOVE": ... elif komut == "STOP": ...` bloğunun temiz alternatifidir ve yeni bir komut eklemek merkezi dağıtıcıya dokunmadan, sadece yeni bir dekore fonksiyon yazmakla olur. Aynı mimari, bir mikrodenetleyici üstünde G-code satırlarını komutlara yönlendiren yorumlayıcıda, bir ROS düğümünün servis/topic handler kayıtlarında ve modüler cihaz sürücülerinde karşına çıkar. Middleware katmanı ise gerçek bir emniyet aracı olur: her komuttan önce çalışan bir `@yetki_denetle` veya `@acil_durdurma_kontrolu` middleware'i, tehlikeli komutları handler'a hiç ulaşmadan eleyebilir.
 </Callout>
 
 ## 📝 Özet

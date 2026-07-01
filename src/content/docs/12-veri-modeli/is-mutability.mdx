@@ -33,6 +33,12 @@ a is b   # False -> ayri iki liste (farkli id)
 
 Bu ayrım kritiktir çünkü iki değişken aynı **mutable** nesneye bağlıysa (`b = a`), birinden yapılan değişiklik diğerinde de görünür — kopya almadın, sadece aynı nesneye ikinci bir etiket astın.
 
+**Değişken bir "kutu" değil, bir "etikettir".** Python'da `a = [1, 2, 3]` yazınca `a` değeri **içermez**; bellekteki bir listeye takılmış bir isim etiketidir. `b = a` yeni bir liste **kopyalamaz**, aynı listeye ikinci bir etiket asar. Bu zihinsel model (isimler nesnelere bağlanır, nesneler isimlerin içinde durmaz) `is`/`==` ve tüm mutable tuzaklarını tek başına açıklar.
+
+**Immutable'lar neden güvenle paylaşılır?** `int`, `str`, `tuple` değiştirilemediği için ikisinin aynı nesneye bağlı olması sorun **yaratmaz** — kimse onu yerinde bozamaz. Bu yüzden Python performans için küçük tamsayıları (yaklaşık -5 ile 256 arası) ve bazı kısa metinleri **önbelleğe alıp** paylaşır; `a = 100; b = 100` yazınca `a is b` bazen `True` çıkabilir. Bu bir optimizasyondur, güvenilecek bir kural **değildir** — tam da bu yüzden değer eşitliğinde `is` değil `==` kullanılır.
+
+**`id()` ve kimlik:** `id(x)` bir nesnenin ömrü boyunca sabit, benzersiz kimliğidir (CPython'da bellek adresi). `x is y` aslında `id(x) == id(y)` demektir. Ama bir nesne ölünce `id`'si **yeniden kullanılabilir**; o yüzden farklı zamanlarda alınmış `id`'leri karşılaştırmak yanıltıcıdır.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`a = [1, 2, 3]
@@ -57,6 +63,8 @@ print("sayi:", sayi, "| ayni:", ayni)   # 6 | 5`} />
 2. `c = a` bir kopya **almaz**; `c` ile `a` aynı listeyi gösterir. `a is c` True.
 3. `c.append(99)` listeyi **yerinde** değiştirir. `a` da aynı listeyi gösterdiği için `a` da `[1,2,3,99]` olur. İşte sessiz tuzak: değiştirmek istemediğin `a` bozuldu.
 4. `sayi = 5; ayni = sayi` → ikisi aynı `5`'i gösterir. Ama `int` immutable'dır: `sayi + 1` mevcut `5`'i değiştirmez, **yeni** bir `6` üretir ve `sayi`'yı ona bağlar. `ayni` hâlâ `5`. Mutable'da yaşanan tuzak burada **yaşanmaz**.
+
+**Kenar durumu — fonksiyona argüman geçmek de "etiket paylaşmaktır":** `def ekle(liste): liste.append(1)` fonksiyonuna bir liste verirsen fonksiyon **senin** listeni değiştirir; çünkü parametre, aynı nesneye asılan yeni bir etikettir. Ama `def artir(x): x = x + 1` bir tamsayıya hiçbir şey yapmaz — içeride yeni bir nesne üretip yerel etikete bağlar, dışarıdaki değişmez. "Python değeri mi referansı mı geçer?" sorusunun cevabı budur: **her zaman nesneye olan bağı geçer**; sonuç, nesnenin mutable mı immutable mı olduğuna bağlıdır.
 
 ## 📖 Kopyalama: copy vs deepcopy
 Gerçek bir kopya istiyorsan kopyalama yapmalısın:
@@ -125,6 +133,10 @@ print("sepet ici:", sepet.listele())      # ['elma', 'armut'] -> etkilenmedi!`} 
   hintOnFail={`return copy.deepcopy(kaynak) yaz. copy.copy (sig) yetmez cunku ic listeler paylasilir.`}
   solution={`import copy\n\ndef guvenli_kopya(kaynak):\n    return copy.deepcopy(kaynak)\n\norijinal = [[1, 2], [3, 4]]\nkopya = guvenli_kopya(orijinal)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu tuzak, çok görevli (multi-thread) kontrol yazılımında en sinsi hataların kaynağıdır. Bir sensör okuma döngüsünün doldurduğu `olcumler` listesini, filtreleme yapan başka bir göreve `b = a` mantığıyla verirsen ikisi **aynı** tampona bakar; okuma döngüsü listeyi güncellerken filtre yarı-yazılmış veriyi okur (race condition). Doğrusu: veriyi görev sınırında `list(olcumler)` ya da `copy.deepcopy` ile **savunmacı kopyalayarak** geçmek — her görev kendi anlık görüntüsüyle çalışır. Bir de klasik hata: bir sensör sürücüsünde `def __init__(self, kalibrasyon=[])` yazmak; tüm sürücü örnekleri **aynı** kalibrasyon listesini paylaşır ve bir sensörün kalibrasyonu diğerine sızar. `None` varsayılanı + `if kalibrasyon is None: kalibrasyon = []` bu felaketi önler.
+</Callout>
 
 ## 📝 Özet
 - `==` içeriği (`__eq__`), `is` kimliği (`id`) karşılaştırır. `is`'i yalnız `None` gibi tekil nesnelerde kullan.

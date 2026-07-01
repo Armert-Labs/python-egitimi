@@ -57,6 +57,15 @@ Her program biter bitmez bir **çıkış kodu** döner: `0` = başarı, `0 dış
 ### Pipe deadlock
 İki programı boru ile bağlarken (`Popen` + `PIPE`), çıktıyı okumadan beklerseniz **tampon dolar** ve iki taraf da birbirini bekler — kilitlenme. Çözüm: `subprocess.run(..., capture_output=True)` veya `proc.communicate()` kullan; bunlar boruyu güvenle boşaltır.
 
+### `run`'a yararlı ek parametreler
+- **`cwd=...`** → komutu belirli bir klasörde çalıştır (o an bulunduğun dizine bağlı kalma).
+- **`env=...`** → alt sürece özel ortam değişkenleri geçir (örn. bir aygıt yolu, bir API anahtarı). Vermezsen mevcut ortam miras alınır.
+- **`input="metin"`** → alt sürecin standart girişine (stdin) veri besle; `text=True` ile birlikte kullanılır.
+- **`timeout=...`** → asla bitmeyen bir komuta karşı sigortadır; süre dolunca süreç durdurulur ve `TimeoutExpired` fırlar.
+
+### `run` mu `Popen` mı?
+`subprocess.run(...)` çoğu iş için doğru seçimdir: komutu başlatır, **bitmesini bekler**, sonucu tek nesnede verir. `Popen` ise alt süreci başlatıp **beklemeden devam etmen** gerektiğinde (arka planda bir servis çalıştırmak, çıktıyı satır satır canlı okumak, uzun süreci sonradan durdurmak) kullanılır. Basit "çalıştır ve sonucu al" için `run`, akış/yaşam döngüsü kontrolü için `Popen`.
+
 ## ▶️ Güvenli vs Tehlikeli (STATİK)
 
 ```python
@@ -102,6 +111,7 @@ except FileNotFoundError:
 3. `check=True` → program `0 dışı` kodla biterse `CalledProcessError` fırlatır; sessiz başarısızlığı önler.
 4. `timeout=10` → komut takılırsa 10 saniyede durdurulur; `TimeoutExpired` yakalanır.
 5. `shell=True` **yok** → enjeksiyon imkânsız. Mecbur kalırsan `shlex.quote` ile kaçır.
+6. Kenar durumu: `check=True`, komutun **çalıştırılamaması** (örn. program PATH'te yok) ile **çalışıp hata koduyla bitmesi** farklı hatalardır. İlki `FileNotFoundError`, ikincisi `CalledProcessError` fırlatır — ikisini ayrı `except` ile yakala ki "araç kurulu değil" ile "araç çalıştı ama başarısız oldu" durumlarını karıştırma. Ayrıca `capture_output=True` verdiğinde çıktı belleğe toplanır; **gigabaytlarca** çıktı üreten bir komutta bu belleği doldurur — o durumda `Popen` ile akışı satır satır oku.
 
 <Callout type="ipucu" title="Pro Mod: graceful shutdown">
 Uzun süren bir alt süreci nazikçe durdurmak için önce **SIGTERM** (kibarca "işini topla") gönder, biraz bekle, hâlâ bitmemişse **SIGKILL** (zorla):
@@ -148,6 +158,10 @@ except subprocess.TimeoutExpired:
   hintOnFail={`parcalar = shlex.split(komut) yaz. shlex.split tirnaklari dogru yorumlayip guvenli liste uretir; bu listeyi subprocess.run'a verirsin.`}
   solution={`import shlex\nkomut = 'git commit -m "ilk"'\nparcalar = shlex.split(komut)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot bilgisayarı (host) sık sık **dış donanım araçlarını** çağırır: mikrodenetleyiciye firmware yüklemek için `esptool`/`avrdude`, kameradan görüntü almak için `ffmpeg`, CAN hattını dinlemek için `candump`, ROS düğümü başlatmak için `ros2 run`. Bunları Python'dan `subprocess.run(["esptool", "--port", port, "write_flash", "0x0", firmware])` gibi **liste** hâlinde çağırırsın. Kritik nokta: `port` veya dosya yolu çoğu zaman bir config dosyasından ya da kullanıcı arayüzünden gelir; `shell=True` ile `f"esptool --port {port}"` yazarsan ve biri `port` alanına `"/dev/ttyUSB0; rm -rf /"` girerse shell ikinci komutu da çalıştırır — sahadaki cihazı ele geçirir. Liste verdiğinde bu imkânsızdır. Bir de `timeout` her zaman koy: firmware yükleme takılırsa `TimeoutExpired` ile kurtulur, robotun başlatma dizisi sonsuza kadar donmaz. Uzun süren bir alt süreci (örn. bir kayıt işlemi) durdururken önce `SIGTERM` gönderip veriyi kaydetme fırsatı vermek, ancak sonra `SIGKILL`'e geçmek gömülü sistemlerde veri bütünlüğü için önemlidir.
+</Callout>
 
 ## 📝 Özet
 - Komutu **liste** olarak ver, `shell=True` **kullanma** — shell injection açığı budur.

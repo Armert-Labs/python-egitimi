@@ -38,6 +38,8 @@ class Sayan:
 
 `@Sayan` ile süslenen fonksiyon artık bir `Sayan` örneğidir. Her çağrıda `__call__` çalışır, `sayac` artar. Durum nesnenin içinde kalıcıdır.
 
+Fonksiyon-tabanlı decorator'la kıyaslayınca farkı görürsün: orada durumu (`sayac`) closure'da tutar ve değiştirmek için `nonlocal sayac` yazman gerekirdi. Sınıfta ise durum `self.sayac`'tır — `nonlocal` yok, doğrudan atarsın; ayrıca durumu dışarıdan okuyabilir/sıfırlayabilirsin (`selamla.sayac = 0`). Yani "durum tutan decorator" istiyorsan sınıf, closure'a göre daha okunur ve introspection'a daha açıktır. Buna karşılık en büyük bedeli, aşağıda göreceğin **metotlara uygulama** (`__get__`) inceliğidir.
+
 ### 2) `functools.wraps` ile kimliği koruma
 Sınıf-tabanlı decorator'da da sarmalanan fonksiyonun adı/docstring'i kaybolur. `functools.update_wrapper(self, fonk)` ile kopyalarsın (fonksiyon decorator'larındaki `@wraps`'in sınıf karşılığı).
 
@@ -103,6 +105,12 @@ print(metin())   # kalin(koseli(metin)) -> **[selam]**`} />
 4. **Stacking:** `@kalin @koseli def metin` → `metin = kalin(koseli(metin))`. En alttaki (`@koseli`) önce uygulanır (fonksiyona en yakın), en üstteki (`@kalin`) en son sarar.
 5. Çağrıda ters yön: `kalin`'in sarmalı en dışta olduğu için **önce** o çalışır, içeride `koseli`, en içte gerçek `metin`. Sonuç dıştan içe okunur: `**` + (`[` + `selam` + `]`) + `**` = `**[selam]**`.
 
+İki zamanı ayrı düşün, karışıklık biter:
+- **Uygulama zamanı (tanım anında, bir kez):** `@A @B def f` satırları alttan yukarı işlenir → `f = A(B(f))`. Önce `B` sarar, sonra `A`. Bu, hangi sarmalın "iç", hangisinin "dış" olduğunu belirler.
+- **Çağrı zamanı (her `f()` çağrısında):** Kontrol dıştan içe akar → `A`'nın sarmalı başlar, içinde `B`'nin sarmalı, en içte gerçek `f`; sonra değerler ters yönde geri döner. Bir soğan gibi: dışını en önce açar, çekirdeğe iner, sonra dışarı çıkarsın.
+
+Bu ayrım pratikte davranışı belirler: `@cache` `@retry`'ın dışındaysa, başarılı sonuç bir kez cache'lenince retry bir daha hiç tetiklenmez; sıralamayı ters çevirirsen her cache-isabetinde bile retry döngüsü kurulur. Yani "hangisi dışta?" sorusu estetik değil, işlevseldir.
+
 <Callout type="ipucu">
 Sırayı hatırlamanın kolay yolu: decorator'ları **yukarıdan aşağı oku, sarma için**; **çağrı zincirini de yukarıdan aşağı oku**. En üstteki decorator dış kabuktur — paketi en dıştan açarsın.
 </Callout>
@@ -127,6 +135,10 @@ Sırayı hatırlamanın kolay yolu: decorator'ları **yukarıdan aşağı oku, s
   hintOnFail={`__call__ içinde önce self.adet += 1 yaz, sonra return self.fonk(*args, **kwargs) ile gerçek fonksiyonu çağırıp sonucu döndür.`}
   solution={`class Cagrilan:\n    def __init__(self, fonk):\n        self.fonk = fonk\n        self.adet = 0\n    def __call__(self, *args, **kwargs):\n        self.adet += 1\n        return self.fonk(*args, **kwargs)\n\n@Cagrilan\ndef topla(a, b):\n    return a + b`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor sürücüsüne kaç komut gönderdiğini, watchdog'un kaç kez tetiklendiğini veya bir sensörden ardışık kaç okuma hatası geldiğini saymak istediğinde, durum tutan `__call__`'lı bir class-decorator biçilmiş kaftandır — sayaç fonksiyonun içinde değil, **decorator nesnesinde** yaşar, böylece ana kontrol kodunu kirletmezsin. Örneğin `@ArizaSayaci` ile sardığın `oku_mesafe()` fonksiyonu, ardışık hata sayısını `.ardisik_hata` alanında tutar; bu sayı bir eşiği aşınca güvenli-duruş (fail-safe) tetikleyebilirsin. Stacking sırası ise burada gerçek bir emniyet meselesidir: bir aktüatör komut hattında `@aralik_denetle` (limit clamp) **en dışta**, `@logla` ortada, `@gonder` en içte olmalı — böylece limit ihlali daha komut sürücüye ulaşmadan elenir. Sırayı ters kurarsan tehlikeli bir açı komutu önce loglanıp gönderilir, sonra denetlenir; gömülü sistemde bu sıralama hatası donanım hasarı demektir.
+</Callout>
 
 ## 📝 Özet
 - **`__call__`** metodu bir sınıf örneğini fonksiyon gibi çağrılabilir yapar; class-based decorator'ın kalbidir.

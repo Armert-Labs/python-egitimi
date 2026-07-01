@@ -47,6 +47,22 @@ for paket, gereksinimler in graf.items():
 ### Parça 3 — Kahn döngüsü + döngü tespiti
 Gereksinimi 0 olanlar kuyruğa girer; biri çözülünce ona bağlı paketlerin sayacı azalır, 0'a düşen kuyruğa eklenir. Sonunda herkes sıraya girmediyse döngü vardır.
 
+### Neden bu yapılar? (tasarım gerekçesi)
+- **Graf (`dict`):** paket → gereksinimleri, `O(1)` erişim.
+- **`gelen` (dict sayaç):** her paketin kaç gereksinimi kaldığını `O(1)` günceller — Kahn'ın motoru budur.
+- **`cikan` (`defaultdict(list)`):** "bir paket çözülünce kimlerin sayacı düşecek?" — ters yön kenar listesi. Bu olmadan her adımda tüm grafı taramak gerekirdi.
+- **İşlem kuyruğu (`deque`):** çözülmeye hazır paketleri `popleft` ile `O(1)` alır.
+
+Toplam karmaşıklık `O(V + E)`'dir: her paket (V) ve her bağımlılık kenarı (E) tam bir kez işlenir. Bir build sisteminin binlerce pakette bile anında çözüm üretmesinin sebebi budur.
+
+### Neden `sorted` — kararlılık (determinism)
+Aynı bağımlılık grafı birden çok geçerli sıraya sahip olabilir (birbirine bağlı olmayan paketler herhangi bir sırada gelebilir). `sorted` eklemek, aynı girdinin **her çalıştırmada aynı** çıktıyı vermesini sağlar. Bu, testlerin kararlı olması, günlüklerin (log) karşılaştırılabilmesi ve "bende çalışıyordu" tuzağından kaçınmak için önemlidir — gerçek build sistemleri de tekrarlanabilir (reproducible) çıktıyı hedefler.
+
+### Kenar durumları
+- **Bilinmeyen bağımlılık:** Grafta olmayan bir pakete bağımlılık, sessizce yok sayılmak yerine `ValueError` ile erkenden yakalanır.
+- **Bağımsız paketler:** Hiçbir şeye bağımlı olmayanların hepsi baştan kuyruğa girer; aralarındaki sıra `sorted` ile belirlenir.
+- **Kendine bağımlılık (`a → a`):** En küçük döngüdür; `gelen[a]` hiçbir zaman 0 olamaz, döngü tespiti bunu da yakalar.
+
 ## ▶️ Tam Çözüm
 
 <PyCell code={`from collections import deque, defaultdict
@@ -106,6 +122,7 @@ except ValueError as hata:
 3. **Çözüm akışı:** `requests` çözülünce `web` ve `db`'nin sayacı 0'a düşer → kuyruğa girerler; ikisi de çözülünce `uygulama`'nın sayacı 0 olur. Sonuç: `requests → db → web → uygulama` (alfabetik kararlı sıra).
 4. **Döngü:** `a→b→c→a` grafında hiçbir paketin gelen derecesi hiç 0 olmaz → kuyruk baştan boş, sıraya kimse giremez → `ValueError` ile "Çözülemeyenler" raporlanır.
 5. **`sorted(...)`** kullanımı sırayı **kararlı/tekrarlanabilir** (deterministic) kılar; aynı girdi hep aynı çıktıyı verir — testler ve günlükler için önemli.
+6. **Karmaşıklık:** Her paket ve her bağımlılık kenarı tam bir kez işlendiği için toplam maliyet `O(V + E)`'dir (V paket, E bağımlılık sayısı). Bu doğrusal maliyet, `pip`/`npm` gibi araçların binlerce paketlik bir grafı gözle görülür gecikme olmadan çözebilmesinin nedenidir.
 
 ## ✅ Kontrol Listesi
 - [ ] Bağımlılıkları `{paket: [gereksinimler]}` yönüyle doğru modelledin mi?
@@ -138,6 +155,10 @@ except ValueError as hata:
   hintOnFail={`gelen dereceler: core=0, lib=1, app=1. Once core (gelen=0), sonra lib, sonra app. Kahn: gelen=0 olani al, bagimlilarin sayacini dusur.`}
   solution={`from collections import deque, defaultdict\ngraf = {"app": ["lib"], "lib": ["core"], "core": []}\ngelen = {p: 0 for p in graf}\ncikan = defaultdict(list)\nfor paket, gers in graf.items():\n    for g in gers:\n        cikan[g].append(paket)\n        gelen[paket] += 1\nkuyruk = deque(p for p in graf if gelen[p] == 0)\nsira = []\nwhile kuyruk:\n    p = kuyruk.popleft()\n    sira.append(p)\n    for b in cikan[p]:\n        gelen[b] -= 1\n        if gelen[b] == 0:\n            kuyruk.append(b)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu bağımlılık çözücünün birebir aynısı, karmaşık bir robotun ya da üretim hücresinin **güvenli başlatma/kapatma sırasını** üretmek için kullanılır. Alt sistemlerin katı bir bağımlılık zinciri vardır: güç dağıtımı hazır olmadan sürücüler enerjilenemez, IMU kalibre olmadan sensör füzyonu başlayamaz, acil-durdurma (E-stop) devresi doğrulanmadan hiçbir aktüatör hareket edemez. Bu ilişkileri `{alt_sistem: [ön_koşullar]}` grafıyla modelleyip topolojik sıralamayla **doğru boot sırasını** çıkarırsın. Grafta bir **döngü** (A, B'yi bekliyor; B de A'yı) oluşursa sistem asla güvenli duruma gelemez — çözücünün `ValueError`'ı bu ölümcül "deadlock"u robot enerjilenmeden, kağıt üzerinde yakalar. `sorted` ile kararlı sıra ise her açılışın **aynı ve tekrarlanabilir** olmasını sağlar; güvenlik-kritik sistemlerde bu, sertifikasyon ve hata ayıklama için şarttır.
+</Callout>
 
 ## 📝 Özet
 - Gerçek bir araç yazdın: bağımlılıkları **topolojik sıralama** ile doğru kurulum sırasına çeviren mini build sistemi — `pip`/`npm`/`make` mantığı.

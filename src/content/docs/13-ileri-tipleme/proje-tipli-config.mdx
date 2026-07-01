@@ -31,6 +31,17 @@ Bu projede gerçek bir araç inşa edeceğiz: bir **konfigürasyon yükleyici** 
 - `config_yukle(ham: dict) -> AppConfig` → doğrulayan kapı fonksiyonu.
 - `Dogrulanabilir(Protocol)` → "doğrula() metodu olan herhangi bir kaynak" (genişletilebilirlik için).
 
+### Mimari fikir: "kirli dışarısı, temiz içerisi"
+Bu projenin kalbindeki desen, profesyonel yazılımda **parse, don't validate** (ayrıştır, sadece doğrulama) diye bilinir. Fark inceliklidir ama önemlidir:
+
+- **Sadece doğrulamak:** `ham`'ın geçerli olduğunu kontrol edip yine `ham`'ı (belirsiz `dict`) kullanmaya devam etmek. Her erişimde tekrar "acaba doğru mu?" endişesi kalır.
+- **Ayrıştırmak:** `ham`'ı kapıda denetleyip çıkışta **tipli** bir `AppConfig` üretmek. Kapıdan sonra tür bilgisi kesindir; `cfg["port"]`'un `int` olduğunu denetleyici garanti eder, bir daha kontrol etmezsin.
+
+Bu yüzden `config_yukle` sadece `bool` (geçerli mi?) değil, **tipli config** döndürür. Belirsizliği tek bir noktaya (kapıya) hapsedersin; kod tabanının geri kalanı temiz tiplerle çalışır. Bu, `Any`'yi sınırda daraltma dersinin somut bir uygulamasıdır.
+
+### Neden şema tek kaynakta (TypedDict)?
+Alan listesini iki yere yazsaydın (bir kez TypedDict'te, bir kez elle `if "ad" in ham` kontrolünde) biri değişince diğeri bayatlardı. `get_type_hints(AppConfig)` şemayı **tek kaynaktan** okur: yeni bir alan eklersen doğrulama otomatik onu da kapsar. "Tek doğruluk kaynağı" (single source of truth) ilkesi budur.
+
 ## ▶️ Kod
 
 <PyCell code={`from typing import TypedDict, Literal, get_type_hints
@@ -92,6 +103,10 @@ for kotu in [
 5. **Diğer alanlar** → `isinstance(deger, beklenen)` ile doğrulanır.
 6. Tüm kontroller geçince `ham`'ı `AppConfig` olarak döndürürüz. Tek `# type: ignore[return-value]` gerekçelidir: runtime'da kanıtladık.
 
+**Neden `# type: ignore` burada meşru?** Denetleyici `ham`'ın sıradan bir `dict` olduğunu bilir, `AppConfig` olduğunu **statik olarak kanıtlayamaz** — çünkü doğrulamayı çalışma anında yaptık. Bu, dersin başındaki "gerekçeli ignore" kuralının tam örneğidir: satırın yanındaki `# runtime'da dogrulandi` yorumu, gelecekte "bunu neden sustutduk?" sorusunun cevabını orada tutar. Kod dışı bir kanıt (runtime kontrolü) olduğu için ignore burada bir kaçış değil, bilinçli bir köprüdür.
+
+**Kenar durum — `continue` neden Literal dalında?** `ortam` alanını denetledikten sonra `continue` deriz; çünkü döngünün altındaki `isinstance` kontrolü Literal için geçersizdir (`isinstance(x, Literal[...])` çöker). `continue` olmadan `ortam` değeri o `isinstance` satırına düşer ve `TypeError` alırsın. Her alan türü için doğru denetim yolunu seçmek kritiktir.
+
 ## ✅ Kontrol Listesi
 - [ ] `AppConfig` TypedDict tüm alanları ve tiplerini içeriyor.
 - [ ] `Ortam` bir `Literal` ve `GECERLI_ORTAMLAR` ile tutarlı.
@@ -128,6 +143,10 @@ Doğrulayıcı kapıdan sonra editör `cfg["ortam"]`'ın `Literal["dev","prod"]`
   hintOnFail={`ipuclari = get_type_hints(sema); return [k for k in ipuclari if k not in ham]`}
   solution={`from typing import TypedDict, get_type_hints\n\nclass Sema(TypedDict):\n    a: int\n    b: str\n\ndef gerekli_alanlar(sema, ham: dict) -> list[str]:\n    ipuclari = get_type_hints(sema)\n    return [k for k in ipuclari if k not in ham]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu config yükleyici deseni, bir robotun/gömülü cihazın açılışta okuduğu **parametre dosyası** için birebir kullanılır. Düşün: bir motor sürücüsü başlarken `robot.yaml`'dan PID kazançlarını (`kp: float`, `ki: float`, `kd: float`), seri port hızını (`baud: int`), ve çalışma modunu (`mod: Literal["manuel", "otonom", "kalibrasyon"]`) okur. Bu değerler dış dünyadan (dosya, `os.environ`) gelir ve **güvenilmezdir** — yanlış bir `baud` değeri seri haberleşmeyi bozar, negatif bir `kp` kontrol döngüsünü kararsız (osilasyona giden) hale getirir. Config'i tam da bu projedeki gibi bir kapıdan geçirmek — anahtar var mı, tip doğru mu, mod izinli değerlerden biri mi — cihazın **hatalı parametreyle başlamasını** engeller. Gömülü sistemde bir buçuk saatlik saha hatası yerine, açılışta net bir "eksik/geçersiz parametre" mesajı almak paha biçilmezdir. `bool`/`int` tuzağı da burada gerçektir: bir röle bayrağı (`aktif: bool`) ile bir sayaç (`periyot: int`) alanını karıştırmamak için bool'u ayrıca elemek gerekir.
+</Callout>
 
 ## 📝 Özet
 - Bir **config yükleyici**, dış dünyadan gelen ham veriyi içeride güvenli kullanılan tipli nesneye çeviren **kapı**dır.

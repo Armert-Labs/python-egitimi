@@ -50,6 +50,15 @@ Ağ protokolünde **her zaman `!` veya `>`** kullan; aksi halde farklı makinele
 ### memoryview: sıfır-kopya
 `memoryview(b)` bir bytes/array'in **bellek görünümünü** verir. Dilim alırsan (`mv[4:8]`) **yeni kopya oluşmaz**, sadece aynı belleğe pencere açılır. Büyük tamponlarda kritik.
 
+### `calcsize` ve hizalama (padding) tuzağı
+Bir formatın kaç bayt olduğunu `struct.calcsize(format)` söyler. Ama dikkat: **native** modda (`<`/`>`/`!` yazmazsan) derleyici alanları hizalamak için araya **dolgu (padding) baytları** ekleyebilir; `calcsize("BI")` native modda 8 (araya 3 dolgu), ağ modunda `calcsize("!BI")` ise 5 çıkar. Ağ/dosya formatı çözerken **her zaman** açık endianness (`<`, `>`, `!`) kullan — hem sıra sabitlenir hem dolgu kaldırılır, byte sayısı tahmin edilebilir olur.
+
+### Çok kayıtlı veri: `iter_unpack`
+Bir tamponda aynı formatta **arka arkaya** kayıtlar varsa (örn. 100 tane 3-eksenli ölçüm), her birini elle dilimlemek yerine `struct.iter_unpack(format, buffer)` kullanırsın: her turda bir kaydı çözen bir üretici (generator) döndürür, döngüyle gezersin.
+
+### `bytes` mi `bytearray` mi?
+`bytes` **değiştirilemez** (immutable), `bytearray` **değiştirilebilir**. Gelen bir paketi yerinde düzenleyecek (bir alanı güncelleyecek) veya parça parça dolduracaksan `bytearray` kullan; `memoryview`, `bytearray` üzerinde yazmaya da izin verir.
+
 ## ▶️ Canlı Örnek: struct pack/unpack + endianness
 
 <PyCell code={`import struct
@@ -93,6 +102,7 @@ print("Degisti   :", sayilar.tolist())   # [999, 20, 30, 40, 50]`} />
 3. Endianness örneğinde aynı 4 bayt `>I` ile `1`, `<I` ile `16777216` okunur — sıra hayati.
 4. `array.array("i", ...)` → her sayı ham 4 bayt; Python list'i gibi nesne başına ek bellek harcamaz.
 5. `memoryview(...)[1:4]` → kopya **oluşturmaz**, aynı belleğe pencere açar. `mv[0] = 999` asıl diziyi değiştirir; çünkü ortak bellek.
+6. Kenar durumu: `unpack`, formatın beklediği bayt sayısıyla verilen tamponun **tam** uyuşmasını ister; eksik/fazla bayt `struct.error` fırlatır. Seri porttan veri okurken paketler **parça parça** gelebilir, bu yüzden önce yeterli bayt biriktiğini kontrol et (`len(buffer) >= struct.calcsize(fmt)`), sonra çöz. İşaretli (`h`, `i`) ve işaretsiz (`H`, `I`) tipleri karıştırma: `-1` bir int16'yı `H` ile okursan `65535` görürsün.
 
 ## ⚠️ Sık Hatalar
 
@@ -122,6 +132,10 @@ Sayısal **hesap** (toplama, çarpma, istatistik) gerekiyorsa `array` yerine `nu
   hintOnFail={`ham = struct.pack("!I", 258) yaz (big-endian unsigned int). Sonra geri = struct.unpack("!I", ham)[0]. unpack her zaman tuple dondurur, [0] ile al.`}
   solution={`import struct\nham = struct.pack("!I", 258)\ngeri = struct.unpack("!I", ham)[0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu ders gömülü dünyanın tam kalbidir. Bir MPU-6050 IMU'dan I2C/SPI üzerinden gelen ham ivme verisi, register'larda **big-endian işaretli 16-bit** (`>h`) sayılardır: `ax, ay, az, gx, gy, gz = struct.unpack(">hhhhhh", ham14bayt[0:12])` ile altı ekseni tek satırda çözer, sonra hassasiyet ölçeğine (LSB/g) bölerek fiziksel birime çevirirsin. UART üzerinden gelen özel bir telemetri paketini (`[başlık][sürüm][uzunluk][veri][sağlama]`) `struct` ile parse eder, endianness'ı `!` (network byte order) ile sabitlersin — yoksa little-endian bir STM32 ile big-endian bir işlemci arasında `1` sayısı `16777216` okunur ve tüm veri çöp olur. `array` mikrodenetleyiciden gelen binlerce örneği list'e göre çok daha az RAM'le tutar; `memoryview` ise büyük bir DMA tamponunun bir bölümünü **kopyalamadan** parse etmeni sağlar — sınırlı bellekli ve sıkı zamanlı sistemlerde bu sıfır-kopya kazancı doğrudan örnekleme hızına yansır. Sensörden ham baytları okurken en sık hata: paketin **tamamı** gelmeden `unpack` çağırmak; önce `len(buffer) >= struct.calcsize(fmt)` kontrolü şart.
+</Callout>
 
 ## 📝 Özet
 - **`struct`**: sayı ↔ bayt. `pack`/`unpack` ile ağ/dosya başlıklarını çöz; format harfleri tipi belirler.

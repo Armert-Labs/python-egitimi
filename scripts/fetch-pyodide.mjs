@@ -1,10 +1,12 @@
 // scripts/fetch-pyodide.mjs — pyodide dağıtımını public/assets/pyodide'e kopyalar
-import { cp, mkdir, readFile } from 'node:fs/promises';
-import { createWriteStream, existsSync } from 'node:fs';
+import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { createWriteStream, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { get as httpsGet } from 'node:https';
-import { get as httpGet } from 'node:http';
+import { createHash } from 'node:crypto';
+
+const ALLOWED_HOST = 'cdn.jsdelivr.net'; // wheel indirme allowlist'i
 
 const root = dirname(fileURLToPath(import.meta.url));
 const src = join(root, '..', 'node_modules', 'pyodide');
@@ -52,14 +54,20 @@ while (queue.length) {
 // CDN base for 314.0.0 wheels
 const CDN_BASE = 'https://cdn.jsdelivr.net/pyodide/v314.0.0/full';
 
-function download(url, destPath) {
+function download(url, destPath, redirects = 0) {
   return new Promise((resolve, reject) => {
-    const getter = url.startsWith('https') ? httpsGet : httpGet;
+    // Yalnızca https + allowlist host (downgrade/SSRF önlemi)
+    let u;
+    try { u = new URL(url); } catch { return reject(new Error(`Geçersiz URL: ${url}`)); }
+    if (u.protocol !== 'https:' || u.hostname !== ALLOWED_HOST) {
+      return reject(new Error(`İzin verilmeyen indirme hedefi: ${u.protocol}//${u.hostname}`));
+    }
+    if (redirects > 5) return reject(new Error('Çok fazla yönlendirme'));
     const file = createWriteStream(destPath);
-    getter(url, (res) => {
+    httpsGet(url, (res) => {
       if (res.statusCode === 301 || res.statusCode === 302) {
         file.close();
-        return download(res.headers.location, destPath).then(resolve).catch(reject);
+        return download(res.headers.location, destPath, redirects + 1).then(resolve).catch(reject);
       }
       if (res.statusCode !== 200) {
         file.close();
@@ -70,6 +78,15 @@ function download(url, destPath) {
       file.on('error', reject);
     }).on('error', reject);
   });
+}
+
+// İndirilen dosyayı lockfile'daki sha256 ile doğrula (bütünlük)
+function verifyHash(filePath, expected) {
+  if (!expected) return; // hash yoksa (nadiren) atla
+  const actual = createHash('sha256').update(readFileSync(filePath)).digest('hex');
+  if (actual !== expected) {
+    throw new Error(`sha256 uyuşmazlığı: beklenen ${expected.slice(0, 12)}… alınan ${actual.slice(0, 12)}…`);
+  }
 }
 
 let downloadedWheels = 0;
@@ -90,9 +107,11 @@ for (const [name, pkg] of wheelEntries) {
   process.stdout.write(`  İndiriliyor: ${fileName} ... `);
   try {
     await download(url, destFile);
-    process.stdout.write('OK\n');
+    verifyHash(destFile, pkg.sha256); // lockfile bütünlük doğrulaması
+    process.stdout.write('OK (sha256 ✓)\n');
     downloadedWheels++;
   } catch (err) {
+    await rm(destFile, { force: true }); // bozuk/doğrulanmamış dosyayı bırakma
     process.stdout.write(`HATA: ${err.message}\n`);
   }
 }

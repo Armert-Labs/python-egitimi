@@ -99,6 +99,7 @@ export default defineConfig({
       components: {
         SiteTitle: './src/components/starlight/SiteTitle.astro',
         Hero: './src/components/starlight/Hero.astro',
+        Footer: './src/components/starlight/Footer.astro',
       },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/MertcanMert' },

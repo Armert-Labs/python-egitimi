@@ -27,6 +27,10 @@ PyQt/PySide6'nın temel parçaları:
 - **`.connect()`**: sinyali bir yuvaya **bağlama** — `buton.clicked.connect(fonksiyon)`.
 - **`app.exec()`**: olay döngüsünü başlatır (Tkinter'daki `mainloop()` gibi).
 
+**Signal/slot neden `command=`'dan güçlü?** Tkinter'ın `command=`'ı bir butona **tek** bir fonksiyon bağlar ve veri taşımaz. Qt'nin sinyalleri ise (1) **çoktan-çoğa** bağlanabilir: bir sinyali birden çok yuvaya bağlarsın (tek tıklama → hem kaydet hem günlükle), aynı yuvayı birden çok sinyale de bağlayabilirsin; (2) **veri taşır**: `pyqtSignal(int)` gibi tipli sinyaller yayınlarken değer gönderebilir (`self.ilerleme.emit(42)`), yuva bu değeri parametre olarak alır; (3) **gevşek bağlıdır**: sinyali yayınlayan, kimin dinlediğini bilmez — yayıncı ile dinleyici birbirinden habersizdir. Bu üç özellik, signal/slot'u bir **Observer deseni** uygulaması yapar.
+
+**Kendi sinyalini tanımlama:** Yerleşik `clicked` dışında kendi sinyallerini de yaratabilirsin — bir `QObject` alt sınıfında `bittiSinyali = pyqtSignal(str)` gibi. Bu, arka plandaki bir işin "bitti" haberini arayüze taşımanın standart yoludur (threading dersinde kritik olacak).
+
 PyShade ile bağlama Tkinter'dan biraz farklı yazılır:
 
 | Tkinter | PyQt / PySide6 |
@@ -123,8 +127,13 @@ clicked.emit()`} />
 2. **Pencere + yerleşim:** `QWidget()` pencere, `QVBoxLayout()` içindeki widget'ları alt alta dizer.
 3. **Widget'lar:** `QLabel(...)` ve `QPushButton(...)` oluştur.
 4. **Bağla:** `buton.clicked.connect(butona_tiklandi)` — `clicked` sinyalini fonksiyona bağlar (parantezsiz).
-5. **Ekle:** `yerlesim.addWidget(...)` ile her widget'ı yerleşime koy, `pencere.setLayout(...)` ile uygula.
-6. **Göster + başlat:** `pencere.show()` pencereyi açar, `app.exec()` olay döngüsünü çalıştırır.
+5. **Ekle:** `yerlesim.addWidget(...)` ile her widget'ı yerleşime koy, `pencere.setLayout(...)` ile uygula. Qt'de yerleşim widget'tan **ayrı** bir nesnedir; önce layout kurulur, widget'lar ona eklenir, sonra layout pencereye atanır.
+6. **Göster + başlat:** `pencere.show()` pencereyi açar, `app.exec()` olay döngüsünü çalıştırır. `sys.exit(app.exec())` deyimi, döngü bittiğinde programın çıkış kodunu işletim sistemine düzgün iletir.
+
+Kenar durumları:
+- **`QApplication` en başta, tek olmalı.** Herhangi bir widget yaratmadan önce `app = QApplication(sys.argv)` çalışmalı; yoksa "QWidget: Must construct a QApplication before a QWidget" hatası alırsın. Bir süreçte tek `QApplication` olur.
+- **`connect` parantezsiz.** `buton.clicked.connect(fn)` — `fn()` değil. Parantez koyarsan fonksiyon hemen çalışır, dönüş değeri (genelde `None`) bağlanır, buton ölü kalır.
+- **PyQt5 vs PySide6.** İkisi neredeyse aynıdır; en görünür fark PyQt'de sinyalin `pyqtSignal`, PySide'da `Signal` olarak adlandırılmasıdır. Öğrendiğin mantık her ikisinde de geçerli.
 
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):** PyQt Python ile birlikte gelmez, kurman gerekir:
@@ -176,6 +185,10 @@ def ekrani_temizle():
 
 temizle.connect(ekrani_temizle)
 temizle.emit()`} />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Qt'nin signal/slot mekanizması, **ROS'un (Robot Operating System) topic/publisher/subscriber** modeliyle şaşırtıcı ölçüde aynı fikirdir — sadece biri tek süreç içinde, öteki ağ üstünde çalışır. Bir IMU düğümü veriyi bir topic'e **publish** eder; onu dinleyen kontrol düğümü ve loglama düğümü **subscribe** olur. Qt'de bunun karşılığı: bir sensör okuyucu nesne `veriGeldi = pyqtSignal(float)` yayınlar; buna bağlı bir yuva grafiği günceller, başka bir yuva değeri kaydeder, üçüncüsü eşik aşımında alarm verir — **bir sinyal, çok yuva**. Tipli sinyaller (`pyqtSignal(float)`) tam da sensör örneklerini (voltaj, açı, sıcaklık) taşımak içindir. Ve yayıncının dinleyicileri tanımaması (gevşek bağlama), tıpkı ROS'ta bir sürücünün hangi düğümlerin kendisini dinlediğini bilmemesi gibidir. Bu deseni burada kavrarsan, robotik middleware'e geçtiğinde zemini hazır bulursun.
+</Callout>
 
 ## 📝 Özet
 - **PyQt5 / PySide6:** Tkinter'dan daha zengin, modern görünümlü GUI kütüphaneleri

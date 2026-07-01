@@ -24,6 +24,8 @@ Async kazımanın üç temel kavramı:
 - **asyncio.gather:** Birçok async görevi **tek seferde** başlatıp hepsinin bitmesini bekler. Yüzlerce isteği aynı anda uçurmanın yoludur.
 - **asyncio.Semaphore(n):** "Aynı anda en fazla `n` istek" sınırı. Bu olmadan 10.000 isteği birden açarsan hem kendi makineni hem hedef sunucuyu çökertirsin. Semaphore, saygılı kazımanın frenidir.
 
+Kritik sezgi: olay döngüsü (event loop) **tek iş parçacığında** çalışır; paralellik illüzyonu, görevlerin `await` noktalarında **gönüllü olarak** sıra vermesinden doğar. Bunun iki sonucu var. Birincisi, döngü içinde **bloklayan** bir çağrı (senkron `time.sleep`, ağır bir hesap ya da senkron `requests.get`) tüm döngüyü dondurur — asyncio dünyasında bunun yerine `await asyncio.sleep(...)` kullanılır. İkincisi, `gather(..., return_exceptions=True)` verirsen bir görevin hatası diğerlerini düşürmez; hata **sonuç listesinde** nesne olarak döner. Ayrıca `httpx.AsyncClient`'ın kendi bağlantı havuzu limitleri vardır (`limits=...`); Semaphore'la bu havuz limitini uyumlu tutmak hem istemciyi hem sunucuyu korur.
+
 `httpx` modern ve `requests`'e benzer bir API sunar; hem senkron hem async çalışır. `aiohttp` daha eski ama yaygın bir async istemcidir.
 
 <Callout type="ipucu">
@@ -129,6 +131,10 @@ print("toplam tur sayisi:", -(-len(sayfalar) // es_zaman_limit))  # yukari yuvar
   hintOnFail={`Liste dilimleme: [ogeler[i:i + n] for i in range(0, len(ogeler), n)]`}
   solution={`def parcala(ogeler, n):\n    return [ogeler[i:i + n] for i in range(0, len(ogeler), n)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** async/await'in özü — "beklerken başka işe geç" — gömülü dünyada **non-blocking (bloklamayan) I/O** ve **cooperative scheduling** olarak yaşar. Tek çekirdekli bir MCU on farklı sensörü sırayla bloklayarak beklerse (her `read()`'te durursa) kontrol döngüsü tıkanır; bunun yerine her sensör bir durum makinesi olur, "veri hazır mı?" diye bakıp hazır değilse sıradakine geçer — tıpkı olay döngüsünün `await`'te başka göreve geçmesi gibi. `Semaphore(n)` ise **paylaşılan kaynağı** korur: aynı anda yalnız `n` görevin paylaşılan SPI/I2C hattını ya da sınırlı güç bütçesini kullanmasına izin verirsin. "CPU-bound işi olay döngüsünde çalıştırma" uyarısının donanım karşılığı da nettir: gerçek-zamanlı bir kontrol döngüsünü ağır bir FFT hesabıyla bloklarsan tüm zamanlama (timing) kayar.
+</Callout>
 
 ## 📝 Özet
 - Senkron kazıma yavaştır çünkü her istekte **boş bekler**; async bu beklemeyi paralelleştirir

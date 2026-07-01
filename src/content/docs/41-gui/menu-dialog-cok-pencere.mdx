@@ -28,6 +28,12 @@ Tek pencerelik oyuncak örnekten **gerçek uygulama mimarisine** geçeceksin. Ü
 - **Modal dialog:** Açıkken arkadaki pencereyi kilitler; cevap verilene kadar devam edilemez. Onay soruları genelde modaldır.
 - **Çok pencere:** İkinci pencere için `tk.Toplevel()` kullanılır (yeni `Tk()` **değil** — tek `Tk()` olur). Her pencereyi bir **sınıf** içinde toplamak kodu düzenli tutar.
 
+**Neden modal?** Bazı sorular cevaplanmadan devam edilmemelidir: "Kaydedilmemiş değişiklikler var, çıkılsın mı?" veya "Bu işlem geri alınamaz, emin misin?". Modal dialog kullanıcıyı **bir karara zorlar** — arkadaki pencereyle etkileşime izin vermez. Modsuz (modeless) bir pencere ise (örneğin bir araç paleti) açıkken ana pencereyle çalışmaya devam edebilirsin. Yıkıcı/geri alınamaz eylemler modal onay ister.
+
+**Neden her pencere bir sınıf?** Uygulama büyüyünce tüm widget'ları ve işleyicileri düz fonksiyonlarda tutmak dağılır: hangi `etiket` hangi pencereye ait, hangi `global` neyi tutuyor karışır. Her pencereyi bir sınıf yapınca, o pencerenin **durumu** (`self.secili_id`) ve **widget'ları** (`self.etiket`) tek bir kapsül içinde toplanır; metotlar bu duruma `self.` ile erişir. Böylece iki `AyarPenceresi` açsan bile her biri kendi bağımsız durumunu taşır — bu, nesne yönelimli tasarımın GUI'deki en doğal kullanımıdır.
+
+**Neden tek `Tk()`?** `Tk()` sadece bir pencere değil, **tüm uygulamanın olay döngüsünü ve Tcl yorumlayıcısını** başlatan köktür. İkinci bir `Tk()` ikinci bir bağımsız döngü/yorumlayıcı yaratır; iki kök birbirinin değişkenlerini (`StringVar`) göremez, pencereler garip davranır. Ek pencereler her zaman **aynı köke bağlı** `Toplevel`'dir.
+
 <Callout type="uyari">
 Menü ve dialog'lar gerçek pencere açar → **tarayıcıda çalışmaz**. Statik okuyacağız; menü/komut eşleşmesinin mantığını saf-Python ile canlandıracağız.
 </Callout>
@@ -132,11 +138,16 @@ for satir in secim_gunlugu:
     print(satir)`} />
 
 ## 🔬 Adım adım
-1. **Menü kur:** `tk.Menu(kok)` ana menü; alt menüler `add_cascade`, komutlar `add_command(command=...)`.
-2. **Dialog seç:** Dosya → `filedialog`, onay → `messagebox.askyesno`, metin → `simpledialog.askstring`.
-3. **Dönüşü kontrol et:** Dialog `None`/`False` dönebilir (kullanıcı iptal etti) — her zaman kontrol et.
-4. **Sınıfa koy:** Her pencereyi bir sınıf yap; widget'ları `self.` ile sakla, komutları metotlara bağla.
-5. **İkinci pencere:** `tk.Toplevel(kok)` kullan, asla ikinci `tk.Tk()` açma.
+1. **Menü kur:** `tk.Menu(kok)` ana menü; alt menüler `add_cascade`, komutlar `add_command(command=...)`. Menü komutları da parantezsiz metotlara bağlanır (`command=self.dosya_ac`) — tıpkı butonlar gibi.
+2. **Dialog seç:** Dosya → `filedialog`, onay → `messagebox.askyesno`, metin → `simpledialog.askstring`. Her dialog türü belirli bir cevap tipi döndürür: yol (string), `True`/`False`, metin veya `None`.
+3. **Dönüşü kontrol et:** Dialog `None`/`False` dönebilir (kullanıcı iptal etti) — her zaman kontrol et. `if yol:` kalıbı hem boş string'i hem `None`'ı güvenle eler.
+4. **Sınıfa koy:** Her pencereyi bir sınıf yap; widget'ları `self.` ile sakla, komutları metotlara bağla. Sonradan güncelleyeceğin (ör. `self.etiket`) her widget mutlaka `self.` ile saklanmalı.
+5. **İkinci pencere:** `tk.Toplevel(kok)` kullan, asla ikinci `tk.Tk()` açma. `Toplevel`'e ebeveyn olarak ana kökü ver ki aynı olay döngüsünü paylaşsınlar.
+
+Kenar durumları:
+- **`tearoff=0`.** Alt menü yaratırken `tk.Menu(menu, tearoff=0)` yazmazsan, menünün en üstünde menüyü "koparıp" ayrı pencere yapan tuhaf bir kesikli çizgi çıkar. Modern uygulamalarda hep `tearoff=0`.
+- **Modal davranış için `grab_set`.** Bir `Toplevel`'i gerçekten modal yapmak (arka pencereyi kilitlemek) için `pencere.grab_set()` çağrılır; yoksa kullanıcı arkadaki pencereyle etkileşebilir.
+- **Dialog ana thread'de.** Dialoglar olay döngüsünü bloklar (cevap gelene kadar bekler); bu yüzden bir worker thread'inden dialog açmaya çalışma.
 
 <Callout type="ipucu">
 **Pro Mod:** Tkinter hazır gelir. Yukarıdaki sınıf-tabanlı uygulamayı kaydedip çalıştır:
@@ -174,6 +185,10 @@ Bir menü dağıtıcısı (dispatcher) yaz: etiket→fonksiyon tablosundan seçi
   hintOnFail={`def menu_sec(etiket):\n    if etiket in menu:\n        return menu[etiket]()\n    return None`}
   solution={`menu = {\n    "Kaydet": lambda: "kaydedildi",\n    "Sil": lambda: "silindi",\n}\n\ndef menu_sec(etiket):\n    if etiket in menu:\n        return menu[etiket]()\n    return None\n\nr1 = menu_sec("Kaydet")\nr2 = menu_sec("Yok")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu ders, bir makine/robot **denetim HMI'ının** iskeletidir. Ana pencere canlı gösterge tablosudur; menü çubuğundan "Kalibrasyon", "Hareket Profili Yükle", "Ayarlar" gibi **modlar** seçilir; her biri kendi sınıf-tabanlı `Toplevel` penceresini açar (bir kalibrasyon sihirbazı, bir eksen ayar paneli). Dialoglar ise güvenlik katmanıdır: robotu referans konumuna sürmeden önce `messagebox.askyesno("Uyarı", "Robot home pozisyonuna gidecek, alan boş mu?")` — bu **modal onay**, bir yazılım interlock'udur; operatör bilinçli "Evet" demeden yıkıcı hareket başlamaz. `filedialog` ile bir CNC'ye G-code dosyası ya da bir servoya hareket profili (trajectory) yüklersin; dönüşün `None` olup olmadığını kontrol etmek, "kullanıcı yükleme yapmadan iptal etti" durumunda makineyi boş dosyayla çalıştırıp çökertmeni önler. Kısacası: menü = mod seçimi, modal dialog = güvenlik onayı, `Toplevel` sınıfları = ayrı denetim panelleri.
+</Callout>
 
 ## 📝 Özet
 - **Menü çubuğu:** `tk.Menu` + `add_cascade` (alt menü) + `add_command(command=...)`

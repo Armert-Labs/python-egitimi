@@ -25,10 +25,16 @@ import Callout from '../../../components/Callout.astro';
 - **`place()`**: kesin piksel/oran koordinatı. `x=`, `y=` veya `relx=`, `rely=`. Esnek değildir, pencere boyutu değişince bozulabilir — nadiren gerekir.
 - **Altın kural:** **Aynı kapsayıcı (parent) içinde `pack` ile `grid` karıştırılmaz** — Tkinter donar. Karmaşık düzeni `Frame` (çerçeve) kutularına bölersin; her `Frame` kendi içinde tek yönetici kullanır.
 
+**Neden üç yönetici var, hangisini seçmeli?** Üçü de aynı işi (widget'ı ekrana koymak) farklı zihinsel modelle yapar. `pack` **akış** modelidir: "sıradakini şu kenara yasla" — mantığı basit ama iki boyutlu hizalama (etiketler bir sütunda, kutular başka sütunda) çok zorlaşır. `grid` **tablo** modelidir: satır/sütun koordinatı verirsin, hizalama bedava gelir — bu yüzden formların doğal seçimidir. `place` **mutlak** modeldir: piksel/oran verirsin, ama pencere yeniden boyutlanınca veya font büyüyünce düzen bozulur; bu yüzden sadece özel durumlarda (bindirme, serbest yerleşim) kullanılır. Pratik kural: **varsayılan `grid`, basit şeritte `pack`, `place`'ten kaçın.**
+
+**Karıştırma neden donma yaratır?** `pack` ve `grid`, aynı kapsayıcının boyutunu hesaplamak için birbiriyle **uyumsuz** iki algoritma çalıştırır. İkisi aynı parent'ta olursa, biri "genişliği şuna göre ayarla" derken öteki başka bir boyut talep eder; sistem bir denge noktası arar, bulamaz ve **sonsuz döngüye** girer — pencere donar. Bu bir hata mesajı değil, sessiz bir kilitlenmedir; bu yüzden altın kural nettir: her parent'ta **tek yönetici**.
+
 **Durum bağlama (state binding):**
 - **`StringVar`/`IntVar`/`BooleanVar`**: değeri tutan özel Tkinter değişkenleri. Bir widget'a `textvariable=` ile bağlanır.
 - **`.get()` / `.set(...)`**: değeri okur/yazar.
 - **`.trace_add("write", geri_cagri)`**: değişken **her değiştiğinde** bir fonksiyon çağrılır → arayüzü veriden otomatik türetirsin.
+
+**Data binding'in özü — tek doğru kaynak:** Klasik yolda değeri hem bir Python değişkeninde hem de widget'ın metninde tutarsın; ikisi ayrı düşer (senkron bozulur). `StringVar` bu ikiliği kaldırır: değer **tek bir yerde** (değişkende) yaşar, `Entry` ve `Label` ona **bağlıdır** (bir pencere/görünümüdür). Kullanıcı `Entry`'ye yazınca `StringVar` değişir, ona bağlı `Label` **otomatik** güncellenir — sen elle senkronlamazsın. `trace_add` ise bu değişime bir **tepki** (yan etki) ekler: değer değişince başlığı güncelle, bir eşiği kontrol et, bir uyarı çıkar. Bu "değer değişti → dinleyiciler tetiklendi" mekanizması, ileride göreceğin Observer deseninin ta kendisidir.
 
 <Callout type="uyari">
 Gerçek Tkinter penceresi **tarayıcıda açılmaz**. Yerleşim kodunu statik okuyacağız; `StringVar`/`trace`'in mantığını saf-Python ile canlandıracağız.
@@ -116,11 +122,16 @@ ad.set("Ayse")    # tekrar
 print("Son deger:", ad.get())`} />
 
 ## 🔬 Adım adım
-1. **Yönetici seç:** Basit şerit → `pack`. Form/tablo → `grid`. Kesin koordinat (nadiren) → `place`.
-2. **Karıştırma:** Bir `Frame` içinde tek yönetici kullan. Karmaşık düzeni `Frame`'lere böl.
-3. **Hizala:** `grid`'de `sticky` (n/e/s/w) ile yaslama, `padx`/`pady` ile boşluk, `columnspan` ile yayma.
-4. **Veri bağla:** Değer için `StringVar`/`IntVar` oluştur, widget'a `textvariable=`/`variable=` ile bağla.
-5. **Türet:** `trace_add("write", fn)` ile değer değişince arayüzü/yan etkileri otomatik güncelle.
+1. **Yönetici seç:** Basit şerit → `pack`. Form/tablo → `grid`. Kesin koordinat (nadiren) → `place`. Kararı **kapsayıcı bazında** ver; farklı `Frame`'ler farklı yönetici kullanabilir.
+2. **Karıştırma:** Bir `Frame` içinde tek yönetici kullan. Karmaşık düzeni `Frame`'lere böl — örneğin üstte `pack` ile bir araç çubuğu Frame'i, ortada `grid` ile bir form Frame'i; her Frame kendi içinde tutarlı.
+3. **Hizala:** `grid`'de `sticky` (n/e/s/w) ile yaslama, `padx`/`pady` ile boşluk, `columnspan` ile yayma. `sticky="ew"` bir widget'ı hücresi içinde yatay olarak **gerer**; sabit kalmasını istiyorsan `sticky` verme.
+4. **Veri bağla:** Değer için `StringVar`/`IntVar` oluştur, widget'a `textvariable=`/`variable=` ile bağla. Aynı değişkeni birden çok widget'a bağlayabilirsin — hepsi senkron kalır.
+5. **Türet:** `trace_add("write", fn)` ile değer değişince arayüzü/yan etkileri otomatik güncelle. Geri-çağrı fonksiyonun `*_` (üç argüman) alır çünkü Tkinter ona hangi değişkenin, nasıl değiştiğini bildiren üç parametre yollar — çoğu zaman bunları kullanmazsın.
+
+Kenar durumları:
+- **Esneme için weight şart.** Pencere büyüyünce widget'ların da büyümesini istiyorsan `grid`'de `columnconfigure(sütun, weight=1)` (ve `rowconfigure`) tanımlaman gerekir; yoksa hücreler sabit kalır, pencerede boş alan oluşur.
+- **`IntVar` ile metin karışımı.** `IntVar`'a `.set("abc")` gibi sayı olmayan bir değer koymaya çalışırsan hata alırsın; kullanıcı girdisini sayıya çevirmeden `IntVar`'a koyma.
+- **`trace` içinde aynı değişkeni `.set` etmek.** Geri-çağrı içinde bağlı olduğun değişkeni tekrar `.set` edersen `trace` yeniden tetiklenir — dikkatsizce yaparsan sonsuz döngü olur.
 
 <Callout type="ipucu">
 **Pro Mod:** Tkinter hazır gelir. Formu kaydedip çalıştır:
@@ -158,6 +169,10 @@ Yukarıdaki `Degisken` sınıfını kullan: bir sayacı IntVar gibi tutup, her d
   hintOnFail={`def d(yeni):\n    global gosterim\n    gosterim = f"Sayac: {yeni}"\nsayac = Degisken(0); sayac.trace_add(d); sayac.set(3)`}
   solution={`class Degisken:\n    def __init__(self, deger=0):\n        self._deger = deger\n        self._dinleyiciler = []\n    def get(self): return self._deger\n    def set(self, yeni):\n        self._deger = yeni\n        for f in self._dinleyiciler: f(yeni)\n    def trace_add(self, fonksiyon): self._dinleyiciler.append(fonksiyon)\n\ngosterim = ""\ndef d(yeni):\n    global gosterim\n    gosterim = f"Sayac: {yeni}"\nsayac = Degisken(0)\nsayac.trace_add(d)\nsayac.set(3)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** `StringVar` + `trace`, bir **telemetri panosunun** (telemetry dashboard) kalbidir. Bir aracın/robotun sensörlerini düşün: batarya voltajı, motor sıcaklığı, IMU açısı. Her sensörü bir `DoubleVar`'a bağlarsın; seri porttan (UART) yeni bir okuma geldiğinde `voltaj.set(yeni_deger)` çağırırsın ve o değere bağlı `Label`'lar **kendiliğinden** tazelenir — tek tek `config` çağırman gerekmez. `trace_add` ise **eşik alarmını** kurar: sıcaklık 80°C'yi geçince arka planı kırmızıya boya. `grid` yerleşimi de tam bu iş için biçilmiş kaftandır — her satır bir sensör, sol sütun etiket, sağ sütun canlı değer; hizalı bir gösterge tablosu. Böylece "veriyi oku → değişkeni set et → arayüz otomatik güncellensin" akışı, gömülü dünyadaki poll-and-refresh döngüsünün temiz, senkron bozulmayan halidir.
+</Callout>
 
 ## 📝 Özet
 - Üç yerleşim yöneticisi: **`pack`** (şerit), **`grid`** (form/tablo), **`place`** (kesin koordinat)

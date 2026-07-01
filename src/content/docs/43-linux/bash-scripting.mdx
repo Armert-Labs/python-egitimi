@@ -32,6 +32,13 @@ Exit code neden kritik? Çünkü zincirler ona bakar:
 - **`||`** — bir öncekini **başarısız** bittiyse çalış.
 - CI/CD ve container'lar exit code'a bakar: 0 ise "adım geçti", değilse "build kırıldı / container çöktü" sayar.
 
+Birkaç yapı taşı daha, script'i "oyuncak"tan "araç"a çevirir:
+
+- **Argümanlar (`$1`, `$2`, `$@`):** Script'e dışarıdan verilen değerlere `$1` (ilk), `$2` (ikinci)... ile ulaşırsın; `$@` hepsini temsil eder. `LOG="${1:-access.log}"` deyimi "ilk argümanı al, verilmemişse `access.log` kullan" demektir — config'i dışarıdan almanın basit yolu.
+- **Komut çıktısını yakalama (`$(...)`):** `SATIR=$(wc -l < dosya)` bir komutun çıktısını bir değişkene koyar. Bu, script'lerin dinamik karar vermesini sağlar.
+- **`set -euo pipefail` ne yapar?** `-e`: bir komut hata (0 dışı) dönerse script hemen dursun. `-u`: tanımsız bir değişken kullanırsan hata ver (yazım hatalarını yakalar). `-o pipefail`: bir pipe içinde **herhangi** bir komut çökerse tüm zincir hatalı sayılsın (yoksa sadece sonuncunun kodu bakılır). Üçü birlikte, "sessizce yanlış çalışan script" felaketini önler.
+- **`[ ]` bir komuttur:** `if [ "$X" = "evet" ]` satırındaki `[` aslında `test` adında bir programdır; bu yüzden köşeli parantezlerin **etrafında boşluk** şarttır ve değişkenler **tırnaklanmalıdır** (`"$X"`), yoksa boş değer sözdizimini bozar.
+
 ## 💻 Komut Örneği
 
 Basit bir yedekleme/bakım script'i (`baslat.sh`):
@@ -82,6 +89,13 @@ echo $?              # son komutun exit code'u (0 ise basari)
 5. **Exit code ver:** Başarıda `exit 0`, hatada `exit 1` (veya farklı sayılarla farklı hatalar).
 6. **Zincirle:** `komut1 && komut2` ile sadece başarılıysa devam et; `$?` ile son kodu oku.
 
+Sık karışan noktalar:
+
+- **`$?` anında değişir:** Çıkış kodunu kullanacaksan **hemen** oku. Araya `echo` gibi başka bir komut girerse `$?` artık o `echo`'nun kodunu gösterir, senin asıl komutununkini değil.
+- **`0` başarıdır, ters gibi gelir:** Çoğu dilde `0` "false"tur ama shell'de `exit 0` **başarı**dır. Bu ters mantığı bir kez oturt: "0 = sorun yok".
+- **Farklı hata için farklı kod:** Her hataya `exit 1` vermek zorunda değilsin. `exit 2` "dosya yok", `exit 3` "ağ hatası" gibi ayırırsan, çağıran taraf `$?`'ye bakıp **neyin** yanlış gittiğini anlar.
+- **Hata çıkışında temizlik:** `trap 'rm -f "$GECICI"' EXIT` gibi bir satır, script nasıl biterse bitsin (hata dahil) geçici dosyaları temizler — üretim script'lerinde önemli bir alışkanlıktır.
+
 Bir script'in **exit code** mantığını Python'da modelleyebiliriz — bir fonksiyon 0 (başarı) veya 0 dışı (hata) "döndürsün", `&&` davranışını canlandıralım:
 
 <PyCell code={`# Bir bash script'in exit code mantigini Python'da modelleyelim
@@ -128,6 +142,10 @@ for dosya_var, disk_bos in senaryolar:
   hintOnFail={`kod = 0 if sayi > 0 else 1`}
   solution={`sayi = -5\nkod = 0 if sayi > 0 else 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotu güç verdiğinde çalışan bir **açılış/önkontrol (pre-flight) script'i**, tam olarak bu dersin exit code mantığıyla çalışır. Script sırayla kontrol eder: seri port var mı (`[ -e /dev/ttyUSB0 ]`), motor sürücü sorguya cevap veriyor mu, batarya voltajı eşiğin üstünde mi. Her adım bir çıkış kodu üretir; herhangi biri **0 dışı** dönerse script `exit 1` ile durur ve motorlar **kurulmaz (arm edilmez)** — tıpkı bir ESC'nin arming sırasını geçemeyince gaz vermemesi gibi. Bu güvenlik kapısı olmadan, eksik bir sensörle robotu çalıştırmak fiziksel hasara yol açabilir. Aynı mantık mikrodenetleyiciye firmware yazan (flash) script'lerde de vardır: derleme başarısızsa (exit != 0), `&&` zinciri karta yazma adımına hiç geçmez.
+</Callout>
 
 ## 📝 Özet
 - **Bash script**: tekrar eden komutları bir `.sh` dosyasına yazıp tek komutla çalıştırma

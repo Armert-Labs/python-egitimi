@@ -34,6 +34,12 @@ import Callout from '../../../components/Callout.astro';
 - **SBOM (Software Bill of Materials):** İmajın "içindekiler etiketi" — hangi paket, hangi sürüm. Yeni bir CVE çıkınca "etkilendim mi?" diye buna bakarsın.
 - **İmzalama (cosign):** İmajı **imzalarsın**, çalıştıran taraf imzayı **doğrular**. Böylece "bu imaj gerçekten bizim CI'ımızdan mı çıktı, yoksa biri araya mı girdi?" sorusu cevaplanır (provenance = köken kanıtı).
 
+Bütün bu önlemleri birleştiren zihinsel çerçeve **derinlemesine savunma** (defense in depth): tek bir kalkana güvenmezsin, katman katman diz. Non-root düşse read-only tutar, o da aşılırsa `no-new-privileges` ayrıcalık kazanmayı keser, cap-drop yetenekleri sıfırlar. Amaç saldırıyı **imkânsız** kılmak değil (öyle bir şey yok), her katmanda saldırganın **elindeki gücü** ve **hareket alanını** küçültmektir.
+
+İki cepheyi ayırt etmek önemli. **Çalışma zamanı sertleştirme**, container ele geçirilirse zararı sınırlar — "içeri girdi, ama ne yapabilir?" **Tedarik zinciri güvenliği** ise imajın içine **zaten bilinen bir açığın** girmesini engeller — "içeri sızmasına gerek yok, açık kapı hazırdı." Trivy/Grype tam bu ikinci cepheyi tarar: imajdaki her paketin sürümünü, bilinen CVE veritabanıyla karşılaştırır.
+
+Bir kavramsal incelik: CVE tarama sonucu **zamanla değişir**. Bugün "temiz" taranan bir imaj, yarın yeni bir CVE yayınlanınca "kritik açıklı" hâle gelebilir — imaj hiç değişmese bile. İşte bu yüzden **SBOM** saklarsın: imaj değişmez ama "içindekiler etiketi" elinde durur; yeni CVE çıkınca binlerce imajı yeniden taramadan, SBOM'lara bakıp "hangileri bu paketi içeriyor?" diye anında yanıt verirsin.
+
 ## 📄 Örnek: Sertleştirilmiş Dockerfile
 
 ```dockerfile
@@ -97,6 +103,12 @@ cosign verify benim-app:1.0
 4. **Tara:** `trivy image --severity HIGH,CRITICAL --exit-code 1` ile CI'da açıkları yakala.
 5. **SBOM + imza:** SBOM üret, `cosign sign`/`verify` ile imajın kökenini kanıtla.
 
+Bu adımların iki tanesi (kullanıcı yarat, `USER`'a geç) **imaj üretiminde**, üçü (sertleştir, tara, imzala) ise **çalıştırma ve pipeline** aşamasındadır. Yani güvenlik tek bir yerde değil, imajın yaşam döngüsüne **yayılmış** bir disiplindir: Dockerfile'da başlar, CI'da taranır, çalıştırma bayraklarıyla pekiştirilir.
+
+<Callout type="ipucu">
+**Kenar durum — neden sayısal UID?** `USER app` yerine `USER 10001` (sayısal) yazmanın nedeni: Kubernetes'te `runAsNonRoot: true` politikası, kullanıcının **root olmadığını** doğrulamak için UID'nin sayısal ve sıfır-dışı olmasını bekler. İsimle (`app`) yazarsan orchestrator kullanıcının UID'sini çözemeyebilir ve pod'u güvenlik gerekçesiyle reddedebilir. Ayrıca dosya sahipliğini (`--chown=10001`) sayısal vermek, kullanıcının imaj katmanları arasında tutarlı kalmasını sağlar.
+</Callout>
+
 Non-root'un neden önemli olduğunu saf Python ile somutlaştıralım: aynı açık, root vs non-root container'da ne kadar zarar verir.
 
 <PyCell code={`# Bir container ele gecirildiginde "ulasilabilir" yetki kumesi.
@@ -151,6 +163,10 @@ print("Kalan tek sey: sadece uygulamanin kendi okuma izni.")`} />
   hintOnFail={`any() kullan: bloklar = {'HIGH', 'CRITICAL'}; return not any(c['severity'] in bloklar for c in cve_listesi)`}
   solution={`def gecmeli_mi(cve_listesi):\n    bloklar = {"HIGH", "CRITICAL"}\n    return not any(c["severity"] in bloklar for c in cve_listesi)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Endüstriyel bir tesiste, sensör verisi toplayıp PLC/aktüatör ağına komut ileten bir **kenar (edge) cihazı** container'ı çalıştırıyor olabilir. Bu cihaz operasyonel teknoloji (OT) ağındadır — motorlar, valfler, güvenlik röleleri aynı ağda. Eğer container **root** olarak koşuyorsa ve içindeki bir kütüphanede (örneğin eski bir MQTT veya HTTP paketinde) bilinen bir CVE varsa, ele geçirilen container host'a ve oradan **fiziksel süreç kontrolüne** sıçrayabilir; bu artık veri sızıntısı değil, **can/mal güvenliği** riskidir. Bu yüzden gömülü/OT dağıtımlarında: (1) `USER 10001` ile non-root koş, (2) `--read-only` + `--cap-drop=ALL` ile cihazın kök dosya sistemini ve gereksiz yetenekleri kilitle, (3) sahaya çıkmadan önce imajı **Trivy ile tara** — kritik açıklı firmware asla tesise inmesin, (4) `cosign` imzasıyla "bu imaj gerçekten bizim CI'ımızdan çıktı" kanıtını sakla ki tedarik zincirine sızan biri robotun beynini sessizce değiştiremesin. Gerçek dünyaya dokunan yazılımda güvenlik, opsiyon değil emniyet gereksinimidir.
+</Callout>
 
 ## 📝 Özet
 - **Non-root (`USER`):** container'ı normal kullanıcı olarak çalıştır; root, ele geçirilince host'a sıçrama riskidir

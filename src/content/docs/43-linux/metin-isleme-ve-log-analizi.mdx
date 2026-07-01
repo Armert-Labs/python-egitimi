@@ -37,6 +37,13 @@ Ve canlı izleme:
 
 - **`tail -f log`** — dosyanın sonunu gösterir ve **yeni satır geldikçe** akıtır (follow). Sorun anında olup biteni görmek için.
 
+Bu araçları gerçekten güçlü kılan birkaç ayrıntı:
+
+- **`grep` desen (regex) anlar:** Sadece düz kelime değil, kalıp arar. `grep -E "ERROR|FATAL"` ikisinden birini, `grep "^2024"` satır **başında** `2024` geçenleri, `grep -c` eşleşen satır **sayısını** verir. `grep -v` ise mantığı tersine çevirir (eşleşmeyenleri gösterir) — "gürültüyü at" için birebir.
+- **`awk` sütun ayracını seçer:** Varsayılan olarak boşluklara göre böler; `$1` ilk, `$NF` **son** sütundur (sayısını bilmesen de). Farklı ayraç için `awk -F',' '{print $3}'` (CSV'de üçüncü alan). `cut`'tan farkı: `awk` koşul ve hesap da yapabilir (`awk '$9 >= 500'`).
+- **`sort` iki türlüdür:** `sort` metinsel (alfabetik) sıralar — bu yüzden `"100"` sayısal olarak `"9"`dan **küçük** görünür. Sayıya göre sıralamak için `sort -n`, tersten için `sort -rn`.
+- **Neden hep aynı kalıp?** Bu araçların her biri **stdin okuyup stdout yazdığı** için pipe ile dizilir. Standart log analiz kalıbı bu yüzden hep aynıdır: **süz (grep) → sütun al (awk/cut) → sırala (sort) → say (uniq -c) → tekrar sırala (sort -rn)**.
+
 ## 💻 Komut Örneği
 
 Gerçek bir terminalde, bir web sunucu log'unu analiz eden klasik zincirler:
@@ -73,6 +80,12 @@ awk '{print $1}' test.log | sort | uniq -c | sort -rn
 4. **Say:** `sort | uniq -c` ile hangi değerin kaç kez geçtiğini bul.
 5. **Sırala:** `sort -rn` ile en sık geçeni en üste al; `head` ile ilk N taneyi gör.
 6. **Sakla:** `> rapor.txt` ile sonucu dosyaya yaz.
+
+Kenar durumlar ve pratik ipuçları:
+
+- **`tail -f`'i filtreyle birleştir:** Canlı akışta yalnızca hataları görmek istersen `tail -f app.log | grep ERROR` de. Sadece gürültüyü değil, ilgilendiğin olayı canlı yakalarsın.
+- **Büyük dosyada `sort` belleği zorlar:** Milyonlarca satırlık log'u `sort` etmek RAM ister. Çok büyük dosyalarda önce `grep` ile daralt, sonra sırala; ya da sadece sayacaksan `awk`'ın kendi diziyle sayması (`awk '{c[$1]++} END{...}'`) tek geçişte daha verimlidir.
+- **stderr'i unutma:** Bir komutun hataları `2>` ile ayrı bir yere gidebilir. Analiz ederken "çıktı boş ama ekranda hata var" görüyorsan, hata **stderr**'e düşüyordur; `2>&1` ile aynı akışa çekip yakala.
 
 Bu pipe zincirinin iç mantığı saf Python'dur ve **gerçekten çalışır** (gerçek dosya yerine `io.StringIO`):
 
@@ -137,6 +150,10 @@ for satir in dosya:
   hintOnFail={`adet = sum(1 for s in satirlar if s.split()[-1] == "500")`}
   solution={`satirlar = ["a GET / 200", "b POST /x 500", "c GET / 500"]\nadet = sum(1 for s in satirlar if s.split()[-1] == "500")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir saha testinden dönen robot, ardında binlerce satırlık bir **telemetri log'u** bırakır: her satırda zaman damgası, enkoder sayacı, IMU ivmesi, motor akımı, batarya voltajı. Bu ders tam da bu veriyi ayıklamak içindir. `awk -F',' '{print $5}' run.csv | sort -n | tail -1` ile testteki **en yüksek motor akımını** (aşırı akım anını) bir komutta bulursun. Bir arıza yaşandığında, seri porttan gelen akışı `tail -f /dev/ttyUSB0 | grep "FAULT"` ile **canlı** izleyip hatanın olduğu anı yakalarsın. Zaman damgalarının aralarındaki farkı `awk` ile hesaplayarak kontrol döngüsündeki **jitter**'ı (döngü periyodundaki sapmayı) ortaya çıkarabilirsin — 5 ms beklenen bir döngüde arada 40 ms'lik sıçramalar varsa, gerçek-zaman davranışında bir sorun var demektir.
+</Callout>
 
 ## 📝 Özet
 - Küçük araçlar tek iş yapar: `grep` (süz), `awk`/`cut` (sütun al), `sort`, `uniq -c` (say), `wc -l`

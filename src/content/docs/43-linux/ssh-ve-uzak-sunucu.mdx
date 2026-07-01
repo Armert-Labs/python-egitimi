@@ -31,6 +31,13 @@ Uzaktaki bir sunucuya güvenli bağlanmayı öğreneceksin: **SSH** (Secure Shel
 - **`~/.ssh/config`** — sık bağlandığın sunucular için kısayol/ayar dosyası. `ssh prod` yazınca uzun adresi, kullanıcıyı, anahtarı buradan okur.
 - **root / sudo:** `root` sınırsız yetkili sistem yöneticisidir. Doğrudan `root` ile çalışmak risklidir; bunun yerine normal kullanıcıyla bağlanıp gereken komutta `sudo` (superuser do) ile geçici yetki alırsın.
 
+Anahtar tabanlı kimliğin nasıl çalıştığını ve birkaç yardımcı kavramı bilmek, "neden bağlanamıyorum?" anlarını çözer:
+
+- **Meydan okuma-yanıt (challenge-response):** Bağlanırken sunucu, açık anahtarınla **şifrelenmiş** bir meydan okuma yollar; sadece elindeki **private key** onu çözebilir. Yani private key **hattan hiç geçmez** — bu yüzden dinleyen biri onu çalamaz. Paroladan asıl farkı budur.
+- **`known_hosts` ve host doğrulama:** İlk bağlantıda "The authenticity of host ... can't be established" uyarısını görürsün. Sunucunun kendi anahtarı `~/.ssh/known_hosts`'a kaydedilir. Sonraki sefer anahtar **değişmişse** SSH sert bir uyarı verir — bu, araya giren (man-in-the-middle) bir sahtekârı yakalama mekanizmasıdır, gürültü değil.
+- **`ssh-agent`:** Private key'ini bir parola (passphrase) ile korursan, her bağlantıda parola sorulur. `ssh-agent` anahtarı bir kez açıp bellekte tutar; oturum boyunca tekrar sormaz.
+- **Dosya taşıma ve tünel:** SSH sadece kabuk değildir. `scp`/`rsync` aynı güvenli kanaldan dosya kopyalar; port yönlendirme (`ssh -L`) ile uzaktaki bir servisi (örn. sadece sunucuda açık bir panel) yerel makinene güvenli bir tünelle çekebilirsin.
+
 ## 💻 Komut Örneği
 
 Bu komutlar gerçek bir terminalde çalışır (tarayıcıda değil):
@@ -81,6 +88,12 @@ Artık sadece `ssh prod` yazman yeterli — gerisini config'ten okur.
 3. **Bağlan:** `ssh kullanici@sunucu` — artık parola sormaz.
 4. **Kısayolla:** `~/.ssh/config`'e `Host` bloğu ekle; `ssh prod` ile bağlan.
 5. **Yetki al:** root gerektiren işlerde komutun başına `sudo` koy; doğrudan root ile bağlanma.
+
+Sık karşılaşılan durumlar:
+
+- **`Permission denied (publickey)`:** Sunucu senin açık anahtarını tanımıyordur (henüz `ssh-copy-id` yapılmamış) ya da yerelde yanlış private key deneniyordur. `ssh -v` (verbose) ile hangi anahtarın denendiğini görürsün; `~/.ssh/config`'te `IdentityFile` ile doğru anahtarı işaret et.
+- **Anahtar izinleri:** SSH güvenlik gereği gizli anahtarın izni gevşekse **bağlanmayı reddeder**; `~/.ssh` klasörü `700`, private key `600` olmalı (aşağıdaki sık hatalara bak).
+- **Tek komut vs. oturum:** `ssh sunucu` seni sunucunun kabuğuna atar; `ssh sunucu "komut"` ise sadece o komutu çalıştırıp çıkar — otomasyon ve deploy script'leri bu ikinci biçimi kullanır.
 
 `~/.ssh/config` dosyasını okuyup hangi isimle nereye bağlanılacağını çözmek saf Python'dur:
 
@@ -141,6 +154,10 @@ for ad, ayar in sunucular.items():
   hintOnFail={`baglanti = ayar["User"] + "@" + ayar["HostName"]`}
   solution={`ayar = {"User": "deploy", "HostName": "203.0.113.10"}\nbaglanti = ayar["User"] + "@" + ayar["HostName"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sahadaki bir robotun beyni (Jetson, Raspberry Pi) genelde **headless**'tır — ekranı, klavyesi yoktur. Ona WiFi üzerinden **SSH** ile bağlanıp kodu güncellersin, kontrol düğümünü yeniden başlatırsın (`ssh robot1 "sudo systemctl restart control"`) ve `journalctl` log'unu okursun. Anahtar tabanlı kimlik burada sadece güvenlik değil, **otomasyon** meselesidir: bir deploy script'i robota parolasız bağlanabilmeli ki firmware/kod güncellemesini insan müdahalesi olmadan gönderebilsin. Bir robot **filosunu** yönetiyorsan, `~/.ssh/config`'e `robot1`, `robot2`, `robot3` kısayolları tanımlarsın; `ssh robot2` yazınca uzun IP'yi, kullanıcıyı ve doğru anahtarı config'ten okur. Yeni kodu `rsync` ile aynı güvenli kanaldan kartın SD'sine kopyalarsın.
+</Callout>
 
 ## 📝 Özet
 - **SSH** uzak sunucuya şifreli terminal bağlantısı kurar; her deployment/debug burada başlar

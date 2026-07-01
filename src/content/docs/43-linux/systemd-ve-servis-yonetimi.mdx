@@ -39,6 +39,16 @@ Kaynak teşhis araçları:
 - **`free -h`** — bellek (RAM) durumu
 - **`lsof -i :8000`** — hangi süreç hangi **port**u tutuyor ("address already in use" teşhisi)
 
+Unit dosyasının üç bölümü ve birkaç kritik alan, servisin davranışını belirler:
+
+- **`[Unit]`** — servisin kimliği ve **sıralama**: `Description` açıklama, `After=network.target` "ağ hazır olduktan sonra başla" der. `Requires=` sert bağımlılık (o servis yoksa bu da başlamaz), `Wants=` yumuşak bağımlılıktır.
+- **`[Service]`** — **nasıl çalışacağı**: `ExecStart` çalıştırılacak komut, `User` hangi kullanıcıyla, `WorkingDirectory` hangi klasörde, `EnvironmentFile` config'i nereden okuyacağı.
+- **`Restart=`** — çökme politikası: `on-failure` (yalnızca hatayla çıkarsa yeniden başlat), `always` (her durumda), `no` (hiç). Otomatik toparlanan servisin kalbi budur.
+- **`Type=`** — systemd'nin servisin "başladı" olduğunu nasıl anlayacağı: `simple` (varsayılan, ExecStart öndeki süreçtir), `notify` (uygulama hazır olunca systemd'ye sinyal verir), `forking` (arka plana çatallanan klasik daemon'lar için).
+- **`[Install]`** — `WantedBy=multi-user.target`: `enable` edildiğinde servisin **açılışta** hangi aşamada devreye gireceğini söyler.
+
+Bir de log felsefesi: uygulaman log'u dosyaya değil **stdout/stderr**'e yazarsa, systemd bunu otomatik **journal**'a alır ve `journalctl -u app` ile okursun. Bu, "log dosyası nerede?" derdini ortadan kaldırır (12-factor XI. faktör).
+
 ## 💻 Komut Örneği
 
 Bir systemd **unit dosyası** (`/etc/systemd/system/app.service`):
@@ -92,6 +102,12 @@ lsof -i :8000       # 8000 portunu kim tutuyor
 3. **Başlat + kalıcı yap:** `start` ile çalıştır, `enable` ile açılışta otomatik başlat.
 4. **Doğrula:** `systemctl status app` ile "active (running)" gör; sorun varsa `journalctl -u app` ile log oku.
 5. **Darboğaz teşhisi:** Yer mi bitti? `df -h` + `du -sh`. Bellek mi? `free -h`. Port mu dolu? `lsof -i :PORT`.
+
+Teşhiste sık karışan noktalar:
+
+- **`status` yeşil ama iş yapmıyor:** `active (running)` yalnızca "süreç ayakta" der, "doğru çalışıyor" demez. Süreç sonsuz döngüde takılıysa yine yeşil görünür — asıl gerçeği `journalctl -u app -f` ile log akışında görürsün.
+- **Sürekli yeniden başlayan servis:** `Restart=always` ile bir servis her açılışta hemen çöküyorsa, systemd onu saniyede defalarca başlatıp durur (restart loop). `journalctl` son satırları çökmenin **gerçek** sebebini (eksik env, port dolu, izin) gösterir; unit'i değil, o kök nedeni düzelt.
+- **`df` boş yer diyor ama disk dolu:** Silinen ama hâlâ bir süreç tarafından **açık tutulan** bir log dosyası yeri geri vermez. `lsof | grep deleted` ile bu "hayalet" dosyaları bulur, ilgili servisi yeniden başlatarak yeri geri alırsın.
 
 `df -h` çıktısını okuyup hangi bölümün dolmak üzere olduğunu bulmak saf Python'dur:
 
@@ -149,6 +165,10 @@ for mount, k in tehlikeli:
   hintOnFail={`dolu = [m for m, y in bolumler if y >= 90]`}
   solution={`bolumler = [("/", 94), ("/var", 20), ("/tmp", 5)]\ndolu = [m for m, y in bolumler if y >= 90]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sahada gözetimsiz çalışan bir robotun kontrol ve telemetri düğümü, gömülü Linux üzerinde bir **systemd servisi** olmalıdır. Neden? Çünkü robota güç verildiği anda (`enable`) düğümün kendi başlaması ve bir çökme yaşarsa (`Restart=on-failure`) kimse başında olmadan yeniden ayağa kalkması gerekir — insanı olmayan bir arazi robotu için bu bir hayatta kalma şartıdır. Çökmeden önce ne olduğunu `journalctl -u control -b` ile (bu açılıştan beri) okuyup teşhis edersin. Gömülü dünyada özellikle dikkat edilecek darboğaz **disktir**: robot sürekli telemetri log'u yazıyorsa SD kart zamanla dolar; dolduğu an düğüm log yazamaz, en garip donma ve hatalar başlar. İlk bakılacak yer `df -h`'tir; `du -sh /var/log/*` ile şişkin klasörü bulur, log rotasyonu (logrotate) ile önlersin.
+</Callout>
 
 ## 📝 Özet
 - **systemd** servisleri yönetir; sen `systemctl` ile konuşursun

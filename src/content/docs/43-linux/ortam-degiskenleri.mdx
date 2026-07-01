@@ -33,6 +33,13 @@ Neden ayırırız? Çünkü **aynı kod** farklı ortamlarda çalışır:
 
 Eğer adresi koda gömseydin, her ortam için kodu değiştirmen gerekirdi. Env var sayesinde **kod sabit kalır, sadece ortam değişir**.
 
+Env var'ların birkaç davranışını bilmek, "neden okuyamıyorum?" tuzaklarını çözer:
+
+- **Her sürece özeldir, küresel değildir:** Ortam değişkeni işletim sistemine değil, **çalışan sürece** aittir. Bir terminalde `export X=1` dersen, o değişken yalnızca **o terminal** ve ondan sonra başlattığın çocuk süreçler için geçerlidir. Başka bir terminal onu görmez. Bu yüzden "değişkeni tanımladım ama Python görmüyor" hatası, çoğu zaman değişkeni **farklı bir kabukta** tanımlamaktır.
+- **Miras (inheritance):** Bir süreç başlattığında, çocuk süreç ebeveynin ortamının bir **kopyasını** alır. Yani shell'de `export` edip aynı shell'den `python` çalıştırırsan Python değişkeni görür; ama Python içinden değiştirdiğin ortam, Python bittiğinde kaybolur — geriye shell'e yansımaz.
+- **İsimlendirme geleneği:** Env var isimleri gelenek olarak **BÜYÜK_HARF** ve alt çizgiyle yazılır (`DATABASE_URL`, `LOG_LEVEL`). Bu zorunlu değildir ama okunabilirliği ve araçlarla uyumu sağlar.
+- **Öncelik (precedence):** Aynı değişken hem `.env` dosyasında hem gerçek ortamda tanımlıysa, iyi tasarlanmış uygulamalar **gerçek ortamı** üstün tutar — çünkü canlıda değeri platform (sunucu/CI) enjekte eder, yerelde `.env` doldurur.
+
 ## 💻 Komut Örneği
 
 Terminalde bir ortam değişkeni tanımlamak (bu komutlar tarayıcıda değil, gerçek bir kabukta çalışır):
@@ -79,6 +86,11 @@ Sanal ortam ve paketler için modern araç **uv**'dur: `uv venv` ve `uv pip inst
 3. **Güvenli oku:** Değişken yoksa `os.environ["X"]` programı çökertir. `os.environ.get("X", varsayilan)` ise yoksa **varsayılanı** döndürür — çökmez.
 4. **Tip dönüşümü:** Env var'lar **hep metindir** (string). Sayı veya bayrak gerekiyorsa sen çevirmelisin: `int(os.environ.get("PORT", "8000"))`.
 
+Sık karışan iki nokta:
+
+- **Boş metin ≠ tanımsız:** `export X=` ile `X` **var** ama değeri boş metindir (`""`). `os.environ.get("X", "varsayilan")` bu durumda **boş metni** döndürür, varsayılanı değil — çünkü anahtar mevcut. Zorunlu değerlerde `if not deger:` ile "yok veya boş" durumunu birlikte kontrol et.
+- **Bayrak (bool) tuzağı:** `os.environ.get("DEBUG")` değeri `"false"` bile olsa, `if os.environ.get("DEBUG"):` **doğru** çıkar — çünkü boş olmayan her metin Python'da `True`'dur. Bayrağı elle çözümle: `deger.lower() in ("1", "true", "yes")`.
+
 `os.environ` saf Python olduğu için bu mantık tarayıcıda **gerçekten çalışır**. Aşağıda ortamı taklit edip `.get()` davranışını canlandırıyoruz:
 
 <PyCell code={`import os
@@ -123,6 +135,10 @@ print("PORT:", port, "tipi:", type(port).__name__)`} />
   hintOnFail={`port = int(ortam.get("PORT", "8000"))`}
   solution={`ortam = {"DEBUG": "true"}\nport = int(ortam.get("PORT", "8000"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kontrol yazılımı, donanıma özgü ayarları koda gömmek yerine ortamdan okumalıdır: `SERIAL_PORT=/dev/ttyUSB0`, `WHEEL_RADIUS=0.033`, `MOTOR_MAX_PWM=255`, `IMU_SAMPLE_HZ=200`. Aynı kontrol kodu; test tezgâhında bir portu ve düşük hız limitini, gerçek robotta başka bir portu ve tam limiti bulur — tek satır kod değişmeden. ROS/ROS 2 de bu prensip üzerine kuruludur: hangi robotla konuşacağını `ROS_DOMAIN_ID`, düğüm ağını `ROS_MASTER_URI` gibi ortam değişkenlerinden okur. Kritik nokta şudur: env var **hep metindir**, bu yüzden `WHEEL_RADIUS` gibi bir değeri kontrol döngüsünde kullanmadan önce `float(...)` ile çevirmezsen, tekerlek yarıçapını yanlışlıkla "0.033" metniyle çarpmaya çalışıp odometriyi bozarsın.
+</Callout>
 
 ## 📝 Özet
 - **Ortam değişkeni** (env var): işletim sisteminde `İSİM=değer` biçiminde tutulan, kodun dışarıdan okuduğu ayar

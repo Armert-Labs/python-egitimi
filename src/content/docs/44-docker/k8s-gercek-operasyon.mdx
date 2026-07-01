@@ -32,6 +32,16 @@ Kubernetes manifest'lerini **okuyup anlamayı** öğreneceksin: **Deployment**, 
 - **HPA (Horizontal Pod Autoscaler):** Metriğe (genelde CPU) göre replica sayısını otomatik ayarlar. Formül: `istenen = ceil(mevcut * mevcutMetrik / hedefMetrik)`, `min`/`max` arasında.
 - **request vs limit:** request = scheduler'ın garanti ettiği minimum (pod'un hangi node'a sığacağı buna bakar); limit = tavan.
 
+Üç probe'un **rollerini karıştırmamak** operasyonun kalbidir, çünkü her biri farklı bir soruya cevap verir ve yanlış eşleştirme üretimde zincirleme arızaya yol açar:
+
+- **startup probe** yalnızca **açılış boyunca** çalışır; "uygulama daha kendine gelmedi mi?" der. Başarılı olana kadar diğer iki probe **beklemeye alınır**. Yavaş başlayan (model yükleyen, cache ısıtan) uygulamayı liveness'in erken öldürmesini engeller.
+- **readiness probe** **sürekli** çalışır; "şu an istek alabilir mi?" der. Başarısızsa Service o pod'u **trafik havuzundan çıkarır** ama pod'u **öldürmez** — geçici bir darboğazda (DB yavaşladı) pod dinlenip toparlanabilir.
+- **liveness probe** **sürekli** çalışır; "hâlâ canlı mı, yoksa kilitlendi mi?" der. Başarısızsa pod **yeniden başlatılır**. Bu, kurtarılamayacak durumlar (deadlock, sonsuz döngü) içindir.
+
+Kritik ayrım: **readiness geri dönüşlüdür** (trafiği keser, geri açabilir), **liveness geri dönüşsüzdür** (öldürür). Bu yüzden bir dış bağımlılığı (DB, başka servis) beklerken liveness'i tetiklersen, geçici bir yavaşlama tüm pod'ları **restart döngüsüne** sokar ve durumu kötüleştirir. Genel kural: dış bağımlılık kontrolünü **readiness**'e koy, liveness'i sadece **kendi sürecinin** sağlığına bak.
+
+**request vs limit** ayrımının pratik sonucu da var: request'ler pod'un hangi node'a **yerleşeceğini** belirler (scheduler request'lerin toplamına bakar), limit ise çalışırken tavanı çizer. request'i gerçekçi tutmazsan ya node boşken pod yerleşmez (fazla request) ya da node aşırı doldurulup pod'lar birbirini boğar (az request).
+
 ## 📄 Manifest okuma: Deployment + probe + ConfigMap + Secret
 
 ```yaml
@@ -133,6 +143,12 @@ Bir pod `CrashLoopBackOff`'taysa **mutlaka** `kubectl logs --previous` ve `kubec
 4. **HPA'yı oku:** min/max ve hedef metrik ne? CPU %70 hedefi varsa, yük %90'a çıkınca kaç replica olur hesapla.
 5. **Sorun gider:** Çöken pod için `kubectl describe` Events + `kubectl logs --previous`.
 
+Beşinci adım, saha mühendisliğinin en sık ihtiyaç duyduğu reflekstir. Bir pod `CrashLoopBackOff`'a düştüğünde iki soruyu ayrı sormak gerekir: **"Neden öldü?"** ve **"Neden çalıştırılamıyor?"** Birincinin cevabı `kubectl logs <pod> --previous`'tadır — çünkü pod yeniden başladığında güncel loglar **yeni** (ve genelde boş) süreçtir; asıl kanıt **önceki** ölen süreçtedir. İkincinin cevabı `kubectl describe pod` çıktısının **Events** ve **Last State** bölümlerindedir: `OOMKilled`, `probe failed`, `ImagePullBackOff`, `Error: ...` gibi.
+
+<Callout type="ipucu">
+**Kenar durum — `--previous` neden hayati?** `CrashLoopBackOff`'ta pod saniyede birkaç kez açılıp ölebilir. Sıradan `kubectl logs <pod>` çalışan (yani en son, henüz ölmemiş veya yeni başlamış) container'ı okur; asıl hata mesajını taşıyan **çökmüş** container'ı değil. `--previous` (kısaca `-p`) bir önceki, ölen container'ın loglarını getirir — panik traceback'i, "connection refused", "config not found" gibi asıl neden orada yazar. Bunu bilmeyen mühendis boş loglara bakıp "hiçbir şey yok" der.
+</Callout>
+
 HPA'nın replica kararını saf Python ile hesaplayalım.
 
 <PyCell code={`import math
@@ -180,6 +196,10 @@ print("Yuk dusuk  :", hpa_karar(6, 20, 70, 3, 12))   # ceil(1.7)=2 -> min 3`} />
   hintOnFail={`istenen = math.ceil(mevcut_replica * mevcut_cpu / hedef_cpu). Sonra: return max(min_r, min(max_r, istenen)).`}
   solution={`import math\n\ndef hpa_karar(mevcut_replica, mevcut_cpu, hedef_cpu, min_r, max_r):\n    istenen = math.ceil(mevcut_replica * mevcut_cpu / hedef_cpu)\n    return max(min_r, min(max_r, istenen))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu (fleet) düşün: yüzlerce AGV veya dron, telemetri (IMU, batarya, konum) verisini buluttaki bir işleme servisine gönderiyor. Bu servisi Kubernetes'te çalıştırırsan üç probe tam yerine oturur. **readiness probe**: işleyici pod, zaman-serisi veritabanına (telemetri deposu) bağlanana kadar `/ready` 503 döner — Service o pod'a robot verisi yönlendirmez, veri düşmez. **liveness probe**: pod bir mesaj kuyruğu deadlock'una girip donarsa `/health` yanıt vermez ve pod yeniden başlatılır — "sağ görünen ama veri işlemeyen" düğüm temizlenir. **HPA**: sabah vardiyasında 500 robot birden bağlanınca CPU %70'i aşar ve işleyici replica'ları `ceil(mevcut * yük / hedef)` formülüyle otomatik artar; gece robotlar şarjdayken düşer. Böylece filonun telemetrisi ne yoğun saatte tıkanır ne de boş saatte gereksiz kaynak yakar. `startupProbe` ise ağır bir harita/model yükleyen işleyicinin, açılış tamamlanmadan liveness tarafından öldürülüp sonsuz `CrashLoopBackOff`'a girmesini engeller.
+</Callout>
 
 ## 📝 Özet
 - **Deployment** = replica + imaj + kaynak; **Service** = sabit adres + yük dağıtımı; **ConfigMap** = açık ayar; **Secret** = gizli ayar

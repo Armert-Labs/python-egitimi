@@ -28,6 +28,15 @@ GUI programları farklı çalışır. Onlar **olay güdümlüdür**:
 
 Sen sadece **kuralları** yazarsın ("buton tıklanınca selam_ver fonksiyonunu çalıştır"). Programı asıl ayakta tutan ve olayları dağıtan şey olay döngüsüdür.
 
+**Neden bu model?** Doğrusal bir program "şimdi ne yapacağını" bilir; GUI ise "ne zaman ne isteneceğini" **bilmez**. Kullanıcı bir saniye sonra da tıklayabilir, bir saat sonra da. Programın bu belirsizliği yönetmesi gerekir: boşta beklerken CPU'yu boşa harcamamalı, olay gelince de anında tepki vermeli. Olay döngüsü tam bunu yapar — olay yoksa **bloklanıp uyur** (CPU'yu tüketmez), olay gelince uyanıp doğru işleyiciyi çağırır. Bu, "sürekli sorgulama" (polling) ile "uyuyup uyandırılma" (interrupt) arasındaki farktır ve GUI'nin neden akıcı hissettirdiğinin de sebebidir.
+
+**Tek akış, sıralı işleme:** Olaylar bir **kuyruğa** girer ve olay döngüsü onları **tek tek, sırayla** işler. Bu çok önemli bir güvence sağlar: iki işleyici asla aynı anda çalışmaz. Yani sayaç değişkenini iki tıklamanın "aynı anda" bozması gibi bir yarış durumu (race condition) normal GUI kodunda olmaz — her tıklama, bir öncekinin işleyicisi bitmeden başlamaz.
+
+Sık karışan noktalar:
+- **İşleyici sırası ≠ yazım sırası.** Kodda `selam_ver`'i önce tanımlaman, onun önce çalışacağı anlamına gelmez. Hangi işleyicinin ne zaman çalışacağını **kullanıcı** belirler.
+- **İşleyici uzun sürerse arayüz donar.** Olay döngüsü tek akışta çalıştığı için, bir işleyici 5 saniye sürerse o 5 saniye boyunca başka hiçbir olay (çizim dahil) işlenemez. Pencere "yanıt vermiyor" olur. (Bunu ileride threading dersinde çözeceğiz.)
+- **Aynı olaya birden çok işleyici bağlanabilir** — bir tıklama hem sayacı artırıp hem günlüğe yazabilir.
+
 ## ▶️ Olay-İşleyici Mantığı (saf Python)
 
 Gerçek bir pencere açmadan, olay-işleyici fikrinin **özünü** saf Python'la canlandırabiliriz. Bir sözlük kullanıp "olay adı → fonksiyon" eşleştirmesi yapalım, sonra olaylar geldikçe doğru fonksiyonu çağıralım. Tkinter/PyQt perde arkasında tam olarak bunu yapar.
@@ -64,11 +73,13 @@ olay_gonder("pencere_kapat")`} />
 Gördüğün gibi `selam_ver` fonksiyonunu biz hiçbir yerde elle çağırmadık. Onu sadece `"buton_tikla"` olayına **bağladık**. Olay geldiğinde tablo doğru fonksiyonu buldu ve çalıştırdı. GUI dünyasının tamamı bu fikir üzerine kuruludur.
 
 ## 🔬 Adım adım
-1. **Pencere oluştur:** Boş bir çerçeve açılır (henüz bir şey yapmaz, bekler).
-2. **Bileşen (widget) ekle:** İçine etiket, buton, kutucuk gibi parçalar koyarsın. (Widget = pencere parçası.)
-3. **Olay bağla:** "Bu buton tıklanınca şu fonksiyon çalışsın" dersin.
-4. **Olay döngüsünü başlat:** Program artık beklemeye geçer. Kullanıcı tıkladıkça bağladığın fonksiyonlar çalışır.
-5. **Kapat:** Kullanıcı pencereyi kapatınca döngü biter, program sona erer.
+1. **Pencere oluştur:** Boş bir çerçeve açılır (henüz bir şey yapmaz, bekler). Bu adım, arka planda işletim sistemine "bana bir pencere ver ve olaylarını bana yolla" demektir.
+2. **Bileşen (widget) ekle:** İçine etiket, buton, kutucuk gibi parçalar koyarsın. (Widget = pencere parçası.) Her widget, kendi olaylarını üretebilen küçük bir kaynaktır.
+3. **Olay bağla:** "Bu buton tıklanınca şu fonksiyon çalışsın" dersin. Kritik nokta: burada fonksiyonu **çağırmıyorsun**, sadece adını veriyorsun (referansını). Çağırma yetkisini olay döngüsüne devrediyorsun.
+4. **Olay döngüsünü başlat:** Program artık beklemeye geçer. Bu satır **bloklar** — yani programın akışı burada durur ve kapanana kadar bir sonraki satıra geçmez. Kullanıcı tıkladıkça bağladığın fonksiyonlar çalışır, sonra kontrol yine döngüye döner.
+5. **Kapat:** Kullanıcı pencereyi kapatınca döngü biter, `mainloop`'tan sonraki satırlara akış geçer, program sona erer.
+
+Kenar durumu: 4. adımdan sonra yazdığın kod (`mainloop`'un altındaki satırlar) pencere kapanana kadar **hiç çalışmaz**. Yeni başlayanların en çok şaşırdığı nokta budur — döngü başlayınca akış orada "asılı kalır".
 
 <Callout type="ipucu">
 GUI'de işleyici fonksiyonlarını **sen çağırmazsın**. Sadece olaya bağlarsın. Çağırma işini olay döngüsü yapar. Bu yüzden `komut=selam_ver` yazarsın ama `komut=selam_ver()` yazmazsın — ikincisi fonksiyonu hemen çalıştırıp sonucunu bağlar, ki bu yanlıştır.
@@ -82,6 +93,10 @@ GUI'de işleyici fonksiyonlarını **sen çağırmazsın**. Sadece olaya bağlar
 
 <Callout type="uyari">
 **GUI doğrusal sanmak:** "Önce buton, sonra sonuç" diye düşünme. GUI bekler. Sonuç, kullanıcı tıkladığında — belki 1 saniye, belki 1 saat sonra — ortaya çıkar. Sen sadece kuralı kurarsın, zamanlamayı kullanıcı belirler.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Olay güdümlü programlama, gömülü sistemlerdeki **kesme güdümlü** (interrupt-driven) mimarinin birebir kardeşidir. Bir mikrodenetleyicide (STM32, AVR, ESP32) fiziksel bir butona basıldığında, bir GPIO pini kenar (edge) yakalar ve donanım bir **kesme servis rutinini** (ISR — Interrupt Service Routine) tetikler. ISR, tam olarak bir "olay işleyicidir": sen onu elle çağırmazsın, donanım olayına **bağlarsın** (`attachInterrupt(pin, isr, RISING)`) ve olay olunca çekirdek çalıştırır. Ana `while(1)` süper döngüsü ya da RTOS zamanlayıcısı ise buradaki **olay döngüsünün** karşılığıdır. Aynı altın kural gömülüde de geçerlidir: ISR (işleyici) **kısa** olmalı — içinde `delay()` veya ağır hesap yaparsan sistem timer kesmelerini kaçırır, motor kontrol döngüsü aksar. GUI'de öğrendiğin "işleyiciyi hızlı tut, ağır işi başka yere devret" refleksi, bir enkoder kesmesini veya UART RX kesmesini yazarken hayat kurtarır.
 </Callout>
 
 ## 📝 Özet

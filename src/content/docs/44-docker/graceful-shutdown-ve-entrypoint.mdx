@@ -37,6 +37,12 @@ Bir container **kapatılırken veri kaybetmeden** durmayı öğreneceksin. Orche
 
 **gunicorn/uvicorn worker:** Tek Python süreci tek çekirdek kullanır. **gunicorn** (veya uvicorn worker'ları) birden çok **worker** süreci açar; **master** süreç SIGTERM'i alıp worker'lara graceful iletir.
 
+Neden PID 1 bu kadar özel? Linux'ta **1 numaralı süreç** normal süreçlerden farklı davranır: iki temel görevi vardır. Birincisi, **öksüz kalan** (parent'ı ölmüş) süreçler ona evlat verilir ve öldüklerinde onları **reap** etmek (süreç tablosundan silmek) PID 1'in işidir. İkincisi, PID 1'e gönderilen sinyaller için çekirdek **varsayılan davranışı uygulamaz** — yani sinyal işleyicisi kaydetmediysen SIGTERM'i **görmezden gelirsin** (normal bir süreç ise varsayılan olarak ölürdü). Python'u doğrudan PID 1 yaparsan ve SIGTERM işleyicisi yazmadıysan, `docker stop` etkisiz kalır, grace period dolar, SIGKILL gelir. `tini`/`dumb-init` bu iki görevi doğru yapan minik bir vekildir: PID 1 olur, sinyali gerçek uygulamaya **iletir**, zombie'leri **toplar**.
+
+Bir başka ince nokta: `docker stop` sinyali **yalnızca PID 1'e** yollar. Eğer bir shell script (`sh -c "..."`) PID 1 ise ve senin Python'unu çocuk olarak başlattıysa, shell çoğu zaman SIGTERM'i çocuğa iletmez — Python hiç haberdar olmaz. İşte `exec` formu ve `tini` bu zinciri kırıp sinyalin doğru sürece varmasını sağlar.
+
+**Grace period'un anlamı:** SIGTERM ile SIGKILL arasındaki süre (Docker'da varsayılan 10 sn, Compose'da `stop_grace_period`, K8s'te `terminationGracePeriodSeconds`), uçuştaki işleri bitirmen için sana verilen **son mühlettir**. En uzun isteğinin süresinden büyük olmalı; yoksa bir istek işlenirken zorla öldürülürsün.
+
 ## 📄 Örnek: tini + graceful Dockerfile
 
 ```dockerfile
@@ -107,6 +113,12 @@ docker inspect g --format '{{.State.Health.Status}}'   # healthy?
 4. **HEALTHCHECK ekle:** "Sağ ama hasta" durumu yakalansın; orchestrator unhealthy pod'u değiştirebilsin.
 5. **Restart policy belirle:** Üretimde genelde `unless-stopped`/`always`; geçici işlerde `on-failure`.
 
+Bu beş adım aslında tek bir hikâyenin halkaları: **sinyalin yolculuğu**. `docker stop` → SIGTERM → (tini iletir) → gunicorn master → worker'lar → uygulama kodu → drenaj → `exit 0`. Zincirin herhangi bir halkası kopuk olursa (yanlış PID 1, shell formu, SIGTERM'i dinlememe) veri kaybı yaşanır. Adımları bu zinciri sağlam kurma sırası olarak oku.
+
+<Callout type="ipucu">
+**Sık karışan nokta — HEALTHCHECK ile probe farkı:** Dockerfile `HEALTHCHECK` yalnızca Docker/Compose bağlamında geçerlidir ve container'ı `unhealthy` işaretler. Kubernetes bu HEALTHCHECK'i **kullanmaz**; kendi `livenessProbe`/`readinessProbe`'unu manifest'te ayrı tanımlarsın. Yani aynı imaj Docker'da HEALTHCHECK ile, K8s'te probe ile izlenir — ikisi farklı katmanlardır, birini yazınca diğeri otomatik gelmez.
+</Callout>
+
 SIGTERM'de drenajın (uçuştaki işleri bitirme) nasıl işlediğini saf Python ile canlandıralım.
 
 <PyCell code={`# Graceful shutdown: SIGTERM gelince yeni istek alma, ucustakileri bitir.
@@ -160,6 +172,10 @@ print("\\nTum islemler tamam -> baglantilar kapandi -> exit 0")`} />
   hintOnFail={`kapaniyor True ise: kabul = list(ucustaki), reddedilen = list(gelen). Degilse: kabul = list(ucustaki) + list(gelen), reddedilen = [].`}
   solution={`def drenaj_yap(ucustaki, gelen, kapaniyor):\n    if kapaniyor:\n        return list(ucustaki), list(gelen)\n    return list(ucustaki) + list(gelen), []`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kol veya AGV'nin (otomatik güdümlü araç) hareket kontrol düğümünü container'da çalıştırdığını düşün. Orchestrator "bu düğümü güncelleyeceğim" deyip **SIGTERM** yolladığında, düğüm o an motorlara bir "ileri git" komutu göndermiş durumda olabilir. Kaba kapanış (SIGTERM'i yutup SIGKILL yemek), sürücüye son komut takılı kalırken sürecin ölmesi demektir — robot **kontrolsüz** hareket etmeye devam eder, bu bir **emniyet** sorunudur. Graceful shutdown burada fiziksel dünyaya taşınır: SIGTERM gelince (1) yeni hareket komutu **kabul etme**, (2) mevcut hareketi güvenli bir noktada durdur, (3) motorları **güvenli duruş** konumuna al / sürücüyü serbest bırak (torku kes), (4) enkoder/durum verisini kalıcıya yaz, (5) `exit 0`. Bu yüzden gömülü kontrol düğümlerinde `grace period`, en uzun hareket komutunun tamamlanma süresinden büyük seçilir ve SIGTERM işleyicisi bir tür **yazılımsal E-stop** gibi davranır. `tini` ile PID 1'i doğru kurmak, bu emniyet sinyalinin gerçekten kontrol sürecine ulaşmasını garanti eder.
+</Callout>
 
 ## 📝 Özet
 - Orchestrator durdururken **SIGTERM** yollar; grace period içinde kapanmazsan **SIGKILL** ile zorla öldürülürsün

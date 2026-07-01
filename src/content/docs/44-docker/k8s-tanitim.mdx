@@ -31,6 +31,12 @@ Temel parçalar:
 - **Probe** (yoklama): Pod'un sağlığını kontrol eden otomatik testler. **liveness** (canlı mı? değilse yeniden başlat) ve **readiness** (istek almaya hazır mı? değilse trafik gönderme).
 - **HPA** (Horizontal Pod Autoscaler): Yük artınca kopya sayısını **otomatik artıran**, azalınca düşüren mekanizma.
 
+Kubernetes'i anlamanın anahtarı tek bir fikirde saklı: **arzulanan durum vs mevcut durum**. Sen imperatif ("şu pod'u başlat, sonra şunu durdur") değil, **deklaratif** ("her zaman 3 kopya olsun") konuşursun. Kubernetes'in içinde sürekli dönen bir **uzlaştırma döngüsü** (reconciliation loop) vardır: her an "arzulanan ne, mevcut ne?" diye bakar, fark varsa kapatır. Bir pod ölürse mevcut 3'ten 2'ye düşer, döngü farkı görür, yeni pod açar. Sen "yeniden başlat" komutu vermezsin; sistem **kendi kendini** hedefe çeker. Bu, Compose'daki tek seferlik "başlat/durdur" mantığından temel farktır.
+
+Buradan bir sonuç çıkar: pod'lar **tek kullanımlık** (cattle, "sürü hayvanı") kabul edilir, "evcil hayvan" (pet) değil. İsimleri, IP'leri gelip geçicidir; birine bağlanıp "bu benim özel pod'um" diyemezsin. Bu yüzden **Service** katmanı zorunludur: pod'lar arkada gelip giderken Service önde **sabit bir ad ve adres** tutar. Uygulaman her zaman Service'e konuşur, arkadaki hangi pod olduğunu bilmez ve bilmemelidir.
+
+İki kavramı ayrı tutmak da önemli: **replica** (aynı uygulamanın çok kopyası, ölçek/dayanıklılık için) ile **farklı servisler** (web, db, cache — farklı işler) aynı şey değildir. Deployment tek bir uygulamanın N özdeş kopyasını yönetir; farklı işler için farklı Deployment'lar kurarsın.
+
 ## 📄 Statik Örnek: Deployment ve Service
 
 Bir Deployment (3 kopya, sağlık kontrolleri ve kaynak sınırlarıyla):
@@ -151,6 +157,12 @@ Bir pod'un neden öldüğünü görmek için `kubectl describe pod` çıktısın
 4. **Otomatik ölçekle:** HPA, CPU yükü eşiği aşınca kopya ekler, yük düşünce kopya azaltır.
 5. **Kaynak sınırla:** `requests`/`limits` ile her pod'un alacağı bellek/CPU belirlenir. Limit aşılırsa **OOMKilled**.
 
+Bu beş adım aslında sana **sorumluluğu devretmenin** kademeleridir: sen "ne istediğini" (hedef, sabit kapı, sağlık kriteri, ölçek eşiği, kaynak tavanı) bir kez tanımlarsın; gerisini Kubernetes'in uzlaştırma döngüsü **sürekli** üstlenir. İyi bir tanım, geceyarısı bir pod çökse bile seni uyandırmadan sistemin kendini toparlamasını sağlar. Kötü bir tanım (probe yok, limit yok) ise sessiz arızalar biriktirir.
+
+<Callout type="ipucu">
+**Sık karışan nokta — liveness ≠ readiness:** İkisi de "sağlık" kontrolü ama sonuçları zıttır. **liveness** başarısız → pod **öldürülüp yeniden başlatılır** (geri dönüşsüz). **readiness** başarısız → pod **yaşar** ama Service ona **trafik göndermez** (geri dönüşlü). Bir uygulamanın açılışı yavaşsa ve bunu liveness'e koyarsan, daha açılamadan sürekli öldürülür (`CrashLoopBackOff`); doğrusu bunu readiness'e koymaktır — pod hazır olana kadar trafik almaz ama öldürülmez.
+</Callout>
+
 Kubernetes'in "arzulanan duruma yaklaştırma" döngüsünü saf Python ile canlandıralım: kaç kopya istiyoruz, kaçı canlı, eksiği nasıl tamamlıyor.
 
 <PyCell code={`# Kubernetes'in "reconcile" (uzlastirma) dongusunu taklit edelim.
@@ -196,6 +208,10 @@ print("Son durum:", canli_podlar)`} />
 
 <Callout type="uyari">
 **`requests`/`limits` koymamak:** Kaynak sınırı vermezsen bir pod tüm makinenin belleğini/CPU'sunu yiyip **komşu pod'ları** da çökertebilir. Her container'a makul `requests` (en az) ve `limits` (en fazla) tanımla.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir akıllı fabrikada yüzlerce sensör/PLC'den gelen veriyi işleyen bir backend'i düşün — her makinenin titreşim, sıcaklık ve akım verisi anlık akıyor. Bu backend'i Kubernetes'in "arzulanan durum" mantığıyla kurarsan, tıpkı bir robotun **kapalı çevrim kontrolü** (closed-loop control) gibi çalışır: sen hedefi ("her zaman 5 işleyici ayakta olsun") verirsin, Kubernetes mevcut durumu ölçüp sürekli hedefe **geri besler** (feedback) — bir işleyici çökerse fark edilip yenisi açılır, tıpkı bir PID döngüsünün hatayı görüp düzeltmesi gibi. **readiness probe**, bir işleyici zaman-serisi veritabanına bağlanana kadar sensör verisi almamasını sağlar (veri düşmesin); **HPA**, üretim hattı hızlanıp veri debisi artınca işleyici sayısını otomatik büyütür. **OOMKilled** ise gömülü dünyadan tanıdık: bir işleyici, ani bir veri patlamasında bellek tavanını aşarsa öldürülür — çözüm limiti körlemesine büyütmek değil, veri tamponlama/sızıntı nedenini bulmaktır. Orkestrasyon, tek makinenin kontrol döngüsünü **filo ölçeğine** taşımaktır.
 </Callout>
 
 ## 📝 Özet

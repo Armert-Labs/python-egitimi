@@ -33,6 +33,12 @@ Bir Docker imajını **1 GB'tan ~180 MB'a** indirmeyi öğreneceksin. Bunun içi
 - **uv ile build/runtime ayrımı:** **uv** (hızlı Python paket yöneticisi), bağımlılıkları builder aşamasında kurar; final aşamaya sadece kurulu `.venv` taşınır. uv'nin kendisi final imajda **olmak zorunda değil**.
 - **Layer cache (katman önbelleği):** Her `RUN`, `COPY`, `ADD` bir **katman** üretir. Bir katman değişirse, **altındaki tüm katmanlar** yeniden kurulur. Bu yüzden **az değişen şey üstte**, sık değişen kod **altta** olmalı.
 
+Multi-stage'in çalışma prensibini derinleştirelim: aslında **birden çok imaj** üretirsin ama sadece **sonuncusunu** saklarsın. `builder` aşaması derleyicileri, `gcc`'yi, geçici `.o` dosyalarını, pip önbelleğini kullanır — ama bunlar final imaja **hiç girmez**. Final aşama `FROM` ile temiz bir temelden başlar ve `COPY --from=builder` ile builder'dan yalnızca **seçtiğin dosyaları** (kurulu `.venv`, derlenmiş kod) çeker. Builder'ın gerisi build bitince **atılır**. Kazancın kaynağı bu seçici taşımadır.
+
+Neden boyut aynı anda hem **maliyet** hem **güvenlik** meselesi? Boyut tarafı sezgisel: küçük imaj daha hızlı iner, daha az disk/registry yeri tutar, daha hızlı başlar. Güvenlik tarafı daha ince: imajın içindeki her paket, her araç (`gcc`, `curl`, `git`, hatta `bash`) potansiyel bir **saldırı yüzeyidir** ve her biri bir gün bir CVE'ye kaynak olabilir. Derleyicileri final imajdan çıkarmak, aynı anda hem yükü hem riski azaltır. `distroless`'ın kabuk bile içermemesinin sebebi budur: içeri sızan biri çalıştıracak bir `sh` bulamaz.
+
+Bir kavramsal incelik — **base image seçimi bir denge**dir, "en küçük her zaman en iyi" değildir: `alpine` en küçüğüdür ama `musl libc` yüzünden numpy/pandas gibi C-uzantılı paketleri kaynaktan derletebilir (build saatlerce sürer, sonuç beklenenden büyük çıkar). `distroless` en güvenlidir ama debug için kabuk yoktur. Çoğu Python üretimi için `slim`, boyut-uyumluluk-debug üçgeninin **tatlı noktasıdır**.
+
 ## 📄 Örnek: uv ile multi-stage Dockerfile
 
 ```dockerfile
@@ -88,6 +94,12 @@ tests/
 3. **Cache için sırala:** Önce `pyproject.toml`/`uv.lock` + `uv sync`, **sonra** `COPY . .`. Az değişen üstte.
 4. **`.dockerignore` yaz:** `.git`, `__pycache__`, `tests`, `.venv` gibi gereksizleri imaj dışında bırak.
 5. **Ölç:** `docker images` ile önce/sonra boyutu karşılaştır; `docker history <imaj>` ile hangi katmanın şişirdiğini gör.
+
+Beşinci adımı atlama: optimizasyonu **ölçmeden** yapmak körlemesine tahmindir. `docker history <imaj>` sana katman katman kimin ne kadar yer kapladığını gösterir — çoğu zaman şaşırtıcı bir tek katman (yanlış yere konmuş bir `COPY . .` veya temizlenmemiş bir `apt` önbelleği) imajın yarısını yer. Optimizasyon döngüsü şudur: ölç → en büyük katmanı bul → düzelt → yeniden ölç.
+
+<Callout type="ipucu">
+**Kenar durum — `COPY --from` sadece dosya taşır, süreç değil:** Multi-stage'de builder aşamasında bir servis başlatıp final'e "çalışır hâlde" taşıyamazsın. `COPY --from=builder` yalnızca **dosyaları** (kurulu paketler, derlenmiş çıktı) kopyalar; builder'daki ortam değişkenleri, çalışan süreçler, `PATH` ayarları taşınmaz. Bu yüzden final aşamada `ENV PATH="/app/.venv/bin:$PATH"` gibi ayarları **yeniden** yazman gerekir — aksi halde kopyaladığın `.venv` orada durur ama `python` komutu onu bulamaz.
+</Callout>
 
 Layer cache'in neyi yeniden kurduğunu saf Python ile canlandıralım: hangi katman değişirse, altındaki her şey yeniden kurulur.
 

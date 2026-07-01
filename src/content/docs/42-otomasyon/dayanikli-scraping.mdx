@@ -25,6 +25,8 @@ Dayanıklı bir istek dört parçadan oluşur:
 3. **Backoff (geri çekilme):** Denemeler arasında **artan** süre bekle. Sabit bekleme yerine üstel: `taban * 2 ** deneme`. Üstüne küçük rastgele bir **jitter** (sallantı) eklemek, birçok botun aynı anda vurmasını dağıtır.
 4. **Session (oturum):** `requests.Session()` tek bir TCP bağlantısını **yeniden kullanır** (bağlantı havuzu). Çerezler ve başlıklar oturum boyunca taşınır. Aynı siteye yüzlerce istek atacaksan, her seferinde sıfırdan bağlanmaktan çok daha hızlıdır.
 
+Gözden kaçan iki ayrıntı retry'ı gerçekten **güvenli** kılar. Birincisi **idempotency**: bir `GET` isteğini tekrar denemek zararsızdır (aynı sayfayı yeniden okursun), ama `POST` (ör. "ödeme al", "sipariş oluştur") tekrarında sunucu işlemi **iki kez** yapıp yan etki üretebilir. Bu yüzden hazır araçlar varsayılan olarak yalnızca güvenli metodları (`GET`, `HEAD`) tekrar dener; `POST`'u tekrar denemek istiyorsan sunucunun bir **idempotency key** desteklemesi gerekir. İkincisi **thundering herd** (sürü etkisi): düşüp kalkan bir sunucuya vuran yüz bot **aynı anda** yeniden denerse sunucuyu tekrar devirir. Backoff'a eklenen küçük rastgele **jitter** bu denemeleri zamanda yayar; "full jitter" (`0` ile hesaplanan backoff arasında rastgele beklemek) pratikte en dengeli sonucu verir.
+
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):** `requests` gerçek ağ erişimi ister, tarayıcı ortamında çalışmaz. Kendi bilgisayarında:
 
@@ -151,6 +153,10 @@ print("backoff sureleri:", [backoff_suresi(d) for d in range(6)])`} />
   hintOnFail={`min(taban * 2 ** deneme, tavan) yeterli; 2**6=64 ama tavan 30 oldugu icin 30 doner`}
   solution={`def bekleme(deneme, taban=1, tavan=30):\n    return min(taban * 2 ** deneme, tavan)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensörü **Modbus/UART/I2C** üzerinden okurken hat gürültüsü, CRC hatası veya cihazın bir an meşgul olması yüzünden okuma ara sıra başarısız olur — tıpkı bir HTTP 503 gibi. Sağlam gömülü kod da aynı deseni kullanır: `timeout` ile cevap gelmezse takılıp kalma (donanımda bunu **watchdog timer** yapar), geçici hatada **yeniden dene**, ama sonsuza değil — belli bir denemeden sonra "hat arızalı" bayrağını kaldır. Backoff burada da kritiktir: bir cihazı NACK'ledikten hemen sonra tekrar yormak yerine kısa bir bekleme, hattın toparlanmasına izin verir. Kalıcı hatayı (yanlış slave adresi, bağlı olmayan cihaz) geçici hatadan (anlık gürültü) ayırmak, tıpkı `404` ile `503`'ü ayırmak gibidir; kalıcıyı tekrar denemek boşa güç ve zamandır.
+</Callout>
 
 ## 📝 Özet
 - Gerçek dünyada ağ hataları **kaçınılmaz**; isteği dayanıklı yapmak senior işidir

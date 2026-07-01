@@ -32,6 +32,15 @@ Birkaç önemli terim:
 - **Container** (konteyner): O imajdan **çalışan canlı kopya**. Aynı imajdan onlarca container açabilirsin.
 - **Docker**: Bu kutuları hazırlayan ve çalıştıran araç.
 
+**Yalıtım nasıl oluyor?** Container sihir değil, iki Linux çekirdek özelliğinin birleşimidir:
+
+- **Namespace** (isim uzayı): Container'a "kendi dünyasını" gösterir. Kendi süreç listesi (`ps` sadece kendi süreçlerini görür), kendi ağı, kendi dosya sistemi görünümü. Yan container'ı fark bile etmez.
+- **cgroup** (control group): Container'ın ne kadar CPU/bellek kullanabileceğini **sınırlar** (ilerideki derste ayrıntısı).
+
+Bu ikisi sayesinde container "ayrı bir bilgisayardaymış gibi" hisseder ama aslında **aynı çekirdeği** komşularıyla paylaşır. İşte hafifliğin sırrı: her container ayrı bir işletim sistemi başlatmaz, sadece kendi izole görünümünü alır.
+
+Sık karışan bir nokta: **imaj katmanlıdır** (layered). Bir imaj, üst üste binmiş salt-okunur katmanlardan oluşur; container başlatınca en üste ince bir **yazılabilir katman** eklenir. Bu yüzden aynı temel imajı paylaşan 10 container, o temeli **tek kez** diskte tutar — 10 kopya değil.
+
 <Callout type="ipucu">
 **Image vs Container farkı:** Image bir **tariftir** (kek tarifi), container ise o tariften **pişmiş kektir**. Aynı tariften istediğin kadar kek pişirirsin; her biri ayrı bir container'dır.
 </Callout>
@@ -85,6 +94,12 @@ Sanal makine, içinde **tam bir işletim sistemi** taşır (gigabaytlarca). Cont
 3. **Container çalıştır:** Image'dan canlı bir **container** başlatırsın. Program içeride, yalıtılmış olarak çalışır.
 4. **Taşı:** Aynı image'ı başka bir makineye gönderir, orada da aynı container'ı çalıştırırsın. Sonuç **birebir aynıdır**.
 
+Neden bu sıra? Çünkü **imaj değişmezdir** (immutable). Bir kez üretilince içeriği donar; taşıdığın her yerde bit-bit aynı bayt dizisidir. "Aynı image, farklı makine, aynı sonuç" garantisi buradan gelir. Container ise **geçicidir** (ephemeral): silersin, yenisini açarsın, hiçbir şey kaybolmaz — çünkü asıl değer imajda durur. Bu ayrımı içselleştirmek Docker düşüncesinin temelidir: "durumu container'ın içinde biriktirme, imaj + dışarıdaki kalıcı depoyu (volume) ayrı tut."
+
+<Callout type="ipucu">
+**Kenar durum — mimari uyumu:** Aynı imaj her makinede çalışır derken bir istisna var: **CPU mimarisi**. Apple Silicon (arm64) makinende ürettiğin imaj, doğrudan bir x86-64 sunucuda çalışmayabilir. Çözüm, imajı hedef mimariye göre (veya çok-mimarili) üretmektir. "Her yerde çalışır" cümlesi "aynı mimaride her yerde" diye okunmalı.
+</Callout>
+
 Container'ın özünü saf Python ile canlandıralım: bir "kutu" içine hem kodu hem de gereken ortamı koyup, herhangi bir yerde aynı şekilde çalıştırmayı taklit edelim.
 
 <PyCell code={`# Bir "container" fikrini sozlukle canlandiralim:
@@ -121,6 +136,10 @@ calistir(container, "arkadasinin-makinesi")`} />
 
 <Callout type="uyari">
 **"Container her sorunu çözer" sanmak:** Container **ortam farkı** sorununu çözer. Kodundaki mantık hatasını çözmez. Yanlış kod, container içinde de yanlış çalışır — sadece **her yerde aynı şekilde** yanlış çalışır.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU okuma + Kalman filtresi script'ini kendi laptopunda yazdın; `numpy 2.0` ve Python 3.12 ile mükemmel çalışıyor. Aynı kodu sahadaki robotun **Raspberry Pi**'ına attığında `numpy` eski, `pyserial` eksik, Python 3.9 — sensör hiç okunmuyor. Bu tam olarak "bende çalışıyor" probleminin gömülü hâlidir: donanım aynı UART portunu verse bile **yazılım ortamı** farklı. Filtre düğümünü bir container'a koyarsan (kod + numpy sürümü + pyserial + kalibrasyon sabitleri hep birlikte), aynı imaj Raspberry Pi, Jetson veya masaüstü test tezgâhında **birebir aynı** filtre çıktısını üretir. Robotik ekiplerin "benim makinemde 200 Hz dönüyordu, sahada 12 Hz'e düştü" sürprizini yaşamamasının yolu budur.
 </Callout>
 
 ## 📝 Özet

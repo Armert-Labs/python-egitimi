@@ -24,10 +24,16 @@ Widget kodunu ezberlemek yerine GUI'nin **mimarisini** anlayacaksın. Üç fikir
 
 **Observer deseni (gözlemci):** Bir nesne (subject) değişince, ona **abone olan** dinleyicilere (observer) haber verir — ama kime haber verdiğini bilmez. Bu **gevşek bağlama** (loose coupling) sağlar: yayıncı, dinleyicilerden habersizdir; istediğin kadar dinleyici ekleyebilirsin. Qt'nin signal/slot'u tam olarak bir observer uygulamasıdır.
 
+**Olay döngüsünün içi — neden kuyruk?** Olaylar rastgele anlarda gelir (fare kımıldar, tuşa basılır, zamanlayıcı dolar). Döngü bunları anında işleyemeyebilir; bir işleyici çalışırken gelen olaylar **kuyrukta** (FIFO — ilk giren ilk çıkar) birikir. Döngü her turda kuyruğun başındakini alır, sahibini bulur (dispatch) ve işler. Bu tampon sayesinde hiçbir olay kaybolmaz ve hepsi **geliş sırasıyla** işlenir. Kuyruk dolup taşarsa (işleyiciler çok yavaşsa) arayüz gecikir — bu yüzden işleyiciler kısa olmalı.
+
+**Observer neden "gevşek bağlama"?** Doğrudan bağlamada A, B'yi elle çağırır: `B.guncelle()`. Bu, A'nın B'yi **tanımasını** zorunlu kılar — B değişirse A da değişmeli, yeni bir C eklemek için A'ya dokunmak gerekir. Observer'da A sadece "değiştim" diye **haber verir**, kimin dinlediğini bilmez. Böylece dinleyici eklemek/çıkarmak için yayıncıya hiç dokunmazsın. Bu, sistemin parçalarını **birbirinden bağımsız** geliştirilebilir kılar — büyük uygulamaların sürdürülebilirlik sırrı budur.
+
 **MVC / MVVM (katman ayrımı):**
 - **Model:** saf veri ve iş kuralları. Arayüzü bilmez. Tek başına test edilir.
 - **View:** ekranda görünen widget'lar. Mantık tutmaz, sadece gösterir ve olay yayar.
 - **Controller (MVC)** veya **ViewModel (MVVM):** ikisi arasında köprü. MVVM'de View, ViewModel'in verisine **bağlanır** (binding) → Model değişince ekran otomatik güncellenir.
+
+**Bu ayrım neden test edilebilirlik demek?** Model arayüzü hiç içe almadığında (`import tkinter` yok), onu bir pencere açmadan, saf Python testleriyle doğrulayabilirsin: `model.ekle("x"); assert len(model.sepet) == 1`. İş kuralları butonun içine gömülü olsaydı, onları test etmek için gerçek bir tıklama simüle etmen gerekirdi. Katman ayrımı, "mantığı gözle değil, otomatik testle doğrula" kapısını açar — mühendislik disiplininin temeli.
 
 ## ▶️ Olay Döngüsü + Dispatch (saf Python)
 
@@ -96,11 +102,16 @@ model.ekle("Armut")`} />
 `view_ciz` fonksiyonunu hiçbir yerde elle çağırmadık — Model değiştikçe observer onu tetikledi. View ile Model birbirini **tanımıyor**; aralarındaki tek bağ "abone olma".
 
 ## 🔬 Adım adım
-1. **Olayları düşün:** Kodu "yukarıdan aşağı akan" değil, "olay gelince tepki veren" parçalar olarak tasarla.
-2. **Katmanlara böl:** Veriyi (Model), görünümü (View) ve köprüyü (Controller/ViewModel) ayrı tut.
-3. **Model'i arayüzsüz yaz:** Model hiçbir widget'ı içe almasın — böylece tek başına test edilebilir.
-4. **Observer bağla:** View, Model'e abone olsun; Model değişince kendini çizsin.
-5. **View'ı aptal tut:** View mantık yürütmesin; sadece göstersin ve olay yaysın.
+1. **Olayları düşün:** Kodu "yukarıdan aşağı akan" değil, "olay gelince tepki veren" parçalar olarak tasarla. Her kullanıcı eylemi bir olaydır; kodun her olaya nasıl tepki vereceğini tanımlar.
+2. **Katmanlara böl:** Veriyi (Model), görünümü (View) ve köprüyü (Controller/ViewModel) ayrı tut. Pratik test: "Bu sınıfı komut satırında, pencere açmadan çalıştırabilir miyim?" — evetse Model'dir.
+3. **Model'i arayüzsüz yaz:** Model hiçbir widget'ı içe almasın — böylece tek başına test edilebilir. Model, `import tkinter`/`import PyQt5` görmemeli.
+4. **Observer bağla:** View, Model'e abone olsun; Model değişince kendini çizsin. Bağlantı **tek yönlüdür**: Model dinleyicilerini tanımaz, sadece "değiştim" der.
+5. **View'ı aptal tut:** View mantık yürütmesin; sadece göstersin ve olay yaysın. Bir hesap, doğrulama veya kural görürsen onu Model'e taşı.
+
+Kenar durumları:
+- **Aynı Model'e çok View.** Observer sayesinde bir Model'e birden çok görünüm abone olabilir (örneğin hem tablo hem grafik); Model bir kez değişince hepsi güncellenir.
+- **Dinleyici sızıntısı.** Uzun ömürlü bir Model'e sürekli abone eklersin ama kapanan görünümlerin aboneliğini kaldırmazsan, ölü dinleyiciler birikir (bellek sızıntısı). Görünüm kapanınca aboneliği iptal etmeyi düşün.
+- **Geri-çağrıda hata bütün zinciri kesebilir.** Bir dinleyici içinde patlayan bir istisna, `_haber_ver` döngüsünü kırıp sonraki dinleyicileri çalıştırmayabilir; kritik yayınlarda dinleyici hatalarını izole etmek gerekir.
 
 <Callout type="ipucu">
 **Pro Mod:** Bu desen tarayıcıda saf-Python olarak çalışır. Gerçek uygulamada `view_ciz`'in yerini bir Tkinter `Label.config` veya Qt `setText` alır; `abone_ol` yerine Qt'de `model.degisti.connect(view_guncelle)` kullanırsın. Mimari aynı kalır.
@@ -132,6 +143,10 @@ Basit bir observer kur: bir `Konu` nesnesine abone olan dinleyiciler, değer de�
   hintOnFail={`def abone_ol(self, f): self._dinleyiciler.append(f)\ndef set(self, deger):\n    for f in self._dinleyiciler: f(deger)\nk.abone_ol(lambda v: log.append(v))`}
   solution={`class Konu:\n    def __init__(self):\n        self._dinleyiciler = []\n    def abone_ol(self, f):\n        self._dinleyiciler.append(f)\n    def set(self, deger):\n        for f in self._dinleyiciler:\n            f(deger)\n\nlog = []\nk = Konu()\nk.abone_ol(lambda v: log.append(v))\nk.set(10)\nk.set(20)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** MVC/MVVM ayrımı, bir robot veya otomasyon sisteminin **kontrol mimarisiyle** birebir örtüşür. Burada **Model**, sistemin fiziksel durumunu ve iş kurallarını tutan katmandır — bir durum kestiricisi (state estimator), plant modeli veya PID kontrolcünün iç durumu. **View**, operatörün gördüğü HMI'dır. **Controller/ViewModel** ise ikisi arasındaki köprüdür. Neden bu kadar önemli? Çünkü kontrol mantığını (PID hesabı, güvenlik interlock'ları) arayüz koduna gömersen, o mantığı **HMI olmadan test edemezsin** — oysa bir kontrol döngüsünü donanımdan bağımsız birim testleriyle doğrulamak (donanım-döngüde/HIL öncesi) hayatidir. Observer deseni de burada telemetri dağıtımının modelidir: sensör durumu değişince ona abone olan grafik, kayıt ve alarm modülleri **birbirinden habersiz** güncellenir. "Model arayüzü bilmez" kuralı, kontrol yazılımını simülasyonda ve gerçek donanımda aynı kalacak şekilde taşınabilir yapar.
+</Callout>
 
 ## 📝 Özet
 - **Olay döngüsü:** olayları kuyruktan alıp doğru işleyiciye **dağıtan** (dispatch) görünmez döngü

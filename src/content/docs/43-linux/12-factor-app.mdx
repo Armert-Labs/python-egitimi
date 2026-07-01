@@ -39,6 +39,15 @@ Senior'ın en çok dokunduğu üçü:
 - **VI. Stateless process:** Süreç hafızasında kalıcı veri **tutmaz**. Sayaç, oturum, dosya gibi durum dışarıda (veritabanı/cache) durur. Böylece süreci öldürüp yeniden başlatabilir, kopyalarını çoğaltabilirsin.
 - **X. Dev/prod parity:** Geliştirme makinen ile canlı sunucu aynı sürümleri, aynı servisleri kullanır. "Bende çalışıyordu" cümlesinin ilacı budur.
 
+Bu üçün etrafındaki diğer faktörler de aslında aynı fikri destekler — **uygulamayı taşınabilir, atılabilir ve öngörülebilir kılmak**:
+
+- **IX. Disposability (atılabilirlik):** Süreç saniyeler içinde başlamalı ve kapatma sinyali (SIGTERM) gelince işini **zarifçe** bitirip çıkmalıdır. Böylece ölçekleme, dağıtım ve çökme kurtarması hızlı ve güvenli olur. Bu, doğrudan systemd `Restart` ve process yönetimi dersleriyle bağlanır.
+- **XI. Logs (olay akışı):** Uygulama log dosyası **yönetmez**; olayları stdout'a bir **akış** olarak yazar, toplayıcı (systemd journal, Docker, bulut) yakalar. Neden? Çünkü stateless ve çoğaltılabilir bir süreç, kendi dosyasını tutamaz — kim toplayacak? Akış modeli merkezi log'u mümkün kılar.
+- **IV. Backing services (bağlı servisler):** Veritabanı, cache, kuyruk gibi kaynaklar **takılıp çıkarılabilir** sayılır; adresleri config'ten (III) gelir. Yerel Postgres'i buluta taşımak tek satır env değişikliğidir, kod değişmez.
+- **V. Build/release/run:** Kod **derlenir** (build), config ile birleşip bir **sürüm** olur (release), sonra **çalışır** (run). Bu üçünü ayırmak, "hangi sürüm canlıda?" sorusuna net cevap verir ve geri alma (rollback) mümkün olur.
+
+Fark et ki bu faktörler birbirinden bağımsız kurallar değil, tek bir ilkenin yüzleridir: **uygulamayı çalıştığı ortamdan gevşek bağla.**
+
 ## 💻 Örnek
 
 İki yaklaşımı yan yana koyalım — **stateful** (kötü) ve **12-factor** (iyi):
@@ -68,6 +77,12 @@ def istek_isle(istek, dis_depo):                 # VI. stateless
 3. **Ortamları eşitle (X):** Aynı Python sürümü, aynı kilitli bağımlılıklar, aynı tip servisler.
 4. **Log'u akıt (XI):** Dosyaya yazma; stdout'a yaz, toplayıcı toplasın.
 5. **Atılabilir yap (IX):** Süreç hızlı başlasın, kapanırken işini zarifçe bitirsin.
+
+Uygularken sık yapılan yanlış anlamalar:
+
+- **"Stateless" veri tutmamak demek değildir:** Durum **var olacak** — sadece sürecin hafızasında değil, dışarıda (veritabanı, Redis, object storage) duracak. Amaç, herhangi bir kopyayı öldürüp yerine yenisini koyduğunda hiçbir şeyin kaybolmaması.
+- **Config'i "biraz" ayırmak yetmez:** Tek bir gömülü adres bile dev/prod paritesini bozar. Kural nettir: ortamlar arası değişen **her** değer config'tedir.
+- **Yatay ölçek (VIII) statelessliğe bağımlıdır:** Daha fazla kopya (süreç) ekleyerek büyümek, ancak kopyalar durum tutmuyorsa işe yarar; yoksa iki kopya birbirinden habersiz farklı sonuç üretir.
 
 Stateless tasarımın özü saf Python'la görülebilir: durum süreçte değil, **dışarıda** tutulunca süreç çoğaltılabilir olur:
 
@@ -120,6 +135,10 @@ print("Kopya A tekrar, toplam:", istek_isle("GET /y", ortak_depo))`} />
   hintOnFail={`ad = ortam.get("APP_ADI", "app")`}
   solution={`ortam = {"PORT": "8080"}\nad = ortam.get("APP_ADI", "app")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** 12-Factor sadece web sunucuları için değildir; modern bir robot yazılım yığını da aynı ilkelerle sağlamlaşır. **III. Config:** motor akım limitleri, PID kazançları ve tekerlek yarıçapı koda gömülmez, ortam/dosyadan okunur — böylece aynı kod hem simülatörde hem gerçek robotta çalışır. **VI. Stateless / kalıcılık dengesi:** kritik durumu (örneğin odometri konumu) yalnızca RAM'de tutarsan, bir güç kesintisi ya da düğüm çökmesi robotu "nerede olduğunu bilmez" hâlde bırakır; bu durumu diske ya da bir duruma-dayanıklı depoya yazarsan yeniden başlatma görevi ortasından kurtarır. **XI. Logs:** telemetriyi doğrudan bir dosyaya yazmak SD kartı doldurur; stdout'a akıtıp systemd/journal'ın toplaması hem dosya derdini bitirir hem merkezi log sağlar. **X. Dev/prod parity:** kontrol kodunu Gazebo/Isaac gibi bir simülatörde geliştirip gerçek donanıma **aynı** kodla taşımak, "simülasyonda çalışıyordu" tuzağının ilacıdır.
+</Callout>
 
 ## 📝 Özet
 - **12-Factor App**: bulutta taşınabilir, öngörülebilir uygulama yazmanın 12 maddelik anayasası

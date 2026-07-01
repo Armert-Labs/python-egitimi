@@ -40,6 +40,12 @@ Sık kullanılan Dockerfile talimatları:
 - `RUN` → **build sırasında** çalışan komut (paket kurmak gibi)
 - `CMD` → **container çalışınca** çalışacak varsayılan komut
 
+Zihinde net tutulması gereken iki zaman ekseni var: **build zamanı** ve **run zamanı**. `FROM`, `COPY`, `RUN` build zamanında bir kez çalışır ve sonuçları imaja **kazınır** (dondurulur). `CMD` (ve `ENTRYPOINT`) ise build'de çalışmaz — imaja "container başlayınca şunu çalıştır" notu olarak yazılır, asıl icra run zamanındadır. Bu ayrımı karıştırmak en yaygın Dockerfile hatasıdır: paket kurulumunu `CMD`'ye koyarsan her başlangıçta tekrar kurmaya çalışır.
+
+`CMD` ve `ENTRYPOINT` ilişkisi de sık karışır: `ENTRYPOINT` **değişmez ana komuttur** (örn. `python`), `CMD` ise ona geçilen **varsayılan argümanlardır** (örn. `merhaba.py`). `docker run imaj baska.py` dersen `CMD` ezilir ama `ENTRYPOINT` kalır. Kalıcı bir başlatıcı istiyorsan `ENTRYPOINT`, kolay değiştirilebilir varsayılan istiyorsan `CMD` kullanırsın.
+
+Bir ince nokta daha: komutları **exec formu** (`CMD ["python", "app.py"]`, JSON dizi) veya **shell formu** (`CMD python app.py`) ile yazabilirsin. Exec formu programı **doğrudan** çalıştırır; shell formu araya bir `/bin/sh -c` sokar. İleride göreceğin sinyal iletimi (SIGTERM ile zarif kapanış) için **exec formu** neredeyse her zaman doğru seçimdir.
+
 ## 📄 Örnek: Dockerfile
 
 Basit bir Python uygulamamız olsun. Önce uygulama dosyası:
@@ -140,6 +146,12 @@ Python projende uygulama uvicorn ile çalışıyorsa `CMD` satırı şöyle olur
 6. **Build:** `docker build` tarifi pişirir → değişmez image hazır.
 7. **Run:** `docker run` image'dan canlı container başlatır → programın çalışır.
 
+Bu adımların sırası rastgele değil, **maliyet mantığına** göre dizilmiştir. Docker her talimatı sırayla işler ve sonucunu bir katman olarak saklar. Üstteki katmanlar (temel imaj, bağımlılıklar) **nadiren** değişir; alttaki katmanlar (senin kodun) **sık** değişir. Az değişeni üste, çok değişeni alta koyunca, her build'de sadece değişen kısım yeniden çalışır. Bir katman değişince **altındaki her katman** önbelleği kaybeder — bu kural tüm optimizasyonun temelidir.
+
+<Callout type="ipucu">
+**Sık karışan nokta — `.dockerignore`:** `COPY . .` yazdığında Docker, klasördeki **her şeyi** imaja kopyalar: `.git` geçmişi, `__pycache__`, sanal ortam, gizli `.env` dosyaları dahil. Bu hem imajı şişirir hem güvenlik riskidir. Yanına bir `.dockerignore` dosyası koyup gereksizleri (`.git`, `__pycache__`, `.venv`, `*.pyc`) dışlamak neredeyse zorunludur.
+</Callout>
+
 Dockerfile'ın **her satırı bir katmandır** (layer). Docker değişmeyen katmanları **önbellekten** (cache) yeniden kullanır, bu yüzden tekrar build çok hızlanır. Bu mantığı saf Python ile canlandıralım:
 
 <PyCell code={`# Dockerfile satirlarini "katman" olarak dusunelim.
@@ -181,6 +193,10 @@ print("kod degisince paket kurulumu CACHE'ten gelir, build hizlanir.")`} />
 
 <Callout type="uyari">
 **`--host 0.0.0.0` unutmak:** Web sunucusu (uvicorn/flask) container içinde varsayılan olarak `127.0.0.1`'i dinler — bu sadece container'ın **içinden** erişilebilir. Dışarıdan `-p` ile bağlanabilmen için sunucuyu `0.0.0.0` adresinde dinletmelisin.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun seri porttan (UART) motor sürücüsüne komut gönderen kontrol düğümünü düşün. Kodu `pyserial` kullanıyor, `115200` baud'da `/dev/ttyUSB0`'a yazıyor. Bunu bir Dockerfile'a paketlersen tarif şöyle olur: `FROM python:3.12-slim`, `RUN pip install pyserial`, `COPY kontrol.py .`, `CMD ["python", "kontrol.py"]`. Bağımlılıklar (`pyserial` sürümü) imaja kazınır; sahadaki hangi kartta çalışırsa çalışsın aynı sürücü kütüphanesiyle konuşur. Dikkat edilecek iki mekatronik özgüllüğü: (1) container'ın gerçek donanıma erişmesi için çalıştırırken `--device=/dev/ttyUSB0` vermen gerekir (kod tarayıcıda değil, gerçek Docker'da), (2) `CMD`'yi **exec formunda** yazman kritik — çünkü acil durdurma sinyali (SIGTERM) doğrudan kontrol sürecine ulaşıp motorları güvenli konuma alabilsin. Shell formu bu sinyali yutabilir ve motor son komutta takılı kalabilir.
 </Callout>
 
 ## 📝 Özet

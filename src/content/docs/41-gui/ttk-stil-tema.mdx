@@ -25,10 +25,16 @@ import Callout from '../../../components/Callout.astro';
 - **`ttk.Style()`**: stil/tema yöneticisi. `style.theme_use("clam")` ile hazır temayı değiştirir, `style.configure("TButton", padding=6)` ile widget tipinin görünümünü ayarlar.
 - Mantık değişmez — sadece `tk.` yerine `ttk.` yazarsın ve görünüm modernleşir.
 
+**Neden `tk.Button` eski görünür?** Klasik `tk` widget'ları, Tkinter'ın kendi çizim motoruyla çizilir ve 1990'ların "kabartmalı gri kutu" estetiğine sabittir. `ttk` ise işletim sisteminin **yerel tema motorunu** (native theme engine) kullanır: Windows'ta Windows'un, macOS'ta Aqua'nın çizim kurallarını uygular. Bu yüzden aynı kod farklı platformlarda o platformun yerlisi gibi görünür. Yani `ttk` sadece "daha güzel" değil, **platforma uyumlu** demektir.
+
+**Tema vs. stil ayrımı:** İki kavram karışır. **Tema** (`theme_use`) tüm widget setinin genel çizim motorudur (`clam`, `alt`, `vista`) — hangi platform-görünümünü kullanacağını seçer. **Stil** (`configure`) ise belirli bir widget tipinin (örn. `TButton`) o tema içindeki ayarlarıdır (padding, font, renk). Önce tema seçilir, sonra stil ince ayar yapar.
+
 **Qt tarafı — QSS:**
 - **QSS (Qt Style Sheets):** CSS'e çok benzeyen stil dili. `widget.setStyleSheet("...")` ile uygulanır.
 - Seçici (selector) + özellik: `QPushButton { background: #2d7; color: white; border-radius: 6px; }`.
 - Tek bir widget'a, bir pencereye veya **tüm uygulamaya** (`app.setStyleSheet(...)`) uygulanabilir.
+
+**Kademeli uygulama (cascade) — CSS gibi:** Hem `ttk` adlandırılmış stilleri hem QSS, "daha özgül kural daha genel olanı ezer" ilkesiyle çalışır. `TButton` tüm butonların **temeli**, `Vurgu.TButton` ise onun üzerine yazan özel kattır — tıpkı CSS'te bir sınıf seçicinin eleman seçicisini ezmesi gibi. QSS'te `QPushButton` tüm butonlara, `QPushButton:hover` sadece fare üzerindeyken, `#kaydetButonu` (nesne adı) ise tek bir butona uygulanır; özgüllük arttıkça öncelik artar. Bu yüzden stili **tek bir merkezi yerde** (`app.setStyleSheet`) tanımlamak, sonra sadece istisnaları adlandırılmış stil/durum seçicisiyle geçmek en temiz yöntemdir.
 
 <Callout type="uyari">
 `ttk` ve Qt stilleri gerçek pencerede görünür → **tarayıcıda çalışmaz**. Stil kodunu statik okuyacağız; "stil kuralı eşleştirme" mantığını saf-Python ile canlandıracağız.
@@ -110,11 +116,15 @@ print("Vurgulu buton:", stil_coz("Vurgu.TButton"))`} />
 Görüldüğü gibi özel stil (`Vurgu.TButton`), temel stilin (`TButton`) üzerine yazılır — tıpkı CSS'te daha özgül seçicinin kazanması gibi.
 
 ## 🔬 Adım adım
-1. **`ttk`'ya geç:** `from tkinter import ttk`; `tk.Button` → `ttk.Button`, `tk.Entry` → `ttk.Entry`.
-2. **Tema seç:** `ttk.Style().theme_use("clam")` — platforma göre `clam`, `alt`, `vista` gibi.
-3. **Stili ayarla:** `style.configure("TButton", padding=..., font=...)`; özel görünüm için adlandırılmış stil (`"Vurgu.TButton"`).
+1. **`ttk`'ya geç:** `from tkinter import ttk`; `tk.Button` → `ttk.Button`, `tk.Entry` → `ttk.Entry`. Mantık (command, textvariable) aynı kalır; sadece sınıf adı değişir.
+2. **Tema seç:** `ttk.Style().theme_use("clam")` — platforma göre `clam`, `alt`, `vista` gibi. Hangi temaların mevcut olduğunu `style.theme_names()` ile görebilirsin; `clam` hemen her platformda vardır ve tutarlı görünür.
+3. **Stili ayarla:** `style.configure("TButton", padding=..., font=...)`; özel görünüm için adlandırılmış stil (`"Vurgu.TButton"`). Adın **`.TButton`** ile bitmesi zorunludur — bu, "bu bir buton stili" demektir; kök tipi yanlış yazarsan stil uygulanmaz.
 4. **Qt'de QSS yaz:** Seçici + özellik blokları; `app.setStyleSheet(...)` tümüne, `widget.setStyleSheet(...)` tekine.
-5. **Durumları stille:** Qt'de `:hover`, `:pressed`, `:disabled` ile etkileşim görünümünü ayarla.
+5. **Durumları stille:** Qt'de `:hover`, `:pressed`, `:disabled` ile etkileşim görünümünü ayarla. Bu **durum seçicileri**, widget'ın anlık haline göre farklı görünüm verir — kullanıcıya "tıklanabilir", "basılı", "pasif" gibi geri bildirim sağlar.
+
+Kenar durumları:
+- **`ttk`'da durum stili farklıdır.** `ttk`'da `:hover` yoktur; durum-bazlı görünüm için `style.map("TButton", background=[("active", "#25683a")])` kullanılır (`active`, `pressed`, `disabled` durumları). QSS'in `:hover`'ının `ttk` karşılığı budur.
+- **Font/tema platforma göre değişir.** Sabit piksel yerine tema ve göreli boyut kullan; aksi halde bir platformda düzgün görünen arayüz başka platformda taşabilir.
 
 <Callout type="ipucu">
 **Pro Mod:** `ttk` Tkinter ile gelir; Qt için `uv pip install pyqt5`. Aynı uygulamayı önce `tk.Button` ile, sonra `ttk.Button` + tema ile yapıp ekran görüntülerini karşılaştır. QSS için bir `.qss` dosyası yazıp `app.setStyleSheet(open("tema.qss").read())` ile yükleyebilirsin — temayı koddan ayırmak temiz bir alışkanlıktır.
@@ -146,6 +156,10 @@ CSS/QSS'in "özel kural temeli ezer" mantığını uygula: temel ve özel stili 
   hintOnFail={`sonuc = {**temel, **ozel}`}
   solution={`temel = {"renk": "siyah", "padding": 8}\nozel = {"renk": "beyaz", "arka": "yesil"}\nsonuc = {**temel, **ozel}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir endüstriyel HMI panelinde stil sadece süs değil, **güvenlik ve durum iletişimidir**. Bir makine kontrol arayüzünde operatör bir bakışta durumu anlamalı: "ÇALIŞIYOR" butonu yeşil, "ACİL DUR" kırmızı, kilitlenmiş (interlock aktif) bir buton gri ve pasif. QSS'in durum seçicileri (`:disabled`, `:pressed`) tam bunun içindir — bir motor sürücüsü hazır değilken "Başlat" butonunu `setEnabled(False)` yaparsın ve `:disabled` stili onu görsel olarak da soluklaştırır, operatör yanlışlıkla basamaz. Adlandırılmış stiller (`Vurgu.TButton` / `#acilDur`) ise bir kontrol panelindeki **renk kodlu gösterge lambalarının** yazılım karşılığıdır: yeşil=normal, sarı=uyarı, kırmızı=arıza. Stili koddan ayrı bir `.qss` dosyasında tutmak da mekatronikte alışılmış "yapılandırmayı mantıktan ayır" ilkesiyle örtüşür — temayı değiştirmek için kontrol mantığına dokunmazsın.
+</Callout>
 
 ## 📝 Özet
 - Klasik `tk` widget'ları eski görünür; **`ttk`** işletim sistemi temasıyla modern görünüm verir

@@ -25,6 +25,12 @@ Bir masaüstü uygulamasının **neden donduğunu** ve bunu nasıl çözeceğini
 - **Worker thread** (işçi iş parçacığı): ağır işi paralel yapan ayrı bir akış. Arayüze **dokunamaz**.
 - **Sonucu taşıma:** worker, sonucu doğrudan widget'a yazamaz. Tkinter'da bir **`queue.Queue`** içine bırakır, main thread `after()` ile periyodik okur. Qt'de bir **sinyal** `emit` eder, slot main thread'de çalışır.
 
+**Neden tam olarak donar?** Çizim, olay işleme ve senin işleyicin **aynı tek thread'de** sırayla çalışır. Bir işleyici `time.sleep(10)` yaparsa, o 10 saniye boyunca olay döngüsü bir sonraki tura geçemez — yani ekranı yeniden çizemez, tıklamaları işleyemez. İşletim sistemi bir süre sonra "bu pencere olaylara cevap vermiyor" deyip "Yanıt vermiyor" etiketi basar. Donma bir çökme değildir; sadece tek kasiyerin meşgul olmasıdır.
+
+**Worker neden arayüze dokunamaz?** GUI kütüphaneleri (Tkinter, Qt) thread-güvenli **değildir**: widget'ların iç durumu, sadece main thread'in ona dokunacağı varsayımıyla yazılmıştır. İki thread aynı widget'ın belleğini eş zamanlı değiştirirse **veri yarışı** (race condition) olur — Tkinter'da rastgele "main thread is not in main loop" hataları, Qt'de doğrudan **segfault** (bellek erişim çökmesi). Bu yüzden worker sonucu bir **kanaldan** (kuyruk/sinyal) geçirir; asıl güncellemeyi main thread yapar.
+
+**Kanal neden güvenli?** `queue.Queue` thread-güvenlidir: iki thread'in aynı anda `put`/`get` yapması bozulmaya yol açmaz (içinde kilit vardır). Qt sinyali de veriyi thread sınırından güvenle geçirir ve slotu **main thread'de** çalıştırır. Yani "veri worker'da üretilir, güncelleme main thread'de yapılır" ayrımı kanalla sağlanır.
+
 Altın kural: **Arayüze yalnızca main thread dokunur.** Worker thread bir widget'ın `config`/`setText` metodunu doğrudan çağırırsa program kararsızlaşır (Tkinter'da rastgele hata, Qt'de çökme).
 
 <Callout type="uyari">
@@ -130,11 +136,17 @@ print("Son durum:", ui_durum)`} />
 Her tur arayüz yeniden çizilir; kullanıcı bu arada tıklayabilir. Eğer bütün işi tek seferde yapsaydık, sadece en sondaki "Islem tamam!" görünür, arada arayüz **donardı**.
 
 ## 🔬 Adım adım
-1. **Ağır işi tanı:** `time.sleep`, büyük döngü, ağ/dosya/DB çağrısı → bunları **butonun içinde** çalıştırma.
-2. **Worker'a taşı:** Tkinter'da `threading.Thread(target=...)`, Qt'de `QThread` alt sınıfı.
-3. **Sonuç kanalı kur:** Tkinter'da `queue.Queue`, Qt'de `pyqtSignal`.
-4. **Main thread'de güncelle:** Tkinter'da `after()` ile kuyruğu dinle; Qt'de sinyali slota `connect` et.
+1. **Ağır işi tanı:** `time.sleep`, büyük döngü, ağ/dosya/DB çağrısı → bunları **butonun içinde** çalıştırma. Ölçüt: işleyicin bir kaç milisaniyeden uzun sürüyorsa, arayüz o süre boyunca donuyor demektir.
+2. **Worker'a taşı:** Tkinter'da `threading.Thread(target=...)`, Qt'de `QThread` alt sınıfı. Thread'i `daemon=True` yaparsan program kapanınca worker da otomatik sonlanır (asılı kalmaz).
+3. **Sonuç kanalı kur:** Tkinter'da `queue.Queue`, Qt'de `pyqtSignal`. Kanal, worker'ın ürettiği ara sonuçları (ilerleme yüzdesi, tamamlanan öğe) main thread'e akıtır.
+4. **Main thread'de güncelle:** Tkinter'da `after()` ile kuyruğu dinle; Qt'de sinyali slota `connect` et. `after(100, fn)` "100 ms sonra `fn`'i main thread'de çalıştır" demektir — periyodik yoklama (polling) kurar.
 5. **Asla doğrudan dokunma:** Worker içinden `widget.config`/`setText` **çağırma**; daima kanal üzerinden geç.
+
+Kenar durumları:
+- **`after` döngüsü kendini yeniden planlamalı.** `kuyrugu_dinle` sonunda tekrar `after(100, kuyrugu_dinle)` koymazsan dinleme **bir kez** olur ve durur; ilerleme güncellenmez.
+- **Kuyruk boşsa `get_nowait` istisna atar.** `queue.Empty`'yi yakalamayı unutma; yoksa dinleme fonksiyonu çöker. Bu normal bir durumdur — "şu an yeni mesaj yok" demektir.
+- **İş bitince dinlemeyi durdur.** "bitti" mesajını alınca `return` ile döngüyü sonlandır; aksi halde boş kuyruğu sonsuza kadar yoklarsın.
+- **CPU-yoğun iş ve GIL.** Python'un GIL'i nedeniyle saf-Python CPU-yoğun hesaplar thread'lerde gerçekten paralel koşmaz; ama donmayı yine de çözer (main thread serbest kalır). Gerçek paralellik gereken ağır hesapta `multiprocessing` düşünülür.
 
 <Callout type="ipucu">
 **Pro Mod:** Tkinter çözümü ekstra kurulum istemez. Qt için `uv pip install pyqt5`. Kodu kaydedip çalıştır:
@@ -172,6 +184,10 @@ Worker'ın kuyruğa bıraktığı ham ilerleme sayılarını, arayüzde gösteri
   hintOnFail={`durumlar = [f"Ilerleme: {i}/{toplam}" for i in range(1, toplam + 1)]`}
   solution={`toplam = 5\ndurumlar = [f"Ilerleme: {i}/{toplam}" for i in range(1, toplam + 1)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** "Main thread'i bloklama" kuralı, gerçek-zamanlı kontrol sistemlerinin **en kutsal** ilkesidir. Bir motor kontrol döngüsü 1 kHz'de (her 1 ms'de bir) çalışmak zorundaysa, o döngünün içinde SD karta veri yazmak veya ağ üstünden telemetri göndermek gibi **uzun ve öngörülemez** işler yapamazsın — yaparsan bir sonraki kontrol adımını kaçırırsın (deadline miss), motor titrer ya da sistem kararsızlaşır. Çözüm burada gördüğünle aynı: kritik döngüyü (main thread ↔ RTOS'ta yüksek öncelikli görev) hızlı ve deterministik tut, ağır I/O'yu düşük öncelikli bir arka plan görevine (worker thread) devret, aralarında **thread-güvenli bir kuyruk/ring buffer** ile veri geçir. Sensör örneklerini bir üretici thread doldurur, kontrol/gösterge tüketir — tıpkı buradaki `queue.Queue` gibi. "Arayüze yalnızca main thread dokunur" cümlesini "kontrol döngüsünün zamanlamasını hiçbir arka plan işi bozamaz" diye okursan, gömülü gerçek-zaman disiplinini kavramış olursun.
+</Callout>
 
 ## 📝 Özet
 - Arayüz **tek bir main thread**'de çizilir; uzun iş orada çalışırsa pencere **donar**

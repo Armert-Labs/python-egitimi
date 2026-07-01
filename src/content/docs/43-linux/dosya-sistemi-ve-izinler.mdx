@@ -44,6 +44,13 @@ Bir grubun izni bu üç sayının **toplamıdır**. Örnek: `rw-` = 4+2 = **6**,
 - **`chmod`** (change mode) — izinleri değiştirir: `chmod 644 dosya.txt`.
 - **`chown`** (change owner) — sahibi/grubu değiştirir: `chown deploy:web app.log`.
 
+Birkaç ince nokta, izinleri gerçekten anlamak için önemli:
+
+- **İlk harf tiptir, izin değil:** `-rw-r--r--` dizisindeki ilk karakter dosya **tipini** söyler: `-` normal dosya, `d` dizin, `l` sembolik link, `c` karakter aygıtı (örn. bir seri port). Kalan 9 karakter üçer üçer sahip/grup/diğerleri izinleridir.
+- **Neden 8'lik (octal)?** Her grup 3 bit taşır (r, w, x — her biri açık/kapalı). 3 bitin alabileceği değer 0–7'dir; bu yüzden izinler tam olarak **tek bir 8'lik hane** ile ifade edilir. `chmod` bu yüzden `644`, `755` gibi üç haneli sayılar alır.
+- **Grup üyeliği, dosya izni kadar önemlidir:** Bir dosyaya "grup" izni versen bile, o gruba **üye değilsen** işine yaramaz. `id` ile hangi gruplarda olduğunu görürsün; `usermod -aG grup kullanici` ile bir gruba eklenirsin (çıkış/giriş sonrası aktif olur). Gömülü/donanım dünyasında bu, "porta erişemiyorum" sorununun bir numaralı sebebidir.
+- **Dizinde `x` = "içine girme izni":** Bir dosyada `x` "çalıştır" demektir; ama bir **dizinde** `x`, o dizinin içine girip altındaki dosyalara ulaşabilmek demektir. `r` olup `x` olmayan dizini adıyla göremezsin bile.
+
 ## 💻 Komut Örneği
 
 Bu komutlar **tarayıcıda çalışmaz** — gerçek bir terminal ister. Ama mantığını okuyarak öğreniyorsun:
@@ -84,6 +91,12 @@ ls -l deneme.txt        # -rw------- oldu mu?
 3. **Kim olduğunu öğren:** `whoami` ile hangi kullanıcı olduğunu, `id` ile hangi gruplarda olduğunu gör.
 4. **Karar ver:** Senin kullanıcının o dosyada `r`/`w`/`x` yetkisi var mı? Yoksa ya `chmod` ile izni aç ya da doğru kullanıcı/grupla eriş.
 5. **Gerekirse yetkiyle:** Sistem dosyalarında `sudo` gerekebilir — ama `chmod 777` gibi "herkese her şey" çözümünden kaçın (güvenlik açığı).
+
+Karar verirken sık takılınan noktalar:
+
+- **`w` iznin var ama yazamıyorsun:** Bir dosyayı silmek/adını değiştirmek için o dosyanın değil, **içinde bulunduğu dizinin** yazma iznine ihtiyacın vardır. "Dosya benim ama silemiyorum" çoğu zaman dizin izniyle ilgilidir.
+- **`sudo` her derde deva değil:** `sudo` seni geçici olarak yönetici yapar ama yanlış komutu da yetkiyle çalıştırır. Önce `ls -l` + `whoami` ile gerçekten yetki mi eksik yoksa **yanlış kullanıcı/grup** mu olduğunu anla; kör `sudo` alışkanlığı tehlikelidir.
+- **Sembolik yürütme daha okunur:** Sayısal `chmod 644` yerine `chmod u+rw,go+r,go-wx dosya` gibi harfli biçim, "neyi değiştirdiğini" açıkça söyler; tek bir bit eklerken (`chmod +x`) özellikle pratiktir.
 
 `rwx` harflerini sayısal izne çeviren mantık saf Python'dur ve **gerçekten çalışır**:
 
@@ -133,6 +146,10 @@ print("Digerleri (---) okuyabilir mi:", okuyabilir_mi("---"))`} />
   hintOnFail={`deger = (4 if "r" in uclu else 0) + (2 if "w" in uclu else 0) + (1 if "x" in uclu else 0)`}
   solution={`uclu = "rw-"\ndeger = (4 if "r" in uclu else 0) + (2 if "w" in uclu else 0) + (1 if "x" in uclu else 0)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü Linux'ta donanıma erişim, izinlerle doğrudan bağlıdır çünkü **her aygıt bir dosyadır**: Arduino/STM32 kartın `/dev/ttyACM0`, USB-seri motor sürücün `/dev/ttyUSB0`, I2C üzerindeki bir ivmeölçer `/dev/i2c-1`'dir. Python'da `pyserial` ile portu açmaya çalıştığında aldığın klasik `permission denied` hatasının sebebi neredeyse her zaman şudur: bu aygıt dosyalarının grubu `dialout`'tur ve senin kullanıcın o grupta değildir. Çözüm `chmod 777 /dev/ttyUSB0` değil (yeniden takınca sıfırlanır ve güvensizdir) — doğru yol `sudo usermod -aG dialout $USER` ile kullanıcını gruba eklemek, sonra yeniden giriş yapmaktır. `ls -l /dev/ttyUSB0` ile aygıtın grubunu ve izinlerini tam bu derste öğrendiğin gibi okursun.
+</Callout>
 
 ## 📝 Özet
 - Linux tek bir ağaçtır; kökü `/`. Önemli klasörler: `/etc` (ayar), `/var/log` (log), `/tmp` (geçici), `~` (ev)

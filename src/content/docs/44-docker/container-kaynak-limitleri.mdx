@@ -29,6 +29,12 @@ Container'a **CPU ve bellek limiti** vermeyi, bunların arka planda **cgroup** i
   - **limit** (en fazla): Bu eşiği aşan container **throttle** edilir (yavaşlatılır), öldürülmez. Bellekten farkı budur: **CPU'da fazlası yavaşlık, bellekte fazlası ölüm.**
 - **Python'un yanlış görüşü:** `os.cpu_count()` ve toplam bellek sorguları geleneksel olarak **host'u** döndürür, cgroup limitini değil. 32 çekirdekli makinede 2 CPU limitli bir container'da `os.cpu_count()` yine **32** der. Buna göre 65 worker açarsan hepsi 2 çekirdeğe sıkışır → **boğulma**.
 
+Neden bellekte "ölüm" ama CPU'da "yavaşlık"? Çünkü bu iki kaynak farklı doğada. **CPU sıkıştırılabilir** (compressible) bir kaynaktır: limitini aşınca çekirdek sana daha az zaman dilimi verir, işin yavaşlar ama devam eder. **Bellek sıkıştırılamaz** (incompressible): 256 MB tavanına dayanıp bir byte daha isteyince çekirdeğin geri verebileceği bir şey yoktur — tek çaresi süreci öldürmektir. Bu yüzden bellek limiti "sert bir duvar", CPU limiti "yokuş" gibidir.
+
+CPU limitinin nasıl uygulandığını bilmek de faydalı: cgroup, CPU'yu **kota + periyot** ile ölçer (örneğin her 100 ms'lik dilimde en fazla 200 ms CPU-zamanı = 2 çekirdek). Kotanı erken tüketirsen, o periyodun geri kalanında süreç **bekletilir** (throttle). Bu, gerçek-zaman uygulamalarında sinsi bir gecikme kaynağıdır: ortalama CPU düşük görünse bile, bir 100 ms'lik pencerede kota bittiği için işin milisaniyelerce donabilir.
+
+`os.cpu_count()`'ın yanlış değeri, `multiprocessing.Pool()` (varsayılan işçi sayısı), `gunicorn` worker formülü, `ThreadPoolExecutor` ve birçok kütüphanenin (numpy'nin BLAS thread'leri gibi) **varsayılanını** zehirler. Yani tek bir yanlış sayı, sistemin her katmanına yayılır.
+
 ## 📄 Örnek: Limit verme
 
 `docker run` ile:
@@ -90,6 +96,12 @@ docker run --memory=256m -it benim-app:1.0 \
 4. **OOMKilled'ı izle:** `docker inspect`/`kubectl describe` çıktısında `OOMKilled: true` görürsen limit düşük **ya da** kodda sızıntı var.
 5. **CPU vs bellek farkını bil:** CPU limiti aşımı = **throttle** (yavaşlık); bellek limiti aşımı = **öldürme** (OOMKilled).
 
+Neden **memory request = limit** önerilir? Çünkü OOM davranışını **öngörülebilir** yapmak istersin. request ile limit farklı olursa (örneğin request 128 MB, limit 512 MB), pod bir node'a yerleşir ama o node'daki başka pod'lar da belleğini tüketirse, senin pod'un limitine varmadan **node genelinde** bellek baskısı oluşabilir ve beklenmedik yerde OOM tetiklenir. request = limit dersen ("Guaranteed" QoS sınıfı), pod'a ayrılan bellek garanti altına alınır ve OOM yalnızca **senin** kendi limitini aştığında olur — teşhisi kolaydır.
+
+<Callout type="ipucu">
+**Kenar durum — bellek limitini sadece çökme sanmak:** OOMKilled her zaman gürültülü bir çökme değildir. Bazen sadece **belirli bir alt-süreç** öldürülür (container ayakta kalır ama işlevi bozulur), bazen de container sürekli 200 MB'da gezerken tek bir büyük veri yüklemesinde (örneğin dev bir dizi/görüntü) ani sıçrama OOM'a yol açar. Bu yüzden **tepe bellek** (peak) ölçmen gerekir; ortalama düşük olsa bile tepe, limiti bir an aşarsa süreç ölür.
+</Callout>
+
 Yanlış CPU görüşünün etkisini saf Python ile gösterelim: host'a göre vs limite göre worker hesabı.
 
 <PyCell code={`# Senaryo: 32 cekirdekli host, ama container'a 2 CPU limiti verildi.
@@ -136,6 +148,10 @@ print(f"  {dogru_worker} worker, {cgroup_cpu_limit} cekirdekle uyumlu -> saglikl
   hintOnFail={`Once kullanilan_mb > limit_mb veya esit mi diye bak (>= limit -> OOMKilled). Sonra kullanilan_mb / limit_mb >= 0.9 mi diye bak (UYARI). Kalan OK. Not: 230/256 = 0.898 < 0.9 oldugu icin OK; testteki son satiri tekrar kontrol et.`}
   solution={`def durum_belirle(kullanilan_mb, limit_mb):\n    if kullanilan_mb >= limit_mb:\n        return "OOMKilled"\n    if kullanilan_mb / limit_mb >= 0.9:\n        return "UYARI"\n    return "OK"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun beyni olarak sık kullanılan **NVIDIA Jetson** kartlarında bellek gerçekten kıttır (Nano'da 4 GB, CPU ve GPU **paylaşımlı**). Üstüne bir de nesne tanıma (YOLO) container'ını 512 MB limitle koştuğunu düşün. Kod tek bir yüksek çözünürlüklü kareyi işlerken tepe bellek limiti bir an aşarsa süreç **OOMKilled** olur — ve robot tam viraj alırken görüşünü kaybeder. İki mekatronik özgüllüğü: (1) `os.process_cpu_count()` ile cgroup CPU limitini doğru okumazsan, kontrol döngün ile vision worker'ları aynı 2 çekirdeğe sıkışır; kontrol döngüsü **CPU throttle** yediğinde 100 Hz'lik PID döngün deadline'ını kaçırır ve motor titremeye başlar (jitter). (2) Bellekte **her zaman tampon bırak**: gerçek-zaman kontrol sürecin, GC/görüntü tamponu ani sıçraması yüzünden OOM'a kurban gitmesin. Gömülü gerçek-zaman sistemlerde "ortalama iyi" yetmez; **en kötü durum** (worst-case) tepe kaynağı hesaplaman gerekir.
+</Callout>
 
 ## 📝 Özet
 - **cgroup** container'ın CPU/bellek kullanımını sınırlar; Docker/K8s limitleri bununla uygular

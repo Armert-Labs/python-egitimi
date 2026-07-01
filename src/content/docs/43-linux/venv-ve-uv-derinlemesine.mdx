@@ -36,6 +36,13 @@ Klasik akış `pip` + `venv`'tir ama sınırları vardır:
 - **`--locked`** — `uv.lock` güncel mi diye kontrol eder; değilse hata verir (CI'da kullanılır).
 - **`--frozen`** — kilidi **hiç güncellemeden**, olduğu gibi kurar (üretim/CI'da tekrar-üretilebilirlik için).
 
+Perde arkasını anlamak, "neden lock dosyası?" sorusunu kapatır:
+
+- **venv aslında ne yapar?** Sihir yoktur: sanal ortam, kendi `site-packages` klasörü olan ve `PATH`'in başına kendi `bin/`'ini koyan bir dizindir. Ortamı "aktive etmek", `python` ve `pip` çağrılarının sistemdekine değil bu klasördekine gitmesini sağlar. Bu yüzden A ve B projeleri aynı paketin farklı sürümlerini çakışmadan barındırabilir.
+- **Doğrudan vs. dolaylı bağımlılık:** Sen `uv add fastapi` dersin (doğrudan), ama fastapi kendi de `starlette`, `pydantic` gibi paketleri çeker (dolaylı/transitive). `pyproject.toml` yalnızca **senin istediklerini**, `uv.lock` ise **tüm ağacı** (dolaylılar dahil, kesin sürüm + hash) tutar. Tekrar-üretilebilirlik, ancak bütün ağaç sabitlenirse mümkündür.
+- **`pyproject.toml` ≠ `requirements.txt`:** `pyproject.toml` "ne istiyorum" (üst düzey, aralıklarla: `>=2`) der; kilit dosyası "tam olarak ne kurulacak" der. Klasik `requirements.txt` çoğu zaman ikisini karıştırır ve hash tutmaz — sapmanın kaynağı budur.
+- **Python sürümü de sabitlenir:** Reproducibility yalnızca paketlerle bitmez. Aynı kod farklı Python sürümlerinde farklı davranabilir; bu yüzden `pyproject.toml`'daki `requires-python` ve `.python-version` ile yorumlayıcı sürümünü de kilitlersin. uv gerekirse doğru Python sürümünü kendi indirir.
+
 ## 💻 Komut Örneği
 
 Tipik bir uv akışı (gerçek terminalde, tarayıcıda değil):
@@ -77,6 +84,12 @@ hash = "sha256:abc123..."   # indirilen dosya bununla eslesmeli
 3. **Kilidi commit'le:** `uv.lock`'u repoya ekle — tekrar-üretilebilirliğin kalbi budur.
 4. **Kur:** Yeni ortamda `uv sync` ile kilitten birebir kur.
 5. **Dondur:** CI/üretimde `uv sync --frozen` ve `uv lock --locked` ile kilidi değiştirmeden, doğrulayarak kur.
+
+Sık karışan noktalar:
+
+- **`uv.lock` commit edilir, `.venv` edilmez:** Kilit dosyası metindir ve repoya girer; ama `.venv/` klasörü platforma özel derlenmiş dosyalar içerir, `.gitignore`'a girer. Herkes `uv sync` ile kilitten kendi `.venv`'ini üretir.
+- **`--frozen` vs `--locked` farkı:** `--frozen` kilidi hiç kontrol etmeden aynen kurar (en hızlı, üretim); `--locked` ise "kilit `pyproject.toml` ile güncel mi?" diye **doğrular** ve değilse hata verir (CI kapısı için ideal). İkisi de kilidi **değiştirmez**.
+- **Lock güncelleme bilinçli olmalı:** Bir sürümü yükseltmek istediğinde `uv lock --upgrade-package requests` gibi **kasıtlı** bir komut çalıştırır, değişikliği commit edersin. Üretim deploy'u asla sessizce güncelleme yapmamalı — orası `--frozen`'ın alanı.
 
 Kilit dosyasının kalbindeki **hash doğrulaması** mantığı saf Python'dur (`hashlib` yerleşiktir) ve **gerçekten çalışır**:
 
@@ -129,6 +142,10 @@ print("Eslesti mi? (uv reddeder):", dosya_hash(bozuk) == kilit["requests"])`} />
   hintOnFail={`gecerli = hashlib.sha256(veri).hexdigest() == beklenen`}
   solution={`import hashlib\nveri = b"paket"\nbeklenen = hashlib.sha256(b"paket").hexdigest()\ngecerli = hashlib.sha256(veri).hexdigest() == beklenen`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun beyni üzerinde çalışan Python yığını çoğu zaman sayısal kütüphanelere dayanır: durum kestirimi için `numpy`/`scipy` (Kalman filtresi), görü için `opencv`, kinematik için özel paketler. Buradaki incelik şudur: bu kütüphanelerin sürümü, geliştirme laptopunla robotun Jetson kartı arasında **birebir** aynı olmalıdır. Neden? Çünkü bir `numpy` alt sürümü, bir matris ayrıştırmasının ya da rastgele sayı üretecinin davranışını sessizce değiştirebilir — ve bu, filtrenin sayısal sonucunu, dolayısıyla robotun konum tahminini kaydırır. Laptopta düzgün çalışan filtre, kartta farklı bir sürümle titremeye başlayabilir. `uv.lock` tam da bu felaketi önler: her paketin kesin sürümünü ve **hash**'ini sabitler. Kolayca yeniden imaj yükleyemeyeceğin bir saha cihazında, `uv sync --frozen` ile kilitten kurmak ve hash'in tutması, sensör-füzyon kodunun her yerde aynı sayıları üretmesini garanti eder.
+</Callout>
 
 ## 📝 Özet
 - **Sanal ortam (venv)**: proje paketlerini sistemden ve diğer projelerden izole eder

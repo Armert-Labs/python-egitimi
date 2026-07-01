@@ -38,6 +38,13 @@ Temel `docker-compose.yml` parçaları:
 - `environment:` → ortam değişkenleri
 - `depends_on:` → hangi servis önce başlamalı
 
+Compose'un asıl kazandırdığı iki şeyi net görmek önemli: **ağ** ve **yaşam döngüsü**.
+
+- **Otomatik ağ:** Compose, dosyadaki tüm servisleri **tek bir sanal ağa** koyar ve her servise, adı kadar bir DNS ismi verir. `web` servisi `db` yazınca Compose bunu `db` container'ının IP'sine çevirir. Bu yüzden IP adresleriyle uğraşmazsın; servisler birbirini **adıyla** bulur. Container yeniden başlayıp IP'si değişse bile ad sabit kalır.
+- **Tek yaşam döngüsü:** `docker compose up` hepsini birlikte ayağa kaldırır, `down` hepsini birlikte kaldırır. Tek tek `docker run` çağrılarını, aralarındaki ağı ve durdurma sırasını elle yönetme derdinden kurtulursun.
+
+Bir kavramsal incelik: `depends_on` **başlangıç sırasını** ima eder ama "bağımlı servis **hazır** olana kadar bekle" demez. `depends_on: [db]` sadece "db container'ını **önce başlat**" der; Postgres'in içeride açılıp bağlantı kabul etmeye hazır olmasını beklemez. Bu yüzden uygulaman veritabanına bağlanırken **yeniden deneme** (retry) mantığı taşımalı — ilk bağlantı reddedilebilir. Bu ayrım ileride Kubernetes'te readiness probe olarak karşına çıkacak.
+
 ## 📄 Örnek: docker-compose.yml
 
 Bir web uygulaması (kendi Dockerfile'ımızdan) + bir PostgreSQL veritabanı:
@@ -151,6 +158,12 @@ docker images
 4. **Multi-stage'le küçült:** Build aşamasında her şeyi kur, final aşamaya **sadece gerekeni** taşı.
 5. **Güvenliği artır:** `slim` temel kullan, `USER` ile root'tan çık, `.dockerignore` ile gereksizleri dışarıda bırak.
 
+Bu iki konu (Compose ve multi-stage) neden aynı derste? Çünkü gerçek bir projede ikisi **iç içe** çalışır: Compose'daki `web` servisinin `build: .` satırı, senin yazdığın multi-stage Dockerfile'ı derler. Yani Compose "hangi servisler bir arada koşacak"ı, multi-stage build ise "her servisin imajı ne kadar küçük ve güvenli olacak"ı çözer. Biri **yatay** (servisler arası), diğeri **dikey** (tek imajın içi) düşünmektir.
+
+<Callout type="ipucu">
+**Kenar durum — build sırası ve önbellek:** `docker compose up --build` her serviste kendi Dockerfile'ını derler. Multi-stage builder aşamasındaki ağır kurulum (numpy, scipy) değişmediyse, Docker o katmanı önbellekten alır ve yalnızca kod katmanını yeniden derler. Yani Compose'la çalışırken de layer cache kurallarını (bağımlılıkları koddan önce kopyala) uygulaman build süresini dakikalardan saniyelere indirir.
+</Callout>
+
 İmaj boyutu farkını saf Python ile canlandıralım: tek aşamalı vs çok aşamalı bir imajda neyin taşındığını hesaplayalım.
 
 <PyCell code={`# Her parcanin yaklasik boyutu (MB) - temsili sayilar
@@ -186,6 +199,10 @@ print(f"Oran           : %{round(100 * (tek_asama - multi_stage) / tek_asama)} k
 
 <Callout type="uyari">
 **Multi-stage'i atlayıp dev imaj üretmek:** `FROM python:3.12` (slim değil) + tüm build araçlarını final imajda bırakmak yüz megabaytlarca şişme ve gereksiz güvenlik riski demektir. Final aşamaya **sadece çalışmak için gerekeni** taşı, mümkünse root yerine `USER` ile çalış.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun yazılım yığını tek bir düğüm değildir: bir servis LIDAR + kamera verisini toplar, bir servis SLAM/lokalizasyon çalıştırır, bir servis de bu verileri bir **MQTT broker** (mesajlaşma) üzerinden dağıtır. Bunları Compose'la modellersen tam bir robot alt-sistemi elde edersin: `mqtt` servisi (hazır `eclipse-mosquitto` imajı), `algi` servisi (senin kameradan okuyan kodun) ve `kontrol` servisi. `algi` servisi broker'a `localhost` ile değil, servis adı olan `mqtt` ile bağlanır — tıpkı bir ROS düğümünün topic'lere isimle abone olması gibi. `depends_on: [mqtt]` broker'ı önce başlatır ama "broker hazır" garantisi vermez; bu yüzden `algi` düğümün bağlantıyı **yeniden denemeli** — sensör verisi ilk saniyede kaybolmasın. Multi-stage build ise algı düğümünün numpy/opencv içeren imajını küçük tutarak, robotun sınırlı diskine ve OTA güncelleme bant genişliğine saygı gösterir.
 </Callout>
 
 ## 📝 Özet

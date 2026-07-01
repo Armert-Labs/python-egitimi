@@ -31,6 +31,18 @@ Temel araçlar:
 
 İş akışı genelde şu: önce **bul** (`top`/`ps`), sonra **karar ver** (gerçekten takılmış mı?), en son **durdur** (`kill`, gerekirse `kill -9`).
 
+`kill` aslında "öldür" değil, "**sinyal gönder**" demektir — süreçle konuşmanın standart yoludur:
+
+- **SIGTERM (15, düz `kill`):** "Lütfen kapan." Süreç bu sinyali **yakalayıp** temizlik yapabilir: açık dosyaları kaydeder, bağlantıları kapatır, sonra çıkar. Kibar ve varsayılan yoldur.
+- **SIGKILL (9, `kill -9`):** "Şimdi öl." Bu sinyal **yakalanamaz**; çekirdek süreci anında keser. Temizlik olmaz — bu yüzden son çaredir.
+- **SIGINT (2, `Ctrl+C`):** Terminalde bir programı durdururken gönderdiğin sinyal. Genelde SIGTERM gibi zarif çıkışa yol açar.
+- **SIGHUP (1):** Terminal/oturum kapandığında çocuk süreçlere gider. `nohup`, adı üstünde, süreci bu sinyalden **korur** (no hangup) — bu yüzden SSH kapansa bile iş sürer.
+
+İki de kavram karışıklığı önemlidir:
+
+- **Zombie (zombi) süreç:** İşini bitirmiş ama ebeveyni "sonucunu topmadığı" için tabloda `Z` durumuyla görünen ölü kayıt. Kaynak yemez; genelde ebeveyni düzeltmek gerekir, `kill -9` işe yaramaz (zaten ölü).
+- **Öncelik (nice değeri):** Her sürecin CPU'da ne kadar öncelikli olduğunu belirleyen bir sayısı vardır (`-20` en öncelikli, `19` en düşük). `nice`/`renice` ile ayarlarsın; zaman-kritik işler için önemlidir.
+
 ## 💻 Komut Örneği
 
 Bu komutlar gerçek bir terminalde çalışır (tarayıcıda değil):
@@ -70,6 +82,12 @@ jobs
 3. **Kibar dur:** `kill PID` ile SIGTERM gönder. Çoğu uygulama bunu yakalayıp düzgün kapanır (açık dosyaları kaydeder, bağlantıları kapatır).
 4. **Direnirse:** Birkaç saniye sonra hâlâ duruyorsa `kill -9 PID` ile zorla öldür. Bunu **alışkanlık** yapma; veri kaybına yol açabilir.
 5. **Tekrarı önle:** Sürecin neden takıldığını `/var/log` veya kendi log'undan araştır.
+
+Kenar durumlar:
+
+- **Yüksek CPU her zaman "hata" değil:** Bir video işleme ya da model eğitme süreci saatlerce %100 CPU kullanabilir ve bu normaldir. "Yüksek CPU" tek başına öldürme sebebi değildir; süreç **ilerliyor** mu, yoksa **takılıp** mı kaldığına bak.
+- **Öldürünce geri gelen süreç:** Bir süreci `kill` ediyorsun ama saniyeler içinde tekrar beliriyorsa, onu bir **denetleyici** (systemd, supervisor, bir üst süreç) yeniden başlatıyordur. Kalıcı durdurmak için süreci değil, onu ayakta tutan servisi durdurmalısın (`systemctl stop`).
+- **Bellek mi CPU mu?** `top`'ta iki ayrı sütun vardır: `%CPU` işlemciyi, `%MEM`/`RES` belleği gösterir. Sunucuyu kilitleyen bir "bellek sızıntısı", CPU normalken RES'in sürekli büyümesiyle belli olur — farkı görmek teşhisi hızlandırır.
 
 Bir "süreç tablosu" üzerinde en çok kaynak yiyeni bulma ve `kill` (tablodan düşürme) mantığı saf Python'dur:
 
@@ -116,6 +134,10 @@ print("kill 102 sonrasi kalan PID'ler:", [p["pid"] for p in kalan])`} />
   hintOnFail={`hedef_pid = max(prosesler, key=lambda p: p["mem"])["pid"]`}
   solution={`prosesler = [{"pid": 1, "mem": 100}, {"pid": 2, "mem": 540}, {"pid": 3, "mem": 60}]\nhedef_pid = max(prosesler, key=lambda p: p["mem"])["pid"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta kontrol döngüsü (örneğin motorları süren bir PID denetleyici) gömülü Linux üzerinde bir **process** olarak çalışır. Bu süreç takılırsa asıl tehlike şudur: motor sürücü, en son gönderilen komutu tutmaya devam eder — yani süreç donduğu anda robot son hızıyla ilerlemeye devam edebilir. Bu yüzden `top`/`ps` ile yükü izlemek ve gerekirse `kill` ile durdurup güvenli duruşa geçmek bir güvenlik refleksidir. Zamanlama da kritiktir: 1 kHz'de koşan bir kontrol döngüsünün her döngüde tam zamanında çalışması gerekir, bu yüzden onu `chrt`/`nice` ile yüksek **gerçek-zaman önceliğine** çıkarırsın — arka plandaki bir log yazımı senin döngünü geciktirmesin. Saha testinde uzun bir veri kaydını `nohup ... &` ile başlatırsın ki SSH bağlantısı koptuğunda (SIGHUP) telemetri kaydı ölmesin.
+</Callout>
 
 ## 📝 Özet
 - Her çalışan program bir **process**'tir; benzersiz numarası **PID**'dir

@@ -43,6 +43,8 @@ async def main():
 
 `__aexit__` blok normal bitse de, **içeride hata fırlasa da** çağrılır. Bağlantı sızıntısının ilacı budur.
 
+**Neden ayrı bir protokol?** Senkron `__enter__`/`__exit__` bir değer döndürür ve biter; ama bir bağlantıyı açmak/kapatmak genelde **beklemeli** bir iştir (el sıkışma, ağ turu). `__aenter__`/`__aexit__` coroutine olduğu için içlerinde `await` edebilirler — örneğin `await self.baglan()`. Bu yüzden async kaynağı düz `with` ile açamazsın; kaynağı açan `await` çalışmaz. Kenar durum: `__aexit__` bir değer döndürür — `True` dönerse içeride oluşan hatayı **yutar** (bastırır), `False`/`None` dönerse hata dışarı yayılmaya devam eder. Çoğu zaman `False` istersin: kaynağı kapat ama hatayı gizleme.
+
 ## 📖 async for ve async generator
 **Async generator**, içinde `await` edebilen ve `yield` ile **parça parça** değer üreten bir coroutine'dir. Tüm veriyi belleğe almadan, ağdan/diskten geldikçe akıtmak için idealdir:
 
@@ -59,6 +61,10 @@ async def main():
 
 - **`async for`**, arka planda **`__aiter__`**/**`__anext__`** çağırır; her adımda `await` edebilir (ağdan sıradaki parçayı bekleyebilir). Akış bitince **`StopAsyncIteration`** ile durur.
 - **Backpressure:** `isle(satir)` yavaşsa, generator bir sonraki `yield`'e geçmez; üretim, tüketim hızına ayak uydurur. Bu, **belleği patlatmadan** dev veri akıtmanı sağlar.
+
+**Backpressure neden "bedava" gelir?** Async generator, her `yield`'de **duraklar** ve kontrolü tüketiciye verir; tüketici bir sonraki değeri `__anext__` ile **isteyene kadar** generator uyur. Yani üretim hızını tüketici belirler — ekstra bir kuyruk ya da kilit yazmadan, dilin doğal akışıyla. Bu bir "çekme (pull)" modelidir: veri itilmez, istenince gelir.
+
+**Kenar durum — async generator normal `for` ile dönmez.** İçinde `await` olan bir generator'ı yalnızca `async for` ile (veya `async with aclosing(...)`) dolaşabilirsin; düz `for` `TypeError` verir. Ayrıca async generator'ları `gather`'a doğrudan veremezsin — onlar tek bir sonuç değil, bir **akış** üretir.
 
 ## 📖 aclose ile düzgün kapatma
 Bir async generator'ı **yarıda bırakırsan** (örn. `break` ile), içindeki `finally`/temizlik kodunun çalışması için onu **kapatman** gerekir:
@@ -83,6 +89,8 @@ async def main():
 4. Streaming için `async for satir in satirlari_oku(...)` → her tur `__anext__` ile bir sonraki parça `await` edilerek gelir.
 5. Tüketici (`isle`) yavaşsa generator bekler (**backpressure**); bellek dolup taşmaz.
 6. Erken çıkışta `aclosing` → `aclose()` ile generator'ın temizliği çalışır, kaynak sızmaz.
+
+Zincirin özü şu iki garantidir: `async with` **çıkışta kapatmayı**, `aclosing` de **yarıda bırakınca kapatmayı** garantiler. İkisi de aynı derde — açık kalan bağlantı/dosya — karşı iki farklı kalkandır. Normal akışta `async with` yeter; erken `break` ihtimali olan streaming döngülerinde `aclosing` ekle. Sık karışan nokta: `break` etmek generator'ı **silmez**, sadece döngüyü bırakır; içindeki `finally` ancak generator kapatılınca (`aclose`) çalışır.
 
 ## ⚠️ Sık Hatalar
 
@@ -110,6 +118,10 @@ async def main():
   hintOnFail={`__exit__ icinde tek satir yeter: self.acik = False`}
   solution={`class Kaynak:\n    def __init__(self):\n        self.acik = False\n\n    def __enter__(self):\n        self.acik = True\n        return self\n\n    def __exit__(self, tip, deger, iz):\n        self.acik = False`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir GPS ya da IMU modülünü seri porttan (UART) dinlerken tam bu araçlara ihtiyaç duyarsın. Portu `async with serial_baglan(port) as ser:` ile açarsan, program hata verse de `break` etse de blok çıkışında port **kesinlikle kapanır** — bir seri portu açık unutmak, sonraki çalıştırmada "port meşgul (busy)" hatası demektir; `async with` bu klasik gömülü baş ağrısını yok eder. Cihazdan gelen NMEA/CAN satırlarını `async for satir in ser.aiter_lines():` ile **parça parça** okursun; tüm oturumu belleğe almaya çalışmazsın (bir sensör saatlerce yayın yapabilir). En kritik parça **backpressure**'dır: sensör saniyede 200 satır üretirken sen bunları SD karta ya da ağ üstünden loglamaya çalışıyorsan ve depolama yavaşsa, async generator bir sonraki `yield`'e geçmeyip **üreticiyi doğal olarak yavaşlatır**; böylece gömülü sistemin kısıtlı RAM'i taşan bir tamponla patlamaz. Akışı erken kesersen (`break`) `aclosing` ile portu düzgün kapatıp donanımı serbest bırak.
+</Callout>
 
 ## 📝 Özet
 - **`async with`** (`__aenter__`/`__aexit__`) async kaynakları (DB/HTTP session) güvenle açıp kapatır; hata olsa bile çıkışta kapanır → **bağlantı sızıntısı yok**.

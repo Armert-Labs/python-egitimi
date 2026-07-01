@@ -20,6 +20,10 @@ Bir programın aynı anda birden fazla işi yürütmesini sağlayan **thread** (
 ## 📖 Kavram
 **Thread** (iş parçacığı), bir programın içinde bağımsız akabilen küçük bir iş yolu demektir. Bir programda birden çok thread olabilir ve bunlar **sırayla değil, dönüşümlü** olarak çalışır.
 
+Kritik ayrım: **eşzamanlılık (concurrency) ≠ paralellik (parallelism)**. Eşzamanlılık, birden çok işin *ilerleme hâlinde iç içe geçmesidir* (biri beklerken diğeri koşar); paralellik ise gerçekten *aynı anda* iki çekirdekte çalışmaktır. `threading` sana eşzamanlılık verir, çoğu zaman gerçek paralellik değil. Bu yüzden "aynı anda" derken kastımız "beklemeleri üst üste bindirmek"tir.
+
+Neden hafif, neden tehlikeli? Bir programın thread'leri **aynı belleği paylaşır** (hepsi aynı process içindedir). Bu yüzden thread açmak ucuzdur ve veri paylaşmak kolaydır — ama tam da bu sebeple iki thread aynı değişkene aynı anda dokununca veri sessizce bozulabilir (bir sonraki derste "race condition" olarak göreceğiz). Kimin ne zaman çalışacağına **işletim sisteminin zamanlayıcısı (scheduler)** karar verir; sen sırayı garanti edemezsin. Bir thread `time.sleep`, ağ/dosya/porta erişim gibi bir *bekleme* noktasına gelince Python GIL'i bırakır ve sıra başka bir thread'e geçer — I/O-bound işlerdeki kazanç tam olarak buradan doğar. Saf hesap yapan bir thread ise GIL'i bırakmadığı için başkasına yer açmaz; kazanç da olmaz.
+
 `threading` modülü bunu sağlayan standart kütüphanedir:
 
 - **I/O-bound iş:** Çoğu zaman *bekleyen* iş — dosya okuma, internetten veri çekme, veritabanı sorgusu. Burada thread çok işe yarar, çünkü biri beklerken diğeri çalışır.
@@ -66,6 +70,9 @@ print(f"Toplam sure: {time.time() - baslangic:.1f} sn")
 3. İki thread de `time.sleep` ile beklemeye geçince, Python sırayı diğerine verir; beklemeler aynı anda akar.
 4. `t1.join()` → "bu thread bitene kadar ana programı beklet" demektir. `join` olmazsa ana program thread'ler bitmeden devam edebilir.
 5. Sonuç: iki 2 saniyelik bekleme *art arda* değil *üst üste* yaşandığı için toplam ~4 değil ~2 saniyedir.
+6. **Sıra garantisi yok:** İki thread'in `print` çıktıları her çalıştırmada farklı sırada gelebilir; hangisinin önce koşacağına scheduler karar verir. "Cay basladi" mı "Salata basladi" mı önce çıkar — bilinmez. Deterministik bir sıra beklersen yanılırsın.
+7. **`daemon` kenar durumu:** `threading.Thread(..., daemon=True)` ile açılan thread bir *arkaplan işçisidir*: ana program bitince yarıda kesilir (örn. sürekli log yazan bir işçi). Normal (non-daemon) thread'ler ise bitene kadar programı canlı tutar. `join` bu yüzden önemlidir — ana akışa "bu işçiyi bekle" der.
+8. **Kenar durum — çok thread ≠ çok hız:** 1000 thread açmak 1000 kat hız vermez. Her thread'in kendi yığını (stack) vardır; binlercesi belleği ve scheduler yükünü şişirir. I/O-bound işlerde bile makul bir üst sınır (onlarca) tut, gerisini kuyrukla besle.
 
 ## ⚠️ Sık Hatalar
 
@@ -86,6 +93,10 @@ print(f"Toplam sure: {time.time() - baslangic:.1f} sn")
   hintOnFail={`sonuc = [x * 2 for x in sayac]`}
   solution={`sayac = [10, 20, 30]\nsonuc = [x * 2 for x in sayac]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta çoğu sensör okuması aslında *bekleme*dir: UART/seri porttan bir IMU'nun cevap baytını, I2C hattından bir mesafe sensörünün ölçümünü, bir soketten GPS'in NMEA cümlesini beklersin. Tek thread ile bunları sırayla yoklarsan (poll), her `read()` cevabı gelene kadar CPU boş oturur ve döngü frekansın düşer. Her sensöre bir thread verirsen, biri baytını beklerken diğeri kendi verisini toplar — toplam tarama süresi kısalır. Bu tam bir I/O-bound senaryodur; `threading` buraya oturur. İki uyarı: (1) okunan değerleri ortak bir "son durum" sözlüğüne yazıyorsan o paylaşımı kilitle korumalısın (sonraki ders), (2) sensör *füzyonu* (Kalman filtresi, büyük matris çarpımı) CPU-bound'dur ve GIL'e takılır → orası `multiprocessing`'in işidir. Kural: **beklemek thread, hesaplamak process**.
+</Callout>
 
 ## 📝 Özet
 - **Thread**, program içinde bağımsız akabilen bir iş yoludur.

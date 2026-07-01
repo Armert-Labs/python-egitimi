@@ -25,10 +25,14 @@ import Callout from '../../../components/Callout.astro';
 - **`done()`** → iş bitti mi (başarı/hata/iptal fark etmez) → `True`/`False`.
 - **`cancel()`** → henüz başlamamış işi iptal eder; başladıysa iptal edemez, `False` döner.
 
+Bir `Future` bir **yaşam döngüsünden** geçer: `pending` (sıraya girdi, henüz başlamadı) → `running` (bir işçi çalıştırıyor) → `finished` (bitti; sonuç ya da istisna hazır) veya `cancelled` (başlamadan iptal edildi). `cancel()` yalnızca `pending` durumundakinde işe yarar; iş `running`'e geçtiyse artık geri alınamaz ve `cancel()` `False` döner. Bu yüzden "iptal" garantili bir durdurma değil, "henüz başlamadıysa vazgeç" ricasıdır.
+
 Toplu yönetim iki araçla yapılır:
 
-- **`as_completed(futures)`** → verdiğin Future'ları **bittikçe** teker teker verir. Gönderim sırası değil, **bitiş sırası** önemlidir → ilk biteni hemen işlersin.
-- **`wait(futures, return_when=...)`** → hepsini (veya ilk bitenini) bekler; `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED` seçenekleriyle.
+- **`as_completed(futures)`** → verdiğin Future'ları **bittikçe** teker teker verir. Gönderim sırası değil, **bitiş sırası** önemlidir → ilk biteni hemen işlersin. İçeride bir üreteç (generator) gibi çalışır: bir iş biter bitmez onu sana "yield" eder, gerisini beklemeye devam eder.
+- **`wait(futures, return_when=...)`** → hepsini (veya ilk bitenini) bekler; `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED` seçenekleriyle. `as_completed`'dan farkı: `wait` sana sonuçları *tek tek akıtmaz*, belirtilen koşul oluşunca `(biten, bekleyen)` diye **iki küme** döndürür ve orada durur.
+
+İki aracın felsefesi farklıdır: `as_completed` = "her biten işi anında işle" (akış); `wait` = "şu koşula (ilk biten / ilk hata / hepsi) gelince bir kez uyan" (kontrol noktası). Örneğin birden çok yedek sunucudan ilk cevap yeterse `wait(..., FIRST_COMPLETED)`; her cevabı geldikçe işleyeceksen `as_completed`.
 
 <Callout type="uyari">
 **Hata sessizce kaybolmaz ama gizlenebilir.** İşçide oluşan istisna, sen o işin `result()`'ını çağırana kadar **bekler**. `result()` çağırmazsan (ya da `as_completed`'da işlemezsen) hatayı hiç görmeyebilirsin. `executor.map` kullanıyorsan, hata sonuçları gezerken çıkar.
@@ -100,6 +104,10 @@ print("yavaş iş (A) bitene kadar boş oturmazsın.")`} />
 3. `as_completed(...)` → bir iş **biter bitmez** onu döndürür. Böylece yavaş işi beklemeden hızlı bitenleri işlersin.
 4. `future.result()` → sonucu verir; o iş hata atmışsa **hatayı burada yeniden fırlatır**. `try/except` ile sararsan tek işin hatası diğerlerini durdurmaz.
 5. `wait(..., return_when=FIRST_COMPLETED)` → "ilk biten yeter" senaryolarında (örn. birden çok kaynaktan ilk cevabı al) kullanılır; `(biten, bekleyen)` ikilisi döner.
+6. **`result(timeout=...)` kenar durumu:** `result`'a bir süre verirsen ve iş o sürede bitmezse `TimeoutError` fırlatır — *ama iş arka planda çalışmaya devam eder*, iptal olmaz. Timeout "beklemeyi bırak" demektir, "işi durdur" demek değil. Askıda kalan bir işi gerçekten sınırlamak istiyorsan mimariyi (ör. işin içine iptal bayrağı) ona göre kurmalısın.
+7. **`exception()` vs `result()` kenar durumu:** İşin sonucunu değil, *hata verip vermediğini* öğrenmek istiyorsan `future.exception()` kullan — istisnayı **fırlatmaz**, nesne olarak (ya da `None`) döndürür. Bir işi patlatmadan "başarılı mı?" diye yoklamak için idealdir.
+8. **`as_completed(timeout=...)`:** `as_completed`'a da timeout verilebilir; süre dolduğunda henüz bitmeyenler için `TimeoutError` yükseltir. Toplam bir "en fazla şu kadar bekle" bütçesi koymak istediğinde işe yarar.
+9. **`FIRST_EXCEPTION` inceliği:** `wait(..., FIRST_EXCEPTION)`, ilk hata *atan* iş olunca döner; hiç hata olmazsa hepsi bitene kadar bekler. "İlk hatada hemen tepki ver, hepsini bekleme" senaryosu içindir.
 
 ## ⚠️ Sık Hatalar
 
@@ -121,6 +129,10 @@ print("yavaş iş (A) bitene kadar boş oturmazsın.")`} />
   hintOnFail={`bitis_sirasi = [ad for ad, _ in sorted(sureler.items(), key=lambda kv: kv[1])]`}
   solution={`sureler = {"A": 3.0, "B": 0.5, "C": 1.5, "D": 1.0}\nbitis_sirasi = [ad for ad, _ in sorted(sureler.items(), key=lambda kv: kv[1])]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom araçta, mevcut duruma dair birden çok *bağımsız algı* işini aynı anda başlatırsın: lidar ile engel tespiti, kameradan şerit bulma, radardan hız kestirimi. Karar katmanı hepsini beklemek zorunda değildir — hangi algı sonucu **önce hazırsa** onu hemen kullanmak gecikmeyi (latency) düşürür; `as_completed` tam bu "biteni anında işle" desenidir. Bir de yedeklilik senaryosu: aynı konum sorgusunu üç farklı kaynağa (GPS, görsel odometri, tekerlek odometrisi) gönderip `wait(..., FIRST_COMPLETED)` ile ilk gelen cevabı alırsın — kritik zaman bütçesini bir yavaş kaynağa bağlamazsın. Hata yayılımı da hayati: bir sensör sürücüsü bir kare/okumada istisna atarsa (`future.result()` bunu ana koda taşır), onu `try/except` ile yakalayıp o sensörü "geçersiz" işaretlersin; **tek bir bozuk okuma tüm algı hattını durdurmaz**, sistem düşen sensörle çalışmaya (graceful degradation) devam eder.
+</Callout>
 
 ## 📝 Özet
 - **`Future`** geleceğe dair bir sözdür: `result()` (sonuç/bekle, hata varsa fırlatır), `exception()` (hatayı döndür, fırlatma), `done()`, `cancel()`.

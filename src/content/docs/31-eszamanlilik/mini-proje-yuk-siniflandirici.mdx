@@ -35,6 +35,13 @@ Sınıflandırıcıyı üç parçada kuracağız:
 - **CPU-bound + sayısal → önce NumPy.** Process'e geçmeden algoritmayı/C katmanını dene.
 - **I/O-bound → thread/async; az iş thread, çok iş async.**
 
+**Teşhisin mantığı — neden CPU/wall oranı?** Duvar saati (`perf_counter`) gerçekte geçen süreyi ölçer: beklerken de ilerler. CPU saati (`process_time`) yalnızca işlemci *senin* kodun için meşgulken ilerler: beklerken durur. İş çoğunlukla beklediyse CPU saati duvar saatinin çok gerisinde kalır → oran küçük → I/O-bound. İş hiç beklemeden hesap yaptıysa iki saat birlikte ilerler → oran ~1.0 → CPU-bound.
+
+**Kenar durumlar:**
+- **Çok kısa iş:** Ölçüm gürültüye boğulur; `wall` neredeyse 0 olur ve oran anlamsızlaşır. Bu yüzden işi birkaç kez tekrarlayıp toplam süreyi ölçmek daha güvenilirdir.
+- **`process_time` çok çekirdeği toplayabilir:** Bir iş 4 çekirdekte 1 sn koşarsa CPU saati ~4 sn sayabilir; oran 1'i *aşabilir*. Bu bile CPU-bound işaretidir (işlemci sonuna kadar meşgul), ama eşiği körü körüne 1.0 kabul etmemek gerekir.
+- **Tarayıcı sınırı:** Pyodide'de gerçek I/O beklemesi ve `process_time` çözünürlüğü kısıtlıdır; teşhis mantığını burada görüp gerçek ölçümü yerelde yapmak en sağlıklısıdır.
+
 ## 🧩 Parça 1 — Teşhis: `siniflandir`
 
 Bir işi çalıştırıp CPU/wall oranını ölçen teşhis fonksiyonu. Ağır bir saf-Python hesabıyla deneyince "cpu-bound" demeli (oran ~1.0). Tarayıcıda çalışır:
@@ -150,6 +157,8 @@ print("ProcessPool    :", round(time.perf_counter() - t0, 2), "sn")
 3. **Reçeteyi uygula:** `arac_sec` ile aracı seç. CPU → `multiprocessing`; I/O + az → `threading`; I/O + çok → `async`.
 4. **CPU-bound ise önce vektörleştir:** NumPy ile dene; çoğu zaman process açmaya gerek kalmaz.
 5. **Doğrula:** Seçtiğin modeli uygulayıp tekrar ölç. Beklediğin hızlanma geldi mi? Gelmediyse teşhise geri dön.
+6. **Eşiği körü körüne alma.** Oran 0.7 gibi bir sınır pratik bir başlangıçtır, kutsal değil. Karışık işlerde (hem bekleme hem hesap) oran ortada çıkar; o zaman işi *ikiye ayır* — I/O parçasını async, hesap parçasını process'e ver.
+7. **Ölçümü tekrarla.** Tek çalıştırma ısınma/arka plan yüküyle yanıltır. `timeit` ya da birden çok turla ölç, kat farklarına güven, küçük yüzdelik oynamaları önemseme.
 
 ## ⚠️ Sık Hatalar
 
@@ -182,6 +191,10 @@ print("ProcessPool    :", round(time.perf_counter() - t0, 2), "sn")
 - [ ] NumPy benchmark'ı saf Python'a göre belirgin hızlanma gösteriyor.
 - [ ] Yerelde ThreadPool'un CPU-bound'da hızlandırmadığını, ProcessPool'un hızlandırdığını ölçtüm.
 - [ ] Karar mantığını "önce ölç, sonra seç" ilkesiyle kurdum (tahminle değil).
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun yazılım mimarisini kurarken her görevi bu sınıflandırıcıdan geçir. **Telemetriyi buluta gönderme** ya da **CAN/UART'tan sensör okuma** → CPU/wall oranı düşük → I/O-bound → az bağlantı için `threading`, yüzlerce sensör/istek için `async`. **Kalman filtresi / nokta bulutu işleme / SLAM** → oran ~1.0 → CPU-bound → önce NumPy ile vektörleştir, yetmezse `multiprocessing` ile ayrı çekirdeğe taşı. Gerçek bir robotta bu teşhisi *tahminle* yapmak pahalıya patlar: "log gönderme yavaş" deyip process açarsan, aslında I/O-bound olan işe boşuna süreç başlatma ve veri kopyalama maliyeti eklersin — üstelik gömülü kartın kısıtlı belleğinde bu maliyet lüks değildir. Önce ölç (`siniflandir`), sonra reçete yaz (`arac_sec`): robotik yazılımında doğru eşzamanlılık modeli hem gecikmeyi hem güç tüketimini doğrudan etkiler.
+</Callout>
 
 ## 📝 Özet
 - **İş yükü sınıflandırıcı** = teşhis (`siniflandir`) + reçete (`arac_sec`) + kanıt (benchmark).

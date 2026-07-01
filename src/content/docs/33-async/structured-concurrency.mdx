@@ -45,6 +45,10 @@ async def main():
 - **Sızıntı yok:** Blok bitmeden hiçbir görev "kaçık" kalmaz.
 - **Çoklu hata = `ExceptionGroup`:** Aynı anda birden çok görev patlarsa hepsi bir **`ExceptionGroup`** içinde gelir; `except*` ile türüne göre ayıklarsın.
 
+**"Yapılandırılmış" ne demek?** Yapılandırılmış eşzamanlılık, her görevin ömrünü bir **sözdizimsel bloğa** (burada `async with`) bağlar — tıpkı bir fonksiyonun yerel değişkenlerinin fonksiyon bitince yok olması gibi. Blok kapanmadan içindeki hiçbir görev "dışarı kaçamaz". Bu, `create_task` ile elle görev salıp sonra onları takip etmeyi unutma riskini kökten kaldırır: seni derleyici değil ama **blok yapısı** disipline eder.
+
+**Blok ne zaman kapanır?** `async with asyncio.TaskGroup() as tg:` bloğunun sonuna geldiğinde, TaskGroup içeride oluşturulmuş **tüm** görevlerin bitmesini bekler (örtük bir "hepsini `await` et" adımı gibi). Bu yüzden `g1.result()`'ı blok **dışında** güvenle çağırabilirsin — o noktada görev kesinlikle tamamlanmıştır.
+
 ```python
 try:
     async with asyncio.TaskGroup() as tg:
@@ -98,6 +102,8 @@ Süre dolunca içerideki görevde `CancelledError` tetiklenir ve dışarıya **`
 5. Blok çıkışında tüm görevler tamamlanmıştır; biriken hatalar bir **`ExceptionGroup`** olarak fırlatılır.
 6. Dışarıda `except* ValueError` / `except* TypeError` ile her hata türünü ayrı ayrı ele alırsın.
 
+Dikkat çekici bir asimetri var: `TaskGroup` "ya hep birlikte başarılı, ya hep birlikte iptal" ilkesini uygular. Tek bir görevin hatası, henüz bitmemiş **kardeş** görevlere `CancelledError` gönderir; onlar da (dersteki `temizle` kalıbıyla) kaynaklarını bırakıp çıkar. Sonuçta ya tüm görevler başarıyla biter ya da grup topluca geri çekilir — arada "yarısı çalıştı, yarısı ortada kaldı" gibi tehlikeli bir ara durum **oluşmaz**. Sessiz sızıntıların çoğu tam bu ara durumdan doğduğu için bu garanti çok değerlidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -124,6 +130,10 @@ Süre dolunca içerideki görevde `CancelledError` tetiklenir ve dışarıya **`
   hintOnFail={`if "hata" in durumlar: return "iptal" ; return "tamam"`}
   solution={`def grup_sonuc(durumlar):\n    if "hata" in durumlar:\n        return "iptal"\n    return "tamam"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Otonom bir robotun görevini aynı anda koşan alt sistemler olarak düşün: navigasyon, engel izleme (LIDAR), pil/sıcaklık gözetimi ve telemetri. Bunları bir `TaskGroup` içinde başlatırsan, alt sistemlerden biri kritik hata verdiğinde (örneğin sıcaklık gözcüsü aşırı ısınma tespit edip `ValueError` atınca) grup **kalan tüm görevleri iptal eder** — bu, donanımdaki bir **acil durdurma (E-stop)** mantığının yazılımsal karşılığıdır: bir şey ters gidince her şey birlikte durur, robot yarım işlemle sahada kalmaz. `CancelledError` yakalandığında yapılan temizlik ise tam olarak motorları **enerjisiz bırakmak**, valfleri kapatmak, frenleri devreye almaktır — ve dersteki altın kural burada kritiktir: temizliği yap, sonra **mutlaka `raise` et**; yoksa iptal yutulur ve motor enerjili kalabilir. `except*` ile de birden çok alt sistem aynı anda patladığında (LIDAR + IMU birlikte kopmuş) her arıza türünü ayrı ayrı loglayıp ele alırsın.
+</Callout>
 
 ## 📝 Özet
 - **`TaskGroup`** (3.11+) görevleri bir `async with` bloğuna bağlar; blok bitmeden hiçbiri başıboş kalmaz - sızıntı yok.

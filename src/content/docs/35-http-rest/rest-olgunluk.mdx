@@ -51,6 +51,26 @@ Tek standart şekil sayesinde **bütün** istemciler hatayı aynı kodla işleye
 **API bir sözleşmedir:** İstemciler senin yanıt biçimine göre kod yazar. Bugün hatayı bazen `{"error": "..."}`, yarın `{"message": "..."}`, öbür gün düz metin döndürürsen, her değişiklikte binlerce istemci kırılır. Tutarlılık, "şıklık" değil **dayanıklılıktır**.
 </Callout>
 
+### Neden çoğu API Seviye 2'de kalır?
+Seviye 3 (HATEOAS) teoride zariftir ama bedeli vardır: hem sunucu her yanıta bağlantılar örmek zorundadır, hem de istemcilerin çoğu (özellikle mobil ve gömülü) pratikte adresleri yine de sabit kodlar. Kazanç/maliyet dengesi çoğu ekip için Seviye 2'yi "yeterli" kılar. Olgunluğu bir **hedef** değil, bir **tanı aracı** olarak kullan: "API'm hangi seviyede, bir üst basamak bana gerçekten değer katar mı?" Seviye 1'de takılıp kalmak (kaynaklar var ama her şey POST ve hep 200) ise gerçek bir kokudur — orada HTTP'nin sunduğu ücretsiz anlamı (metotlar, durum kodları) çöpe atıyorsundur.
+
+### problem+json'ı genişletmek
+RFC 7807'nin gizli gücü **genişletilebilir** olmasıdır: beş standart alanın (`type`, `title`, `status`, `detail`, `instance`) yanına kendi alanlarını **ekleyebilirsin**. Örneğin doğrulama hatasında hangi alanların neden reddedildiğini taşıyan bir `errors` dizisi koyabilirsin:
+
+```json
+{
+  "type": "https://api.ornek.com/hatalar/dogrulama",
+  "title": "Dogrulama hatasi",
+  "status": 422,
+  "errors": [
+    { "alan": "yas", "sorun": "negatif olamaz" },
+    { "alan": "eposta", "sorun": "gecersiz bicim" }
+  ]
+}
+```
+
+İstemci standart alanlara bakarak hatayı **kategorize** eder, ek alanlara bakarak **ayrıntıya** iner. `type` alanının bir URI olması da önemlidir: bu URI hem makine için sabit bir "hata kimliği" (istemci ona göre dallanır), hem de insan için o hatayı açıklayan bir doküman adresidir.
+
 ## 📄 Statik Örnek (kötü vs. iyi hata)
 
 ```text
@@ -124,6 +144,8 @@ print(problem(401, "Kimlik dogrulanamadi", "token gecersiz"))`} />
 3. `type` bir URI'dir; istemci o adresteki dokümana bakarak hatayı kategorize edebilir. Belirsizse `"about:blank"`.
 4. `Content-Type: application/problem+json` ile istemci "bu bir RFC 7807 hatası" diye anlar.
 
+Bu fonksiyonun asıl değeri, tek bir **darboğazdan** (choke point) geçmesidir: API'nin *her* hatası `problem(...)`'den geçerse, şeklin tutarlılığı tesadüfe değil **yapıya** bağlanır — hiçbir uç kendi kafasına göre hata döndüremez. Fonksiyonun demet döndürdüğüne dikkat et: `(status, content_type, govde)` — yani hem HTTP durum satırını (status), hem başlığı (content_type), hem gövdeyi tek noktada üretir; `status`'un hem HTTP kodunda hem gövdenin içinde tekrar etmesi bilinçlidir (bazı istemciler yalnızca gövdeye bakar). `instance`'ın `None` olduğunda gövdeye hiç eklenmemesi de RFC'ye uygundur: opsiyonel bir alanı boş göndermek yerine **hiç göndermemek** daha temizdir. Bu küçük fabrika fonksiyonu, tüm API'nin hata dayanıklılığını taşıyan omurgadır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -144,6 +166,10 @@ print(problem(401, "Kimlik dogrulanamadi", "token gecersiz"))`} />
   hintOnFail={`return {"type": "about:blank", "title": title, "status": status, "detail": detail}`}
   solution={`def problem_olustur(status, title, detail):\n    return {\n        "type": "about:blank",\n        "title": title,\n        "status": status,\n        "detail": detail,\n    }\n\nprint(problem_olustur(404, "Bulunamadi", "id=5 yok"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Yüzlerce sahadaki cihazın (akıllı sayaçlar, tarım düğümleri, robot süpürgeler) merkezi bir API'ye rapor verdiği bir filo düşün. Her cihazın firmware'i hataları **tek bir kod yoluyla** işleyebilmeli — çünkü sahadaki bir düğümü güncellemek pahalı ve risklidir. RFC 7807 problem+json burada tam isabet: sunucu ister sensör arızası, ister yetki hatası, ister aşırı yük döndürsün, gövde **hep aynı şekle** uyar (`type`/`status`/`detail`). Cihazın `type` URI'sine bakıp "bu geçici mi (yeniden dene), kalıcı mı (operatörü uyar)?" kararını tek bir çözümleyiciyle verir. Bir robotun tanılama arayüzü de aynı standardı kullanır: `type: ".../sensor-fault"` ile `type: ".../actuator-overtemp"` arasındaki fark, operatör panelinin arızayı doğru kategoriye (algılama mı, eyleme mi, iletişim mi?) yerleştirmesini sağlar. Tutarlı hata sözleşmesi, dağıtık bir donanım filosunda **arıza yönetiminin** temelidir — her cihaza özel hata ayrıştırıcı yazmak sürdürülemez.
+</Callout>
 
 ## 📝 Özet
 - **Richardson Maturity Model:** 0 (HTTP üstü RPC) → 1 (kaynaklar) → 2 (metot+durum kodu, çoğu iyi API burada) → 3 (HATEOAS).

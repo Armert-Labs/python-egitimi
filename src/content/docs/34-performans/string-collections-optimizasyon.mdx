@@ -22,7 +22,11 @@ Bu derste senior'ın **otomatik** uyguladığı günlük algoritmik kazanımlar�
 </Callout>
 
 ## 📖 Kavram
-**String `+=` tuzağı:** Python string'leri **değişmezdir**; `s += parca` her seferinde yeni bir string yaratıp eskisini kopyalar. Döngüde yaparsan toplam iş `O(n²)` olur. Doğrusu: parçaları bir listede topla, sonunda **`"".join(liste)`** ile tek hamlede birleştir → `O(n)`.
+**String `+=` tuzağı:** Python string'leri **değişmezdir** (immutable); `s += parca` mevcut string'i *yerinde* uzatamaz, her seferinde eski+yeni uzunlukta **yepyeni** bir string yaratıp eskisinin tamamını kopyalar. Döngüde yaparsan 1. turda 1, 2.'de 2, ... n.'de n karakter kopyalanır → toplam `1+2+...+n = O(n²)`. Doğrusu: parçaları bir listede topla (`list.append` `O(1)`), sonunda **`"".join(liste)`** ile toplam uzunluğu bir kez hesaplayıp tek bir tampona hepsini yaz → `O(n)`.
+
+<Callout type="uyari">
+**"Ama benim `+=`'im hızlı görünüyor" tuzağı.** CPython bazen ardışık `s += x` işlemlerini yerinde büyütme ile optimize eder ve `O(n²)` yerine hızlı çıkar — ama bu **garanti değildir**: string'in başka bir referansı varsa, farklı yorumlayıcıda (PyPy) veya kod biraz değişince optimizasyon kaybolur ve sessizce `O(n²)`'ye düşersin. Bu "şans eseri hız"a asla güvenme; niyetin belliyse `"".join` yaz.
+</Callout>
 
 **`collections.Counter`** — bir dizideki elemanları saymak için hazır araç. Elle `dict` tutup `if key in d: d[key]+=1 else ...` yazmak yerine `Counter(veri)`. Hem kısa hem hızlı; `most_common(k)` ile en sık k elemanı verir.
 
@@ -30,7 +34,9 @@ Bu derste senior'ın **otomatik** uyguladığı günlük algoritmik kazanımlar�
 
 **`functools.lru_cache` (memoization):** Aynı argümanla tekrar tekrar çağrılan pahalı bir fonksiyonun sonucunu **saklar**; ikinci çağrıda hesaplamadan hazır sonucu döndürür. Fonksiyonun başına `@lru_cache` koyarsın. "Tahtaya yazıp bir daha hesaplamamak."
 
-**Kopyalama maliyeti:** `yeni = liste[:]`, `sorted(buyuk)`, `list(buyuk)` gibi işlemler tüm veriyi **kopyalar** (`O(n)` bellek + zaman). Gerek yoksa yerinde çalış (`liste.sort()`), gereksiz `list(...)` sarmalamalarından kaçın.
+**`lru_cache` nasıl çalışır?** Fonksiyonun argümanlarından bir **anahtar** üretip (bu yüzden argümanlar hashlenebilir olmalı) sonucu bir sözlükte saklar; aynı anahtar tekrar gelince fonksiyon gövdesini hiç çalıştırmadan hazır değeri döndürür. "LRU" = *Least Recently Used*: `maxsize` dolunca en uzun süredir kullanılmayan girdiyi atar, böylece önbellek sınırsız şişmez. `cache_info()` ile isabet (hit) / ıskalama (miss) sayısını görüp önbelleğin gerçekten işe yarayıp yaramadığını **ölçebilirsin** — düşük hit oranı, önbelleğin boşuna bellek yediğini gösterir.
+
+**Kopyalama maliyeti:** `yeni = liste[:]`, `sorted(buyuk)`, `list(buyuk)` gibi işlemler tüm veriyi **kopyalar** (`O(n)` bellek + zaman). Gerek yoksa yerinde çalış (`liste.sort()`), gereksiz `list(...)` sarmalamalarından kaçın. İnce ayrım: `sorted(x)` **yeni** liste döndürür (orijinali korur), `x.sort()` **yerinde** sıralar (kopya yok); orijinale ihtiyacın yoksa `sort()` hem bellek hem zaman tasarrufudur. Benzer şekilde bir generator/`set` üzerinde sadece dolaşacaksan onu `list(...)`'e sarmak boş yere `O(n)` kopya üretir.
 
 ## ▶️ Canlı Örnek
 `+=` ile `join` farkını ölçelim — fark büyük veride şoke eder.
@@ -92,11 +98,12 @@ print("lru_cache ile      :", round(t_hizli, 6), "s")
 print("Onbellek bilgisi   :", fib_hizli.cache_info())`} />
 
 ## 🔬 Adım Adım
-1. **String döngüsü gördün mü?** Döngüde `s += ...` varsa → parçaları listeye topla, sonunda `"".join(...)`.
+1. **String döngüsü gördün mü?** Döngüde `s += ...` varsa → parçaları listeye topla, sonunda `"".join(...)`. Zaten bir generator/comprehension varsa doğrudan `"".join(str(x) for x in ...)` yazabilirsin.
 2. **Sayım mı?** Elle `dict` ile saymak yerine `Counter(veri)`; en sıklar için `most_common`.
 3. **Gruplama mı?** `if key in d` kontrolü yerine `defaultdict(list)` + `append`.
-4. **Aynı argümanla tekrar çağrı mı?** Pahalı saf fonksiyona `@lru_cache` koy.
-5. **Kopyalama gerekli mi?** `sorted`/`[:]`/`list(...)` bellek + zaman yer; gerekmiyorsa yerinde çalış.
+4. **Aynı argümanla tekrar çağrı mı?** Pahalı **saf** (yan etkisiz, deterministik) fonksiyona `@lru_cache` koy; sonra `cache_info()` ile hit oranını doğrula.
+5. **Argüman hashlenebilir mi?** `lru_cache`'e liste/dict geçemezsin — çağırırken `tuple(...)`'a çevir.
+6. **Kopyalama gerekli mi?** `sorted`/`[:]`/`list(...)` bellek + zaman yer; gerekmiyorsa yerinde çalış (`sort()`), gereksiz sarmalamayı sil.
 
 <Callout type="ipucu">
 **`lru_cache` sadece "saf" fonksiyonlarda güvenli.** Fonksiyon aynı girdiye hep aynı çıktıyı vermeli ve yan etkisi olmamalı (dosya yazma, rastgele sayı, zaman okuma içermemeli). Ayrıca argümanlar **hashlenebilir** olmalı (liste/dict argüman veremezsin; tuple'a çevir). `maxsize` ile önbellek boyutunu sınırla, `None` sınırsızdır.
@@ -126,6 +133,10 @@ print("Onbellek bilgisi   :", fib_hizli.cache_info())`} />
   hintOnFail={`metin = '-'.join(str(s) for s in sayilar)`}
   solution={`sayilar = list(range(1, 101))\nmetin = '-'.join(str(s) for s in sayilar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyiciye **seri/UART** üzerinden komut yazarken ya da telemetri (NMEA/CSV) satırı üretirken, alan alan `mesaj += alan` yaparsan yüksek örnekleme hızında bu gizli `O(n²)` döngü bütçesini yer; doğrusu alanları listede toplayıp `",".join(alanlar)` ile tek hamlede kurmaktır. `Counter` sahada birebir işe yarar: gelen kareler arasından **arıza/hata kodlarını** saymak için `Counter(hata_kodlari).most_common(3)` en sık üç arızayı tek satırda verir. `lru_cache`'in en tatlı kullanımı ise ağır **trigonometri/kinematik** hesaplarındadır: bir robot kolunun ters kinematiğinde (inverse kinematics) sık tekrar eden açı kombinasyonlarının sonucunu önbelleğe alırsan, aynı poz tekrar istendiğinde hesap sıfırlanır — yeter ki fonksiyon saf olsun (aynı açı → aynı sonuç, yan etki yok). Sensör kalibrasyon tablosu gibi değişmez eşlemeler için de `dict` `O(1)` erişim sağlar.
+</Callout>
 
 ## 📝 Özet
 - **String `+=` döngüde `O(n²)`:** parçaları listeye topla, `"".join(liste)` ile tek hamlede birleştir (`O(n)`).

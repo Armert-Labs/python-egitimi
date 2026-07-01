@@ -26,7 +26,11 @@ Birden fazla kilit kullanan kodun **kilitlenip donmasının** (deadlock) en yayg
 
 Deadlock dört koşul aynı anda sağlanınca oluşur (Coffman koşulları): **karşılıklı dışlama** (kilit tek kişilik), **tut-ve-bekle** (eldeki kilidi bırakmadan yenisini bekle), **önalmama** (kilidi zorla alamazsın), **döngüsel bekleme** (A → B → A halkası). Bu halkayı kırarsak deadlock olmaz.
 
+Dört koşulu neden ayrı ayrı saymak işe yarar? Çünkü deadlock'u önlemek için **hepsini** engellemene gerek yok — *herhangi birini* kırmak yeter, halka o an kopar. Karşılıklı dışlamayı çoğu zaman kaldıramazsın (kilidin amacı odur). Önalmamayı kaldırmak (kilidi zorla geri almak) veri bozar. Tut-ve-beklemeyi kaldırmak (tüm kilitleri *baştan tek seferde* al, alamıyorsan hiçbirini alma) mümkündür ama kodu karmaşıklaştırır. Geriye en temiz hedef kalır: **döngüsel beklemeyi** yok etmek.
+
 En pratik kırma yöntemi **döngüsel beklemeyi yok etmek**: tüm thread'ler kilitleri **her zaman aynı sırada** alırsa halka kapanmaz.
+
+Neden işe yarıyor? Kilitlere gizli bir "rütbe" (örneğin kimlik numarası) verip herkesi *artan rütbe sırasıyla* almaya zorlarsan, bir thread ancak elindeki en yüksek rütbeli kilitten *daha yüksek* birini bekleyebilir. Böyle bir bekleme zinciri **asla kendine dönemez** (daha yükseği beklerken daha düşüğü tutamazsın) → halka matematiksel olarak imkânsız hâle gelir. Deadlock'a yakın ama farklı iki tuzak da vardır: **livelock** (iki thread nazikçe sürekli geri çekilip aynı çakışmayı tekrarlar, ilerleme olmaz) ve **starvation/açlık** (bir thread kilidi hep başkalarına kaptırıp hiç sıra alamaz). Timeout+retry stratejisi deadlock'u kırar ama dikkatsiz kurulursa livelock'a dönüşebilir; bu yüzden mümkünse önce **kilit sıralaması**.
 
 <Callout type="ipucu">
 **Tek cümlelik kural:** Birden çok kilidi *her zaman aynı, sabit sırayla* al (örneğin kimliğe göre küçükten büyüğe). Herkes aynı sırayı izlerse döngüsel bekleme imkânsızdır → deadlock olmaz.
@@ -99,6 +103,10 @@ print("İkisi de (3, 7) sırasıyla kilitler -> halka kapanmaz -> deadlock yok")
 3. PyCell'deki `sorted(...)` tam bunu yapar: çağrı yönü ne olursa olsun kilit sırasını **sabitler**.
 4. **Timeout:** `acquire(timeout=1.0)` ile kilidi sonsuza dek beklemezsin; alamazsan `False` döner, geri çekilip tekrar denersin. Bu, deadlock'u **kırar** (ama açlığa/livelock'a dikkat).
 5. **En basit çözüm:** Mümkünse **tek bir kilit** kullan. İki kilit yoksa, ters sıra da yoktur, deadlock da.
+6. **Timeout'un livelock kenar durumu:** İki thread çakışıp ikisi de aynı anda geri çekilip aynı anda tekrar denerse, sonsuza dek "çekil-dene-çakış" yaparlar (livelock). İlaç: geri çekilmeden önce **rastgele/artan bekleme** (jitter/backoff) koy ki ikisi farklı anda tekrar denesin.
+7. **Aynı kilidi iki kez almak da deadlock'tur (kenar durum):** Bir thread bir `Lock`'u tutarken, aynı thread'de çağrılan başka bir fonksiyon *aynı* `Lock`'u tekrar almaya çalışırsa kendi kendini kilitler — buna "self-deadlock" denir. İç içe kilit gereken yerde `RLock` kullan; o, aynı thread'in tekrar almasına izin verir.
+8. **Kilit sıralaması sadece thread'e değil, sabit bir kritere bağlı olmalı:** Sırayı "önce hangisini yazdıysam" gibi *çalışma zamanına* göre değil, kilidin değişmez bir kimliğine (id, ad, adres) göre belirle. Kriter her thread'de **aynı** olmazsa halka geri gelir.
+9. **`with A, B:` tek satırda iki kilit:** Python `with kilit_a, kilit_b:` ile iki kilidi *soldan sağa aynı sırayla* alır. Bu deyimi her yerde aynı sırayla yazmak, sıralama kuralını okunur biçimde uygulamanın pratik yoludur.
 
 ## ⚠️ Sık Hatalar
 
@@ -120,6 +128,10 @@ print("İkisi de (3, 7) sırasıyla kilitler -> halka kapanmaz -> deadlock yok")
   hintOnFail={`sirali = [tuple(sorted(cift)) for cift in transferler]`}
   solution={`transferler = [(7, 3), (1, 9), (5, 2)]\nsirali = [tuple(sorted(cift)) for cift in transferler]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Paylaşımlı donanım kaynakları deadlock'un doğal yatağıdır. Bir robot kolunda iki thread iş yapıyor: biri "kavra-ve-taşı" için önce **çene motorunun** kilidini, sonra **paylaşılan I2C hattının** kilidini alıyor; diğeri kalibrasyon için önce **I2C hattını**, sonra **çene motorunu** alıyor. Zamanlama ters gelirse ikisi de diğerinin tuttuğu kaynağı bekler → kol **fiziksel olarak donar**, komutlara yanıt vermez. Gömülü/gerçek-zamanlı bir sistemde bu, sadece takılan bir program değil; havada asılı kalan bir yük, ısınan bir motor, kaçırılan bir güvenlik döngüsü demektir. İki kural hayat kurtarır: (1) **Tüm kaynakları her yerde aynı sabit sırada kilitle** (örn. `motor < i2c < kamera` gibi bir rütbe belirle); (2) Emniyet-kritik yollarda `acquire(timeout=...)` kullan — kilit gelmezse donmak yerine güvenli duruma (motoru durdur, hata bayrağı kaldır) geç. Bir watchdog zamanlayıcı da bu donmayı yakalayıp sistemi resetleyebilir.
+</Callout>
 
 ## 📝 Özet
 - **Deadlock**, thread'lerin birbirinin kilidini sonsuza dek beklemesidir; klasik nedeni kilitleri **ters sırada** almaktır.

@@ -41,6 +41,14 @@ Kısaca:
 Eşzamanlılık **paralellik demek değildir**. Tek çekirdekli bir bilgisayar bile eşzamanlı olabilir (aşçı tek ama tencereler arasında dönüyor). Paralellik ise gerçek "aynı anda"yı gerektirir.
 </Callout>
 
+**Neden tek çekirdek bile eşzamanlı olabilir?** Anahtar kavram **bağlam değişimi** (context switch): işlemci bir işi durdurur, o işin durumunu (nerede kaldığını, hangi değişkenlerin ne olduğunu) kenara yazar, başka işin durumunu geri yükler ve onu kaldığı yerden sürdürür. Bu geçiş o kadar hızlıdır ki (mikrosaniyeler) dışarıdan "aynı anda" gibi görünür. Ama bedelsiz değildir: her geçiş küçük bir maliyet demektir. Çok az iş ve çok sık geçiş olduğunda, geçiş maliyeti işin kendisini gölgeleyebilir.
+
+**İşin "durdurulabilir" olması şart.** Eşzamanlılığın çalışması için işi *parçalara bölebilmen* gerekir. Aşçı çorbayı ocağa koyup pilava geçebiliyor, çünkü "çorba kaynasın" adımı bir *bekleme noktası* sunuyor. Bölünemeyen, tek nefeste biten bir işi (uzun ve saf bir hesap) araya girip durduramazsın — o iş bitene kadar sırayı tıkar. Bekleme noktası yoksa örtüşecek boşluk da yoktur.
+
+**İki geçiş türü var.** *Kooperatif (cooperative):* iş kendisi "ben şimdi beklemeye giriyorum, sıra sende" der — `async`/`await` böyledir; geçiş noktaları koddaki `await` ifadeleridir. *Preemptif (preemptive):* işletim sistemi ya da yorumlayıcı işi zorla keser — OS thread'leri böyledir, sen istemesen de araya girer. Kooperatifte kontrol sendedir ama bir `await` koymayı unutursan tüm sistemi kilitlersin; preemptifte kontrol OS'tedir ama beklenmedik bir anda kesilmek race condition'a kapı açar.
+
+**Sık karışan nokta:** "async = çok thread" değildir. Tipik `asyncio` **tek thread**te çalışır; ortada paralellik yoktur, yalnızca bekleme noktalarında akıllı geçiş vardır. Async, paralellik değil eşzamanlılık aracıdır — bu ayrımı karıştırmak, "async yazdım ama CPU işim hızlanmadı" şaşkınlığının kaynağıdır.
+
 ## ▶️ Canlı Örnek
 
 Eşzamanlılığın özünü hissetmek için işleri "parçalara bölüp aralarında geçiş yapmayı" düz Python ile taklit edelim. Aşağıda gerçek thread/process yok; sadece üç işin nasıl iç içe ilerlediğini görüyoruz.
@@ -67,6 +75,8 @@ for tur in range(3):
 3. **Paralellik** devreye girince geçiş taklidi değil, *gerçek aynılık* olur: 4 çekirdek = 4 iş aynı anda.
 4. **Async**, eşzamanlılığı "bekleme noktalarında geçiş yap" kuralıyla uygular. İnternetten dosya inerken (`await indir()`) program donmaz, başka işe bakar.
 5. Bir işin çoğu **beklemekle** geçiyorsa (internet, disk) → eşzamanlılık/async çok kazandırır. İşin çoğu **hesaplamaksa** (sayı kırma) → asıl ihtiyacın paralelliktir.
+6. **Bağlam değişiminin bir maliyeti vardır.** Her geçiş, durumu kaydet-yükle demektir. Çok kısa işleri aşırı parçalayıp durmadan geçiş yaparsan, kazanç yerine kayıp doğar. Eşzamanlılık, bekleme *örtüşmesi* olduğunda kazandırır; geçişin kendisi bir maliyet kalemidir, kazanç değil.
+7. **Geçiş noktalarını tanı.** Kooperatif dünyada (`async`) geçiş yalnızca `await` yazdığın yerde olur; iki `await` arasında ne yaparsan bölünmeden çalışır. Preemptif dünyada (thread) geçiş neredeyse her an olabilir — bu yüzden paylaşılan veriye dokunurken dikkat gerekir (bir sonraki derslerin konusu: race condition).
 
 ## ⚠️ Sık Hatalar
 
@@ -88,6 +98,10 @@ for tur in range(3):
   hintOnFail={`faydalananlar = [ad for ad, tip in islem_turleri.items() if tip == "bekleme"]`}
   solution={`islem_turleri = {\n    "dosya_indir": "bekleme",\n    "sifre_kir": "hesap",\n    "api_cagir": "bekleme",\n    "matris_carp": "hesap",\n}\nfaydalananlar = [ad for ad, tip in islem_turleri.items() if tip == "bekleme"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun ana denetleyicisini düşün: aynı anda IMU'dan (I2C üzerinden) veri okumalı, LIDAR'dan (UART/seri) tarama almalı ve motorlara PWM komutu göndermeli. Bu üç iş **eşzamanlı** yürür ama farklı doğadadır. IMU/LIDAR okuması **I/O-bound**tur — çoğu zaman "yeni örnek hazır mı?" diye bekler; tek çekirdekli bir mikrodenetleyicide bile bir `async` döngü, bir sensör beklerken diğerini okuyarak hepsini akıcı tutar (eşzamanlılık, paralellik değil). Oysa SLAM harita güncellemesi ya da görüntüden nesne tanıma **CPU-bound**tur; bunu gerçekten hızlandırmak için ayrı bir çekirdek/işlemci gerekir (paralellik). Bu ayrımı bilmek, "kontrol döngüm neden takılıyor?" sorusunun cevabıdır: ağır bir hesabı I/O döngüsünün içine gömersen, o hesap bitene kadar sensör okumaların durur ve robot birkaç periyot boyunca "kör" kalır — bir kontrol döngüsünde bu, kararlılığı bozan ölümcül bir gecikmedir.
+</Callout>
 
 ## 📝 Özet
 - **Eşzamanlılık (concurrency):** Tek aşçı, çok tencere — işler arasında geçiş yaparak *birlikte* ilerletmek. Bir yapı/kurgu meselesi.

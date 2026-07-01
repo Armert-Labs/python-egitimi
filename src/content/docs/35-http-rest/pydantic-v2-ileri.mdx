@@ -41,6 +41,19 @@ Gelen JSON'u doğrudan veritabanı modeline bağlarsan, saldırgan formda olmama
 **"Çıkış için aynı modeli kullanırım, pratik olur" tuzağı:** Pratiktir ama tehlikelidir. Tek model, ya istemcinin sunucu alanlarını **ezmesine** (over-posting) ya da gizli alanların yanıta **sızmasına** yol açar. İki ayrı, küçük model yazmak senior'ın refleksidir.
 </Callout>
 
+### before vs after: doğrulama ne zaman koşar?
+`model_validator`'ın (ve `field_validator`'ın) **modu** ne zaman çalıştığını belirler ve bu incelik kritiktir:
+- **`mode="before"`:** Pydantic tipleri çevirmeden **önce**, ham girdi üzerinde çalışır. Girdi henüz "kirli" (örn. `yas` hâlâ `"11"` metni) olabilir; ham veriyi ön-işlemek istediğinde kullanırsın.
+- **`mode="after"`:** Tüm alanlar doğrulanıp çevrildikten **sonra** çalışır. Artık `self.sifre` ve `self.sifre_tekrar` garanti biçimdedir; alanlar arası kuralları (eşitlik, sıra) burada kontrol edersin — en yaygın ve en güvenli seçim budur.
+
+Sıra şudur: alan doğrulamaları → `field_validator`'lar → `model_validator(after)`. Yani model doğrulayıcısına geldiğinde tek tek alanların zaten geçerli olduğunu **varsayabilirsin**.
+
+### Discriminated union neden sadece "Union"dan iyi?
+Düz bir `Union[Kedi, Kopek]` ile Pydantic her tipi **sırayla dener** ve hata mesajı "hiçbirine uymadı" gibi bulanık olur. **Discriminator** (etiket) alanı verince Pydantic `tip` alanına **bir kez** bakar, doğru modele **doğrudan** gider: hem daha hızlı (deneme-yanılma yok) hem hata mesajı nettir ("`tip=kedi` bekleniyordu ama `miyav_sesi` eksik"). Heterojen mesaj/komut çözümlemede bu, hem performans hem de teşhis kazancıdır.
+
+### Mass-assignment neden bir güvenlik açığı sınıfı?
+Mass-assignment (over-posting) rastgele bir bug değil, adı konmuş bir açık sınıfıdır: **OWASP API3 — BOPLA** (Broken Object Property Level Authorization). Özü şudur: istemci, üzerinde **yetkisi olmaması gereken** özelliklere (rol, bakiye, is_admin, kalibrasyon katsayısı) değer atayabiliyorsa, "nesne özelliği seviyesinde yetkilendirme" kırılmıştır. Savunma "girdiyi temizlemek" değil, **hangi alana kimin dokunabileceğini açıkça tanımlamaktır** — açık request modeli + `extra="forbid"` + izin listesi bunu yapar.
+
 ## 📄 Statik Örnek (Pydantic v2 kodu)
 Pydantic tarayıcıda **kurulu değildir**; aşağıdaki kod kalıbı yereldedir:
 
@@ -132,6 +145,8 @@ print("Guvenli :", guvenli_guncelle(mevcut, gelen, izinli={"ad"}))
 2. `guvenli_guncelle`, yalnızca **izin listesindeki** (`{"ad"}`) alanları uygular → `rol` ve `bakiye` sunucu değerinde kaldı.
 3. Pydantic'te bu savunma, **açık request modeli** + `extra="forbid"` ile otomatikleşir: model tanımsız alanı zaten reddeder.
 
+İki fonksiyonun farkı tek satırdadır ama zihniyet farkı devasadır. `guvensiz_guncelle` **kara liste** zihniyetiyle çalışır: "her şeyi al, kötüleri sonra ele" — ama "kötüleri" saymayı unutursan (ve mutlaka unutursun) açık orada durur. `guvenli_guncelle` ise **beyaz liste** zihniyetiyle çalışır: "hiçbir şeyi alma, yalnızca **açıkça izin verdiklerimi** al". Güvenlikte beyaz liste her zaman kazanır çünkü **varsayılan reddetmektir** — yeni bir hassas alan (`gizli_anahtar`) eklediğinde onu izin listesine koymayı unutsan bile, saldırgan ona dokunamaz; kara listede ise yeni alan **otomatik açık** olurdu. Bir ayrıntı daha: `guvenli_guncelle` orijinal `kayit`'ı değiştirmez, `dict(kayit)` ile **kopya** üzerinde çalışır — yan etkisiz olması, aynı kaydı işleyen eşzamanlı isteklerin birbirini bozmasını da önler. Pydantic'in `extra="forbid"`'i bu beyaz-liste refleksinin dilin içine gömülmüş hâlidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -156,6 +171,10 @@ print("Guvenli :", guvenli_guncelle(mevcut, gelen, izinli={"ad"}))
   hintOnFail={`yeni = dict(kayit)  /  for a, d in gelen.items():  if a in izinli: yeni[a] = d  /  return yeni`}
   solution={`def guvenli_guncelle(kayit, gelen, izinli):\n    yeni = dict(kayit)\n    for anahtar, deger in gelen.items():\n        if anahtar in izinli:\n            yeni[anahtar] = deger\n    return yeni\n\nk = {"ad": "a", "rol": "user"}\nprint(guvenli_guncelle(k, {"ad": "b", "rol": "admin"}, {"ad"}))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun komut/yapılandırma arayüzünü modellediğini düşün. **Discriminated union** burada tam isabet: cihaza gelen mesajlar heterojendir — `{"tip": "hiz_ayarla", ...}`, `{"tip": "kalibrasyon", ...}`, `{"tip": "acil_dur"}`. `tip` etiketine bakıp doğru şemayı seçmek, hem her mesajı hızlı çözer hem de "hangi komut, hangi alanlar zorunlu?" hatasını netleştirir — endüstriyel protokollerdeki etiketli mesaj çözümlemesinin ta kendisi. **model_validator** ile alanlar arası fiziksel kısıtları dayatırsın: `min_limit < max_limit`, `hedef_aci` eklem aralığında, `hizlanma <= max_ivme`. En kritiği **mass-assignment savunmasıdır**: bir komut arayüzü, istemcinin **kalibrasyon katsayılarına**, **güvenlik limitlerine** ya da `yetki` alanına dokunmasına asla izin vermemeli — bunlar sunucu/donanım kontrolündedir. `extra="forbid"` + açık request modeli sayesinde, kötü niyetli bir `{"hedef_aci": 90, "guvenlik_limiti": 999}` isteği güvenlik limitini ezemez, reddedilir. Request/response ayrımı da önemlidir: cihaza **gönderilen** komut şeması ile cihazdan **dönen** durum şeması ayrıdır; iç ham register değerleri, sertifika gibi alanlar yanıta sızmamalıdır. Veri doğrulama, fiziksel sistemlerde yalnızca temizlik değil, **güvenlik sınırının** kod hâlidir.
+</Callout>
 
 ## 📝 Özet
 - **field_validator:** tek alanı doğrula/dönüştür; **model_validator:** alanlar arası kuralı kontrol et (`mode="after"/"before"`).

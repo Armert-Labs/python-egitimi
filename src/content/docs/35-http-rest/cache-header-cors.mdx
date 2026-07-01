@@ -52,6 +52,19 @@ Tarayıcının **same-origin policy** (aynı köken kuralı) güvenlik kuralı v
 **Authentication vs caching ayrımı:** Kullanıcıya özel (kişisel) veriyi `Cache-Control: private` ya da `no-store` ile işaretle. Yoksa paylaşımlı bir CDN, bir kullanıcının verisini başkasına servis edebilir — sessiz ve tehlikeli bir veri sızıntısı.
 </Callout>
 
+### Tazelik (freshness) vs doğrulama (validation) — iki ayrı mekanizma
+Önbelleklemenin iki bağımsız kolu vardır, karıştırma:
+- **Tazelik** (`max-age`): "Bu veri N saniye boyunca **taze**, sunucuya hiç sorma." Bu süre içinde istek **ağa hiç çıkmaz** — en hızlısı budur ama süre dolana dek eski veri görebilirsin.
+- **Doğrulama** (`ETag` + `If-None-Match` ya da `Last-Modified` + `If-Modified-Since`): "Süre doldu, gerçekten değişti mi diye **sor**." İstek ağa çıkar ama değişmemişse gövde inmez (`304`). Yani "her seferinde sor ama gerektiğinde indir".
+
+İkisi birlikte kullanılır: kısa `max-age` ile çoğu isteği ağa hiç çıkarmadan karşıla, süre dolunca ETag ile ucuz bir doğrulama yap. `must-revalidate` ise "süre dolduysa **asla** kör kör eskisini verme, mutlaka doğrula" der — doğruluğun hızdan önemli olduğu veride.
+
+### Güçlü vs zayıf ETag
+ETag iki türlüdür. **Güçlü** ETag (`"abc123"`) "byte byte aynı" garantisi verir. **Zayıf** ETag (`W/"abc123"`) "anlamca aynı ama byte'lar farklı olabilir" (örn. yalnızca sıkıştırma değişmiş) der. Örnekteki içerik-özeti (hash) tabanlı ETag güçlüdür — içerik bir bit değişse imza değişir. Bu yüzden ETag üretimini **içeriğe** bağlamak (rastgele sayı ya da zaman damgası değil) doğruluğun anahtarıdır.
+
+### Önbellekleme bir "doğruluk" meselesidir
+Önbellek sadece hız değildir; yanlış yapılırsa **yanlış veri** gösterir. "Bende eski, sende yeni" tarzı hatalar en çok zaman kaybettiren, yeniden üretilmesi en zor hatalardır — çünkü kod doğrudur, sorun görünmez bir katmandadır (tarayıcı/CDN/proxy). Bu yüzden her yanıtta önbellek niyetini **açıkça** yazmak, "sonra bakarız" denecek bir süs değil, bir doğruluk garantisidir.
+
 ## 📄 Statik Örnek (başlık alışverişi)
 ETag ile koşullu istek, telde şöyle görünür:
 
@@ -127,6 +140,8 @@ print("Degisince:", kod3, govde3, "yeni ETag:", etag3)`} />
 2. İstemci aynı `ETag` ile sorunca, içerik değişmediği için `304` döner — **gövde gönderilmez**.
 3. Kaynak değişince ETag de değişir; eski ETag artık tutmaz, sunucu `200` ile yeni veriyi yollar.
 
+Bu örneğin kalbi `etag_uret` fonksiyonudur: ETag'i **içerikten** türetir (`hashlib.md5(...)`). Neden `sorted(veri.items())`? Çünkü sözlük anahtar sırası değişse bile **aynı** içeriğin **aynı** imzayı üretmesi gerekir; sıralama bunu garanti eder — aksi halde veri değişmediği hâlde ETag değişir ve 304 kazancını kaybedersin. Kritik özellik şudur: imza içeriğin **deterministik** bir fonksiyonudur — aynı veri hep aynı ETag, farklı veri (neredeyse kesin) farklı ETag. Kaynağı `kaynak["ad"] = "Zeynep"` ile değiştirdiğimizde imza kendiliğinden değişir; hiçbir yerde "ETag'i güncelle" dememize gerek yoktur, çünkü o zaten içeriğin bir yansımasıdır. Kenar durumu: `304` yanıtında **gövde yok** ama `ETag` başlığı yine gönderilir — istemci elindekini bir sonraki turda tekrar sorabilsin diye.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -147,6 +162,10 @@ print("Degisince:", kod3, govde3, "yeni ETag:", etag3)`} />
   hintOnFail={`return 304 if istemci_etag == sunucu_etag else 200`}
   solution={`def etag_yanit(istemci_etag, sunucu_etag):\n    return 304 if istemci_etag == sunucu_etag else 200\n\nprint(etag_yanit("abc", "abc"))\nprint(etag_yanit("eski", "yeni"))\nprint(etag_yanit(None, "x"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Pilden çalışan, hücresel bağlantıyla konuşan bir saha cihazının her dakika sunucudan yapılandırma (config) ya da firmware sürüm bilgisi sorguladığını düşün. Her seferinde tüm config'i indirmek hem **hücresel veri** hem **radyo enerjisi** yakar — pil ömrünü kısaltır. ETag/If-None-Match tam buraya çözümdür: cihaz elindeki config'in ETag'ini gönderir, sunucu değişmediyse minicik bir `304 Not Modified` döner (gövde yok). Cihaz yalnızca config **gerçekten** değiştiğinde tam veriyi indirir. Bu, bant ve enerji kısıtı olan gömülü sistemlerde büyük fark yaratır. `Cache-Control: max-age` ile de "N dakika hiç sorma" diyerek radyoyu daha da az açarsın. CORS ise gömülü tarafta değil, o cihazları izleyen **tarayıcı tabanlı operatör panelinde** devreye girer: panel bir robotun yerel API'sinden veri çekerken tarayıcı preflight (`OPTIONS`) yapar; robotun sunucusu `Access-Control-Allow-Origin` ile panele izin vermezse veri okunamaz. Yani caching mekanizması cihaz-sunucu ekseninde enerji tasarrufu, CORS ise pano-cihaz ekseninde erişim kontrolü sağlar.
+</Callout>
 
 ## 📝 Özet
 - **Cache-Control:** her yanıtta niyetini belirt — `max-age`, `no-store`, `private`/`public`, `must-revalidate`. Başlıksız önbellek = hayalet hatalar.

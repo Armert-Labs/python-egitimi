@@ -28,10 +28,15 @@ Profiling'in iki büyük türü vardır:
 
 **2) Örnekleme (sampling) profiling (`py-spy`, `scalene`):** Programı durdurmadan, saniyede yüzlerce kez "şu an hangi satırdasın?" diye **fotoğraf** çeker. Overhead'i çok düşüktür, çalışan üretim programına dışarıdan bağlanabilir.
 
+**Hangisini ne zaman?** `cProfile` **geliştirme** ortamında, kodu kendin çalıştırabildiğinde idealdir: tam sayım verir. `py-spy`/`scalene` gibi örnekleyiciler **üretim** için: çalışan, durduramadığın bir süreci (canlı sunucu, çalışan robot) dışarıdan gözlemler, overhead'i ihmal edilebilir. Kural: kodu yeniden başlatabiliyorsan `cProfile`; başlatamıyorsan/çok yavaşlatmamalıysan örnekleme.
+
 Önemli `cProfile`/`pstats` sütunları:
-- **ncalls** — fonksiyon kaç kez çağrıldı.
+- **ncalls** — fonksiyon kaç kez çağrıldı. `12/4` gibi iki sayı görürsen: özyineli (recursive) çağrı var demektir (12 toplam / 4 kök çağrı).
 - **tottime** (total time) — *sadece* o fonksiyonun içinde geçen süre (çağırdığı alt fonksiyonlar hariç). **Hotspot avında en önemli sütun budur.**
 - **cumtime** (cumulative time) — o fonksiyon + içinden çağrılan her şey toplam süresi.
+- **percall** — `tottime/ncalls` ve `cumtime/ncalls`. Bir çağrı mı pahalı yoksa **çok kez** mi çağrılıyor sorusunu ayırır: `tottime` yüksek ama `ncalls` da devasa ise sorun "yavaş fonksiyon" değil, "gereksiz çok çağrı" olabilir (çözüm: `lru_cache` veya çağrıyı döngüden çıkarmak).
+
+**tottime vs cumtime sezgisi:** `tottime` "bu fonksiyonun *kendi eti*" — döngüleri, aritmetiği. `cumtime` "kendisi + tüm çocukları". Bir fonksiyonun `cumtime`'ı büyük ama `tottime`'ı küçükse, o fonksiyon **kendisi** yavaş değil; sadece yavaş bir alt fonksiyonu çağırıyordur. Suçlu çocuktadır; `tottime` seni doğrudan ona götürür.
 
 Ek araçlar:
 - **`line_profiler`** — fonksiyon değil, **satır satır** süre verir ("13. satır toplam sürenin %70'ini yiyor"). `@profile` dekoratörü ile.
@@ -132,12 +137,14 @@ scalene betik.py        # HTML raporu acar: her satirin CPU% ve bellek% degeri
 </Callout>
 
 ## 🔬 Adım Adım
-1. **Önce `cProfile`:** Tüm programı `cProfile` ile çalıştır, suçlu fonksiyonu bul.
-2. **`tottime`'a göre sırala:** `sort_stats('tottime')` — alt çağrılar hariç, asıl zamanı yiyen fonksiyon.
-3. **Daralt:** Suçlu fonksiyonu bulunca `line_profiler` ile **hangi satır** olduğunu gör.
-4. **Üretimde mi?** Çalışan, durduramadığın bir süreç varsa `py-spy` ile dışarıdan bağlan.
-5. **Bellek de şüpheliyse:** `scalene` hem CPU hem belleği birlikte gösterir.
-6. **Düzelt ve TEKRAR ölç:** Optimizasyondan sonra aynı profili tekrar al; gerçekten düzeldi mi kanıtla.
+1. **Gerçekçi veri hazırla:** Profili küçük oyuncak girdiyle değil, üretime yakın büyüklükte çalıştır — hotspot ancak iş büyüyünce belirir.
+2. **Önce `cProfile`:** Tüm programı `cProfile` ile çalıştır, suçlu fonksiyonu bul.
+3. **`tottime`'a göre sırala:** `sort_stats('tottime')` — alt çağrılar hariç, asıl zamanı yiyen fonksiyon. Çok kez çağrılan bir şey mi diye `ncalls`/`percall`'a da bak.
+4. **Daralt:** Suçlu fonksiyonu bulunca `line_profiler` ile **hangi satır** olduğunu gör.
+5. **Üretimde mi?** Çalışan, durduramadığın bir süreç varsa `py-spy` ile dışarıdan bağlan (kodu durdurmadan).
+6. **Bellek de şüpheliyse:** `scalene` hem CPU hem belleği birlikte gösterir.
+7. **Tek şeyi düzelt:** Aynı anda birçok yeri değiştirme; bir hotspot'u düzelt, kazancı ölç, sonra bir sonrakine geç.
+8. **Düzelt ve TEKRAR ölç:** Optimizasyondan sonra aynı profili tekrar al; gerçekten düzeldi mi kanıtla. Suçlu değişmiş olabilir — hotspot bazen "kayar".
 
 ## ⚠️ Sık Hatalar
 
@@ -164,6 +171,10 @@ scalene betik.py        # HTML raporu acar: her satirin CPU% ve bellek% degeri
   hintOnFail={`buf = io.StringIO(); pstats.Stats(pr, stream=buf).sort_stats('tottime').print_stats(); rapor = buf.getvalue()`}
   solution={`import cProfile, pstats, io\n\ndef yavas():\n    return sum(i*i for i in range(200000))\n\npr = cProfile.Profile()\npr.enable()\nyavas()\npr.disable()\n\nbuf = io.StringIO()\npstats.Stats(pr, stream=buf).sort_stats('tottime').print_stats()\nrapor = buf.getvalue()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun **algı (perception) düğümünü** düşün: kamera karesi → filtre → nesne tespiti → poz hesabı. Kare hızı düştüğünde "kesin nesne tespiti ağırdır" diye tahmin edip modeli küçültmek en pahalı yanlış olabilir. Geliştirmede `cProfile` ile düğümü profille; `tottime` çoğu zaman suçlunun beklenmedik bir yerde olduğunu gösterir (örneğin her karede yeniden kurulan bir arama tablosu ya da gereksiz bir kopyalama). Robot **sahada çalışırken** onu durduramazsın — işte o an `py-spy top --pid <robot_pid>` ile canlı sürece dışarıdan bağlanıp hangi fonksiyonun anlık zamanı yediğini görürsün; bellek de şişiyorsa `scalene` CPU ve belleği birlikte verir. Flame graph'ta en geniş kutu = kaçırılan kare bütçesinin asıl sebebi. Gömülü/gerçek-zaman sistemde "önce profille" kuralı, deadline'ı tutturmanın tek dürüst yoludur.
+</Callout>
 
 ## 📝 Özet
 - **Tahmin etme, ölç:** Senior'ın birinci kuralı. `timeit` kıyaslar, **profiler** suçluyu bulur.

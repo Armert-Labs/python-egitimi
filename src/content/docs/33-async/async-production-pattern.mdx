@@ -76,6 +76,10 @@ async def main():
         )
 ```
 
+**`Semaphore` nasıl backpressure sağlar?** Bir `Semaphore(10)`'un 10 "jetonu" vardır. `async with sem:` bir jeton **kapmaya çalışır**; jeton yoksa o coroutine tam orada, `await` ile **bekler** (event loop'u kilitlemeden). Bir iş bitip bloktan çıkınca jetonu geri verir ve bekleyenlerden biri uyanır. Böylece 1000 görevi `gather`'a versen bile aynı anda en çok 10'u gerçekten ağa çıkar, kalan 990'ı jeton sırasında sabırla bekler. Bu, sistemin kaldırabileceğinden fazla işi **aynı anda** başlatmasını engeller — backpressure'ın en yalın hâli.
+
+**Doğru sayı kaç?** `Semaphore(N)`'deki N'i karşı servisin dayanabileceğine ve kendi kaynağına göre seç: çok küçükse yavaşlarsın, çok büyükse 429/ban yer ya da soket tüketirsin. Tipik başlangıç 10-50 arasıdır; gerçek değeri ölçerek ayarlarsın.
+
 ## 📖 Retry + exponential backoff
 Geçici hatalar (timeout, 503, ağ titremesi) olur. Bunlarda **tekrar dene**; ama her denemede beklemeyi **katlayarak artır** (exponential backoff) ve biraz **rastgelelik** (jitter) ekle ki tüm istemciler aynı anda saldırmasın (thundering herd):
 
@@ -114,6 +118,8 @@ uv run python servis.py
 5. Tümünü `gather`/`TaskGroup` ile başlat; Semaphore sayesinde fazlası kuyrukta bekler (**backpressure**).
 6. İş bitince istemciyi/havuzu **kapat** (`async with` çıkışı bunu otomatik yapar).
 
+Bu altı adım bir **katmanlı savunmadır**: connection pool ağ kurulum maliyetini düşürür, Semaphore eşzamanlılığı sınırlar (dış servisi ve kendini korur), retry/backoff geçici arızaları yutar. Üçü ayrı sorunları çözer; biri diğerinin yerini tutmaz. Kenar durum — sıralama önemli: `async with sem:` bloğunu retry döngüsünün **dışına** koy ki bir isteğin tüm denemeleri tek jeton kullansın; içine koyarsan her deneme yeni jeton kapmaya çalışır ve backoff beklerken jetonu boşuna elde tutabilirsin.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -140,6 +146,10 @@ Dayanıklı retry'ın kalbi **exponential backoff** hesabıdır: bekleme süresi
   hintOnFail={`return min(taban * (2 ** deneme), tavan)`}
   solution={`def backoff(deneme, taban=1, tavan=30):\n    return min(taban * (2 ** deneme), tavan)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **saha ağ geçidi** (IoT gateway) düşün: onlarca kablosuz sensör düğümü ve PLC'yi tek bir MQTT broker ya da Modbus/TCP üstünden yokluyor. Üç production kalıbı da doğrudan karşılık bulur. **Connection pool:** broker'a her ölçümde yeni bağlantı açmak (TLS el sıkışması, oturum kurulumu) pilli düğümlerde hem yavaş hem enerji israfıdır — tek bir paylaşılan istemci tut. **Semaphore:** yavaş bir PLC'ye aynı anda 200 sorgu yollarsan cihazın tamponu taşar ve zaman aşımı (timeout) yağar; `Semaphore(N)` ile eşzamanlı sorguyu cihazın kaldırabileceği sayıya sınırlarsın. **Retry + backoff:** kablosuz sahada paket kaybı ve anlık kopmalar normaldir; geçici hatada artan beklemeyle tekrar dener, ama bir sensör kalıcı arızalıysa (yanlış adres, bozuk cihaz) sonsuza dek deneyip ağı yormazsın. Bu üçlü, alan koşullarında **dayanıklı** telemetri toplamanın belkemiğidir — laboratuvarda çalışan "sadece `gather`" kodu sahada ilk zayıf sinyalde çöker.
+</Callout>
 
 ## 📝 Özet
 - **Connection pool:** istemciyi (`httpx.AsyncClient`/`asyncpg` havuzu) **bir kez** aç, paylaş; her istekte yenisini açmak yavaşlık + sızıntıdır.

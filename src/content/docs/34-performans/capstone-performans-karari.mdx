@@ -38,6 +38,14 @@ Capstone üç fazlıdır:
 
 **Altın kural:** CPU-bound işte `asyncio`/`threading` (GIL'li Python'da) hızlandırmaz — eşzamanlılık bekleme süresini örtüştürmek içindir, hesap süresini değil. CPU-bound paralellik için `multiprocessing` (ayrı süreçler) ya da free-threading gerekir.
 
+**Teşhis nasıl konur (her tür için ayrı işaret):**
+- **CPU-bound:** `process_time ≈ perf_counter` (işlemci sürekli çalıştı), tek çekirdek %100. Profiler'da `tottime` sayısal/döngü fonksiyonlarında yoğunlaşır.
+- **IO-bound:** `process_time ≪ perf_counter` (zamanın çoğu beklemede geçti), CPU boşta. Suçlu `sleep`, socket okuma, dosya bekleme gibi bloklayan çağrılardır.
+- **Bellek-bound:** `tracemalloc`/RES bellek veriyle birlikte büyür; sistem swap'e düşünce her şey yavaşlar (disk takas etmeye başlar).
+- **Network-bound:** IO-bound'un özel hâli; darboğaz uzak servisin **gecikmesi (latency)**. Çözüm istekleri örtüştürmek (`asyncio.gather`), yığınlamak (batch) ve önbelleklemek.
+
+**Neden yanlış araç işe yaramaz (sezgi):** Eşzamanlılık (`asyncio`/`threading`) bir "bekleme örtüştürücüsü"dür — 10 kişinin sırayla değil aynı anda beklemesini sağlar. Ama beklemenin olmadığı, işlemcinin gerçekten *çalıştığı* CPU-bound işte örtüştürecek boşluk yoktur; GIL de aynı anda tek thread'e Python çalıştırdığından hız değişmez. Tersine, IO-bound işe `multiprocessing` koymak süreç başlatma + veri kopyalama (pickle) maliyetini boşuna ödetir; beklemek için ayrı süreç açmak israftır. Araç, darboğazın **türüne** göre seçilir — modaya göre değil.
+
 ## 🧩 Parçalar
 
 ### Faz 1 — Teşhis: CPU mu, IO mu?
@@ -162,12 +170,13 @@ print("Optimizasyon karari:", karar)`} />
 </Callout>
 
 ## 🔬 Adım Adım
-1. **Profille:** `cProfile`/`py-spy` ile gerçek darboğazı bul.
-2. **Sınıfla:** `perf_counter` vs `process_time` ile CPU mu IO mu; `tracemalloc` ile bellek mi.
+1. **Profille:** `cProfile`/`py-spy` ile gerçek darboğazı bul — tahminle değil, ölçümle başla.
+2. **Sınıfla:** `perf_counter` vs `process_time` ile CPU mu IO mu; `tracemalloc` ile bellek mi. Teşhis, reçeteyi belirler.
 3. **Reçete seç:** Tablodan türe uygun aracı al — yanlış araç (CPU'ya asyncio) işe yaramaz.
-4. **En ucuzdan başla:** Önce algoritma/vektörizasyon; sonra eşzamanlılık; en son native.
-5. **Doğrula:** Sonuç aynı mı (`allclose`/`array_equal`) ve kaynak gerçekten düştü mü?
-6. **İterasyon:** Kazanç yoksa geri al, teşhisi gözden geçir, başka reçete dene.
+4. **En ucuzdan başla:** Önce algoritma/vektörizasyon (bedava, düşük risk); sonra eşzamanlılık; en son native (yüksek emek/risk).
+5. **Tek değişiklik:** Aynı anda birden çok reçete uygulama; hangisinin kazandırdığını ölçebilmek için tek tek dene.
+6. **Doğrula:** Sonuç aynı mı (`allclose`/`array_equal`) ve kaynak gerçekten düştü mü? İkisi birden sağlanmadıysa kabul etme.
+7. **İterasyon:** Kazanç yoksa geri al, teşhisi gözden geçir, başka reçete dene. Bir darboğazı çözünce ikincisi görünür olabilir — döngüyü tekrarla.
 
 ## ⚠️ Sık Hatalar
 
@@ -190,6 +199,10 @@ print("Optimizasyon karari:", karar)`} />
 - [ ] En ucuz çözümden başlandı (algoritma/vektör → eşzamanlılık → native).
 - [ ] Sonuç referansla **aynı** doğrulandı.
 - [ ] Kaynak kazancı (zaman/bellek) ölçüldü; olmadıysa geri alındı.
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek bir robot yazılımı **karışık iş yüklerinin** bir arada koştuğu yerdir ve bu capstone'un teşhis çerçevesi tam da orada hayat kurtarır. Aynı sistemde: (1) **algı/yörünge optimizasyonu** ağır matris hesabıdır → CPU-bound → vektörizasyon, gerekirse numba/`multiprocessing`; (2) **buluta telemetri gönderme** ya da birden çok uzak servise istek → network-bound → `asyncio.gather` + bağlantı havuzu + caching; (3) **yüksek hızlı veri kaydı** → bellek-bound → generator + chunk'lama, `deque(maxlen=...)`; (4) çok sayıda **sensör soketini dinleme** → IO-bound → `asyncio`/threading. Klasik yanlış: gerçek-zaman **kontrol döngüsünü** (saf CPU hesabı) `asyncio` ile "hızlandırmaya" çalışmak — GIL'li Python'da hiçbir şey kazandırmaz, çünkü orada örtüşecek bekleme yoktur; o iş vektörizasyon veya ayrı süreç/free-threading ister. Önce her alt sistemin darboğaz **türünü** teşhis et, reçeteyi ona göre seç, sonra hem sonucun doğruluğunu (`allclose`) hem gerçek-zaman bütçesini **ölçerek** doğrula.
+</Callout>
 
 ## 📝 Özet
 - Senior'ın işi doğru **aracı seçmek**: önce darboğazı **sınıfla** (CPU / IO / bellek / network).

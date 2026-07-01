@@ -157,6 +157,8 @@ print("Toplam kayit:", len(siparisler), "(2 basarili POST denemesine ragmen 1)")
 2. **Doğrulama sözleşmeye göre:** eksik alan, yanlış tip, sınır ihlali tek tek toplanır; **tüm** hatalar tek seferde bildirilir.
 3. **Hata zarfı tutarlı:** her hata `problem(...)` üzerinden geçer → her zaman aynı şekil (`type/title/status/detail`) ve `application/problem+json`.
 
+Bu motorun asıl dersi **kontrol sırasının** bir tasarım kararı olduğudur. Neden idempotency doğrulamadan **önce**? Çünkü tekrar gelen bir istek zaten bir kez doğrulanıp işlenmiştir; onu yeniden doğrulamak hem gereksiz hem de tehlikeli olabilir (bu arada şema değişmişse ilk kez kabul edilen istek şimdi reddedilebilirdi — tutarsızlık). Bu yüzden "bu anahtarı gördüm mü?" en baştadır. Sonra doğrulama gelir ve `govde_dogrula` **tüm** hataları biriktirir (ilk hatada durmaz) — kullanıcı her seferinde tek hata düzeltip tekrar denemek zorunda kalmasın. Dikkat et ki geçersiz bir istek `idempotent_depo`'ya **yazılmaz**: yalnızca `201` başarılı yanıt saklanır. Bu bilinçlidir — hatalı bir isteği "kaydetmek", istemci düzeltip aynı anahtarla tekrar gönderdiğinde ona eski hatayı döndürürdü. Son olarak `siparis_olustur`, üç dersi (idempotency, doğrulama, hata zarfı) **tek bir fonksiyonda** buluşturur ama her biri kendi sorumluluğunu korur; sözleşmenin gücü, bu parçaların birbirine karışmadan aynı motorda çalışabilmesidir.
+
 ## 🧩 Parça 3: Liste ucunu keyset cursor ile sayfala
 Sözleşmenin `GET /v1/siparisler?limit=&cursor=` ucunu gerçekleyelim. Cursor "son gördüğüm kayıttan **sonrası**" der; offset gibi "ilk N'i sayıp at" demez. Tarayıcıda **çalışır**:
 
@@ -266,6 +268,10 @@ Sunucu kalkınca `http://127.0.0.1:8000/openapi.json` adresine git: FastAPI'nin 
 - [ ] Liste ucu **keyset/cursor** ile sayfalanıyor; `next` boşalınca akış bitiyor; cursor istemciye **opak** veriliyor.
 - [ ] Her hata **RFC 7807 problem+json** ile tek standart şekle uyuyor; `application/problem+json` döndürülüyor.
 - [ ] Doğru durum kodları: yaratımda `201`, doğrulama hatasında `422`.
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sözleşme-öncelikli tasarım, donanım dünyasında bir **zorunluluktur**. Bir robot filosu düşün: gömülü firmware'i yazan ekip ile buluttaki API'yi yazan ekip aynı OpenAPI/JSON Schema sözleşmesine bakarak paralel çalışır — çizim önce nettir, "kapı pencereye denk gelir". Bu neden bu kadar kritik? Çünkü sahaya çıkmış bir cihazın firmware'ini düzeltmek yavaş, pahalı ve riskli bir OTA sürecidir; entegrasyon uyuşmazlığını *baştan* önlemek, sonradan yamalamaktan kat kat ucuzdur. Sözleşmedeki dört parça da mekatronikte doğrudan karşılık bulur: **`/v1` versiyonlama**, farklı firmware sürümlerindeki cihazların aynı buluta uyumlu konuşmasını sağlar; **Idempotency-Key**, dalgalı hatta ACK'i kaybolan bir komutun (dozaj, hareket, valf) güvenle tekrar edilip **çift uygulanmamasını** garanti eder; **keyset cursor pagination**, sürekli büyüyen zaman serisi telemetrisini (eş-zamanlı örnekli sensör logları) delik/tekrar olmadan dışa aktarır; **RFC 7807 problem+json** ise tüm filonun hataları **tek bir kod yoluyla** işlemesini sağlar. Gerçek hayatta FastAPI + Pydantic sözleşmeyi otomatik üretir; ama fikir aynıdır: donanım ile bulut arasındaki anlaşma, tek satır kod yazılmadan önce **belge** olarak vardır.
+</Callout>
 
 ## 📝 Özet
 - **Sözleşme-öncelikli (contract-first):** önce OpenAPI/JSON Schema çizimini yap; sunucu ve istemciler **aynı** çizime göre yazılır — kapı pencereye denk gelir.

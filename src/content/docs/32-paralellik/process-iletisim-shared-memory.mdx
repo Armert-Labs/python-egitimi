@@ -25,6 +25,8 @@ Her sürecin kendi belleği vardır; birindeki global değişkeni değiştirmek 
 - **`Value` / `Array`** → tek bir sayı veya sabit boyutlu dizi için **ortak bellek**. Küçük, basit paylaşılan durum (sayaç gibi) için; erişimi `get_lock()` ile kilitle.
 - **`shared_memory`** (Python 3.8+) → ham bir bellek bloğunu birden çok süreç **aynı anda, kopyasız** görür. NumPy dizisini bu bloğun üstüne oturtursan (`np.ndarray(..., buffer=shm.buf)`) dev diziler **kopyalanmadan** paylaşılır.
 
+Neden bu ayrım bu kadar önemli? İki yaklaşım iki farklı zihinsel modeldir. **Mesajlaşma (`Queue`/`Pipe`)** = "veriyi *taşı*". Basit, güvenli, tarafların belleği ayrık kalır — ama her mesaj serileştirilir (pickle → bayt → unpickle). **Paylaşılan bellek (`shared_memory`/`Value`/`Array`)** = "veriye *ortak eriş*". Kopya yok, ama artık iki süreç aynı belleğe dokunduğu için **senkronizasyon senin sorumluluğun** (yazma varsa kilit gerekir, tıpkı thread'lerdeki gibi). Kaba kural: **küçük/orta veri veya net iş devri → mesajlaşma**; **büyük dizi, yüksek hız, sık erişim → paylaşılan bellek**. shared_memory hız kazandırır ama karmaşıklık ve elle yaşam-döngüsü yönetimi (oluştur → bağlan → kapat → sil) getirir; bu yüzden yalnızca kopya maliyeti gerçekten canını yakıyorsa ona geç.
+
 <Callout type="uyari">
 **Asıl maliyet kopyalamadır.** `Queue`/`Pipe`/argüman ile gönderilen her şey **pickle → kopya → unpickle** döngüsünden geçer. 100 MB'lık bir diziyi 4 işçiye argümanla yollarsan ~400 MB kopyalama olur; bu, hesabın kendisinden uzun sürebilir ve `multiprocessing`'den **hiç hızlanma görmemenin** bir numaralı nedenidir.
 </Callout>
@@ -99,6 +101,11 @@ print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybo
 4. `np.ndarray(shape, dtype, buffer=shm.buf)` → bu ham bloğu bir NumPy dizisi gibi *kullanır*; veri kopyalanmaz, sadece **aynı belleğe bakılır**.
 5. İşçi sürece dizinin **kendisini değil**, bloğun **adını** (`shm.name`) gönderirsin; işçi adı kullanıp aynı bloğa bağlanır.
 6. Bitince `shm.close()` (bu süreçteki erişimi kapat) ve oluşturan süreçte bir kez `shm.unlink()` (bloğu sistemden sil). Unutursan **bellek sızar**.
+7. **`close` ≠ `unlink` (kenar durum):** İkisi farklı işlerdir. `close()` = "*bu* süreç artık bloğa bakmıyor" (her süreç kendi bağlantısı için çağırır). `unlink()` = "bloğu sistemden *tamamen* sil" (yalnızca **bir kez**, tipik olarak oluşturan süreçte). `unlink`'i erken çağırırsan hâlâ okuyan işçiler çöker; hiç çağırmazsan blok sistemde asılı kalır.
+8. **`shape`/`dtype`'ı ayrıca göndermeli (kenar durum):** `shared_memory` sadece ham baytları tutar; "bu 1000×3 float64 bir dizi" bilgisini **taşımaz**. İşçiye `shm.name` yanında `shape` ve `dtype`'ı da vermelisin, yoksa işçi baytları nasıl yorumlayacağını bilemez.
+9. **Aynı dilime yazma yarışı:** İki işçi ortak dizinin *aynı* hücresine yazarsa veri bozulur (süreçler arası race condition). En temizi: her işçiye dizinin **ayrık bir dilimini** ver (`ortak[bas:son]`); örtüşme yoksa kilide de gerek kalmaz.
+10. **`Value/Array` da kilitsiz bozulur:** `Value('i', 0)` üzerindeki `val.value += 1` yine OKU+1+YAZ'dır; süreçler arası da yarışa açıktır. `with val.get_lock():` ile koru — thread derslerindeki mantığın birebir aynısı.
+11. **`resource_tracker` uyarısı (kenar durum):** Python, sızıntıyı önlemek için ortak blokları izler; düzgün `unlink` etmezsen program çıkışında "leaked shared_memory" uyarısı görürsün. Bu, yaşam döngüsünü ihmal ettiğinin işaretidir.
 
 ## ⚠️ Sık Hatalar
 
@@ -120,6 +127,10 @@ print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybo
   hintOnFail={`toplam_bayt = sum(diziler) * bayt_per_eleman * isci`}
   solution={`diziler = [1000, 5000, 2000]\nisci = 4\nbayt_per_eleman = 8\ntoplam_bayt = sum(diziler) * bayt_per_eleman * isci`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir görü sisteminde bir süreç kameradan sürekli kare yakalıyor (her kare, örneğin 1920×1080×3 ≈ 6 MB'lık bir NumPy dizisi), başka süreçler bu kareler üzerinde nesne tespiti / SLAM çalıştırıyor. Her kareyi `Queue` ile göndermeye kalkarsan saniyede onlarca kez 6 MB pickle'lanıp kopyalanır — IPC bant genişliğini boğar, gecikme birikir, gerçek-zaman kare hızın çöker. Doğru mimari: kareyi bir **`shared_memory`** halka tamponuna (ring buffer) yaz, tüketici süreçlere yalnızca "şu isimdeki blokta, şu index'te yeni kare var" diye küçük bir bildirim gönder (`Queue` ile birkaç bayt). Kareye **kopyasız** erişilir, hesap gücü kopyalamaya değil algoritmaya gider. İki gömülü uyarı: (1) Üretici bir tamponu **yazarken** tüketici *okumasın* — indeksleri `Value`/`Lock` ile senkronize et ya da çift/üçlü tampon kullan; (2) Program kapanışında ve çökme durumlarında blokları **`unlink`** et, yoksa sınırlı belleğe sahip gömülü kartta blok sistemde birikir ve bir süre sonra kaynak tükenir.
+</Callout>
 
 ## 📝 Özet
 - Her sürecin **kendi belleği** vardır; veri paylaşmak açık bir kanal gerektirir.

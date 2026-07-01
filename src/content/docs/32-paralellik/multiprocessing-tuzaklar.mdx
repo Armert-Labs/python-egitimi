@@ -24,6 +24,8 @@ Yeni süreç oluşturmanın üç yöntemi vardır:
 - **`spawn`** → Windows ve macOS (Python 3.8+) varsayılanı. Sıfırdan temiz yorumlayıcı başlatır; bu yüzden **her şey pickle ile gönderilir** ve dosya yeniden **import edilir** → bu da `__main__` korumasını zorunlu kılar.
 - **`forkserver`** → Önce temiz bir "sunucu" süreç kurar, yeni işçileri ondan fork eder. `fork`'un hızını `spawn`'ın güvenliğiyle dengeler.
 
+`fork` neden hem hızlı hem tehlikeli? Fork, çekirdeğin (kernel) "kopyalarken kopyalama" (**copy-on-write**) numarasını kullanır: alt süreç başta ana sürecin belleğini gerçekten kopyalamaz, aynı sayfalara *bakar*; bir taraf yazınca o sayfa o an kopyalanır. Bu yüzden fork saniyenin çok altında biter. Tehlike şu: fork **yalnızca çağrıyı yapan thread'i** kopyalar, ana süreçteki *diğer* thread'leri değil. Eğer başka bir thread tam o an bir kilidi tutuyorduysa, alt süreçte o kilit **sonsuza dek kilitli** ("tutan yok ama açılmıyor") olarak donmuş kalır. NumPy'nin BLAS'ı, `logging`, çeşitli bağlantı havuzları arka planda gizlice thread ve kilit tutar — `fork`'un sessiz deadlock'unun kökü budur. `spawn` bu riski tümden ortadan kaldırır çünkü sıfırdan temiz bir yorumlayıcı başlatır; miras alınan yarım kilit yoktur.
+
 **pickle**, bir Python nesnesini bayt dizisine çeviren standart serileştirmedir. `spawn`/`forkserver`'da işçiye giden fonksiyon ve veri **pickle'lanabilmeli**. Pickle'lanamayanlar: `lambda`, iç içe (yerel) fonksiyonlar, açık dosya/soket nesneleri, bazı kapanışlar (closure).
 
 <Callout type="uyari">
@@ -101,6 +103,10 @@ print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
 3. İşçiye giden fonksiyon **modül seviyesinde** tanımlı olmalı. `lambda`/iç fonksiyon pickle'lanamaz → `partial` veya normal `def` kullan.
 4. Büyük veriyi argüman olarak yollamak demek, onu **pickle'layıp her sürece kopyalamak** demektir; maliyetlidir (bir sonraki ders: `shared_memory`).
 5. NumPy/SciPy gibi iç thread'li kütüphanelerle çalışıyorsan Linux'ta `fork` yerine `spawn`/`forkserver` seç → sessiz BLAS deadlock'undan kurtul.
+6. **`partial` ile argüman sabitleme (kenar durum):** `lambda x: kare(x, katsayi=3)` gönderemezsin (pickle'lanamaz). Bunun yerine `from functools import partial; partial(kare, katsayi=3)` kullan — `partial` nesneleri pickle'lanabilir, üstelik modül seviyesi `def` şartını da bozmaz.
+7. **`set_start_method` yalnızca bir kez (kenar durum):** Bu çağrıyı program başında **tek sefer** yap; iki kez çağırmak `RuntimeError` verir. Birden çok başlatma yöntemine ihtiyacın varsa `mp.get_context("spawn")` ile bir *bağlam* al ve `ctx.Pool(...)` üzerinden çalış — global durumu bozmadan yöntem seçersin.
+8. **Import zamanı yan etkisi tuzağı:** `spawn` dosyayı baştan import ettiği için, modülün en üst seviyesinde çalışan pahalı kodlar (dev bir dosya okuma, model yükleme) **her işçide tekrar** çalışır. Böyle kurulumları ya `if __name__ == "__main__":` içine ya da bir fonksiyona taşı.
+9. **Neden "sessiz"?** `fork` deadlock'u istisna atmaz, çökme üretmez; süreç sadece bir kilidin başında sonsuza dek bekler. Belirti: program CPU %0'da asılı kalır, çıktı gelmez. Teşhis zor olduğu için baştan `spawn` seçmek en ucuz sigortadır.
 
 ## ⚠️ Sık Hatalar
 
@@ -122,6 +128,10 @@ print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
   hintOnFail={`for ad, deger in adaylar.items():\n    try:\n        pickle.dumps(deger)\n        gonderilebilir[ad] = True\n    except Exception:\n        gonderilebilir[ad] = False`}
   solution={`import pickle\ndef kare(x):\n    return x * x\nadaylar = {"sayi": 5, "liste": [1, 2], "lambda": lambda x: x, "fonksiyon": kare}\ngonderilebilir = {}\nfor ad, deger in adaylar.items():\n    try:\n        pickle.dumps(deger)\n        gonderilebilir[ad] = True\n    except Exception:\n        gonderilebilir[ad] = False`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot yazılımında görüntü işlemeyi (OpenCV/NumPy, içinde BLAS thread'leri) `multiprocessing` ile paralelleştirmek istersin. Kodu masaüstünde (Linux, varsayılan `fork`) yazarsın, sorunsuz çalışır. Aynı kodu robotun üstündeki karta ya da bir CI'ya taşıdığında — veya ağır bir sürüş sırasında BLAS tam kilit tutarken bir işçi fork edildiğinde — süreç **sessizce donar**: hata yok, çıktı yok, robot yanıt vermez. Gömülü sistemde bu, kaçırılan bir kontrol döngüsü demektir; kelimenin tam anlamıyla tehlikeli. Doğru refleks: iç thread'li kütüphanelerle (NumPy/OpenCV/TensorFlow, seri-port veya kamera sürücü havuzları) çalışan her yerde başlangıçta `mp.set_start_method("spawn")` de. Ek bir gömülü ders: işçiye **açık bir kamera/seri-port nesnesi gönderme** — bunlar pickle'lanamaz ve zaten donanım tanıtıcıları süreçler arası taşınamaz; her işçi portu/aygıtı **kendi içinde yeniden açsın**.
+</Callout>
 
 ## 📝 Özet
 - Üç başlatma yöntemi: **`fork`** (hızlı, Linux, ama thread'li kütüphanelerle riskli), **`spawn`** (temiz, taşınabilir, pickle + import gerektirir), **`forkserver`** (ikisinin dengesi).

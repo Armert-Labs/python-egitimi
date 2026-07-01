@@ -34,6 +34,12 @@ Generator tam bu: `list` tüm kitabı masaya yığar (hepsi bellekte); generator
 
 **Pipeline (boru hattı):** Generator'ları zincirleyip her adımda sadece bir eleman akıtmak: oku → filtrele → dönüştür → topla. Hiçbir ara adım tüm veriyi bellekte tutmaz.
 
+**Neden bellek sabit (`O(1)`) kalır?** Lazy pipeline'da her an bellekte yalnızca **tek eleman** (ve generator'ların küçük durumu) durur. Veri 1 GB de olsa 100 GB de olsa tepe bellek aynıdır — çünkü eleman işlenip **bırakılır**, bir sonraki üretilir. Bu, "veri boyutundan bağımsız bellek" garantisidir ve out-of-core işlemenin kalbidir. Buna karşılık `[...]` (eager) veri boyutuyla **doğrusal** büyür (`O(n)` bellek) ve bir eşikte OOM'a çarpar.
+
+**Lazy'nin gizli gücü — erken çıkış:** Generator "istendikçe üretir" olduğu için, sonucun sadece ilk birkaçını istiyorsan (örn. `next()` ile 5 eleman) geri kalan milyonlarca eleman **hiç hesaplanmaz**. `list` ise her şeyi baştan üretir. Aramalarda "ilk uyanı bulunca dur" kalıbı lazy ile bedava gelir.
+
+**Chunk boyutu bir denge (trade-off):** Küçük chunk → az bellek ama çok sayıda okuma/çağrı (I/O ek yükü, yavaş). Büyük chunk → az ek yük ama çok bellek (OOM riski). Doğru değer donanıma ve satır boyutuna bağlıdır; genelde 10.000–100.000 satır iyi başlangıçtır ve **ölçerek** ayarlanır.
+
 ## ▶️ Canlı Örnek
 List (eager) tüm sonucu bellekte tutar; generator (lazy) tutmaz. `tracemalloc` ile farkı görelim.
 
@@ -130,12 +136,13 @@ print(harita[:1000].mean())            # sadece ilk 1000 bellege gelir
 </Callout>
 
 ## 🔬 Adım Adım
-1. **"Hepsini yükleme" refleksi kır:** `readlines()`, `fetchall()`, dev list comprehension → OOM riski.
+1. **"Hepsini yükleme" refleksi kır:** `readlines()`, `fetchall()`, dev list comprehension → OOM riski. Bir dosyayı `for satir in dosya:` diye dolaşmak zaten lazy'dir — kullan.
 2. **Lazy'ye çevir:** `[...]` yerine `(...)` generator; fonksiyonda `return liste` yerine `yield`.
-3. **Chunk seç:** Dosya/sorgu için parça boyutu belirle (örn. 10.000 satır); her parçayı işle, bırak.
+3. **Chunk seç:** Dosya/sorgu için parça boyutu belirle (örn. 10.000 satır); her parçayı işle, bırak. Boyutu ölçerek ayarla.
 4. **Pipeline kur:** oku → filtrele → dönüştür → topla; her adım generator, ara liste yok.
-5. **Sayısal devasa dizi:** `np.memmap` ile diskten haritala, sadece gereken parçaya eriş.
-6. **Ölç:** `tracemalloc` ile tepe belleği kontrol et — sabit mi kalıyor, yoksa veriyle mi büyüyor?
+5. **Tek geçiş mi yeter?** Generator tek-seferliktir; veriye ikinci kez bakman gerekiyorsa ya yeniden üret, ya `itertools.tee`, ya da (küçükse) listele.
+6. **Sayısal devasa dizi:** `np.memmap` ile diskten haritala, sadece gereken parçaya eriş.
+7. **Ölç:** `tracemalloc` ile tepe belleği kontrol et — sabit mi kalıyor (doğru), yoksa veriyle mi büyüyor (bir yerde gizli `list()` var)?
 
 ## ⚠️ Sık Hatalar
 
@@ -161,6 +168,10 @@ print(harita[:1000].mean())            # sadece ilk 1000 bellege gelir
   hintOnFail={`ilk_dort = [next(kareler) for _ in range(4)]`}
   solution={`def sayilar(n):\n    for i in range(1, n + 1):\n        yield i\n\nuc_kat = (x for x in sayilar(1000000) if x % 3 == 0)\nkareler = (x * x for x in uc_kat)\nilk_dort = [next(kareler) for _ in range(4)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Uzun bir test sürüşü, uçuş ya da dayanıklılık testi sırasında kaydedilen **telemetri/sensör günlüğü** kolayca birkaç GB'a ulaşır: 1 kHz'de saatlerce IMU, GPS, motor akımı, sıcaklık. Bu logu analiz için `readlines()` ya da `fetchall()` ile tek seferde belleğe almak, bir kart üstü bilgisayarda (sınırlı RAM) **OOM** demektir. Doğrusu akış (streaming): `for satir in dosya:` ile ya da `pd.read_csv(..., chunksize=50000)` ile parça parça oku, her chunk'ta istatistiği (ortalama, tepe, arıza sayısı) biriktir, chunk'ı bırak — tepe bellek veri boyutundan **bağımsız** kalır. Kaydedilmiş devasa bir sinyal dizisi ya da nokta bulutu (point cloud) üzerinde rastgele erişim gerekiyorsa `np.memmap` diski RAM'e kopyalamadan indekslemeni sağlar; sadece dokunduğun pencere belleğe gelir. Canlı senaryoda ise generator pipeline (oku → filtrele → eşik kontrolü → alarm) sensör akışını sabit bellekte işlemenin doğal yoludur — üretim robotu haftalarca çalışırken bellek şişmez.
+</Callout>
 
 ## 📝 Özet
 - **Out-of-core:** belleğe sığmayan veriyi, hepsini yüklemeden parça parça işlemek.

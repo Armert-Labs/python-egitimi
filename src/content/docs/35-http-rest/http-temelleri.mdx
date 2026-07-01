@@ -46,6 +46,17 @@ Her yanıtın bir **durum kodu** vardır (3 haneli sayı). En çok karşılaşac
 Durum kodunun **ilk hanesi** sana grubu söyler: **2**xx = başarı, **3**xx = yönlendirme, **4**xx = "sen hata yaptın", **5**xx = "sunucu hata yaptı". Sadece ilk haneye bakarak bile ne olduğunu kabaca anlarsın.
 </Callout>
 
+### Durumsuzluk (stateless): her istek kendi başınadır
+HTTP'nin en çok yanlış anlaşılan yanı budur: sunucu, iki istek arasında seni **hatırlamak zorunda değildir**. Her istek, ilk kez görüşüyormuşsunuz gibi, ihtiyacı olan **tüm** bilgiyi (adres, metot, başlıklar, gerekiyorsa kimlik) kendi içinde taşır. Garson benzetmesiyle: her siparişte kim olduğunu ve ne istediğini **baştan** söylersin; garson bir önceki masanı hatırlamaz. "Oturum" hissi (giriş yapmış olmak gibi) aslında her isteğe eklenen küçük bir kimlik kanıtıyla (token/çerez) taklit edilir — sunucunun hafızasıyla değil.
+
+### Güvenli (safe) ve güvensiz metotlar
+Metotları iki eksende düşün. **Güvenli** metot veriyi **değiştirmez** (sadece okur): GET güvenlidir. **Güvensiz** metotlar durumu değiştirir: POST/PUT/DELETE. Bu ayrım kritik çünkü güvenli bir isteği tarayıcı, önbellek ya da arama motoru **gönül rahatlığıyla** tekrarlayabilir. Bir GET isteğinin bir kaydı silmesi (örn. `GET /sil?id=5`) klasik bir tasarım felaketidir: bir tarayıcı ön-yüklemesi ya da bir bot linke dokununca veri uçar.
+
+### Sık karışan noktalar
+- **200 vs 201:** İkisi de başarıdır ama 201 "yeni bir şey **oluşturdum**" der; POST sonrası tercih edilir. Sadece 200 dönmek yanlış değildir ama daha az bilgi verir.
+- **PUT vs POST:** PUT belirli bir adresi (`/users/5`) **tümüyle** değiştirir ve tekrar edilebilir; POST bir koleksiyona (`/users`) **yeni** ekler ve her seferinde yeni kayıt üretir.
+- **Başlık (header) vs gövde (body):** Başlıklar isteğin *hakkındaki* bilgidir (kim, hangi biçim); gövde ise *asıl* veridir. GET isteklerinin genelde gövdesi yoktur — istenen şeyi adres ve sorgu anlatır.
+
 ## 📄 Örnek (bir HTTP isteğinin görünümü)
 
 Gerçek bir HTTP isteği, aslında düz metindir. Tarayıcının arka planda gönderdiği şey kabaca şuna benzer:
@@ -92,6 +103,10 @@ print(sunucu_yanit_ver("PATCH", 1))  # bilinmeyen metot`} />
 2. `sunucu_yanit_ver("GET", 99)` → 99 yok → `(404, ...)` döner. İstemci hatası: var olmayan bir şey istedin.
 3. `sunucu_yanit_ver("PATCH", 1)` → fonksiyon `PATCH` metodunu tanımıyor → `(500, ...)`. Burada hata sunucudadır.
 
+Bu üç satır, gerçek bir sunucunun kalbindeki **karar ağacını** minyatürde gösterir: önce "hangi metot?", sonra "kaynak var mı?", en son "beklenmedik bir durum mu?". Dikkat et: fonksiyon bir **demet** (tuple) döndürüyor — `(kod, veri)`. Gerçek dünyada bu, HTTP yanıtının **durum satırı** ile **gövdesine** karşılık gelir. Kararın hangi bilgiye dayandığına da bak: metot ve id **isteğin içindedir**; sunucu dışarıdan hiçbir ek hafızaya ihtiyaç duymaz — durumsuzluğun somut hâli budur.
+
+Kenar durumu: `PATCH` aslında geçerli bir HTTP metodudur (kısmi güncelleme için), ama **bu** sunucu onu desteklemiyor. Gerçekte bunun doğru yanıtı `500` (sunucu çöktü) değil, `405 Method Not Allowed` olurdu — "metot geçerli ama ben bu kaynakta kabul etmiyorum". Buradaki `500`, örneği sade tutmak için bilinçli bir basitleştirmedir; "desteklenmeyen ≠ bozuk" ayrımını sonraki derslerde göreceksin.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -112,6 +127,10 @@ print(sunucu_yanit_ver("PATCH", 1))  # bilinmeyen metot`} />
   hintOnFail={`if stok > 0: return 200  /  elif stok == 0: return 404  /  else: return 500`}
   solution={`def durum_kodu(stok):\n    if stok > 0:\n        return 200\n    elif stok == 0:\n        return 404\n    else:\n        return 500\n\nprint(durum_kodu(5))\nprint(durum_kodu(0))\nprint(durum_kodu(-3))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir ESP32 ya da Raspberry Pi tabanlı sensör düğümü, sıcaklık/nem verisini çoğu zaman küçük bir HTTP arayüzüyle sunar. Bir izleme yazılımı `GET /sensor/sicaklik` atar; sensör sağlıklı okuyorsa düğüm `200 OK` + `{"c": 24.5}` döner, istenen kanal yoksa (`/sensor/xyz`) `404`, kalibrasyon bozuk ya da I2C hattı yanıt vermiyorsa `503` döndürür. Buradaki `sunucu_yanit_ver` fonksiyonunun karar mantığı, mikrodenetleyicinin firmware'inde birebir aynı biçimde çalışır: gelen isteğe bakıp "hangi durum kodu?" diye karar verir. HTTP'nin **durumsuzluğu** gömülü dünyaya çok uyar — kısıtlı RAM'e sahip bir düğüm, istemciyi hatırlamak zorunda kalmadan her isteği kendi başına yanıtlar; kimlik/oturum gerekiyorsa istemci onu her isteğe bir token olarak ekler.
+</Callout>
 
 ## 📝 Özet
 - **HTTP:** istemci ile sunucunun konuşma kurallarıdır — her zaman **istek → yanıt**.

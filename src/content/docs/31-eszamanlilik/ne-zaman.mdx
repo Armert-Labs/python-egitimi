@@ -46,6 +46,12 @@ import Callout from '../../../components/Callout.astro';
 İlk soru her zaman: **"Bu iş çoğunlukla bekliyor mu, hesaplıyor mu?"** Bu tek soru aracını %90 belirler. Beklemekse → thread/async. Hesaplamaksa → process (ya da NumPy ile vektörleştir).
 </Callout>
 
+**`threading` ile `async` ikisi de I/O için — farkları ne?** Her ikisi de bekleme örtüşmesi sağlar ama *maliyet ölçeği* farklıdır. Her OS thread'i megabaytlarca yığın (stack) belleği ve bir işletim sistemi kaynağı tutar; birkaç yüz thread'den sonra bellek ve geçiş maliyeti ağırlaşır. `async` coroutine'leri ise çok daha hafiftir (kilobaytlar); tek thread'de on binlerce eşzamanlı bağlantıyı taşıyabilirsin. Kural bu yüzden nettir: **az sayıda I/O → thread** (kurulumu basit), **çok sayıda I/O → async** (ölçeklenir).
+
+**Async'in gizli kuralı: zincirin tamamı async olmalı.** `asyncio`'da tek bir *bloklayan* çağrı (senkron bir `requests.get`, ağır bir saf-Python döngüsü, `time.sleep`) tüm event loop'u kilitler — çünkü kooperatif geçiş yalnızca `await`'te olur; bloklayan çağrı sırayı asla geri vermez. Yani async'ten fayda görmek için ağ kütüphanenin de (`aiohttp`), veritabanı sürücünün de async olması gerekir; birini senkron bırakırsan tüm avantaj kaybolur.
+
+**Karışık iş = katmanlama.** Gerçek uygulamalar çoğu zaman saf değildir: hem indirir (I/O) hem işler (CPU). Doğru desen bunları *ayırmaktır*: I/O'yu `async` yürüt, ağır hesap parçasını bir `ProcessPoolExecutor`'a (`loop.run_in_executor` ile) yolla. Böylece bekleme örtüşür *ve* hesap gerçekten paralelleşir.
+
 ## ▶️ Canlı Örnek
 
 Bir işin CPU-bound mu I/O-bound mu olduğunu **ölçerek** anlayabiliriz. Aşağıda `timeit` ile saf hesabın (CPU-bound) ne kadar çekirdek meşgul ettiğini ölçüyoruz — bu kod tarayıcıda çalışır:
@@ -115,6 +121,8 @@ asyncio.run(main())  # programı başlatır
 4. **CPU-bound** → `multiprocessing`. Her süreç kendi GIL'iyle çekirdekleri gerçekten paralel kullanır.
 5. **CPU-bound + sayısal** → önce **NumPy ile vektörleştir**. Çoğu zaman process'e gerek bile kalmaz; C katmanı zaten hızlıdır ve GIL'i bırakır.
 6. **Karışık** → katmanla: I/O'yu async yürüt, ağır hesabı bir process havuzuna (`ProcessPoolExecutor`) gönder.
+7. **Ölçek sorusunu sor.** I/O-bound olduğuna karar verdikten sonra "kaç tane?" diye sor: birkaç bağlantı için thread yeter, binlerce için async şart (binlerce thread bellek ve geçiş maliyetinde boğulur).
+8. **Async'i bloklama.** Async seçtiysen zincirdeki *her* çağrı non-blocking olmalı; tek bir senkron/CPU-ağır çağrı event loop'u kilitler ve tüm kazancı siler. Ağır hesabı executor'a devret.
 
 ## ⚠️ Sık Hatalar
 
@@ -140,6 +148,10 @@ asyncio.run(main())  # programı başlatır
   hintOnFail={`kararlar = {ad: ("threading" if tur == "io" else "multiprocessing") for ad, tur in senaryolar.items()}`}
   solution={`senaryolar = {\n    "log_indir": "io",\n    "model_egit": "cpu",\n    "db_sorgu": "io",\n    "resim_isle": "cpu",\n}\nkararlar = {ad: ("threading" if tur == "io" else "multiprocessing") for ad, tur in senaryolar.items()}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı robotik projede üç aracın da yeri var. **Birkaç seri sensör** (IMU, GPS, enkoder) okuyan bir düğüm → I/O-bound, az sayıda → `threading`: her sensör beklerken diğerine geçilir, kurulum basit. **Bir filo geçidi (gateway)** yüzlerce robotla WebSocket üzerinden telemetri konuşuyorsa → I/O-bound, çok sayıda → `async`: on binlerce bağlantıyı tek thread'de taşır, thread başına megabayt harcamaz. **Nokta bulutu / görüntü işleme** yapan bir algı düğümü → CPU-bound → `multiprocessing` (ya da önce NumPy/OpenCV vektörleştirmesi). Kritik uyarı: bir ROS düğümünü `async` yazdıysan içine senkron bir `time.sleep` ya da ağır bir saf-Python döngüsü koyma — event loop kilitlenir, tüm sensör geri çağrıları (callback) donar ve robot yanıt vermez. Ağır hesabı bir process havuzuna devret, döngüyü asla bloklama.
+</Callout>
 
 ## 📝 Özet
 - İlk soru: **bekleme mi (I/O), hesap mı (CPU)?** Aracı bu belirler.

@@ -42,6 +42,15 @@ Keyset'in tek tehlikesi: sıralama anahtarı **tekil değilse**. Diyelim `ORDER 
 Sonsuz kaydırma (infinite scroll), bildirim akışı, dışa aktarma gibi **derin** ve **sürekli** akışlar için her zaman keyset/cursor kullan. Offset'i sadece **küçük**, sayfa-numaralı (örn. "1 2 3 ... 10") arayüzlerde tut.
 </Callout>
 
+### Keyset'in gizli şartı: uygun index
+Keyset'in "index'e atla" büyüsü bedavaysa değildir — sıralama anahtarının üzerinde gerçekten bir **index** (sıralı ağaç) olması gerekir. `WHERE (olusturma, id) > (...)` sorgusu ancak `(olusturma, id)` üzerinde **kompozit bir index** varsa sabit maliyetlidir; index yoksa veritabanı yine tüm tabloyu tarar. Yani "keyset hızlıdır" cümlesinin tam hâli: "keyset, **sıralama anahtarıyla eşleşen bir index üzerinde** hızlıdır". Index'in sütun **sırası** da sorgunun sütun sırasıyla aynı olmalı.
+
+### Yön: ileri ve geri
+Keyset doğal olarak **tek yönlüdür** ("son gördüğümden sonrası"). Geri gitmek (önceki sayfa) için karşılaştırmayı ters çevirir (`<`) ve sıralamayı tersine alıp sonucu geri döndürürsün. "3. sayfaya atla" ise mümkün değildir — çünkü oraya varmak için aradaki anahtarları bilmen gerekir. Bu, keyset'in fiyatıdır: sürekli akış (ileri/geri) verir ama rastgele erişim vermez.
+
+### "Toplam kaç kayıt?" de pahalıdır
+Offset arayüzlerinin sevdiği "sayfa 7 / 340" göstergesi gizli bir maliyet taşır: toplam sayıyı bulmak için `COUNT(*)` çoğu zaman tüm tabloyu taramak demektir — derin veride bu da çöker. Keyset dünyasında bu yüzden "toplam sayfa" göstermek yerine yalnızca "daha var mı?" (`has_next`) bilgisi verilir. Sonsuz kaydırmanın "toplam" göstermemesi bir eksiklik değil, bilinçli bir ölçek kararıdır.
+
 ## 📄 Statik Örnek (SQL: offset vs keyset)
 
 ```sql
@@ -99,6 +108,8 @@ print("Sayfa 2:", s2)                 # [(20,4),(20,5),(30,6)]
 2. `(deger, id) > (son_deger, son_id)` tuple karşılaştırması, eşit `deger`'leri `id` ile bozar.
 3. `deger=20` olan üç kayıt iki sayfaya bölünse bile **hiçbiri atlanmaz, hiçbiri tekrarlanmaz** — sıralama kararlı.
 
+Buradaki sihir Python'un **tuple karşılaştırmasıdır** ve tam olarak SQL'deki satır (row) karşılaştırmasına karşılık gelir: `(20, 4) > (20, 3)` ilkin ilk elemanları (`20 == 20`) eşit görür, **sonra** ikinci elemana (`4 > 3`) bakar — sözlük sırası (lexicographic) mantığı. İşte "eşitlik bozucu" (tiebreaker) budur: birincil anahtar eşit olduğunda ikincil anahtar (tekil `id`) kararı verir. Neden `id` seçilir? Çünkü **tekil** ve **hiç değişmez** olmalı — iki kaydın aynı `(deger, id)` çiftini paylaşması imkânsızdır, dolayısıyla sınır her zaman **kesin** çizilir. Kenar durumu: başlangıç için `(-1, -1)` kullandık çünkü tüm gerçek kayıtlardan küçük olması gerekiyor; gerçekte `deger` negatif olabiliyorsa `None` ya da `float('-inf')` benzeri bir "en küçük" sentinel kullanılır. Test satırlarına da dikkat: `keyset_sayfa(k, 10, 1, 2) == [(10,2),(20,3)]` — `(10,1)`'den başlayıp önce **aynı değerdeki** `(10,2)`'yi, sonra bir sonraki değere geçer; işte kompozit anahtarın "aynı değer grubunu bölebilme" yeteneği.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -119,6 +130,10 @@ print("Sayfa 2:", s2)                 # [(20,4),(20,5),(30,6)]
   hintOnFail={`return [x for x in kayitlar if (x[0], x[1]) > (son_deger, son_id)][:limit]`}
   solution={`def keyset_sayfa(kayitlar, son_deger, son_id, limit):\n    sonraki = [x for x in kayitlar if (x[0], x[1]) > (son_deger, son_id)]\n    return sonraki[:limit]\n\nk = [(10,1),(10,2),(20,3),(20,4),(20,5),(30,6)]\nprint(keyset_sayfa(k, -1, -1, 3))\nprint(keyset_sayfa(k, 20, 3, 3))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir cihazın veritabanında milyonlarca satırlık zaman serisi telemetri (her tick'te birçok sensörün ölçümü) biriktiğini ve bunu dışa aktardığını düşün. İşte tam da bu dersin kompozit cursor'ı burada zorunludur: aynı **zaman damgası** altında birden çok kayıt olur — 100 Hz örneklenen bir sistemde IMU, enkoder ve sıcaklık aynı `t` anına yazılır. Yalnızca `WHERE olusturma > son_zaman` ile ilerlersen, o eşit-zamanlı ölçümlerin bir kısmını **atlar** ya da **tekrarlarsın** — dışa aktarılan veride sessiz delikler ya da yinelenen satırlar oluşur, ki bir kontrol/analiz sisteminde bu felakettir. Çözüm dersteki `(olusturma, id)` kompozit anahtarıdır: eşit zaman damgalarını tekil `id` bozar, hiçbir örnek kaçmaz. Offset'in derin sayfada çökmesi de gömülü bağlamda kritiktir: sınırlı işlem gücüne sahip bir kenar cihazının veritabanı, `OFFSET 900000`'ı taramaya kalkarsa dakikalarca kilitlenir; keyset ise index'e atlayıp sabit maliyetle akıtır. Sürekli büyüyen, eş-zamanlı örnekli sensör akışlarını güvenle dışa aktarmanın tek doğru yolu kararlı keyset'tir.
+</Callout>
 
 ## 📝 Özet
 - **Offset çöküşü:** `OFFSET n` ilk n kaydı sayıp atar — maliyet O(offset), derin sayfada çöker.

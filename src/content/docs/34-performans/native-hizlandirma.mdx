@@ -32,6 +32,14 @@ Bu yöntemler, saf Python'ın yorumlama yükünü azaltıp kodu **makine koduna*
 
 **free-threading (3.13+)** — Python'ın uzun yıllar süren **GIL** (Global Interpreter Lock: aynı anda tek bir thread'in Python kodu çalıştırmasına izin veren kilit) kısıtlamasını kaldırabilen yeni ve **deneysel** bir mod. Amacı, birden çok CPU çekirdeğini Python thread'leriyle **gerçekten paralel** kullanabilmek. Henüz yeni, her kütüphane uyumlu değil; **farkında ol, ama günlük işte beklemeden kullanma.**
 
+**Derinlik — hangisi neyi çözer, bedeli ne?**
+- **numba** en düşük emekli seçenektir ama **JIT ısınma maliyeti** vardır: fonksiyonun *ilk* çağrısı derlendiği için yavaştır, sonrakiler çok hızlı. Tek seferlik küçük iş için bu ısınma kazançtan büyük olabilir; kazanç, aynı derlenmiş fonksiyonu **çok kez** çağırdığında ortaya çıkar. Ayrıca numba yalnızca sayısal/NumPy ağırlıklı, dar bir Python alt kümesini destekler — string/nesne ağırlıklı kodda işe yaramaz.
+- **Cython** en çok kazancı verebilir ama en çok emeği ister: bir **derleme adımı**, tip anotasyonları ve dağıtımda derlenmiş ikili (binary) yönetimi. Kütüphane yazarları için ideal; tek seferlik betik için abartı.
+- **PyPy** kodu değiştirmeden hızlandırır ama **NumPy/C-extension** ağırlıklı projelerde ya uyumsuzdur ya da avantajı kaybolur (çünkü asıl iş zaten C'de). En parladığı yer: çok döngülü, saf-Python, uzun süren uygulamalar.
+- **free-threading** paralellik verir ama **tek-thread cezası** ve C-extension uyum riski taşır; sadece *gerçekten* CPU-bound ve paralelleşebilen iş için, çok çekirdekte kazandırır.
+
+**Ortak nokta:** Hepsi "yorumlama yükünü azaltıp makine koduna yaklaşma" fikrinin farklı fiyat etiketleridir. Doğru soru "hangisi en hızlı?" değil, "bu problem gerçekten buna değecek kadar sıcak mı?"dır — cevabı yalnızca profiling verir.
+
 <Callout type="ipucu">
 **Pro Mod (yerel çalıştırma):** Bu derstteki kod blokları tarayıcıda **çalıştırılamaz** — Cython derleme, numba JIT, PyPy ve free-threading **kendi bilgisayarında** kurulum ister. Bunları denemek için yerelde `uv run python ...` (veya ilgili araç) kullan. Buradaki kodlar **kavramı göstermek** içindir, "Çalıştır" düğmesi yoktur.
 </Callout>
@@ -86,13 +94,14 @@ print(topla_kareler(10_000_000))
 Üçünde de hedef aynı: vektörize edilemeyen ağır döngüyü makine koduna yaklaştırmak. Yöntem farkı, emek/kurulum farkıdır.
 
 ## 🔬 Adım Adım
-Bir kodun yavaş olduğunu düşünüyorsan, native hızlandırmaya atlamadan önce sırayı izle:
+Bir kodun yavaş olduğunu düşünüyorsan, native hızlandırmaya atlamadan önce sırayı izle (her adım bir öncekinden pahalıdır — ucuzdan başla):
 1. **Ölç (profiling):** `cProfile`/`timeit` ile gerçek darboğazı bul. Belki sorun sandığın yerde bile değildir.
-2. **Algoritma/veri yapısı:** Daha iyi bir yaklaşım (`set`/`dict`, daha düşük Big-O) çoğu zaman en büyük kazançtır.
+2. **Algoritma/veri yapısı:** Daha iyi bir yaklaşım (`set`/`dict`, daha düşük Big-O) çoğu zaman en büyük kazançtır — üstelik bedava.
 3. **Vektörizasyon:** Sayısal işse NumPy ile döngüyü diziye çevir. Çoğu durum burada biter.
-4. **numba/Cython:** Vektörize *edilemeyen* ağır sayısal döngü kaldıysa, `@njit` (az emek) veya Cython (derleme) dene.
+4. **numba/Cython:** Vektörize *edilemeyen* ağır sayısal döngü kaldıysa (örn. adımların birbirine bağlı olduğu bir hesap), `@njit` (az emek) veya Cython (derleme) dene. numba'da ısınma maliyetini unutma: kazancı **çok tekrarlı** çağrıda ölç.
 5. **PyPy:** NumPy'a dayanmayan, çok döngülü saf-Python uygulamada yorumlayıcıyı değiştirmeyi düşün.
-6. **free-threading:** Gerçek çok çekirdekli paralellik şartsa farkında ol; ama deneysel olduğunu unutma.
+6. **free-threading:** Gerçek çok çekirdekli paralellik şartsa farkında ol; ama deneysel olduğunu ve tek-thread cezasını unutma.
+7. **Her adımda ölç:** Bir hızlandırma tekniği ekledikten sonra gerçekten kazandırdı mı doğrula; kazandırmıyorsa geri al (ek karmaşıklık bedava değildir).
 
 ## ⚠️ Sık Hatalar
 
@@ -106,6 +115,10 @@ Bir kodun yavaş olduğunu düşünüyorsan, native hızlandırmaya atlamadan ö
 
 <Callout type="uyari">
 **free-threading'i "hazır" sanma.** GIL'siz mod (3.13+) **deneysel**; bazı kütüphaneler henüz uyumlu değil ve bazı durumlarda yavaşlama bile olabilir. Farkında ol, üretim koduna körü körüne koyma.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Kimi kontrol algoritmaları **vektörize edilemez** çünkü her adım bir öncekinin sonucuna bağlıdır: bir **Kalman filtresi** ya da **model öngörülü kontrol (MPC)** döngüsü, örnek örnek ilerleyen özyineli bir hesaptır. Robotun kart üstü bilgisayarında (CPython) böyle bir sıcak sayısal döngü gerçek-zaman bütçesini aşıyorsa, saf Python'ı bırakmadan `@njit` (numba) ile o fonksiyonu makine koduna derleyip C'ye yakın hıza çıkarmak tipik çözümdür — üstelik döngü sürekli çağrıldığı için JIT ısınma maliyeti bir kez ödenir, sonra amorti olur. Sadece-simülasyon (donanımsız, çok döngülü saf-Python) senaryosunda PyPy; birden çok sensör-füzyon işini gerçek çok çekirdekte paralel koşturma ihtiyacında free-threading gündeme gelir. Ama sıralamayı bozma: gömülü sistemde önce **ölç**, algoritmayı sadeleştir, vektörize et; native'e ancak *gerçekten gerektiğini kanıtlayınca* geç — çünkü derleme adımı ve C-extension uyum riski, saha bakımını zorlaştırır.
 </Callout>
 
 ## 📝 Özet

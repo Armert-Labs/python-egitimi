@@ -45,6 +45,15 @@ Her istek için yeni bağlantı = her seferinde DNS + TCP + TLS el sıkışması
 **`unbounded` her şey kötüdür:** Sınırsız timeout (sonsuz bekleme), sınırsız retry (asla pes etmeme) ve sınırsız bağlantı (soket tükenmesi) — üçü de production'da maliyet ve çökme üretir. Dayanıklılık = **sınırlar koymaktır**.
 </Callout>
 
+### Retry bütçesi ve toplam süre tavanı
+"5 kez dene" tek başına yeterli değildir. Her deneme kendi timeout'unu (örn. 10s) ve backoff beklemesini ekler; 5 deneme kolayca **bir dakikayı** aşabilir. Bu yüzden deneme sayısının yanına bir **toplam süre tavanı** (deadline) koy: "en fazla 30 saniye uğraş, sonra pes et". Çağıran taraf sonsuza dek asılı kalmamalı. Deneme sayısı *ne kadar*, deadline *ne kadar uzun* — ikisi ayrı sınırlardır ve ikisi de gerekir.
+
+### Devre kesici (circuit breaker)
+Retry tek bir isteği kurtarır; ama bir servis **tamamen** çökmüşse, her istekte 5 kez denemek durumu **kötüleştirir** — çöken servise yük bindirir, kendi thread'lerini de kilitler. **Devre kesici** bu noktada devreye girer: bir servis üst üste başarısız oluyorsa devreyi "açar" ve bir süre **hiç denemez** (anında hata döner), servise nefes aldırır. Bir süre sonra "yarı-açık" olup tek bir deneme yapar; başarılıysa devreyi kapatır. Retry "geçici tökezleme" için, devre kesici "sürekli çökme" içindir — biri diğerinin yerine geçmez, birlikte çalışırlar.
+
+### Jitter'sız retry neden tehlikeli?
+`1, 2, 4, 8...` sabit backoff mantıklı görünür ama bir tuzağı vardır: bir servis çökünce **bütün** istemciler aynı anda hata alır, hepsi aynı anda `1s` bekler, hepsi aynı saniyede tekrar dener. Bu **thundering herd** (gürleyen sürü) yeni ayağa kalkan servisi anında yeniden devirir. Jitter (rastgele serpiştirme) denemeleri zamana yayarak bu senkron dalgayı kırar — "full jitter" (`random.uniform(0, backoff)`) en yaygın biçimdir.
+
 ## 📄 Statik Örnek (httpx ile dayanıklı istemci)
 `httpx` ağ erişimi ister; tarayıcıda **çalışmaz**. Ama dayanıklı bir istemcinin kalıbı şudur:
 
@@ -117,6 +126,8 @@ print(tekrar_denenmeli(503, 5, 5))   # False (deneme hakki bitti)`} />
 3. `tekrar_denenmeli` sadece **geçici** kodlarda ve deneme hakkı varken `True` döner; `4xx` ve başarıda `False`.
 4. Bu iki fonksiyon, yukarıdaki `httpx` döngüsünün **karar beynidir**.
 
+`backoff_suresi`'ndeki `min(..., tavan)` sarmalayıcısına dikkat: üstel büyüme (`2 ** deneme`) çok hızlıdır — jitter olmadan 10. denemede 1024 saniye (17 dakika!) beklerdin. `tavan` bunu makul bir seviyede (30s) sabitler; çıktının `[1, 2, 4, 8, 16, 30, 30]` olması, 5. denemeden sonra tavana çarpıp orada kalmasıdır. `tekrar_denenmeli`'nin mantığını da katmanlı oku: **önce** deneme hakkı bitti mi (bu kontrol en başta, çünkü hak bittiyse kodun ne olduğu önemsiz), **sonra** kod geçici mi. Bu iki fonksiyonun saf ve **yan etkisiz** (I/O yok, `sleep` yok) olması bilinçlidir — böylece `assert backoff_suresi(5) == 30` gibi testlerle deterministik doğrulanabilirler; gerçek `sleep`/ağ ise onları çağıran döngünün işidir. "Karar" ile "eylem"i ayırmak, dayanıklılık kodunu test edilebilir kılan senior desenidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -141,6 +152,10 @@ print(tekrar_denenmeli(503, 5, 5))   # False (deneme hakki bitti)`} />
   hintOnFail={`return min(taban * (2 ** deneme), tavan)`}
   solution={`def backoff_suresi(deneme, taban=1, tavan=30):\n    return min(taban * (2 ** deneme), tavan)\n\nprint([backoff_suresi(d) for d in range(7)])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robot ya da kenar (edge) düğümü, buluttan veya başka bir ROS düğümünden veri çekerken kablosuz hat **dalgalıdır**. Burada timeout hayati bir gerçek-zaman kısıtıdır: kontrol döngün (örn. 50 Hz) bir ağ yanıtı beklerken **bloke olamaz** — donmuş bir istek tüm döngüyü kilitlerse robot komut alamaz hâle gelir, tehlikeli olur. Bu yüzden ağ çağrıları ya kısa bir timeout'la sınırlanır ya da ayrı bir thread'e/asenkron akışa taşınır; kontrol döngüsü "veri henüz yok" diyip son bilinen değerle devam eder. Retry/backoff geçici sinyal kaybını yutar, ama kritik incelik şudur: bir **hareket komutunu** (motora hız/konum) körlemesine tekrarlamak tehlikelidir — önce idempotent yap (mutlak konum) ya da Idempotency-Key kullan, yoksa robot fazladan hareket eder. Thundering herd de sahada gerçektir: bir baz istasyonu düşüp kalkınca **tüm** filo aynı anda yeniden bağlanmaya çalışır ve sunucuyu yeniden devirir; jitter'lı backoff bu dalgayı yayar. Devre kesici ise bir alt sistem (örn. GPS servisi) tamamen çökünce boşuna denemeyi kesip robotun geri kalanını ayakta tutar. Dayanıklılık, robotikte "nazik bir istek" değil, **güvenli davranış** demektir.
+</Callout>
 
 ## 📝 Özet
 - **Timeout:** asla sonsuza bekleme (connect + read); yoksa dış servisin donması seni de çökertir.

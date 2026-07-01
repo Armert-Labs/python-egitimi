@@ -33,6 +33,15 @@ Kodda da aynısı: "Bu satır yavaştır" diye saatlerce uğraşmak, doktora git
 
 **Big-O hatırlatması:** Bir işin hızını düşünürken sadece "kaç saniye" değil, **girdi büyüyünce ne olur**'a bak. `O(n²)` bir kod 10 elemanda hızlı görünür ama 10.000 elemanda kilitlenir. Bazen en iyi "optimizasyon" daha iyi bir **algoritma/veri yapısı** seçmektir, mikro ayar değil. (Liste içinde arama `O(n)`, `set`/`dict` içinde arama `O(1)` — bunu hatırla.)
 
+**90/10 kuralı (Amdahl sezgisi):** Programların çoğunda toplam sürenin ~%90'ı, kodun ~%10'unda geçer. Bu küçük "sıcak" bölgeyi bulmadan geri kalan %90'lık kodu hızlandırmak, toplamı neredeyse hiç değiştirmez. Matematiği net: bir işin yalnızca %10'unu oluşturan bir parçayı **sonsuz** hızlandırsan bile toplam kazanç en fazla %10'dur. Bu yüzden "önce ölç" bir slogan değil, kaynağını doğru yere yatırma kuralıdır — büyük kazanç sadece büyük dilimde saklıdır.
+
+**Duvar saati (wall clock) vs CPU zamanı:** "Yavaş" iki farklı şey olabilir. Kod işlemciyi meşgul mü ediyor (hesap ağır → CPU-bound), yoksa bir şey mi **bekliyor** (disk/ağ/sensör → IO-bound)? Bu ayrımı `time.perf_counter()` (gerçek geçen süre) ile `time.process_time()` (yalnız CPU süresi) farkından anlarsın. Yanlış teşhis yanlış çözüme götürür: bekleyen bir işi "daha hızlı hesap" ile çözmeye çalışmak boşunadır.
+
+**Kenar durumlar / sık karışan noktalar:**
+- **Isınma (warm-up) etkisi:** İlk çağrı çoğu zaman yavaştır (import, önbellek soğuk, JIT ısınmamış). `timeit`'in çok tekrar yapması tam bu gürültüyü bastırmak içindir; tek koşuya asla güvenme.
+- **En kötü durum ≠ ortalama:** `set` araması "ortalama" `O(1)`'dir; teoride kötü hash dağılımıyla bozulabilir. Pratikte önemli olan, gerçek verinle **ölçtüğün** davranıştır.
+- **Mikro-benchmark yanılgısı:** İzole ölçülen bir parça, gerçek programda önbellek/bellek erişimi farklı olduğu için başka davranabilir. Küçük kıyas yön verir; nihai kararı gerçek iş yükünde doğrula.
+
 ## ▶️ Canlı Örnek
 Aynı işi yapan iki yöntemi `timeit` ile kıyaslayalım: bir sayının listede olup olmadığını **liste** ile mi yoksa **set** ile mi aramak hızlı? Bu bir Big-O kararıdır (`O(n)` vs `O(1)`).
 
@@ -75,11 +84,13 @@ print("sum() yaklasik", round(t1 / t2, 1), "kat daha hizli")`} />
 Yerleşik (built-in) `sum` C ile yazıldığı için neredeyse her zaman önde. Yine **ölçerek** gördük, varsayarak değil.
 
 ## 🔬 Adım Adım
-1. **Önce çalışsın:** Kodun doğru sonucu versin. Hız sonraki adım.
-2. **Yavaş mı gerçekten?** "Yavaş hissi"ni bir sayıya çevir. Sorun yoksa hiç optimize etme.
-3. **Ölç:** `timeit.timeit(kod, number=N)` ile kıyas yapacağın iki yolu da ölç.
-4. **Karşılaştır:** Hangisi daha az saniye sürüyor onu seç. Tek ölçüme değil, tutarlı sonuca güven.
-5. **Big-O'yu düşün:** Mikro ayar yerine daha iyi algoritma/veri yapısı (örn. `set`) seni `O(n²)`'den `O(n)`'e taşıyabilir — asıl kazanç oradadır.
+1. **Önce çalışsın:** Kodun doğru sonucu versin. Hız sonraki adım. Yanlış sonuç veren hızlı kod, işe yaramaz koddur.
+2. **Yavaş mı gerçekten?** "Yavaş hissi"ni bir sayıya çevir. Bir **hedef** (bütçe) belirle: "bu döngü 5 ms'de bitmeli" gibi. Hedefi zaten tutuyorsan optimize etme — bitirdin.
+3. **Sınıfla:** Hesap mı ağır (CPU-bound) yoksa bekleme mi (IO-bound)? `perf_counter` ile `process_time` farkı sana söyler; teşhis çözümü belirler.
+4. **Ölç:** `timeit.timeit(kod, number=N)` ile kıyas yapacağın iki yolu da ölç. Kod çok hızlıysa `number`'ı büyüt ki süre 0'a yakın çıkmasın.
+5. **Karşılaştır:** Hangisi daha az saniye sürüyor onu seç. Tek ölçüme değil, tutarlı sonuca güven; kıyası birkaç kez tekrarla.
+6. **Big-O'yu düşün:** Mikro ayar yerine daha iyi algoritma/veri yapısı (örn. `set`) seni `O(n²)`'den `O(n)`'e taşıyabilir — asıl kazanç oradadır.
+7. **Düzelt ve TEKRAR ölç:** Optimizasyondan sonra aynı ölçümü yeniden al. "Hızlandı" iddiası ancak sayıyla kanıtlanırsa geçerlidir.
 
 <Callout type="ipucu">
 **`number` ne işe yarar?** `timeit.timeit(kod, number=2000)` kodu 2000 kez çalıştırıp *toplam* süreyi verir. Kod çok hızlıysa `number`'ı artır (örn. 100000), yoksa süre 0'a yakın çıkar ve kıyas anlamsızlaşır. `setup=` ise sadece bir kez çalışan hazırlık kodudur (ölçüme dahil edilmez).
@@ -110,6 +121,10 @@ Yerleşik (built-in) `sum` C ile yazıldığı için neredeyse her zaman önde. 
   hintOnFail={`sure = timeit.timeit("toplam = sum(range(800))", number=3000) yaz. Donen deger toplam suredir (float).`}
   solution={`sure = timeit.timeit("toplam = sum(range(800))", number=3000)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **PID kontrol döngüsü** 1 kHz'de koşuyorsa her çevrim için sadece **1 ms** bütçen var (sensör oku → hata hesapla → motor komutu yaz). Kod bu bütçeyi aşarsa döngü frekansı düşer, kontrol kararsızlaşır — motor titrer, robot salınır. Buradaki refleks aynen bu dersteki gibidir: "kesin şu satır yavaştır" diye tahmin etme. `time.perf_counter()` ile çevrimin gerçek süresini **ölç**, sonra döngü içinde en çok zaman yiyen adımı (çoğu zaman beklenmedik biçimde sensör okuma veya bir arama işlemi) bul. Erken optimizasyon burada ikiye katlanmış tehlikelidir: gömülü sistemde okunması zor "akıllı" kod, gerçek-zaman hatasını gizler. Önce bütçeyi tuttur, ölçerek doğrula, en son mikro-ayar yap. Big-O da hayatidir: kontrol döngüsü her çevrimde bir yol noktası listesinde `O(n)` arama yapıyorsa, `n` büyüdükçe 1 ms bütçesi patlar; aramayı `dict`/`set` ile `O(1)`'e indirmek döngüyü kurtarır.
+</Callout>
 
 ## 📝 Özet
 - **Önce çalışsın, sonra ölç, en son hızlandır.** Tahminle değil ölçümle karar ver.

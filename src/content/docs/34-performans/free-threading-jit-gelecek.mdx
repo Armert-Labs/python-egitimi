@@ -30,7 +30,13 @@ Bu derste Python'ın **2026'da değişen eşzamanlılık ve hız gerçeğini** t
 
 **PEP 659 — Specializing Adaptive Interpreter:** Python 3.11'den beri **aktif ve varsayılan** (Faster CPython projesi). Yorumlayıcı, sık çalışan komutları **gözlemleyip özelleştirir**: örneğin `a + b` hep tamsayıysa, genel toplama yerine "tamsayı toplama" özel komutuna geçer. Sen hiçbir şey yapmazsın; 3.11+ kullanıyorsan zaten bundan faydalanıyorsun.
 
-**Senior kararı:** Bir projede free-threading'e geçmek "bedava paralellik" demek değildir. Soru zinciri: İşim gerçekten CPU-bound mu? Bağımlılıklarım (C-extension'lar) GIL'siz derlemeyi destekliyor mu? Tek-thread cezasını paralellik kazancı telafi ediyor mu? Hepsini **ölçerek** karar verirsin.
+**Neden GIL vardı ki?** GIL kötü niyetli bir kısıt değil; CPython'ın bellek yönetimini (reference counting) **basit ve hızlı** tutan bir tasarım tercihiydi. Tek kilit sayesinde her nesnenin sayacını kilitsiz güncelleyebilirsin. GIL'i kaldırmak, bu sayaç güncellemelerini thread-güvenli yapmayı gerektirir (atomik işlemler, ince kilitler) — işte **tek-thread cezası** buradan gelir: koruma maliyeti, tek thread'de bile ödenir. Free-threading'in yıllarca gelememesinin sebebi, bu cezayı kabul edilebilir seviyeye indirmenin zorluğuydu.
+
+**JIT nasıl çalışır (copy-and-patch)?** PEP 744 JIT, klasik ağır bir derleyici kurmak yerine, önceden hazırlanmış küçük makine-kodu "şablonlarını" (stencil) çalışma anında birbirine yapıştırır — bu yüzden derleme çok hızlı ama kazanç şimdilik ölçülü. Zamanla şablonlar iyileştikçe kazancın büyümesi bekleniyor.
+
+**PEP 659 neden "bedava"?** Specializing interpreter, kodu **gözlemleyip** sık görülen tip/işlem kalıplarına özel, hızlı bytecode'lara geçer (`a+b` hep int ise tamsayı-özel toplama). Yanılırsa (tip değişirse) genel yola geri döner (de-optimize). Sen hiçbir şey yazmazsın; 3.11+ kullanmak yeter.
+
+**Senior kararı:** Bir projede free-threading'e geçmek "bedava paralellik" demek değildir. Soru zinciri: İşim gerçekten CPU-bound mu? Bağımlılıklarım (C-extension'lar) GIL'siz derlemeyi destekliyor mu? Tek-thread cezasını paralellik kazancı telafi ediyor mu? Hepsini **ölçerek** karar verirsin. Kritik ayrım: free-threading `multiprocessing`'e alternatiftir (paylaşılan bellek, pickle/IPC yükü yok) ama olgunluk riski taşır; bugün üretimde güvenli seçim çoğu zaman hâlâ `multiprocessing`'tir.
 
 ## 📄 Örnek (kavramsal, statik)
 Bu kodlar tarayıcıda çalışmaz; GIL durumu ve free-threading özel Python derlemesi ister. Fikri gör.
@@ -88,10 +94,10 @@ def topla(veri):
 </Callout>
 
 ## 🔬 Adım Adım (free-threading'e geçiş kararı)
-1. **Darboğazı sınıfla:** İş CPU-bound mu, IO-bound mu? IO-bound ise free-threading'e gerek yok, `asyncio`/threading zaten yeter.
-2. **Bağımlılıkları kontrol et:** Kullandığın C-extension'lar (NumPy, pandas, vb.) GIL'siz derlemeyi destekliyor mu? Desteklemiyorsa risk yüksek.
+1. **Darboğazı sınıfla:** İş CPU-bound mu, IO-bound mu? IO-bound ise free-threading'e gerek yok, `asyncio`/threading zaten yeter (GIL'li Python'da bile IO beklemesi örtüşür).
+2. **Bağımlılıkları kontrol et:** Kullandığın C-extension'lar (NumPy, pandas, sürücüler, vb.) GIL'siz derlemeyi destekliyor mu? **Tüm** bağımlılık zincirini doğrula — biri desteklemezse GIL geri açılıp kazanç sıfırlanabilir.
 3. **Tek-thread cezasını ölç:** Kodu hem normal hem `3.13t` ile çalıştır; tek-thread yavaşlaması kabul edilebilir mi?
-4. **Paralel kazancı ölç:** Çok çekirdekte gerçek hızlanma var mı? `multiprocessing`'e göre daha mı iyi?
+4. **Paralel kazancı ölç:** Çok çekirdekte gerçek hızlanma var mı? `multiprocessing`'e göre daha mı iyi (pickle/IPC yükü olmadan)?
 5. **Olgunluğu tart:** 2026'da hâlâ "yeni" — üretime almadan önce ekip riski ve geri dönüş planını değerlendir.
 6. **PEP 659'a güven:** 3.11+ kullan; specializing interpreter zaten bedava hız veriyor, hiçbir şey yapma.
 
@@ -107,6 +113,10 @@ def topla(veri):
 
 <Callout type="uyari">
 **Deneyseli üretime acele taşımak.** PEP 703/744, 2026'da hâlâ olgunlaşıyor; varsayılan dağıtımlarda kapalı/opsiyonel. "Yeni ve parlak" diye üretime koymak risktir. Farkında ol, küçük ölç, sonra karar ver — körü körüne geçme.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kart üstü bilgisayarı bugün çoğu zaman **çok çekirdeklidir** ama GIL yüzünden ağır Python hesapları (birden çok sensörün füzyonu, paralel yörünge değerlendirmesi) tek çekirdeğe sıkışıp kalır — bu yüzden bugüne kadar gerçek paralellik için `multiprocessing` (ayrı süreçler + veri kopyalama) gerekiyordu. **Free-threading (3.13t/3.14)** bu tabloyu değiştirebilir: sensör-füzyon iş parçacıkları **paylaşılan bellekte**, pickle/IPC yükü olmadan gerçekten paralel koşabilir. Ama gömülü/robotik dünyada kritik uyarı: sürücüler ve NumPy gibi **C-extension**'lar GIL'siz derlemeyi desteklemiyorsa ya çalışmaz ya GIL'i geri açar — sahaya çıkmadan tüm bağımlılık zincirini doğrulaman şart. İyi haber, PEP 659 (3.11+) zaten aktif: sıkı bir kontrol döngüsündeki `hata = hedef - olcum` gibi tekrarlı tamsayı/float işlemleri yorumlayıcı tarafından otomatik özelleştirilir — hiçbir şey yapmadan bedava hız. Karar hep aynı: iş gerçekten CPU-bound mu, bağımlılıklar uyumlu mu, kazanç cezayı telafi ediyor mu — **ölçerek** karar ver.
 </Callout>
 
 ## 📝 Özet

@@ -28,11 +28,15 @@ Python belleği **iki mekanizma** ile yönetir:
 
 **2) Cyclic GC (`gc` modülü):** A→B→A gibi birbirini işaret eden, dışarıdan erişilemeyen **referans döngülerini** bulup temizler. Periyodik çalışır; `gc.collect()` ile elle de tetiklenebilir.
 
+**Döngü nasıl oluşur (ve neden refcount yetmez)?** Refcount sayacı ancak **0**'a inince nesneyi siler. İki nesne birbirini tutuyorsa (A'nın `.komsu`'su B, B'ninki A), dışarıdan tüm isimleri silsen bile sayaçları hâlâ **1** kalır — birbirlerini "canlı" tutarlar. Doğada bu döngüler çift-yönlü bağlar (parent↔child, prev↔next düğüm), geri-çağrımlar (callback) ve bir nesnenin kendi metoduna referans tutması gibi durumlarda kolayca oluşur. İşte cyclic GC bu erişilemez adaları tarayıp toplar.
+
+**GC nesilleri (generations):** Cyclic GC, "genç nesneler daha çabuk ölür" gözlemine dayanır (generational hypothesis). Nesneleri 3 nesle ayırır; genç nesneleri **sık**, yaşlıları **seyrek** tarar. Bu yüzden GC'yi elle sürekli `gc.collect()` ile tetiklemek genelde gereksiz — hatta gerçek-zaman kodunda ters teper, çünkü tarama işlemin ortasında duraksama (pause) yaratabilir. Kritik döngüde `gc.disable()` ile geçici kapatmak bilinçli bir tekniktir (ama sonra açmayı unutma).
+
 Araçlar:
 - **`sys.getrefcount(x)`** — bir nesnenin anlık referans sayısı (çağrının kendi geçici referansı yüzünden 1 fazla görünür).
 - **`tracemalloc`** — Python'a gömülü bellek izleyici. "Hangi satır ne kadar bellek ayırdı?" sorusunu yanıtlar; iki anlık görüntü (**snapshot**) arasındaki **farkı** alarak sızıntı bulursun.
 - **`memray`** (Pro Mod) — Bloomberg'in yaptığı, satır bazlı, çok ayrıntılı bellek profilcisi; flame graph üretir. Linux/macOS, yerel kurulum.
-- **`__slots__`** — bir sınıfta hangi özniteliklerin olacağını sabitler; her örnek için ayrı `__dict__` (sözlük) ayırmaz, bu da **örnek başına ciddi bellek** tasarrufu sağlar (çok sayıda küçük nesnede kritik).
+- **`__slots__`** — bir sınıfta hangi özniteliklerin olacağını sabitler; her örnek için ayrı `__dict__` (sözlük) ayırmaz, bu da **örnek başına ciddi bellek** tasarrufu sağlar (çok sayıda küçük nesnede kritik). Neden işe yarar? Normalde her örnek, özniteliklerini bir `dict`'te tutar ve `dict` küçük bir nesne için bile göreli büyüktür (hash kovaları). `__slots__` bunun yerine sabit, dizi-benzeri kompakt bir yerleşim kullanır — hem daha az bellek hem biraz daha hızlı öznitelik erişimi. Bedeli: örneğe çalışma anında yeni öznitelik ekleyemezsin (sadece slotta tanımlı olanlar).
 
 **OOM vs sızıntı:** OOM = bellek bir anda bitti (genelde devasa veriyi tek seferde yüklemek). Sızıntı = bellek yavaş yavaş, sürekli artar (genelde bir liste/dict'e ekleyip hiç temizlememek; ya da kapanmayan döngüler).
 
@@ -145,12 +149,13 @@ memray stats memray-betik.bin
 </Callout>
 
 ## 🔬 Adım Adım
-1. **Belirti:** Program zamanla yavaşlıyor/şişiyor mu (sızıntı), yoksa bir anda mı çöküyor (OOM)?
-2. **`tracemalloc` başlat:** Şüpheli bölgenin başında ve sonunda snapshot al.
-3. **Farkı oku:** `compare_to(..., 'lineno')[:5]` — en çok bellek ayıran satırları gör.
+1. **Belirti:** Program zamanla yavaşlıyor/şişiyor mu (sızıntı), yoksa bir anda mı çöküyor (OOM)? Bu ayrım avın yönünü belirler.
+2. **`tracemalloc` başlat:** Şüpheli bölgenin başında ve sonunda snapshot al. Uzun süren süreçte periyodik (örn. dakikada bir) snapshot al ki eğilimi göresin.
+3. **Farkı oku:** `compare_to(..., 'lineno')[:5]` — en çok bellek ayıran satırları gör. `size_diff` **sürekli artıyorsa** o satır suçludur.
 4. **Döngü mü?** `gc.collect()` sonrası bellek düşmüyorsa referans döngüsü olabilir; `gc.garbage`'a bak.
-5. **Çok küçük nesne mi?** Milyonlarca minik nesne varsa `__slots__` ekle.
-6. **Derin profil:** Yetmezse yerelde `memray` ile satır bazlı flame graph al.
+5. **Çok küçük nesne mi?** Milyonlarca minik nesne varsa `__slots__` ekle — ama önce ölçüp kazancı doğrula.
+6. **Sınır koy:** Sızıntının kaynağı sınırsız büyüyen bir önbellek/tampon ise `lru_cache(maxsize=...)` veya `deque(maxlen=...)` ile üst sınır ver.
+7. **Derin profil:** Yetmezse yerelde `memray` ile satır bazlı flame graph al.
 
 ## ⚠️ Sık Hatalar
 
@@ -177,6 +182,10 @@ memray stats memray-betik.bin
   hintOnFail={`kullanilan, tepe = tracemalloc.get_traced_memory()  # iki deger doner, ilkini al`}
   solution={`import tracemalloc\ntracemalloc.start()\nbirikim = ['x' * 10 for _ in range(50000)]\nkullanilan, tepe = tracemalloc.get_traced_memory()\ntracemalloc.stop()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot ya da gömülü veri-toplama düğümü **haftalarca** kesintisiz çalışır. Burada asıl düşman ani çöküş değil, yavaş **bellek sızıntısı**dır: her sensör okumasını global bir `gecmis = []` listesine ekleyip hiç boşaltmazsan bellek gün gün şişer ve robot günler sonra, tam sahadayken **OOM** ile çöker. `tracemalloc` ile düğümün iki farklı anındaki snapshot'ını `compare_to` ederek sürekli büyüyen satırı yakalarsın; çözüm çoğu zaman tampona bir üst sınır koymaktır (`collections.deque(maxlen=1000)` — en eski örnek otomatik düşer, bellek sabit kalır). Ölçek tarafında ise LIDAR/nokta-bulutu (point cloud) gibi **milyonlarca küçük nokta nesnesi** işliyorsan, `__slots__` ile örnek başına `__dict__`'i kaldırmak toplamda yüzlerce MB tasarruf ettirir. Gerçek-zaman kontrol döngüsünde ekstra bir ince nokta: cyclic GC'nin tarama duraksaması çevrim süresini bozabilir; kritik bölümde `gc.disable()`/`gc.enable()` ile bilinçli yönetmek senior refleksidir.
+</Callout>
 
 ## 📝 Özet
 - Python belleği **reference counting** (sayaç 0 → anında sil) + **cyclic GC** (döngüleri temizle) ile yönetir.

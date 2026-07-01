@@ -51,6 +51,20 @@ Bir sürümü bir anda kapatamazsın. Süreç:
 **Erken ve aşırı versiyonlama tuzağı:** Her küçük değişiklik için yeni sürüm açma — `v7`'ye gelirsen yedi kopyayı bakım yükü altında ezilirsin. Çoğu değişikliği **uyumlu** (additive) tasarla; sürüm bumpını gerçekten **kırıcı** bir değişiklik gerektiğinde sakla.
 </Callout>
 
+### Hoşgörülü okuyucu (tolerant reader) ilkesi
+Geriye uyumluluğun iki tarafı vardır ve ikisi de rol oynar. Sunucu tarafı: var olan alanları **koru**, yeni alanları yalnızca **ekle**. İstemci tarafı: yanıtta **bilmediğin alanları görmezden gel**, çünkü sunucu yarın yeni bir alan ekleyebilir. Buna **hoşgörülü okuyucu** denir — "beklemediğim bir alan geldi diye çökmem". Bir istemci `{"ad": "Ayse"}` beklerken `{"ad": "Ayse", "rozet": "altin"}` gelince patlıyorsa, o istemci kırılgandır; sunucu hiçbir kural çiğnememiştir. Sağlam bir ekosistem, iki tarafın da bu disipline uymasıyla ayakta durur.
+
+### Genişlet-daralt (expand/contract) göçü
+Kırıcı bir alanı bile çoğu zaman **sürüm bumpı yapmadan** taşıyabilirsin — iki fazlı bir dansla. Bir alanın adını `isim`'den `ad`'a çevirmek istiyorsun:
+1. **Genişlet:** Yeni `ad` alanını **ekle**, ama eski `isim`'i de doldurmaya devam et. İki alan bir süre **paralel** yaşar. Kimse kırılmaz.
+2. **Geçiş:** İstemciler yavaşça `ad`'a taşınır (dokümana yaz, `isim` için `Deprecation` sinyali ver).
+3. **Daralt:** Yeterli süre geçince eski `isim` kaldırılır. İşte bu son adım kırıcıdır ve **ancak** kimse kullanmadığında güvenlidir.
+
+Bu desen, "büyük patlama" göçünün riskini küçük, geri alınabilir adımlara böler.
+
+### Sürüm numaralandırma sezgisi (SemVer)
+Kütüphane dünyasından tanıdık **SemVer** (`MAJOR.MINOR.PATCH`) mantığı API'lere de sezgi verir: **kırıcı** değişiklik MAJOR'ı (`v1`→`v2`) artırır; **uyumlu ekleme** MINOR'dur (aynı sürüm içinde); hata düzeltmesi PATCH. URL'deki `/v2` genelde yalnızca **MAJOR**'ı taşır — çünkü uyumlu eklemeler zaten istemciyi kırmadığı için ayrı bir URL gerektirmez.
+
 ## 📄 Statik Örnek (üç yöntem)
 
 ```http
@@ -101,6 +115,8 @@ for d in ["opsiyonel_alan_ekle", "alan_kaldir", "yeni_endpoint", "tip_degistir"]
 2. `kirici_mi`, değişiklik türüne bakar: **ekleme** uyumlu, **kaldırma/yeniden adlandırma/tip değiştirme** kırıcı.
 3. Kırıcı bir değişiklik tespit edilirse → yeni sürüm (`/v2`) gerekir; uyumlu ise mevcut sürümde yapılabilir.
 
+`surum_coz`'daki **varsayılan `1`** kararı önemli bir tasarım seçimidir: sürüm belirtmeyen eski istemciler otomatik olarak en eski (v1) davranışı alır — sessizce v2'ye "terfi ettirilip" kırılmazlar. Kontrolü de katmanlı yaz: önce "parça var mı?", sonra "`v` ile mi başlıyor?", sonra "kalanı sayı mı?" (`[1:].isdigit()`). Bu üçü olmadan `/version/users` gibi bir yol yanlışlıkla sürüm sanılabilir. `kirici_mi` ise özünde bir **beyaz/kara liste** kararıdır: bilinen kırıcı türleri bir kümede tutar. Gerçek hayatta bu karar bir insana kalır ama bir kod incelemesi (CI) sırasında şema karşılaştırma araçları (ör. OpenAPI diff) bu tür "kaldırıldı/yeniden adlandırıldı" değişikliklerini otomatik yakalayıp uyarı verir — kırıcılığı gözle aramak yerine **otomatikleştirmek** senior refleksidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -121,6 +137,10 @@ for d in ["opsiyonel_alan_ekle", "alan_kaldir", "yeni_endpoint", "tip_degistir"]
   hintOnFail={`parcalar = [p for p in yol.split("/") if p]  /  if parcalar and parcalar[0].startswith("v") and parcalar[0][1:].isdigit(): return int(parcalar[0][1:])  /  return 1`}
   solution={`def surum_coz(yol):\n    parcalar = [p for p in yol.split("/") if p]\n    if parcalar and parcalar[0].startswith("v") and parcalar[0][1:].isdigit():\n        return int(parcalar[0][1:])\n    return 1\n\nprint(surum_coz("/v3/x"))\nprint(surum_coz("/users"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sahaya dağıttığın binlerce gömülü cihazın firmware'i, bulut API'nle konuşur. Bu cihazları hepsini birden güncelleyemezsin — OTA (over-the-air) güncelleme dalga dalga yayılır, bazı düğümler aylarca eski firmware'de kalır. İşte API versiyonlama tam bu sorunun çözümüdür: yeni cihazlar `/v2/telemetri`'ye yazarken, eski firmware `/v1/telemetri`'de yaşamaya devam eder; sunucu ikisini **paralel** destekler. Kritik nokta hoşgörülü okuyucu ilkesidir: firmware'i, yanıta yeni bir alan eklendiğinde çökmeyecek şekilde yaz (bilmediğin alanı atla) — çünkü bir kez sahaya çıkmış cihazın parser'ını düzeltmek neredeyse imkânsızdır. Bir protokol alanını kaldırmak istediğinde genişlet-daralt dansını kullan: yeni alanı ekle, eskiyi bir süre doldurmaya devam et, tüm filo OTA ile geçtikten **sonra** eskiyi kaldır. Ve bir sürümü kapatırken (`Sunset`), sahadaki en yavaş güncellenen cihaza bile taşınma süresi tanı — aksi halde bir gecede yüzlerce düğüm sessizce çevrimdışı olur.
+</Callout>
 
 ## 📝 Özet
 - **Yöntemler:** URL yolu (`/v2`, en yaygın), sorgu parametresi, özel header, media type. Çoğunlukla URL yolu seçilir.

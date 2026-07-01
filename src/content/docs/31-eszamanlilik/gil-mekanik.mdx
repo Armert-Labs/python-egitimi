@@ -43,6 +43,12 @@ Bir de GIL'i **tamamen aşmanın** yolları:
 Sezgisel kural: **"Python bytecode'u mu çalıştırıyorum, yoksa bekliyor/havale mi ediyorum?"** Saf Python döngüsü → GIL tutulur, paralellik yok. Beklemek (I/O) veya C'ye havale (NumPy) → GIL boşta, başka thread çalışabilir.
 </Callout>
 
+**"GIL'i bırakmak" tam olarak ne demek?** C seviyesinde bir uzantı, uzun işine başlamadan önce `Py_BEGIN_ALLOW_THREADS` makrosunu çağırır: bu, "ben bir süre Python nesnelerine dokunmayacağım, kilidi alın" demektir. İşi bitince `Py_END_ALLOW_THREADS` ile GIL'i geri ister. Yani GIL'in bırakılması otomatik bir sihir değil, kütüphane yazarının *bilinçli kararıdır*. Bu yüzden "C ile yazılmış olmak" tek başına yetmez; kütüphanenin bu makroları doğru yerlere yerleştirmiş olması gerekir.
+
+**Switch interval neden zaman-temelli?** Eski CPython (3.1 ve öncesi) GIL'i her belli sayıda *bytecode* sonrası bırakırdı; ama bir bytecode bazen çok kısa bazen çok uzun sürdüğünden bu adaletsizdi. Python 3.2 ile kural **zaman-temelli** oldu: "en fazla ~5 ms tut, sonra isteyen olursa bırak." Bu sayede tek bir uzun işlem bile diğer thread'leri aç bırakmaz.
+
+**Kenar durum — GIL kavgası (convoy):** CPU-bound iki thread arasında GIL sürekli el değiştirirken, bir thread kilidi bırakır, hemen geri almak ister ama diğeri kapar. Bu "kim önce alacak" kavgası, bazı sürümlerde saf sıralı çalışmadan bile *daha yavaş* sonuç doğurabilir. Yani "2 thread açtım, en kötü ihtimalle yavaşlamaz" varsayımı bile CPU-bound işte her zaman doğru değildir — geçiş ve kilit-yarışı ek yükü işi geriletebilir.
+
 ## ▶️ Canlı Örnek
 
 GIL'in "ne sıklıkla el değiştirebileceğini" belirleyen switch interval'i tarayıcıda okuyabiliriz:
@@ -125,6 +131,8 @@ interp.exec("toplam = sum(i*i for i in range(10_000_000)); print('bitti', toplam
 3. **I/O / bekleme:** `sleep`, ağ, disk, kilit beklerken GIL bırakılır → I/O-bound thread'ler örtüşür ve hızlanır.
 4. **C-extension:** NumPy/Pandas/hashlib gibi kütüphaneler ağır işi C'de yaparken GIL'i bırakır → bu işler thread'lerle paralelleşebilir.
 5. **Tam aşma:** Saf Python CPU-bound paralellik için `multiprocessing`, ya da yeni **subinterpreter** (PEP 734) / **free-threading** derlemesi.
+6. **"Bırakır" bilinçli bir çağrıdır:** C uzantısı `Py_BEGIN_ALLOW_THREADS` ile kilidi bırakır. Bu makroyu koymamış bir C kütüphanesi, C'de koşsa bile GIL'i tutmaya devam eder — o yüzden her C wrapper'ı paralellik vaat etmez, her birini ayrı değerlendir.
+7. **Ölçerek doğrula:** Bir işin gerçekten thread'lerle hızlanıp hızlanmadığını tahmin etme; sıralı ve thread'li süreleri yerelde ölç. Hızlanma yoksa iş büyük olasılıkla saf Python CPU-bound'dur ve `multiprocessing` gerekir.
 
 ## ⚠️ Sık Hatalar
 
@@ -150,6 +158,10 @@ interp.exec("toplam = sum(i*i for i in range(10_000_000)); print('bitti', toplam
   hintOnFail={`serbest = [ad for ad, kategori in islemler if kategori in ("io", "c_ext")]`}
   solution={`islemler = [\n    ("dosya_oku", "io"),\n    ("numpy_carp", "c_ext"),\n    ("python_dongu", "saf_python"),\n    ("ag_istegi", "io"),\n    ("liste_sirala", "saf_python"),\n]\nserbest = [ad for ad, kategori in islemler if kategori in ("io", "c_ext")]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir görüntü işleme boru hattı düşün — robotun kamerasından gelen kareleri OpenCV/NumPy ile filtreliyorsun (Gaussian blur, kenar tespiti). Bu ağır iş C katmanında koştuğu ve orada **GIL bırakıldığı** için, bir thread kareyi işlerken *başka bir thread* aynı anda seri porttan (UART) enkoder/IMU verisi okuyabilir — I/O beklemesi de GIL'i bıraktığından ikisi gerçekten örtüşür. Yani "kamera işleme" ile "sensör okuma" thread'leri Python'da bile birbirini bloklamaz. Ama aynı filtreyi saf Python `for` döngüsüyle piksel piksel yazarsan GIL tutulur: sensör okuma thread'in aç kalır, IMU örnekleri gecikir, kontrol döngün bozulur. Ders: gömülü/robotik Python'da ağır sinyal işlemeyi **daima vektörleştirilmiş C katmanına** (NumPy/OpenCV) bırak — hem hızlıdır hem de GIL'i bırakıp diğer gerçek-zamanlı görevlere nefes aldırır.
+</Callout>
 
 ## 📝 Özet
 - GIL üç durumda **bırakılır:** (1) switch interval ile ~5 ms'de bir, (2) I/O / bekleme sırasında, (3) C-extension ağır iş yaparken.

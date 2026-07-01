@@ -33,6 +33,16 @@ Python'un yerleşik `json` modülü iki yöne çeviri yapar:
 
 Bunu hatırlamanın kolay yolu: sondaki **`s` = string** (metin). `dumps` = metne dök, `loads` = metinden yükle.
 
+### JSON'un taşıyabildikleri — ve taşıyamadıkları
+JSON'un dünyası küçüktür: yalnızca **nesne** (object → Python sözlüğü), **dizi** (array → liste), **metin**, **sayı**, **true/false** ve **null**. Bu kadar. İç içe geçebilirler (bir listenin içinde sözlükler, onların içinde listeler) ve gerçek API'ler tam da böyle **derin** yapılar taşır. Ama JSON'un taşı**ya**madıkları da öğreticidir:
+- **Tarih/saat yoktur.** Bir `datetime` doğrudan JSON'a girmez; onu metne çevirirsin (genelde ISO 8601: `"2026-07-01T14:30:00Z"`).
+- **Demet (tuple) yoktur.** `json.dumps((1, 2))` bir **diziye** (`[1, 2]`) dönüşür; geri okuduğunda demet değil, **liste** alırsın. Yani `loads(dumps(x)) == x` her zaman doğru değildir.
+- **Sözlük anahtarları her zaman metindir.** `json.dumps({1: "a"})` anahtarı `"1"` yapar; geri okuduğunda `1` (int) değil `"1"` (str) gelir.
+- **Yorum satırı yoktur** ve fonksiyon/nesne gibi Python'a özgü şeyler serileştirilemez (`TypeError` verir).
+
+### Sayı hassasiyeti tuzağı
+JSON sayıları ayrımsızdır (int/float ayrı değil). Çok büyük tam sayılar ya da hassas ondalıklar (örn. para) JavaScript tarafında **kayan nokta** hatasına düşebilir. Bu yüzden para, kimlik numarası gibi kritik sayıları çoğu API bilinçli olarak **metin** (`"19.90"`) taşır. "Neden fiyat string?" sorusunun cevabı budur.
+
 ## 📄 Canlı Örnek (json modülü tarayıcıda çalışır)
 
 `json` modülü saf Python olduğu için tarayıcıda **gerçekten çalışır**. Bir sözlüğü metne çevirip geri okuyalım:
@@ -117,6 +127,8 @@ Sonra yukarıdaki kodu bir `.py` dosyasına yaz ve çalıştır. Ücretsiz denem
 3. **loads:** Karşı taraf metni → Python sözlüğüne çevirir, alanlara `["ad"]` ile erişir.
 4. **status_code:** Çeviriden önce her zaman durum koduna bak — 200 değilse veri eksik/hatalı olabilir.
 
+Bu döngünün gizli inceliği **kayıpsızlık** varsayımıdır. İlk `PyCell` örneğinde `aktif: True` gönderdik, JSON'da `true` oldu, geri okuduğumuzda yine `True` döndü — bu tür çevrim güvenlidir. Ama demet/tarih gibi JSON'da doğrudan karşılığı olmayan tipler gönderirsen, geri geldiğinde **başka** bir tip alırsın (demet → liste). Kural: gönderdiğin şeyle geri aldığın şey **birebir aynı olmayabilir**; yalnızca JSON'un altı tipine sadık kalırsan roundtrip güvenlidir. Bir de sıra: gerçek `requests` akışında önce `status_code` kontrol edilir, *sonra* `.json()` çağrılır — çünkü hata yanıtlarının gövdesi hiç JSON olmayabilir (bir HTML hata sayfası gelirse `.json()` çöker).
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -137,6 +149,10 @@ Sonra yukarıdaki kodu bir `.py` dosyasına yaz ve çalıştır. Ücretsiz denem
   hintOnFail={`cikti = json.dumps(veri, indent=2, ensure_ascii=False)`}
   solution={`import json\n\nveri = {"ad": "Çağla", "puan": 95}\ncikti = json.dumps(veri, indent=2, ensure_ascii=False)\nprint(cikti)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot ile web tabanlı kontrol paneli arasında **rosbridge** JSON mesajları taşır; bir ESP32 sensör düğümü, ölçümlerini `{"imu": {"ax": 0.02, "ay": 9.79}, "ts": "2026-07-01T14:30:00Z"}` gibi bir JSON gövdesiyle buluta POST eder. Burada bu dersin ince noktaları doğrudan işine yarar: zaman damgasını (`ts`) JSON tarih taşımadığı için **metne** çevirmen gerekir; IMU ivmelerini float gönderirsin ama kritik bir kalibrasyon katsayısını hassasiyet kaybına karşı **metin** tutabilirsin. Bir de gömülü kısıt: JSON insan-okur ama **hantaldır** — dar bantlı bir seri/LoRa hatta saniyede yüzlerce örnek gönderen bir düğümde JSON yerine ikili biçimler (CBOR, MessagePack, Protobuf) tercih edilir. Yani JSON'u "ne zaman **kullanmalı**, ne zaman **kullanmamalı**" kararı, tam da bant genişliği ve zamanlama kısıtı olan mekatronik sistemlerde kritikleşir.
+</Callout>
 
 ## 📝 Özet
 - **JSON:** verinin internette taşınan ortak metin biçimi (Python sözlüğüne benzer ama çift tırnak, `true`/`false`/`null`).

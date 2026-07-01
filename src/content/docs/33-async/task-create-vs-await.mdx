@@ -50,6 +50,10 @@ sonuc_a = await gorev_a                      # ikisi zaten paralel bekliyordu
 sonuc_b = await gorev_b
 ```
 
+**Neden `await gorev_a` sıralı yapmıyor?** Çünkü `create_task` çağrıldığı anda görev **zaten çalışmaya başlamıştır**; `await gorev_a` yazdığında A çoktan `sleep`'e girmiş, belki bitmek üzeredir. Buradaki `await`, "başlat" değil, "başlamış olanın sonucunu topla" anlamındadır. Kritik olan **sıra**dır: önce iki `create_task` (ikisini de ateşle), sonra iki `await` (ikisinin sonucunu topla). Eğer `create_task(indir("A"))` ile `create_task(indir("B"))` arasına bir `await` sıkıştırırsan eşzamanlılık bozulur.
+
+**Task'in bir yaşam döngüsü vardır:** oluşturulur (pending) → çalışır → biter (done; sonuçlu ya da hatalı) ya da iptal edilir (cancelled). `gorev.done()` ile bitip bitmediğini, `gorev.result()` ile sonucunu (bitmişse), `gorev.cancel()` ile iptal isteğini yönetirsin. Kenar durum: henüz bitmemiş bir Task'ta `result()` çağırmak `InvalidStateError` verir — önce `await` et ya da `done()` ile kontrol et.
+
 <Callout type="ipucu">
 **`gather` ile ilişki.** `asyncio.gather(...)` aslında sana coroutine'leri verince onları senin yerine `Task`'e çevirip aynı anda başlatır. `create_task` ise **tek tek, elle** kontrol istediğinde (görevi saklamak, ayrı ayrı iptal etmek, ilerlemesini izlemek) kullanılır.
 </Callout>
@@ -132,6 +136,8 @@ Sıralı ~2 sn, eşzamanlı ~1 sn çıktığını kendi gözünle göreceksin.
 5. `await a` ve `await b` → görevler zaten paralel koştuğu için toplam süre ~1 sn olur.
 6. Bloklayan bir iş varsa `await asyncio.to_thread(fn, ...)` ile thread'e ver; event loop kilitlenmez.
 
+Perde arkasında fark şudur: 2. adımda (sıralı) A'nın Task'ı `await` anında oluşur ve hemen beklenir; B'nin Task'ı ancak A bittikten sonra doğar. 3-4. adımda (eşzamanlı) iki Task da **önce** doğar, ikisi de aynı anda `sleep`'e girer, ondan sonra beklenir. Yani belirleyici olan Task'ların **ne zaman oluşturulduğudur**, `await`'in kendisi değil.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -158,6 +164,10 @@ Sıralı (`await await`) ile eşzamanlı (`create_task`) arasındaki süre fark�
   hintOnFail={`if not sureler: return 0 ; sonra mod 'sirali' ise return sum(sureler), degilse return max(sureler).`}
   solution={`def toplam_sure(sureler, mod):\n    if not sureler:\n        return 0\n    if mod == "sirali":\n        return sum(sureler)\n    return max(sureler)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robot yazılımında sık karşılaşılan iki kalıp tam buradadır. Birincisi: `pyserial` ile bir seri porttan okuma **engelleyicidir** (veri gelene kadar bloklar); bunu doğrudan async döngüne koyarsan tüm sistem donar. Çözüm `await asyncio.to_thread(ser.readline)` — okuma ayrı bir thread'de beklerken event loop motor komutlarını sürmeye devam eder. İkincisi: bir **telemetri/heartbeat** görevini `asyncio.create_task(telemetri_gonder())` ile arka planda başlatıp ana görevini (sensör-karar döngüsü) hiç bekletmeden sürdürebilirsin — tıpkı "ocağa koyup ilgilenmeye devam etmek" gibi. Ama dersteki uyarıyı unutma: `create_task`'in dönüşünü bir değişkende **sakla**, yoksa çöp toplayıcı görevi ortadan kaldırır ve telemetrin sessizce susar. Kapanışta bu arka plan görevlerini `cancel()` edip beklemek de robotu güvenli durdurmanın parçasıdır.
+</Callout>
 
 ## 📝 Özet
 - **Coroutine** = tarif (çalışmaz), **Task** = ocağa konmuş coroutine (çalışır), **Future** = sonuç kabı; `Task`, `Future`'ın alt sınıfıdır.

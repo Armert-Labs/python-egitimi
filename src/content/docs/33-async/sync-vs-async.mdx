@@ -38,6 +38,12 @@ Karar tablosu:
 | Büyük matematik / sıralama | Senkron veya `multiprocessing` |
 | Basit script, tek iş | **Senkron** - async gereksiz |
 
+**Neden CPU-bound işte async çuvallar?** Async'in tüm hilesi `await` noktalarında sıra değiştirmektir. Saf hesap (büyük döngü, matris çarpımı) içinde hiç `await` yoktur; event loop araya giremez, o tek iş bitene kadar diğer her şey donar. Üstelik CPython'da **GIL** (Global Interpreter Lock) yüzünden thread'ler bile aynı anda Python bytecode çalıştıramaz — gerçek CPU paralelliği için `multiprocessing` (ayrı süreçler) gerekir.
+
+**Bekleme "gizli" olabilir.** Bir işin I/O-bound olup olmadığına bakarken sadece `requests.get`'e değil; veritabanı sürücüsüne, dosya okumaya, hatta DNS çözümlemesine de dikkat et. Bunların çoğu senkron kütüphanelerde **engelleyicidir**. Bir I/O işini `async def` içine koyman onu otomatik async yapmaz — çağırdığın kütüphane de async olmalı (`asyncpg`, `aiofiles`, `httpx`). Senkron bir sürücüyü async fonksiyonda çağırırsan kazanç sıfır, hatta event loop kilitlenir.
+
+**Ölçmeden karar verme.** "Yavaş" hissi yanıltıcıdır. Önce senkron yaz, `time.perf_counter`/`timeit` ile ölç; darboğaz gerçekten **beklemeyse** async'e geç, hesaplamaysa `multiprocessing`/`numpy` düşün.
+
 <Callout type="uyari">
 **"Her şeyi async yap" antipattern'i.** Async, kodu otomatik hızlandıran sihir değildir. Tek bir iş yapan, hiç beklemesi olmayan bir fonksiyonu `async def` yapmak: (1) hiç hız kazandırmaz, (2) çağıran her yere `await` eklemeni zorlar, (3) hata ayıklamayı zorlaştırır. **Bekleme yoksa async yazma.** Gerek olmadıkça en sade, senkron çözümü seç.
 </Callout>
@@ -112,6 +118,8 @@ uv run python sayfa.py
 5. **CPU-bound** bir işse → async değil; `multiprocessing` ile gerçek paralellik kullan.
 6. Şüphedeysen **önce senkron yaz**, ölç (`time`/`timeit`), gerçekten yavaşsa async'e geç.
 
+Pratik bir eşik: kabaca "aynı anda **ondan fazla** bağımsız bekleme mi var?" sorusuna evet diyorsan async ciddi kazanç verir. İki-üç istek için senkron kod hem daha okunur hem hata ayıklaması kolaydır. Ayrıca async'i **her yere yayma**: yalnızca I/O sınırındaki fonksiyonlar `async def` olsun; saf hesap yapan yardımcılar sade senkron kalsın, gerektiğinde `to_thread` ile çağrılsın.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -134,6 +142,10 @@ uv run python sayfa.py
   hintOnFail={`if is_turu == "io" and istek_sayisi > 1: return "async" ; return "senkron"`}
   solution={`def async_gerek(is_turu, istek_sayisi):\n    if is_turu == "io" and istek_sayisi > 1:\n        return "async"\n    return "senkron"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** "Async mı senkron mu?" kararı gömülü/robotik sistemde iş tipine göre nettir. Bir **PID kontrol döngüsü** (hata hesabı, türev/integral terimleri, motora PWM yazma) saf hesaptır ve **kesin zamanlamalıdır**: her 1 ms'de bir, deterministik olarak koşmalı. Buraya async koymak yanlıştır — `await` noktaları jitter (zamanlama sapması) getirir, üstelik bekleme yoktur ki kazanç olsun; bu döngü ya sıkı senkron bir `while` ya da bir RTOS görevidir. Buna karşılık **10 kablosuz sensör düğümünden** telemetri toplamak, bir MQTT broker'dan komut dinlemek ya da birden çok seri porttan (UART) veri okumak I/O-bound'dur: çoğu zaman cevabı **beklersin**, işte async orada parlar. Kaba kural: **kontrol/filtre = senkron veya ayrı süreç; ağ/haberleşme/çok sayıda cihaz = async.** İkisini karıştırmak — kontrol döngüsünü async'e sokmak — gömülü sistemde en pahalı hatalardan biridir.
+</Callout>
 
 ## 📝 Özet
 - Async kazancı yalnızca **çok sayıda bekleme (I/O)** olduğunda gelir; CPU-bound işte fayda etmez.

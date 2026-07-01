@@ -134,6 +134,11 @@ print("Chunk ile: sadece", len(parcalar), "pickle çağrısı -> çok daha az ek
 4. **shared_memory kararı:** Görüntüler çok büyükse, argümanla göndermek her birini kopyalar. `shared_memory`'ye koyup işçiye sadece **adını** gönderirsin → kopyasız.
 5. **Temizlik:** `shm.close()` + `shm.unlink()` ile ortak belleği serbest bırak; yoksa bellek sızar.
 6. **`__main__` koruması:** Süreçler dosyayı import edeceği için zorunlu.
+7. **Chunk boyutu bir denge (derinlik):** Çok büyük chunk (örn. hepsini tek parça) → yük dengesiz dağılır, bir işçi biterken diğerleri boş kalır. Çok küçük chunk (her görüntü ayrı) → pickle/gönderim ek yükü hesabı gölgede bırakır. İyi başlangıç: `görüntü_sayısı / işçi_sayısı` civarı; işler eşit süreliyse bu dengeyi tutturur.
+8. **Kenar durum — eşit olmayan iş süreleri:** Görüntüler farklı boyuttaysa (kimi 4K, kimi küçük), sabit chunk kötü dengelenir. Bu durumda daha küçük chunk + `Pool.imap`/`imap_unordered` ile işçiler bittikçe yeni parça çeker (dinamik dengeleme) — boş oturan çekirdek kalmaz.
+9. **Kenar durum — sonucun kopyası:** Girdiyi `shared_memory` ile kopyasız paylaşsan bile, işçinin *ürettiği* gri görüntü `Pool.map` ile ana sürece geri **pickle'lanır**. Çıktı da büyükse, sonucu da ortak belleğe yazıp (her işçi kendi dilimine) ana süreçte oradan okumak gerekir; yoksa kazancın yarısını geri kopyalamada kaybedersin.
+10. **Kenar durum — `imap` ile bellek:** `map` tüm sonuçları belleğe toplar; milyonlarca görüntüde bu patlar. `imap`/`imap_unordered` sonuçları *akış hâlinde* verir, işleyip attıkça belleği düşük tutarsın.
+11. **Kenar durum — deterministik dtype:** `(img @ agirlik).astype(np.uint8)` taşmayı (overflow) sessizce keser. Görüntü boru hatlarında dtype ve değer aralığını bilinçli seç; `uint8` dışına çıkan ara hesapları önce `float`'ta yapıp sonra güvenle geri dönüştür.
 
 ## ⚠️ Sık Hatalar
 
@@ -154,6 +159,10 @@ print("Chunk ile: sadece", len(parcalar), "pickle çağrısı -> çok daha az ek
 - [ ] İşçi sayısı `os.cpu_count()` ile uyumlu mu?
 - [ ] Tüm süreç başlatan kod `if __name__ == "__main__":` içinde mi?
 - [ ] Süre ölçülüp gerçekten hızlandığı doğrulandı mı?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu proje, robotik/gömülü görü hatlarının offline toplu işleme katmanıdır. Somut örnek: bir tarım/inceleme dronu bir uçuşta binlerce hava fotoğrafı toplar; yere indikten sonra hepsine aynı CPU-bound filtreleri (gri tonlama, NDVI/vejetasyon indeksi, kenar bulma, ortho-düzeltme) uygulaman gerekir. Ya da bir üretim bandında kameranın yakaladığı parça görüntülerinde toplu kusur tespiti. Her görüntü bağımsız işlendiği için "utanç verici derecede paralel" (embarrassingly parallel) bir iştir; `multiprocessing.Pool` ile çekirdeklere dağıtmak neredeyse doğrusal hızlanma verir. Üç senior kararı burada donanım gerçekleriyle buluşur: (1) **CPU-bound → process** (thread GIL'e takılır); (2) yüksek çözünürlüklü kareler büyük dizilerdir → argümanla kopyalamak yerine **`shared_memory`** ile kopyasız paylaş, aksi hâlde IPC hesaptan uzun sürer; (3) **chunk'lama** ile pickle çağrı sayısını düşür. Gömülü not: bu ağır toplu işlem robotun gerçek-zaman kontrol döngüsünde **değil**, uçuş/görev sonrası bir iş istasyonunda veya güçlü bir kenar (edge) bilgisayarda yapılır; Raspberry Pi sınıfı bir kartta işçi sayısını `os.cpu_count()` ile sınırlı tutmak, ısınma ve bağlam değişimi maliyeti yüzünden şarttır.
+</Callout>
 
 ## 📝 Özet
 - Görüntü işleme **CPU-bound**'dur → `multiprocessing` ile çekirdeklere dağıtılır (thread fayda etmez).

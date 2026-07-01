@@ -40,6 +40,12 @@ Bir programda 4 thread başlatsan bile, CPython her an bu thread'lerden yalnız 
 Püf nokta: Bir thread internetten veri beklerken (I/O) veya `time.sleep` ile uyurken **GIL'i bırakır**. O yüzden GIL, bekleme ağırlıklı işlerde sorun olmaz; thread'ler beklerken sıra ötekilere geçer. GIL asıl, çekirdeği sürekli meşgul eden **hesap** işlerinde paralelliği öldürür.
 </Callout>
 
+**Neden ince taneli kilitler yerine tek dev kilit?** Teoride her nesneye ayrı küçük kilit koyup thread'leri gerçekten paralelleştirebilirdik. Ama CPython her nesne için sürekli *referans sayısı* (kaç yerden gösteriliyor) tutar ve bu sayaç saniyede milyonlarca kez değişir. Her değişimi ayrı kilitle korumak, tek-thread'li kodu bile felç edecek kadar yavaşlatırdı. Tek büyük kilit (GIL), tek-thread'li programları hızlı tutan pragmatik bir seçimdir — ki Python kodunun ezici çoğunluğu tek-thread'lidir.
+
+**GIL bir *dil* kuralı değil, *CPython* detayıdır.** Python dilinin tanımında "GIL olmalı" yazmaz. Jython (JVM) ve IronPython (.NET) gibi başka yorumlayıcılarda GIL yoktur; onlar alttaki platformun thread modelini kullanır. Yani GIL, "Python böyledir" değil, "CPython böyle yapmayı seçti" meselesidir.
+
+**Kenar durum — GIL bir işlemi bölünmez yapmaz.** Yaygın yanılgı: "GIL var, o hâlde `sayac += 1` thread-güvenlidir." Yanlış. `sayac += 1` aslında birkaç bytecode'dur (oku, ekle, yaz) ve GIL bu adımların *arasında* el değiştirebilir. Yani GIL paralelliği engeller ama race condition'ı engellemez — ikisi bambaşka konulardır (race condition'ı ayrı bir derste göreceksin).
+
 ## 🧩 Örnek
 
 GIL'in etkisini görmek için CPU-bound bir işi (saf hesap) tek thread ve "çok thread" ile çalıştırmayı düşünelim. Aşağıdaki kod **tarayıcıda gerçek paralel çalışmaz** (Pyodide'de gerçek thread yoktur), bu yüzden statik gösterilmiştir — yerel makinende `uv run python` ile çalıştırırsan GIL'in etkisini ölçebilirsin:
@@ -102,6 +108,8 @@ print("Bir dilimde aynı anda calisan thread sayisi:", 1)`} />
 3. **CPU-bound** işte thread sürekli hesap yapar, GIL'i çok seyrek bırakır. İkinci thread bekler → paralellik yok, hız kazancı yok.
 4. **I/O-bound** işte thread, internet/disk beklerken GIL'i *bırakır*. Beklenen sürede başka thread çalışır → bekleme süreleri örtüşür, hız kazancı **var**.
 5. Gerçek paralel hesap istiyorsan thread değil **`multiprocessing`** kullan: her süreç (process) kendi yorumlayıcısına ve kendi GIL'ine sahiptir, çekirdekler gerçekten paralel çalışır.
+6. **GIL ≠ güvenlik kilidi.** GIL bir anda tek thread'in bytecode çalıştırmasını sağlar ama `sayac += 1` gibi çok-bytecode'lu işlemleri bölünmez yapmaz. Paylaşılan veriyi hâlâ kendin `Lock` ile korumalısın.
+7. **GIL bir CPython detayıdır.** Kodun taşınabilir olsun istiyorsan "GIL zaten korur" varsayımına yaslanma; başka yorumlayıcılarda (veya free-threading derlemesinde) bu garanti yoktur.
 
 ## ⚠️ Sık Hatalar
 
@@ -127,6 +135,10 @@ print("Bir dilimde aynı anda calisan thread sayisi:", 1)`} />
   hintOnFail={`gil_engelli = [ad for ad, tur in gorevler if tur == "cpu"]`}
   solution={`gorevler = [\n    ("video_kodla", "cpu"),\n    ("sayfa_indir", "io"),\n    ("sifre_kir", "cpu"),\n    ("dosya_oku", "io"),\n]\ngil_engelli = [ad for ad, tur in gorevler if tur == "cpu"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolu için hem 1 kHz'lik bir **PID kontrol döngüsü** çalıştırdığını hem de arka planda ağır bir **ters kinematik / yörünge optimizasyonu** (saf Python, CPU-bound) yaptığını düşün. Optimizasyonu "kontrol döngüsü akıcı kalsın" diye ayrı bir `threading.Thread`'e koymak sezgisel görünür — ama GIL yüzünden işe yaramaz: optimizasyon thread'i GIL'i tutunca kontrol döngün Python bytecode çalıştıramaz, döngü periyodun 1 ms'lik hedefinden milisaniyelerce sapar (jitter) ve kol titrer. Doğru çözüm: ağır hesabı bir **ayrı sürece** (`multiprocessing`) taşı — kendi GIL'iyle başka bir çekirdekte koşar, kontrol döngünü hiç bloklamaz — ya da hesabı NumPy ile vektörleştirip GIL'i bıraktır. Gerçek-zamanlı gömülü bir sistemde bu ayrım, "kontrolüm neden takılıyor?" hatasının doğrudan cevabıdır.
+</Callout>
 
 ## 📝 Özet
 - **GIL** = aynı anda yalnız **bir** thread'in Python kodu çalıştırmasına izin veren tek kilit (tek konuşma çubuğu).

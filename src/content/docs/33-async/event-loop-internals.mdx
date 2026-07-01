@@ -38,6 +38,10 @@ Kritik sonuçlar:
 - **Tek bloklayan satır her şeyi durdurur.** `await` olmadan dönen uzun bir CPU döngüsü, loop'un kuyruğa dönmesini engeller; tüm diğer görevler donar.
 - **`asyncio.sleep(0)`** özel bir numaradır: hiç beklemeden loop'a "kontrolü bir an bırak" der; uzun bir döngüde araya koyarsan diğer görevler nefes alır.
 
+**İşbirlikçi (cooperative) zamanlama.** Event loop bir görevi **zorla** kesemez; görevin kendi isteğiyle (`await` ile) sırayı bırakmasını bekler. Bu yüzden buna "cooperative multitasking" denir — işletim sisteminin thread'leri istediği an kestiği "preemptive" modelin tam tersi. Avantajı: sıra değişimi yalnızca `await` noktalarında olduğu için, iki `await` arasındaki kod **kesintisiz** çalışır; kilit (lock) gerektirmeyen, yarış koşulu (race condition) çok daha az olan bir dünyadır. Dezavantajı: kötü davranan tek bir görev (uzun süre `await` etmeyen) tüm sistemi **aç bırakır** (starvation).
+
+**Zamanlayıcılar (timer) da selector'ın parçasıdır.** `asyncio.sleep(1)` bir soket değildir ama aynı mekanizmayı kullanır: loop, "1 sn sonra bu görevi hazır et" diye bir zamanlayıcı kaydı tutar. Her turda loop, hazır kuyruğu boşsa selector'a "en yakın zamanlayıcı ne zaman?" diye sorar ve tam o kadar uyur — ne fazla (görevi geciktirir) ne az (boşa CPU yakar).
+
 ```python
 # Event loop'un fikrini gosteren (gercek olmayan) sahte iskelet:
 hazir_kuyrugu = [...]          # calismaya hazir gorevler
@@ -84,6 +88,8 @@ Tek bir tur izleyelim: iki görev var, ikisi de `await asyncio.sleep(1)` yapıyo
 5. ~1 sn sonra zamanlayıcı **ikisini birden** hazır kuyruğuna geri koyar.
 6. Loop A'yı **resume** eder (sleep'ten sonrası çalışır), sonra B'yi resume eder. İkisi de aynı anda bittiği için toplam ~1 sn.
 
+Bu turda dikkat edilecek incelik 4. adımdır: hazır kuyruğu boşalınca loop **meşgul beklemeye (busy-wait) girmez** — yani "acaba hazır mı?" diye durmadan sormaz. Bunun yerine işletim sistemine "en yakın olaya kadar beni uyut" der ve CPU'yu tamamen serbest bırakır. Bir sunucu binlerce boşta bağlantıyı bu sayede neredeyse sıfır CPU ile tutabilir. `await` içermeyen bir CPU döngüsü ise bu 4. adıma **hiç ulaşamaz**, çünkü kontrol loop'a geri dönmez.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -106,6 +112,10 @@ Event loop'un kalbi **hazır kuyruğunu** seçmektir: bekleyen değil, **çalı�
   hintOnFail={`Liste kavrama (comprehension) kullan: return [ad for ad, durum in gorevler if durum == "hazir"]`}
   solution={`def hazir_kuyrugu(gorevler):\n    return [ad for ad, durum in gorevler if durum == "hazir"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kontrol yazılımını tek event loop üzerinde yürüttüğünü düşün: sensör okuma, komut alma ve durum yayınlama coroutine'leri sırayla nefes alıyor. Şimdi bunların arasına ağır bir **ters kinematik** çözümü ya da bir IMU sinyaline uygulanan büyük bir FFT koyduğunu hayal et — bu hesap `await` içermeden yüz milisaniye sürerse, event loop o süre boyunca **hiçbir** sensör okumasına ya da acil-durdurma komutuna dönemez; robot körleşir, gerçek-zaman son teslim tarihlerini (deadline) kaçırır. Bu, dersteki "await'siz uzun döngü = donmuş uygulama" kuralının fiziksel dünyadaki bedelidir. Çözüm aynen öğrendiğimizdir: ağır hesabı `run_in_executor`/`to_thread` ile ayrı thread'e taşı ya da döngüye `await asyncio.sleep(0)` serpiştir ki loop nefes alsın. Aynı şekilde, `await` noktası olmadan koşan bir görev `task.cancel()`'a **hemen** yanıt vermez — güvenlik açısından "durdur" dediğin motorun bir sonraki teslim noktasına kadar dönmeye devam etmesi demektir. Yüksek bağlantı sayılı bir telemetri/ROS köprüsü sunucusunda ise **uvloop** ile aynı kodun 2-4 kat hızlanması, sıkı zaman bütçeli sistemlerde belirgin fark yaratır (yalnızca Linux/macOS).
+</Callout>
 
 ## 📝 Özet
 - Event loop bir **`while` döngüsüdür**: hazır kuyruğundan görev alır, çalıştırır, `await`'te durdurur (suspend), I/O bitince devam ettirir (resume).

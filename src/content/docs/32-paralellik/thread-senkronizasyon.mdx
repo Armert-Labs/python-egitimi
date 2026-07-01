@@ -20,6 +20,8 @@ Birden çok thread aynı veriye (sayaç, liste, sözlük) dokunduğunda neden **
 ## 📖 Kavram
 İki thread aynı sayacı `sayac += 1` ile artırırsa sorun çıkar, çünkü bu **tek bir işlem değildir**: aslında üç adımdır → **OKU** (değeri al), **+1** (artır), **YAZ** (geri koy). Tam ortada işletim sistemi sırayı diğer thread'e verirse, ikisi de *eski* değeri okuyup yazar ve bir artış **kaybolur**. Buna **race condition** (yarış durumu) denir.
 
+Bu hataların en sinsi yanı: **kararsız (intermittent) olmalarıdır.** Kod çoğu zaman doğru çalışır; kayıp sadece scheduler tam o kritik anda araya girdiğinde olur. Yük artınca, farklı bir makinede ya da hafif bir zamanlama değişikliğinde birden ortaya çıkar. Bu yüzden "bende çalışıyordu" en tehlikeli cümledir — yarış hatası *bazen* çalışır. Korumamız gereken yere **kritik bölge (critical section)** deriz: paylaşılan veriye dokunan, aynı anda yalnızca tek thread'in girmesi gereken kod parçası. Kilidin tek görevi bu bölgeyi **bölünmez (atomik)** kılmaktır. "Atomik" = ya tamamen olur ya hiç olmaz; ortada kesilmez. `x += 1` atomik *değildir*; `with kilit: x += 1` ise pratikte atomik davranır.
+
 `threading` modülü bu yarışı önleyen araçları sunar:
 
 - **`Lock`** → en temel kilit. `acquire()` (kilitle) / `release()` (aç). Aynı anda tek thread içeri girer.
@@ -125,6 +127,10 @@ print("Lock kullansaydık T2, T1 işini bitirene kadar OKU yapamazdı.")`} />
 4. `queue.Queue` örneğinde üretici `put` ile iş koyar, tüketici `get` ile alır. Kuyruk boşsa `get` **bekler** (bloklar); yani elle "var mı?" diye yoklamana gerek kalmaz.
 5. `None` (sentinel = "bitti işareti") tüketiciye durmasını söyler. `task_done()` her alınan işin bittiğini kuyruğa bildirir.
 6. `Semaphore(3)` içeride bir sayaç tutar; her `acquire` 1 azaltır, 0'a inince yeni gelen bekler. Böylece eşzamanlı iş sayısını sınırlarsın.
+7. **Kilidi olabildiğince kısa tut:** Kritik bölgeyi dar tut — sadece paylaşılan veriye dokunan satırlar `with kilit:` içinde olsun. Ağır hesabı veya `sleep`'i kilidin *içinde* yaparsan diğer thread'leri boş yere beklettirir, paralellik avantajını yer bitirirsin. Önce hesapla, sonra sadece yazarken kilitle.
+8. **`RLock` bir sayaç tutar (kenar durum):** `RLock` aynı thread kaç kez `acquire` ettiyse o kadar kez `release` bekler. Üç kez girdiysen üç kez çıkmalısın; biri eksik kalırsa kilit açılmaz. İç içe kilit alan fonksiyon zincirlerinde bu yüzden `with` şart.
+9. **`Event` tek yönlüdür:** `set()` edilen bir `Event` `clear()` çağrılana dek "açık" kalır; sonradan `wait()` diyen thread hiç beklemez, hemen geçer. "Başlangıç sinyali" için ideal, ama tekrar tekrar sinyal için `Condition` daha uygundur.
+10. **Kuyruk neden liste değil?** `queue.Queue` boşken `get()` *bloklar* (bekler), doluyken `put` sıraya sokar ve tüm bunları kendi kilidiyle yapar. Düz `list` + `while len(l)==0` döngüsü hem CPU'yu yakar (busy-wait) hem de yarışa açıktır. Kuyruk, "bekle-ve-uyandır" mantığını bedavaya verir.
 
 ## ⚠️ Sık Hatalar
 
@@ -146,6 +152,10 @@ print("Lock kullansaydık T2, T1 işini bitirene kadar OKU yapamazdı.")`} />
   hintOnFail={`for x in ['a', 'b', 'c']:\n    q.put(x)\nislenen = []\nwhile not q.empty():\n    islenen.append(q.get())`}
   solution={`import queue\nq = queue.Queue()\nfor x in ['a', 'b', 'c']:\n    q.put(x)\nislenen = []\nwhile not q.empty():\n    islenen.append(q.get())`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotta bir thread lidar/enkoder verisini okuyup ortak bir `robot_durumu` sözlüğüne (poz, hız, batarya) yazar; başka bir thread aynı sözlüğü okuyup telemetriyi sunucuya gönderir. Yazma yarısına kadar okunan bir durum — yeni `x`, eski `y` — fiziksel olarak *hiç var olmamış bir konumdur*; kontrolcü buna göre karar verirse robot yalpalar. Çözüm: durum güncellemesini `with kilit:` içinde **atomik** yap; okuyucu ya tümüyle eski ya tümüyle yeni değeri görsün. Daha temizi: sensör thread'leri ölçümü bir `queue.Queue`'ya koysun, tek bir "durum yöneticisi" thread kuyruktan alıp durumu güncellesin (producer-consumer). Böylece paylaşılan duruma **tek yazar** dokunur, yarış baştan yok olur. Eşzamanlı donanım erişimini sınırlamak için de `Semaphore` işine yarar: örneğin aynı I2C hattına aynı anda en fazla bir işlemin girmesini garanti etmek gibi.
+</Callout>
 
 ## 📝 Özet
 - Birden çok thread aynı veriye dokununca **race condition** olur: `x += 1` aslında OKU+1+YAZ olduğu için araya başka thread girip güncelleme kaybolabilir.

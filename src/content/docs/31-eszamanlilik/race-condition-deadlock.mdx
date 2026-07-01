@@ -41,6 +41,14 @@ Kilit kullanınca da yeni tehlikeler doğar:
 Klasik deadlock reçetesi: **iki kilit, ters sıra.** İşçi-1 önce A'yı sonra B'yi alır; İşçi-2 önce B'yi sonra A'yı alır. İkisi ilk kilidini kaptıysa, ikinci kilit için sonsuza dek beklerler. Kaçınma yolu: **tüm işçiler kilitleri hep aynı sırada alsın** (ör. alfabetik).
 </Callout>
 
+**Race condition neden bu kadar sinsi?** Çünkü *deterministik değildir*: sonuç, thread'lerin o anki zamanlamasına bağlıdır ve zamanlama her çalıştırmada biraz farklıdır. Kod 1000 kez doğru çalışıp 1001'incide bozulabilir; hatta bir hata ayıklayıcı (debugger) eklediğinde zamanlama değişip hata *kaybolabilir* bile — bu yüzden bu tür hatalara "Heisenbug" denir. "Bende çalışıyor" bir race condition için hiçbir şey kanıtlamaz.
+
+**Atomiklik (atomicity) meselesi.** Bir işlemin "atomik" olması, *bölünmeden* tek parça bitmesi demektir. `sayac += 1` masum görünür ama üç adımdır: değeri **oku**, **1 ekle**, geri **yaz**. Thread tam bu üçlünün ortasında kesilirse iki thread aynı eski değeri okur ve bir artış kaybolur. Kritik bölge, "bölünürse bozulacak" adımlar dizisidir; onu atomik kılmanın yolu kilittir.
+
+**Deadlock'un dört koşulu (Coffman).** Bir kilitlenme oluşması için dört şart *aynı anda* sağlanmalıdır: (1) *karşılıklı dışlama* — kaynak paylaşılamaz, (2) *tut ve bekle* — bir kilidi tutarken başka kilit beklenir, (3) *ele geçirilemezlik* — kilit zorla alınamaz, (4) *döngüsel bekleme* — A, B'yi; B, A'yı bekler. Herhangi *birini* kırarsan deadlock imkânsızlaşır. "Kilitleri hep aynı sırada al" kuralı, tam olarak dördüncüyü (döngüsel beklemeyi) kırar.
+
+**Sıralamadan başka çareler.** Her zaman global bir kilit sırası kuramazsın. Alternatifler: kilidi süreyle iste (`acquire(timeout=...)`) ve alınamazsa geri çekilip yeniden dene; ya da tek bir üst kilitle tüm kritik bölgeyi kapsa (paralelliği kısar ama basittir); ya da en sağlamı — paylaşılan değişebilir durumu tamamen kaldırıp mesajlaşmaya (kuyruk) geç.
+
 ## ▶️ Canlı Örnek
 
 Önce race condition'ı **gerçek thread olmadan**, iki işçinin adımlarını elle iç içe geçirerek görelim. Bu tam olarak "ortak hesap defteri" senaryosudur — tarayıcıda çalışır:
@@ -106,6 +114,8 @@ t1.join();  t2.join()
 4. **Kilit sırasına dikkat et.** Birden çok kilit varsa hepsini **aynı sırada** al → deadlock'tan kaçınırsın.
 5. **Adalet düşün.** Bir iş kaynağı hep kaptırıyorsa (starvation), sıra/öncelik mekanizması ekle (örn. kuyruk).
 6. **Mümkünse paylaşma.** En sağlam çözüm kilit değil, *paylaşılan değişebilir durumu hiç kullanmamak*: her işe kendi kopyasını ver, sonuçları en sonda birleştir (kuyruk / mesajlaşma).
+7. **Atomik sanılan işlemlere güvenme.** `sayac += 1`, `liste.append` gibi işlemler tek satır olsa da bölünebilir; paylaşılan yazılan veri varsa yine de kilit gerekir.
+8. **Deadlock'u zamanla da kır.** Global sıra kuramıyorsan `acquire(timeout=...)` kullan: kilit süresinde gelmezse geri çekil, tuttuğun kilitleri bırak, kısa bekle ve yeniden dene (döngüsel beklemeyi kırarsın).
 
 ## ⚠️ Sık Hatalar
 
@@ -131,6 +141,10 @@ t1.join();  t2.join()
   hintOnFail={`guvenli = [tuple(sorted(cift)) for cift in siralari]`}
   solution={`siralari = [("B", "A"), ("A", "B"), ("B", "A")]\nguvenli = [tuple(sorted(cift)) for cift in siralari]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü/robotik kodun klasik race condition'ı, bir **kesme servis rutini (ISR)** ile ana döngünün *aynı değişkeni* paylaşmasıdır. Örneğin enkoder kesmesi `pozisyon` sayacını artırırken, ana kontrol döngüsü aynı `pozisyon`u okuyup PID hesaplar. 32-bit bir sayaç 8-bit bir MCU'da tek komutta yazılamaz; kesme tam güncellemenin *ortasında* araya girerse ana döngü yarısı eski yarısı yeni, bozuk bir değer okur ve motor sıçrar. Çözüm aynı mantıktır: kritik bölgeyi *bölünmez* kıl — o kısacık okuma boyunca kesmeyi geçici kapat ("critical section") ya da çift-tampon (double buffer) kullan. **Deadlock** ise iki paylaşılan kaynağı ters sırada kilitlediğinde çıkar: bir görev önce I2C veri yolunu sonra motor sürücüsünü, diğeri önce motor sürücüsünü sonra I2C'yi kilitlerse robot donar. Kaçınma kuralı bire bir aynıdır: **tüm görevler donanım kaynaklarını hep aynı global sırada kilitlesin.**
+</Callout>
 
 ## 📝 Özet
 - **Race condition:** Paylaşılan veriye iç içe "oku–değiştir–yaz" yapınca sonucun zamanlamaya bağlı sessizce bozulması. Çözüm: kritik bölgeyi **kilitle**.

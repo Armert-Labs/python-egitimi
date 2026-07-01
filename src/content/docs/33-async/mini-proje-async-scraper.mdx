@@ -28,6 +28,10 @@ Tarayıcıyı 5 parçaya bölüyoruz:
 4. **Yapılandırılmış eşzamanlılık:** tüm URL'leri `asyncio.TaskGroup` ile başlat, sonuçları topla.
 5. **Güvenli yazım:** sonuçları bir async context manager içinde dosyaya/çıktıya yaz.
 
+**Bu beş parça neden birlikte?** Her biri ayrı bir gerçek-dünya sorununu çözer ve production'da hiçbiri tek başına yetmez: tek istemci **hızı** (bağlantı yeniden kullanımı), Semaphore **nezaketi** (karşı sunucuyu boğmama), retry/backoff **dayanıklılığı** (geçici arıza), TaskGroup **bütünlüğü** (başıboş görev yok), async context manager ise **kaynak güvenliğini** (dosya/bağlantı kapanışı) sağlar. Bir tarayıcıyı "oyuncak"tan "sağlam araca" çeviren şey tam olarak bu katmanların birleşimidir.
+
+**Sonuç sözleşmesi (contract).** `getir()` her durumda `(url, kod, boyut)` üçlüsü döndürür — başarısızlıkta bile `(url, None, 0)`. Bu bilinçli bir tasarım kararıdır: bir görev hata atıp tüm `TaskGroup`'u iptal ettirmek yerine, başarısızlığı **veri olarak** döndürür. Böylece 500 URL'den 3'ü çökse bile kalan 497 sonuç toplanır; hangi URL'lerin düştüğünü `kod is None` ile ayıklarsın.
+
 ## 🧩 Parçalar
 
 **Parça 1-3: Dayanıklı tek-URL çekme (Semaphore + retry/backoff).**
@@ -102,6 +106,8 @@ uv run python tarayici.py
 5. **Sonuçları topla:** `g.result()` ile her görevin (url, kod, boyut) çıktısını al.
 6. **Özetle:** başarılı sayısını ve örnek satırları yazdır; istersen dosyaya/CSV'ye dök.
 
+Dikkat: 4. adımda `TaskGroup` bloğu **içinde** görev listesini oluşturursun ama `result()`'ları blok **çıktıktan sonra** okursun — çünkü grup, çıkışta tüm görevlerin bittiğini garanti eder. Blok içinde `result()` çağırmak erken olurdu (görev henüz bitmemiş olabilir). Ayrıca Semaphore ve istemci görevlerin **dışında bir kez** yaratılıp hepsine paylaştırılır; bunları görev başına yeniden kurmak hem rate limit'i hem havuzu bozar.
+
 ## ✅ Kontrol Listesi
 - [ ] Tüm istekler **tek** `AsyncClient` kullanıyor (her istekte yeni client yok).
 - [ ] `Semaphore` ile eşzamanlılık sınırlı; sunucuyu boğmuyorum.
@@ -119,6 +125,10 @@ uv run python tarayici.py
 
 <Callout type="uyari">
 **`TaskGroup` yerine görevleri toplamadan salmak.** `create_task` ile başlatıp sonuçlarını saklamaz/beklemezsen bazı görevler yarıda kalır veya "Task was destroyed" uyarısı alırsın. `TaskGroup` bloğu bunu garanti eder; görev nesnelerini bir listede tut ve `result()` ile oku.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu dayanıklı tarayıcı, bir **SCADA/telemetri toplayıcının** ta kendisidir. URL listesi yerine sahadaki 500 uzak birimi (RTU, IoT sensör düğümü, HTTP/CoAP konuşan denetleyici) düşün; hepsini periyodik olarak yoklayıp durumlarını topluyorsun. `Semaphore`, saha ağını (dar bantlı kablosuz mesh ya da paylaşımlı bir hat) **boğmadan** aynı anda kaç birimi yoklayacağını sınırlar — sınırsız salınan yoklama, ağı tıkayıp gerçek kontrol trafiğini geciktirir. **Retry + backoff** kablosuz sahada kaçınılmaz olan geçici kopmaları yutar; bir düğüm kalıcı arızalıysa hemen vazgeçer. **TaskGroup** hiçbir yoklamayı yarıda bırakmaz, `getir`'in `(url, None, 0)` sözleşmesi ise bir birim çökse bile turun **tamamlanmasını** sağlar — 500 sensörden 3'ü yanıt vermese de kalan 497'nin verisini alır, arızalıları raporlarsın. `async with` ile istemcinin sızıntısız kapanması, günlerce çalışan bir gateway'de soket tükenmesini önler.
 </Callout>
 
 ## 📝 Özet

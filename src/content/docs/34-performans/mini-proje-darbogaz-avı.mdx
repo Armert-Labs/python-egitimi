@@ -33,6 +33,8 @@ Avın adımları:
 - **Adım 4:** Vektörize et (Python döngüsü → NumPy).
 - **Adım 5:** Sonuç **aynı mı** doğrula, sonra hızı tekrar ölç.
 
+**Neden bu sıra?** İki ilke var. Birincisi: **önce referans, sonra dokun.** Optimizasyona başlamadan doğru çıktıyı sabitlemezsen, hızlandırdıktan sonra "acaba sonucu bozdum mu?" sorusuna cevap veremezsin — kıyaslayacak bir zemin kalmaz. İkincisi: **büyük kazançtan küçüğe.** Big-O düzeltmesi (`list` → `set`) algoritmanın *büyüme sınıfını* değiştirir (`O(n²)` → `O(n)`) ve en büyük kazancı verir; vektörizasyon ise sabit çarpanı düşürür (aynı `O(n)` ama daha hızlı sabit). Önce sınıfı düzeltmek, sonra sabiti iyileştirmek doğru sıradır — tersini yaparsan hâlâ `O(n²)` kalan bir kodu mikro-ayarlarla cilalamış olursun, ki bu boşa emektir. Ve her adımı **tek başına** uygulayıp ölçmek, hangi değişikliğin ne kadar kazandırdığını görmenin tek yoludur.
+
 ## 🧩 Parçalar
 
 ### Adım 1 — Yavaş başlangıç (referans çıktı)
@@ -208,12 +210,13 @@ print("Yavas ciro:", round(sum(yavas), 2), "| Hizli ciro:", round(float(hizli.su
 </Callout>
 
 ## 🔬 Adım Adım (özet akış)
-1. **Çalışan referans:** Önce doğru sonucu üreten yavaş sürümü çalıştır, çıktıyı sakla.
-2. **Profille:** `cProfile` + `tottime` ile hotspot'u bul — tahmin etme.
-3. **Big-O önce:** En büyük kazanç algoritmik; `list` üyelik → `set`.
+1. **Çalışan referans:** Önce doğru sonucu üreten yavaş sürümü çalıştır, çıktıyı sakla. Optimizasyonun "pusulası" bu referanstır.
+2. **Profille:** `cProfile` + `tottime` ile hotspot'u bul — tahmin etme. Gerçekçi büyüklükte veriyle profille, oyuncak girdiyle değil.
+3. **Big-O önce:** En büyük kazanç algoritmik; `list` üyelik → `set`. Sınıfı düzelt (`O(n²)` → `O(n)`), sonra sabiti.
 4. **Sonra vektörize:** Kalan sayısal döngüleri NumPy'a taşı.
-5. **Doğrula:** `np.allclose` ile sonuç aynı mı? Aynı değilse optimizasyon **geçersiz**.
-6. **Tekrar ölç:** Toplam kazancı `timeit` ile kanıtla; kazanç yoksa geri al.
+5. **Doğrula:** `np.allclose` ile sonuç aynı mı? Aynı değilse optimizasyon **geçersiz** — geri al.
+6. **Tekrar ölç:** Toplam kazancı `timeit` ile kanıtla; kazanç yoksa geri al. Bir adım fayda getirmiyorsa onu tutma — sadeliği koru.
+7. **Tek tek uygula:** Her değişikliği ayrı ölç ki gerçek katkıyı gör; toplu değişiklik hangi adımın kazandırdığını gizler.
 
 ## ⚠️ Sık Hatalar
 
@@ -236,6 +239,10 @@ print("Yavas ciro:", round(sum(yavas), 2), "| Hizli ciro:", round(float(hizli.su
 - [ ] Kalan sayısal döngü NumPy ile vektörize edildi.
 - [ ] `np.allclose` ile sonuç referansla **aynı** doğrulandı.
 - [ ] Her adımda `timeit` ile kazanç ölçüldü ve kaydedildi.
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu projedeki "sipariş analizi" senaryosunu birebir bir mekatronik işe çevir: bir test sürüşünden dönen **binlerce sensör kaydını** işleyen yavaş bir toplu (batch) analiz fonksiyonu. İki gizli sorun aynen burada karşına çıkar. Birincisi üyelik kontrolü: her kayıt için "bu cihaz kimliği bilinen/kalibre edilmiş cihazlar arasında mı?" diye `list` içinde `if id in bilinen_cihazlar` aramak `O(n²)` yaratır — bir kez `set` yapınca `O(1)` olur. İkincisi sayısal dönüşüm: ham ADC/gerilim değerlerine kalibrasyon (ölçek + ofset), birim çevirme, eşik kontrolü uygulamayı `for` döngüsünde yapmak yerine NumPy ile **tüm diziye** vektörel uygulamak. Ama sıralamayı ve en kritik adımı unutma: her kayıt bir fiziksel ölçümü temsil ettiği için, hızlandırılmış sürümün eski sürümle **aynı sayıları** verdiğini `np.allclose` ile doğrulamak zorunludur — kontrol/kalibrasyon verisinde "hızlı ama yanlış" sonuç, sahada yanlış motor komutuna ya da hatalı arıza teşhisine dönüşebilir. Önce profille, Big-O'yu düzelt, vektörize et, sonra doğrula: bu döngü telemetri analizinde de tıpkı e-ticaret örneğindeki gibi işler.
+</Callout>
 
 ## 📝 Özet
 - Performans mühendisliği bir **döngüdür**: profille → hotspot bul → Big-O düzelt → vektörize → doğrula → tekrar ölç.

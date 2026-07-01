@@ -37,6 +37,15 @@ Bu model sayesinde:
 - **Zorunluluk:** Varsayılanı olmayan alanlar (`ad`, `yas`) **zorunludur**; eksikse hata verir.
 - **Net hata:** Veri uygunsuzsa `ValidationError` ile hangi alanın neden yanlış olduğunu söyler.
 
+### Sınır (boundary) doğrulaması: neden tam girişte?
+Doğrulamanın **nerede** yapıldığı, ne kadar yapıldığından bile önemlidir. Kural: veriyi programına **girdiği ilk noktada** doğrula ve o noktadan sonra "temiz" olduğunu varsay. Bu bir kale mantığıdır — sur kapısında (API sınırı) herkesi kontrol edersin; içeride her odada tekrar kontrol etmezsin. Pydantic modelini tam bu kapıya koyarsın: JSON içeri girerken doğrulanır, kabul edilirse iç mantık artık `if isinstance(...)` zincirleriyle boğulmaz.
+
+### Otomatik çevrimin (coercion) sınırları
+Pydantic "makul" çevrimleri yapar: `"11"` → `11`, `"3.14"` → `3.14`. Ama bu bir kolaylık *ve* bir tuzaktır. `"11abc"` çevrilemez, reddedilir — iyi. Fakat gevşek modda `"1"` bir `bool` alanına `True` olabilir; beklenmedik kabuller doğabilir. Bu yüzden Pydantic'te **strict** (katı) mod vardır: "metin geldi ama ben int istiyorum, çevirme, **reddet**" dersin. Para, kimlik, güvenlik gibi alanlarda katı mod tercih edilir; kullanıcı dostu formlarda gevşek çevrim işe yarar. "Çevir mi, reddet mi?" bilinçli bir tasarım kararıdır.
+
+### Zorunlu, opsiyonel ve varsayılan
+Üç durumu ayır: **zorunlu** (varsayılanı yok → eksikse hata), **varsayılanlı** (`aktif: bool = True` → eksikse varsayılanı kullanır), ve **opsiyonel** (`None` olabilir). "Alan yok" ile "alan var ama değeri `null`" farklı şeylerdir; iyi bir model bu ikisini karıştırmaz.
+
 ## 📄 Statik Örnek (Pydantic kodu)
 
 Pydantic harici bir kütüphanedir; tarayıcıda **kurulu değildir** ve burada çalıştırılamaz. Ama kullanımı tam olarak şöyledir:
@@ -114,6 +123,8 @@ print(kullanici_dogrula({"yas": 9}))`} />
 3. Liste boşsa veri **geçerli**, temizlenmiş haliyle döner; doluysa **tüm** hatalar birden bildirilir.
 4. Gerçek Pydantic bunların hepsini, çok daha fazla tip ve kuralla, senin yerine yapar.
 
+Bu taklidin öğrettiği asıl desen, **"topla ve dön"** akışıdır: hataları anında fırlatmak yerine bir listede biriktir, en sonda toplu bildir. Fonksiyonun `try/except` bloğuna da dikkat et — `int("abc")` bir `ValueError` fırlatır, `int(None)` ise `TypeError`; ikisini birden yakalamak gerekir, yoksa eksik alanla yanlış-tip aynı yola girmez. Bir ince nokta daha: fonksiyon başarı durumunda **orijinal `veri`yi değil**, alanları çevrilmiş **yeni** bir sözlük döndürür (`{"ad": ad, "yas": yas}` — burada `yas` artık `int`). Yani doğrulama sadece "kabul/ret" değil, aynı zamanda bir **temizleme/normalleştirme** adımıdır; çıktı, girişten daha güvenli ve tutarlı bir veridir. Gerçek Pydantic de tam olarak bunu yapar: sana ham dict değil, tipi garanti edilmiş bir **model nesnesi** verir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -134,6 +145,10 @@ print(kullanici_dogrula({"yas": 9}))`} />
   hintOnFail={`try: s = float(deger) except (ValueError, TypeError): return None  /  return s if s >= 0 else None`}
   solution={`def fiyat_dogrula(deger):\n    try:\n        sayi = float(deger)\n    except (ValueError, TypeError):\n        return None\n    if sayi < 0:\n        return None\n    return sayi\n\nprint(fiyat_dogrula("19.9"))\nprint(fiyat_dogrula("abc"))\nprint(fiyat_dogrula(-5))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun ağ üzerinden komut aldığını düşün — `{"motor": 1, "pwm": 200}` gibi. Bu komut bir **eyleyiciye** (actuator) gidecek; yani yanlış bir değer gerçek bir motoru zorlar, bir eklemi mekanik limitin ötesine sürer, hatta donanıma zarar verir. Pydantic tam da bu tehlikeli sınırda bir **güvenlik kapısıdır**: `pwm` alanı `int` olmalı **ve** 0–255 aralığında olmalı; `motor` id'si var olan bir kanalı göstermeli; eklem açısı `min`/`max` limitleri içinde olmalı. Doğrulama, komut donanıma ulaşmadan **önce** yapılır — tıpkı bir sensör okumasını kullanmadan önce makul aralıkta (`-40°C..125°C`) olup olmadığını kontrol etmek gibi. Bu dersteki "önce doğrula, sonra kullan" ve "sınırda kontrol et" ilkeleri, mekatronikte yalnızca temizlik değil, **fiziksel güvenlik** meselesidir: bozuk veri bir web uygulamasında 500 hatası verir, bir kontrol sisteminde bir aktüatörü yakar.
+</Callout>
 
 ## 📝 Özet
 - **Pydantic:** gelen veriyi bir **model** (tipli sınıf) ile otomatik doğrulayan kütüphane.

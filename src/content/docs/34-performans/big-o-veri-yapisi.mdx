@@ -45,6 +45,12 @@ Ama rehber alfabetik (dizinli) olsaydı, doğrudan harfe atlardın — kişi say
 2. **Anahtar→değer** eşlemesi gerekiyorsa `dict` (`O(1)` arama).
 3. **Baştan ekle/çıkar** (kuyruk) gerekiyorsa `list` değil **`deque`** (`O(n)` → `O(1)`).
 
+**Peki `set`/`dict` neden `O(1)`?** Sihir değil, **hash**. Bir elemanı eklerken Python onun `hash(x)` değerini hesaplar ve bunu bir "kova" (bucket) adresine çevirir. Aramada da aynı hash'i hesaplayıp doğrudan o kovaya gider — listeyi baştan taramaz. Bu yüzden `list` içinde `in` tüm elemanlara bakabilirken (`O(n)`), `set` içinde `in` tek adımda cevaplar (`O(1)`). Bedeli: `set`/`dict` **daha fazla bellek** kullanır (kovalar için boşluk tutar) ve elemanlar **hashlenebilir** (değişmez) olmalı — liste/dict `set`'e konulamaz, `tuple` konulabilir.
+
+**"Ortalama" `O(1)` ne demek (amortized)?** `list.append` ve `set`/`dict` işlemleri **amortize edilmiş** `O(1)`'dir: çoğu işlem sabit zamandır, ama arada bir kap büyüyünce (yeniden boyutlandırma/rehash) tüm elemanlar kopyalanır — o tek işlem `O(n)` olur. Ortalamada yine `O(1)` çıkar çünkü bu pahalı olaylar seyrektir. Gerçek-zaman/gömülü sistemde bu "arada bir uzun süren işlem" önemlidir: nadir de olsa bir `append` beklenenden uzun sürebilir; kritik döngüde kabı baştan yeterli boyutta ayırmak (ön-tahsis) bu tökezlemeyi önler.
+
+**Kenar durum — küçük `n`'de sabitler kazanır:** Big-O sadece **büyüme şeklini** söyler, sabit çarpanları gizler. 5-10 elemanda `list` içinde `in`, `set` kurmanın maliyetinden bile hızlı olabilir. Kural: `set`/`dict`'e geçmek, koleksiyonu **birden çok kez** aradığında kazandırır; tek arama için `list` yeter.
+
 <Callout type="ipucu">
 **`deque` nedir?** `collections.deque` ("double-ended queue", iki uçlu kuyruk) baştan ve sondan **O(1)** ekleme/çıkarma sağlar. `list.insert(0, x)` her elemanı bir kaydırır (`O(n)`); `deque.appendleft(x)` ise sabit zamandır. Kuyruk/stack mantığı varsa `deque` seç.
 </Callout>
@@ -101,11 +107,12 @@ print("deque.appendleft   (O(1)):", round(t_deque, 5), "s")
 print("deque yaklasik", round(t_liste / t_deque, 0), "kat hizli")`} />
 
 ## 🔬 Adım Adım
-1. **İşlemi sınıfla:** Ne yapıyorsun? Arama (`in`), eşleme (key→value), kuyruk (baştan ekle/çıkar), indeksli erişim?
+1. **İşlemi sınıfla:** Ne yapıyorsun? Arama (`in`), eşleme (key→value), kuyruk (baştan ekle/çıkar), indeksli erişim? Kabı bu soruya göre seç, alışkanlıkla değil.
 2. **Doğru kabı seç:** Arama → `set`; eşleme → `dict`; kuyruk → `deque`; sıralı/indeksli → `list`.
-3. **İç içe döngü kokusu:** İki `for` üst üste ve içte `in` varsa `O(n²)` alarm; içteki kabı `set`/`dict`'e çevir.
-4. **Ölç:** Girdiyi 10x büyütüp süre kaç kat arttı bak — Big-O'yu gözle doğrula.
-5. **Önce algoritma:** Mikro ayara geçmeden önce hep "daha iyi veri yapısı var mı?" diye sor.
+3. **İç içe döngü kokusu:** İki `for` üst üste ve içte `in` varsa `O(n²)` alarm; içteki kabı `set`/`dict`'e çevir. Aynı koku `if x in liste` bir döngü **içindeyken** de geçerlidir.
+4. **Dönüşümü döngü DIŞINA al:** `set(b)`'yi döngünün içinde her tur kurarsan kazanç gider — bir kez, döngüden önce kur. Sık yapılan gizli hata budur.
+5. **Ölç:** Girdiyi 10x büyütüp süre kaç kat arttı bak — Big-O'yu gözle doğrula. `O(n)` ~10x, `O(n²)` ~100x artmalı.
+6. **Önce algoritma:** Mikro ayara geçmeden önce hep "daha iyi veri yapısı var mı?" diye sor. En büyük kazanç neredeyse her zaman burada.
 
 ## ⚠️ Sık Hatalar
 
@@ -131,6 +138,10 @@ print("deque yaklasik", round(t_liste / t_deque, 0), "kat hizli")`} />
   hintOnFail={`ys = set(yasak); temiz = [ad for ad in isimler if ad not in ys]`}
   solution={`yasak = ['ali', 'veli', 'ayse']\nisimler = ['ali', 'can', 'ayse', 'deniz', 'veli', 'ece']\nys = set(yasak)\ntemiz = [ad for ad in isimler if ad not in ys]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **hareketli ortalama filtresi** (moving-average, sensör gürültüsünü yumuşatmak için) son `N` örneği tutar: her yeni IMU/enkoder okumasında en eskiyi at, yenisini ekle. Bunu `list` ile yaparsan `list.pop(0)` her örnekte tüm elemanları kaydırır (`O(n)`) — 1 kHz sensörde bu gizli maliyet döngü bütçesini yer. Doğrusu `collections.deque(maxlen=N)`: `append` otomatik olarak baştaki en eskiyi düşürür, her iki uç da `O(1)`. Aynı Big-O merceği yol planlamada da geçerli: robotun "ziyaret edilen hücreler" kümesini `list` ile tutup `if hucre in ziyaret_edilen` diye sorarsan `O(n)` olur ve harita büyüdükçe planlayıcı yavaşlar; `set` ile üyelik `O(1)`, gerçek-zaman kararı korunur. Gömülü/gerçek-zaman kodunda "doğru kabı seçmek" bir stil tercihi değil, kaçırılan çevrim (deadline miss) ile tutulan çevrim arasındaki farktır.
+</Callout>
 
 ## 📝 Özet
 - **En büyük hız kazancı algoritmiktir:** doğru veri yapısı, mikro ayardan kat kat değerlidir.

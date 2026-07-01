@@ -59,6 +59,18 @@ API'lerin çoğu herkese açık değildir — "sen kimsin?" diye sorar. İki kav
 **Authentication vs. Authorization farkı:** Authentication (kimlik doğrulama) = "**Sen kimsin?**" (bilet kontrolü). Authorization (yetkilendirme) = "**Neye iznin var?**" (VIP mi, normal mi?). JWT genelde ikisini birden taşır: kim olduğunu ve nelere erişebileceğini.
 </Callout>
 
+### JWT'nin içi: üç parça
+Bir JWT nokta ile ayrılmış üç base64 parçadan oluşur: **başlık.veri.imza** (`header.payload.signature`).
+- **Başlık:** hangi imza algoritması kullanıldığı (örn. `HS256`).
+- **Veri (payload):** iddialar (claims) — `kullanici`, yetkiler, ve önemli iki zaman: `iat` (üretim zamanı) ve `exp` (son kullanma). Bu kısım **okunabilir**, şifreli değildir.
+- **İmza:** başlık+veriyi gizli anahtarla mühürler. İçeriği bir bit değiştirirsen imza tutmaz. Güvenlik "gizlilikten" değil, **kurcalanamazlıktan** (tamper-proof) gelir.
+
+### Access token vs refresh token
+İyi tasarımda iki token vardır. **Access token** kısa ömürlüdür (örn. 15 dakika) ve her istekte gider; sızarsa zararı sınırlıdır çünkü çabuk ölür. **Refresh token** uzun ömürlüdür, güvenli saklanır ve yalnızca yeni access token almak için kullanılır. Bu ikili, "her istekte veritabanına bakma" hızı ile "sızıntı riskini sınırla" güvenliğini dengeler. `exp` süresi dolan bir access token'ı sunucu reddeder (`401`); istemci refresh ile yenisini alır.
+
+### Sayfa boyutu bir denge kararıdır
+`limit` küçükse (örn. 5) çok fazla gidiş-dönüş (RTT maliyeti) olur; büyükse (örn. 10000) tek yanıt ağırlaşır, bellek ve gecikme artar. Pratikte API'ler bir **varsayılan** (örn. 20) ve bir **üst sınır** (örn. 100) koyar — istemci `limit=999999` isteyip sunucuyu yoramasın. Sayfa boyutu, "az istek ama ağır yanıt" ile "hafif yanıt ama çok istek" arasındaki bilinçli dengedir.
+
 ## 📄 Statik Örnek (JWT'li bir istek)
 
 Bir JWT, üç parçadan oluşan, noktayla ayrılmış bir metindir (`başlık.veri.imza`). İstekte şöyle gönderilir:
@@ -123,6 +135,8 @@ print("Sayfa 2:", [k["id"] for k in s2["veri"]], "-> sonraki:", s2["sonraki"])`}
 3. "Kaçıncı kayıt?" diye saymaya gerek yok — doğrudan o id'den devam ettiği için büyük veride hızlıdır.
 4. Araya yeni kayıt eklense bile "son gördüğüm id'den sonrası" tanımı bozulmaz; offset'in aksine **kaymaz**.
 
+Bu fonksiyonun döndürdüğü `sonraki_imlec` değerine dikkat et: bir sonraki isteğin `after`'ı olacak olan **bu sayfanın son id'sidir**. İstemci bu değeri saklar ve bir dahaki sefere geri gönderir — yani "kaldığım yer" bilgisini **istemci** taşır, sunucu değil. Bu, HTTP'nin durumsuzluğuyla mükemmel uyum içindedir: sunucu hangi istemcinin nerede kaldığını hatırlamak zorunda kalmaz, imleç isteğin içinde gelir. Kenar durumu: sayfa boşsa (`secilenler` boş liste) `sonraki_imlec` `None` olur — bu, istemciye "akış bitti, artık sorma" sinyalidir. Gerçek bir API'de bu ham `id` yerine **opak** (base64) bir imleç verilir; böylece hem iç `id`'ler sızmaz hem de yarın sıralama mantığını değiştirdiğinde eski imleçleri güvenle geçersiz kılabilirsin (bu inceliği "Keyset/Cursor Pagination Derinliği" dersinde açacağız).
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -143,6 +157,10 @@ print("Sayfa 2:", [k["id"] for k in s2["veri"]], "-> sonraki:", s2["sonraki"])`}
   hintOnFail={`return [i for i in idler if i > after][:limit]`}
   solution={`def cursor_sayfa(idler, after, limit):\n    return [i for i in idler if i > after][:limit]\n\nprint(cursor_sayfa([1,2,3,4,5], 2, 2))\nprint(cursor_sayfa([10,20,30], 0, 5))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir cihazın aylardır biriktirdiği sensör kayıtlarını (IMU, sıcaklık, enkoder logları — milyonlarca satırlık zaman serisi) buluttan indirmek istediğini düşün. Hepsini tek yanıtta çekmek imkânsızdır; sayfalaman gerekir. Ama tam sen indirirken cihaz **yeni** ölçümler eklemeye devam eder — işte burada offset **kayar** (yeni satır başa eklenince numaralar ötelenir, kayıt atlar veya tekrarlarsın). Zaman serisi için doğru araç **cursor**'dır: "son gördüğüm zaman damgasından/id'den **sonrasını** ver" dersin, akışın büyümesi seni etkilemez. Kimlik tarafında ise her saha cihazı buluta bağlanırken kendini **imzalı bir token** (çoğu zaman cihaz sertifikası ya da JWT) ile tanıtır — sunucu mührü doğrular, sahte bir düğüm veri gönderemez. Access/refresh ikilisi burada da işe yarar: cihazın taşıdığı kısa ömürlü token sızsa bile çabuk ölür, uzun ömürlü kimlik güvenli bir donanım bölgesinde (secure element) saklanır. Yani "neyden sonra?" pagination'ı ve imzalı kimlik, sürekli büyüyen telemetri akışlarını güvenle ve verimli çekmenin iki temel taşıdır.
+</Callout>
 
 ## 📝 Özet
 - **Pagination:** büyük listeyi parça parça verme. **Offset** ("kaçıncıdan başla") basittir ama büyük veride yavaşlar ve kayar; **keyset/cursor** ("neyden sonra") hızlıdır ve kaymaz.

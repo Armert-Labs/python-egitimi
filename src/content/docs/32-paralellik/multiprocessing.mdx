@@ -25,6 +25,8 @@ Saf hesap yapan (**CPU-bound**) işlerde **gerçek paralellik** kurmayı öğren
 
 Bu yüzden `multiprocessing`, **CPU-bound** işlerin (sayı kırma, görüntü işleme, büyük döngüler) doğru aracıdır.
 
+Ama bedava değil. Bir process açmak bir thread açmaktan **çok daha pahalıdır**: işletim sistemi yeni bir bellek alanı ayırır, yeni bir Python yorumlayıcısı başlatır ve (`spawn`'da) dosyanı baştan import eder. Dahası, thread'ler belleği paylaşırken process'ler **paylaşmaz** — bir işçiye gönderdiğin veri ve ondan aldığın sonuç, aralarında **pickle** ile kopyalanarak taşınır. Bunun pratik sonucu: kazancın gerçek olması için, her işçiye düşen hesap yükü, o işçiyi açmanın ve veriyi kopyalamanın maliyetinden **belirgin şekilde büyük** olmalı. Milisaniyelik minik işleri process'lere dağıtmak çoğu zaman *yavaşlatır*. "İş ne kadar ağırsa, `multiprocessing` o kadar kazançlıdır" diye düşün. Çok sayıda küçük iş varsa `Pool.map`'e `chunksize` vererek her işçiye tek tek değil *yığın* gönderirsin — böylece kopyalama/gönderim ek yükü düşer.
+
 <Callout type="ipucu">
 **Çekirdek sayısı sınırdır:** Bilgisayarın 4 çekirdekliyse, 4 process'ten fazlası ek hız getirmez (hatta yönetim maliyetiyle yavaşlatır). `os.cpu_count()` ile çekirdek sayısını öğrenebilirsin.
 </Callout>
@@ -64,6 +66,10 @@ if __name__ == "__main__":
 3. `Pool(processes=4)` → 4 ayrı işçi süreç açar; her biri kendi çekirdeğinde, kendi GIL'iyle çalışır.
 4. `havuz.map(agir_hesap, sayilar)` → listedeki her elemanı bir işçiye dağıtır, sonuçları *sırayla* toplar. Tıpkı normal `map` gibi ama paralel.
 5. `with ... as havuz` → blok bitince havuz düzgünce kapanır (işçiler temizlenir).
+6. **Sonuç da kopyalanır (kenar durum):** `agir_hesap` bir sayı döndürür — küçük, ucuz. Ama işçi devasa bir liste/dizi döndürürse, o sonuç ana sürece geri **pickle'lanıp kopyalanır**. Bazen "hesap paralelleşti ama program hâlâ yavaş" dersin; suçlu genelde büyük girdi/çıktının kopyalanmasıdır, hesabın kendisi değil.
+7. **Hata işçide patlar, ana süreçte yükselir:** Bir işçide istisna oluşursa `Pool.map` onu ana sürece taşır ve `map` çağrısında yeniden fırlatır — ilk hatada durur. Tek tek iş yönetmek ve "biri patlasa diğerleri sürsün" demek istersen `concurrent.futures` + `as_completed` daha esnektir (sonraki dersler).
+8. **`chunksize` kenar durumu:** `Pool.map(fn, veri, chunksize=100)` işleri 100'lük gruplar hâlinde işçilere yollar. Çok küçük işlerde bu, gönderim sayısını (ve pickle ek yükünü) katlar biçimde azaltır; doğru seçilirse gözle görülür hızlanma verir.
+9. **Bellek bağımsızdır:** İşçi içindeki `import`, global değişken kurulumu her süreçte *bir kez* tekrar çalışır. Ağır bir modeli her işçide ayrı yüklemek RAM'i katlar; bunu bilinçli planla.
 
 ## ⚠️ Sık Hatalar
 
@@ -84,6 +90,10 @@ if __name__ == "__main__":
   hintOnFail={`kareler = [x * x for x in gorevler]`}
   solution={`gorevler = [1, 2, 3, 4]\nkareler = [x * x for x in gorevler]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir görüntü işleme / bilgisayarlı görü boru hattı düşün — robot kolunun kamerasından gelen kareler üzerinde kenar bulma, filtre, konvolüsyon, nesne tespiti. Bunlar saf hesap (CPU-bound); `threading` GIL yüzünden hızlandıramaz. `multiprocessing.Pool` ile her çekirdek bir kare grubunu işlerse, 4 çekirdekli bir kartta işlem süresi ~4 kata kadar düşer ve gerçek-zaman kare hızın (FPS) yükselir. Aynı mantık, bir enkoder/IMU kütüğü üzerinde toplu offline hesapta (FFT, yörünge optimizasyonu, ızgara-tabanlı harita) da geçerlidir. **Ama iki kritik gömülü uyarı:** (1) Çekirdek sayından fazla işçi açma — Raspberry Pi gibi 4 çekirdekli bir kartta 16 process açmak bağlam değişimiyle *yavaşlatır*; `os.cpu_count()` sınırın. (2) Süreç açmak ve büyük kareleri kopyalamak gecikme (latency) katar; bu yüzden `multiprocessing` sıkı bir **kontrol döngüsünün** (örn. 1 kHz PID) içine değil, döngü *dışındaki* toplu/ağır işlere konur. Kontrol döngüsü belirlenimci (deterministik) ve düşük gecikmeli kalmalı.
+</Callout>
 
 ## 📝 Özet
 - **Process**, kendi belleği ve kendi GIL'i olan bağımsız bir program kopyasıdır.

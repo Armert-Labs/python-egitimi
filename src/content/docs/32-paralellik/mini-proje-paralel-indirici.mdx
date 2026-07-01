@@ -124,6 +124,11 @@ print("Gerçek projede her iş bitince (as_completed) bu çubuğu güncellersin.
 4. **İşleme havuzu** `ProcessPoolExecutor(max_workers=4)` → indirilen baytların hash'i CPU-bound olduğu için süreçlerle gerçek paralellik kazanırsın.
 5. **İlerleme çubuğu** her iş bittikçe `biten/toplam` oranını gösterir; kullanıcı işin nerede olduğunu görür.
 6. `if __name__ == "__main__":` → `ProcessPoolExecutor` süreçleri dosyayı import edeceği için zorunludur.
+7. **İki havuz neden ayrı? (derinlik):** İndirme (I/O) ve işleme (CPU) *farklı darboğazlara* sahiptir; birini thread, diğerini process havuzuyla besleyerek her aşamaya doğru aracı verirsin. Aynısını tek bir process havuzuyla yaparsan indirmedeki beklemeyi pahalı süreçlerle boşa harcarsın; tek thread havuzuyla yaparsan hash hesabı GIL'e takılır.
+8. **Kenar durum — akış hattı (pipelining):** Bu tasarım "önce hepsini indir, sonra hepsini işle" yapar. Daha ileri bir sürüm, bir dosya iner inmez onu *hemen* işleme havuzuna verip iki aşamayı üst üste bindirebilir (indirme sürerken işleme başlar). Basitlik için burada ayrık tuttuk; ölçek büyürse akış hattına geç.
+9. **Kenar durum — bellekte biriktirme:** `inen` listesi tüm indirilen baytları RAM'de tutar. Çok sayıda büyük dosyada bu belleği doldurur; production'da baytları diske yazıp yola dosya yolu koymak (ya da akışlı/streaming işlemek) gerekir.
+10. **Kenar durum — hata ilerlemeyi bozmamalı:** Bir `Future` hata verse bile ilerleme sayacı (`i`) `enumerate` sayesinde artmaya devam eder; çubuk "5/5"e ulaşır ama hata listesi ayrı raporlanır. Böylece tek bozuk URL tüm akışı ne durdurur ne de ilerleme göstergesini kilitler.
+11. **Kenar durum — `timeout`:** `urlopen(url, timeout=10)` bir kaynağın sonsuza dek asılı kalmasını engeller; timeout dolunca o iş istisna atar, `hatalar`'a düşer ve havuz diğer işlere devam eder. Timeout'suz tek bir yavaş sunucu tüm işçiyi meşgul edebilir.
 
 ## ⚠️ Sık Hatalar
 
@@ -142,6 +147,10 @@ print("Gerçek projede her iş bitince (as_completed) bu çubuğu güncellersin.
 - [ ] Hatalar try/except ile yakalanıp ayrı raporlanıyor mu?
 - [ ] İlerleme çubuğu `biten/toplam` doğru gösteriyor mu?
 - [ ] `ProcessPoolExecutor` kodu `if __name__ == "__main__":` içinde mi?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu iki-aşamalı desen, bir cihaz filosunun **OTA (over-the-air) firmware/konfigürasyon güncellemesinde** birebir işine yarar. Diyelim ki 50 gömülü karta (ya da 50 farklı modül için) yeni firmware imajlarını bir sunucudan çekeceksin: indirme tamamen ağ beklemesidir (I/O-bound → `ThreadPoolExecutor` ile 50 imajı paralel çek, `as_completed` ile ilk geleni hemen doğrulamaya al). Ardından her imajın **SHA-256 sağlamasını** (checksum) hesaplayıp beklenen değerle karşılaştırırsın — bu saf hesaptır (CPU-bound → `ProcessPoolExecutor`). Sağlaması tutmayan imaj **asla karta yazılmamalı**: bozuk bir firmware, sahada tuğlalaşmış (bricked) bir cihaz demektir; bu yüzden hataları yutmak değil, ayrı raporlamak emniyet gereğidir. Aynı desen harita karolarını (map tiles) indirip doğrulama, çok sayıda sensör kütüğünü toplayıp özetleme gibi robotik veri işlerinde de geçerlidir. İlerleme çubuğu ise bir teknisyene "47/50 kart güncellendi, 3 hata" gibi sahada okunur bir durum verir.
+</Callout>
 
 ## 📝 Özet
 - Proje, paralelliğin iki yüzünü birleştirir: **indirme = I/O → `ThreadPoolExecutor`**, **işleme = CPU → `ProcessPoolExecutor`**.

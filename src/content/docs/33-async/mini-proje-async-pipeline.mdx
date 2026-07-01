@@ -27,6 +27,10 @@ Hattı 4 parçaya bölüyoruz:
 3. **Tüketiciler:** kuyruktan alıp işler; birden çok tüketici aynı kuyruğu paylaşır.
 4. **Düzgün kapanış:** üretim bitince tüketicilere "bitti" sinyali; `queue.join()` ve görev iptaliyle temiz çıkış.
 
+**Neden araya kuyruk koyuyoruz?** Kuyruk, üretici ile tüketiciyi **birbirinden ayırır** (decoupling): üretici, bir tüketicinin o an boş olup olmadığını bilmek zorunda kalmaz; sadece kuyruğa bırakır. Bu, hızları farklı iki tarafı bir **tampon** üzerinden buluşturur. `maxsize` ise bu tamponun boyutudur ve backpressure'ı belirler: küçük tampon = sıkı senkronizasyon, az bellek; büyük tampon = daha gevşek eşleşme, daha çok bellek.
+
+**`task_done` ve `join` ikilisi neden var?** `queue.join()`, kuyruğa konmuş **her** öğe için bir `task_done()` çağrılana kadar bekler. Yani "kaç iş girdi, o kadarı bitti mi?" sayacıdır: `put` sayacı artırır, `task_done` azaltır; sıfırlanınca `join` döner. Bu, "tüm işler gerçekten işlendi" anını yakalamanın güvenilir yoludur.
+
 ## 🧩 Parçalar
 
 **Parça 1: Async generator ile veri kaynağı (streaming).**
@@ -105,6 +109,8 @@ uv run python hat.py
 5. **Bitmesini bekle:** `await kuyruk.join()` tüm `put`'ların `task_done` ile eşlenmesini bekler.
 6. **Düzgün kapat:** tüketicileri `cancel()` et, `gather(..., return_exceptions=True)` ile iptali bekle - sızıntı yok.
 
+Kapanış sırası burada kritiktir ve sık atlanır: **önce** `join()` ile tüm işlerin bittiğinden emin ol, **sonra** tüketicileri `cancel()` et. Tersini yaparsan (önce cancel) henüz işlenmemiş öğeler kuyrukta kalır ve kaybolur. Tüketiciler `while True` ile sonsuz döngüde olduğu için kendiliğinden bitmezler; onları durduran tek şey ya iptal ya da bir "bitti" nöbetçisidir (sentinel).
+
 ## ✅ Kontrol Listesi
 - [ ] Kuyruk `maxsize` ile sınırlı; **backpressure** çalışıyor.
 - [ ] Üretici veriyi **async generator**'dan parça parça çekiyor (hepsini belleğe almıyor).
@@ -125,6 +131,10 @@ uv run python hat.py
 
 <Callout type="uyari">
 **`maxsize`'sız kuyruk = backpressure yok.** `asyncio.Queue()` (sınırsız) kullanırsan üretici tüketiciden çok hızlıysa kuyruk büyür de büyür → **bellek patlar**. Üretici/tüketici hız farkı olan her hatta `maxsize` ver.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu üretici-tüketici hattı, bir **veri toplama (DAQ) hattının** tam iskeletidir. Üretici, IMU/enkoder gibi bir sensörü yüksek hızda (örneğin 1 kHz) okuyup her örneği kuyruğa koyar; tüketiciler bu örnekleri işler — filtreleme (alçak geçiren, Kalman), CSV/SD karta loglama, ağ üstünden telemetri. Kritik nokta **backpressure**'dır: SD karta yazma ya da kablosuz gönderme sensörün üretim hızından yavaşsa, `maxsize`'lı kuyruk dolunca üretici `put`'ta bekler ve gömülü sistemin sınırlı RAM'i sonsuza dek büyüyen bir tamponla **taşmaz**. `maxsize`'ı 1 yaparsan neredeyse gerçek-zamanlı, sıkı eşlenmiş bir hat olur (örnek üretildiği an işlenir); büyütürsen ani örnek patlamalarını (burst) yumuşatan bir tampon kazanırsın ama gecikme (latency) artar. Kapanışta `join()` + `cancel()` ile hiçbir örneği yarıda bırakmadan **temizce** durman, saha kaydının bütünlüğü için şarttır — yarım yazılmış bir log dosyası analizi bozar.
 </Callout>
 
 ## 📝 Özet

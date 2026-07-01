@@ -26,6 +26,10 @@ Veri bilimi ve makine öğrenmesi (DS/ML) iş yüklerinde çok yaygın olan **jo
 
 **loky**, joblib'in `ProcessPoolExecutor`'a göre geliştirilmiş, **dayanıklı** süreç havuzudur. Standart `ProcessPoolExecutor`'ın bilinen sorunlarını çözer: çöken işçiyi yeniden başlatır, pickle'lanamayan bazı nesneleri (cloudpickle ile) gönderebilir.
 
+loky'yi "dayanıklı" yapan üç somut şey: (1) **Her zaman `spawn` benzeri temiz başlatma** kullanır — Linux'ta bile `fork`'un BLAS/thread deadlock tuzağına düşmez; bu yüzden NumPy/scikit-learn ile güvenlidir. (2) **cloudpickle** ile serileştirir; standart `pickle`'ın reddettiği `lambda`, yerel fonksiyon ve bazı closure'ları bile işçiye gönderebilir (stdlib havuzunda `PicklingError` alacağın kod loky'de çalışır). (3) **İşçi havuzunu yeniden kullanır ve iyileştirir**: çöken (segfault, OOM) bir işçinin yerine yenisini başlatır, kalan işleri kaybetmeden sürdürür — stdlib havuzu ise tek bir işçi çökünce `BrokenProcessPool` ile tümden kullanılamaz hâle gelir.
+
+backend seçimi işin türüne bağlıdır: hesap ağırlıklı (CPU-bound) işte varsayılan **`loky`** (ayrı süreç, gerçek paralellik); bekleme ağırlıklı (I/O-bound) işte `backend="threading"` (GIL'i bekleme sırasında bırakan işler için süreç maliyetinden kaçınır). `prefer="threads"`/`prefer="processes"` ipuçlarıyla da yönlendirebilirsin.
+
 <Callout type="uyari">
 **ProcessPoolExecutor deadlock senaryoları:** (1) **İç içe havuz** — bir havuz işçisi içinde yeni havuz açmak; (2) **fork + thread'li kütüphane** (NumPy/BLAS) sessiz donma; (3) **pickle'lanamayan sonuç/argüman** gönderiminde havuzun bozulması; (4) bir işçi çökünce havuzun **`BrokenProcessPool`** ile kalıcı bozulması. loky bu durumların çoğunu kurtarır.
 </Callout>
@@ -97,6 +101,10 @@ print("tüm CPU çekirdeklerinde paralel çalışır (loky backend).")`} />
 3. Varsayılan **loky** backend her işi ayrı süreçte çalıştırır; bir işçi çökerse yenisini başlatır → **dayanıklılık**.
 4. `ProcessPoolExecutor` ile iç içe havuz, fork+BLAS veya pickle hatası **deadlock**/`BrokenProcessPool` üretebilir; loky çoğunu kurtarır.
 5. `batch_size` çok sayıda küçük işi gruplayıp gönderim ek yükünü azaltır; `"auto"` iyi bir başlangıçtır.
+6. **`delayed` bir çağrı değil, bir *tarif*tir (kenar durum):** `delayed(kare)(5)` sana `kare(5)`'in sonucunu değil, `(kare, (5,), {})` gibi "sonra çalıştırılacak iş" paketini verir. Bunu unutup `delayed(kare(5))` yazarsan `kare`'yi *hemen* çağırmış, paralellik fırsatını kaçırmış olursun — sırayı iyi ayırt et: `delayed(fn)(arg)`.
+7. **`n_jobs` sabit maliyeti (kenar durum):** loky ilk çağrıda işçi süreçlerini başlatır; bu birkaç yüz milisaniye sürebilir. Tek, kısa bir döngü için `n_jobs=-1` çoğu zaman *yavaşlatır*. Aynı `Parallel` bağlamında çok sayıda iş varsa maliyet amorti olur.
+8. **`Parallel`'i bağlam yöneticisi olarak tut (kenar durum):** `with Parallel(n_jobs=-1) as paralel:` içinde art arda çok çağrı yaparsan, joblib işçi havuzunu **canlı tutar** ve her çağrıda yeniden başlatmaz — tekrarlı paralel döngülerde ciddi hız kazandırır.
+9. **`joblib.Memory` ile önbellek (kenar durum):** joblib yalnızca paralellik değil, pahalı fonksiyon sonuçlarını diske **önbellekleme** de sunar (`Memory(...).cache`). Aynı girdiyle tekrar çağırınca hesap yerine kayıttan okur; deneysel ML döngülerinde çok işe yarar.
 
 ## ⚠️ Sık Hatalar
 
@@ -118,6 +126,10 @@ print("tüm CPU çekirdeklerinde paralel çalışır (loky backend).")`} />
   hintOnFail={`for bas in range(0, is_sayisi, batch):\n    gruplar.append(min(batch, is_sayisi - bas))`}
   solution={`is_sayisi = 10\nbatch = 3\ngruplar = []\nfor bas in range(0, is_sayisi, batch):\n    gruplar.append(min(batch, is_sayisi - bas))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun algı/kontrol modelini eğitmek ve ayarlamak (tuning) tipik bir joblib iş yüküdür. Diyelim ki bir IMU/enkoder veri kümesinde farklı filtre parametreleri (Kalman Q/R matrisleri, kesim frekansları) için grid-search yapıyorsun — her kombinasyon bağımsız, saf hesap (CPU-bound), taşınabilir. `Parallel(n_jobs=-1)(delayed(degerlendir)(p) for p in parametreler)` ile tüm çekirdeklere yayarsın; scikit-learn'ün `GridSearchCV`/`cross_val_score`'u zaten arka planda loky üstünde bunu yapar. loky burada iki nedenle kritik: (1) IMU verisinde NumPy/BLAS ağırlıklı hesap yaparken Linux'ta `fork`'un sessiz deadlock'una düşmezsin (loky temiz başlatır); (2) bir kombinasyon aykırı veriyle işçiyi çökertirse (OOM/segfault) havuz tümden bozulmaz, kalan aramalar sürer — uzun süren bir tuning gecesini tek bir bozuk parametre uğruna kaybetmezsin. Gömülü not: bu eğitim/tuning **offline**, güçlü bir makinede yapılır; sonuçta bulunan parametreler robotun gerçek-zamanlı kontrol döngüsüne *sabit değer* olarak gömülür — joblib kontrol döngüsünün içinde değil, onu *besleyen* araştırma katmanında yaşar.
+</Callout>
 
 ## 📝 Özet
 - **joblib** paralel döngüyü sade yazdırır: `Parallel(n_jobs=...)` + `delayed(fn)(arg)`; `n_jobs=-1` tüm çekirdekler, `1` sıralı.

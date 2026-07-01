@@ -37,6 +37,8 @@ async def test_kahve_hazir():
 
 `pyproject.toml`'a `asyncio_mode = "auto"` yazarsan `@pytest.mark.asyncio` işaretini her teste koymana gerek kalmaz - tüm `async def test_` fonksiyonları otomatik async çalışır.
 
+**Neden pytest tek başına yetmez?** pytest bir test fonksiyonunu çağırıp dönüş değerine bakar. `async def test_...()` çağrıldığında **çalışmaz**, sadece bir coroutine nesnesi döner; pytest bunu "None değil, hata da yok" diye **geçti** sayar — testin içi hiç koşmasa bile. İşte tehlikeli "yeşil" test budur. pytest-asyncio, bu coroutine'i alıp bir event loop içinde gerçekten `await` eden bir **köprüdür**.
+
 ## 📖 AsyncMock: dış servisi sahtele
 Gerçek API'yi test içinde çağırmak istemezsin (yavaş, kırılgan, bazen ücretli). **`unittest.mock.AsyncMock`** `await` edilebilen sahte bir nesne üretir; ne döneceğini sen ayarlarsın:
 
@@ -54,6 +56,10 @@ async def test_kullanici_getir():
 ```
 
 Buradaki sır **bağımlılık enjeksiyonudur** (dependency injection): test edilen fonksiyon istemciyi **dışarıdan parametre** olarak alır; böylece testte gerçek yerine sahteyi geçirebilirsin.
+
+**`AsyncMock` normal `Mock`'tan nasıl ayrılır?** `AsyncMock()`'un metotları çağrıldığında bir **coroutine** döndürür; yani `await sahte.get()` çalışır. Ayrıca `assert_awaited()`, `assert_awaited_once()`, `await_count` gibi "await edildi mi?" doğrulamaları sunar — sıradan `Mock`'ta bunlar yoktur. `return_value` ile `await`'in **çözülen** değerini, `side_effect` ile ise her çağrıda farklı davranış ya da hata fırlatma (`side_effect=TimeoutError`) ayarlarsın.
+
+**Kenar durum — otomatik tür seçimi.** `patch(...)` ile async bir metodu yamalarsan modern `unittest.mock` çoğu zaman **otomatik** `AsyncMock` üretir; ama elle `Mock()` yaratıp async metodun yerine koyarsan `await` patlar. Şüphedeysen açıkça `AsyncMock` kullan.
 
 ## 📖 anyio ve Trio
 **asyncio** tek async dünya değildir. **Trio**, structured concurrency'yi en baştan **zorunlu** kılan (her görev bir "nursery"/kreş içinde doğar, başıboş görev olamaz) alternatif bir kütüphanedir. **anyio** ise ikisinin üstünde çalışan **taşınabilir** bir API'dir; kodunu hem asyncio hem Trio üstünde çalıştırabilirsin:
@@ -83,6 +89,8 @@ async def main():
 5. Sonucu `assert` et; ayrıca `assert_awaited_once()` ile çağrının gerçekten yapıldığını doğrula.
 6. Taşınabilirlik istiyorsan **anyio** kullan (`@pytest.mark.anyio`, `create_task_group`) - kodun asyncio ve Trio'da çalışır.
 
+Bu altı adımın omurgası **enjeksiyon**dur (3. adım): fonksiyon bağımlılığını dışarıdan aldığı için testte gerçek dünya (ağ, DB, saat) yerine kontrol ettiğin bir sahteyi geçirebilirsin. Böylece test **deterministik** olur — aynı girdi her seferinde aynı sonucu verir, ağ dalgalanması ya da uzak servisin durumu testi bozmaz. İyi async test gerçek zaman beklemez: `AsyncMock` sayesinde 5 saniyelik bir `sleep` bile testte **anında** çözülür.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -109,6 +117,10 @@ Async mock'un özü **bağımlılık enjeksiyonudur**: test edilen fonksiyon, ve
   hintOnFail={`return sum(fiyat_getir(urun) for urun in urunler)`}
   solution={`def siparis_tutari(fiyat_getir, urunler):\n    return sum(fiyat_getir(urun) for urun in urunler)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun karar mantığını gerçek donanımda test etmek pahalı ve risklidir — yanlış bir komut motoru zorlar, dişliyi kırar ya da birini yaralayabilir. Çözüm dersteki uçuş simülatörü fikridir: sensör okuyan ve motora komut yazan katmanı (donanım soyutlama katmanı, HAL) fonksiyona **dışarıdan enjekte et**, testte de yerine bir `AsyncMock` geçir. Örneğin `mesafe_sensoru.oku` sahtesine `return_value = 5` ver, "5 cm engel varken robot durmalı" mantığını gerçek sensör olmadan doğrula; `motor.dur.assert_awaited_once()` ile de gerçekten durdurma komutu gönderildiğini kanıtla. Böylece kontrol yazılımını **donanımsız, hızlı ve deterministik** biçimde test edersin — sensör sahteleri sabit değer döndürdüğü için testte gürültü, gecikme ya da rastgelelik olmaz. Kütüphane/firmware katmanı yazıyorsan **anyio**, kodunu hem asyncio hem Trio tabanlı sürücülerle uyumlu tutmanı sağlar.
+</Callout>
 
 ## 📝 Özet
 - Düz pytest `async def test_`'i **çalıştırmaz**; **pytest-asyncio** + `asyncio_mode = "auto"` (ya da `@pytest.mark.asyncio`) gerekir.

@@ -39,6 +39,15 @@ Dikkat edilecek noktalar:
 Hangi metotlar bu deseni ister? **GET/PUT/DELETE zaten idempotenttir** — tekrar etmek zarar vermez. Tehlike, **POST** gibi "her seferinde yeni şey yaratan" işlemlerdedir. Idempotency-Key, POST'a "güvenli tekrar" gücünü dışarıdan ekler.
 </Callout>
 
+### At-least-once'ı exactly-once'a çevirmek
+Ağ üzerinde çalışan hiçbir sistem "tam olarak bir kez" (exactly-once) **teslimat** garanti edemez — bu teorik bir imkânsızlıktır. İstemcinin elinde yalnızca iki kötü seçenek vardır: ya isteği hiç tekrarlama (yanıt kaybolursa işlem hiç olmamış olabilir — **at-most-once**), ya da tekrarla (işlem birden fazla olabilir — **at-least-once**). Idempotency-Key, üçüncü ve doğru yolu açar: istemci **at-least-once** gönderir (gönül rahatlığıyla tekrarlar), sunucu ise anahtar sayesinde **exactly-once işleme** (processing) garanti eder. Yani "tam bir kez" garantisi teslimatta değil, sunucunun **işleme** katmanında kurulur.
+
+### "Devam ediyor" (in-progress) durumu — sinsi yarış
+Depoyu sadece "bitti → sonuç" olarak düşünmek eksiktir. Ya iki istek **neredeyse aynı anda** gelirse? Birincisi çekimi yaparken ikincisi de "anahtarı görmedim" deyip ikinci bir çekim başlatabilir — klasik bir **yarış durumu** (race condition). Sağlam tasarım, anahtarı işleme **başlarken** "in-progress" olarak kilitler: aynı anahtarla gelen ikinci istek ya bekler ya da `409 Conflict` alır. Yani depo üç hâl taşır: **yok** (işle), **devam ediyor** (bekle/çakışma), **bitti** (kayıtlı sonucu dön).
+
+### Anahtarı kim, nasıl üretir?
+Anahtarı **istemci** üretir çünkü "bu benim aynı mantıksal işlemim" bilgisi yalnızca onda vardır. Genelde bir **UUID** (rastgele, çakışma olasılığı yok denecek kadar düşük) kullanılır. Kritik nokta: anahtar isteğin *gönderimine* değil, *mantıksal işleme* bağlanmalı — aynı ödemeyi 3 kez denersen 3'ünde de **aynı** anahtarı taşımalısın; yeni bir sipariş verirken **yeni** anahtar üretmelisin.
+
 ## 📄 Statik Örnek (istek başlığı)
 
 ```http
@@ -87,6 +96,8 @@ print("Gercekte cekilen toplam:", toplam_cekim["tutar"], "TL")`} />
 2. İkinci ve üçüncü çağrılar **aynı** anahtarı görür → işlemi tekrar etmez, kayıtlı sonucu döndürür.
 3. Üç isteğe rağmen `toplam_cekim` **100 TL**'de kalır — çift çekim önlendi.
 
+Bu örnekteki `toplam_cekim` sözlüğü aslında bir **kanıt sayacıdır**: gerçek dünyadaki "kaç TL fiziksel olarak çekildi?" değerini izler. Üç çağrıya rağmen 100'de kalması, deseninin çalıştığının somut ölçüsüdür — "yan etki (çekim) tam bir kez oldu mu?" sorusunun cevabı. Kodun sırasına dikkat: anahtar kontrolü **her şeyden önce** gelir; çekim ancak anahtar depoda **yoksa** yapılır. Bu sıralama bilinçlidir — önce doğrula sonra idempotency değil, **önce idempotency** sonra iş. Bir de sonucun ne zaman kaydedildiğine bak: çekim yapıldıktan **sonra** `idempotent_depo[anahtar] = sonuc`. Gerçek bir sistemde bu iki adım (yan etki + kaydı yazma) **atomik** olmalıdır (aynı veritabanı işlemi içinde), yoksa çekim yapılıp kayıt yazılmadan sunucu çökerse tekrar denemede ikinci çekim olur — bu örnekte bellek içi olduğu için görünmez, ama üretimde en kritik ayrıntı budur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -107,6 +118,10 @@ print("Gercekte cekilen toplam:", toplam_cekim["tutar"], "TL")`} />
   hintOnFail={`if anahtar in depo: return depo[anahtar]  /  depo[anahtar] = sonuc; return sonuc`}
   solution={`def idempotent_calistir(anahtar, depo, sonuc):\n    if anahtar in depo:\n        return depo[anahtar]\n    depo[anahtar] = sonuc\n    return sonuc\n\ndepo = {}\nprint(idempotent_calistir("k1", depo, 100))\nprint(idempotent_calistir("k1", depo, 999))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir aktüatör komutunu (robot kolunun "tut/bırak"ı, bir dozaj pompasının "50 ml dök"ü, bir selenoid valfin "aç"ı) güvenilmez bir hat üzerinden gönderdiğini düşün. Sen komutu yolladın, aktüatör işi yaptı, ama **onay (ACK) yolda kayboldu**. Şimdi ne yapacaksın? Tekrar göndersen çift dozaj/çift tutma olur (tehlikeli); göndermesen belki hiç olmadı. İşte Idempotency-Key deseni fiziksel dünyada tam bu ikilemi çözer: istemci her fiziksel komuta tekil bir anahtar (`cmd-7b2c...`) verir; denetleyici o anahtarı görmüşse eylemi **tekrarlamaz**, sadece "zaten yaptım" der. Böylece ACK kaybında komutu gönül rahatlığıyla tekrarlarsın — pompa yine tek sefer 50 ml döker. Bu, endüstriyel protokollerdeki "komut sıra numarası" (sequence number) ile aynı fikirdir: her komut kimliklidir, aynı kimlik iki kez uygulanmaz. Kritik nokta atomiklik: aktüatörü tetiklemek ile "bu komutu işledim" kaydını tutmak **tek** bir kesintisiz adım olmalı, yoksa arada güç kesilirse tekrar denemede eylem iki kez olur. Fiziksel yan etkileri olan sistemlerde exactly-once işleme, bir konfor değil **emniyet** gereğidir.
+</Callout>
 
 ## 📝 Özet
 - **Sorun:** POST gidip yanıtı kaybolunca istemci tekrar dener → **çift işlem** (örn. çift çekim).

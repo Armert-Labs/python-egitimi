@@ -46,6 +46,12 @@ Buradaki kilit nokta **seri kısım** `(1 - p)`: paralelleştiremediğin bölüm
 Senior refleksi: paralellik eklemeden önce **seri kısmı küçült.** Tavanı belirleyen odur. %10'luk seri bir kısmı %1'e indirmek (algoritma/I-O iyileştirmesi), 8 çekirdekten 64 çekirdeğe çıkmaktan çoğu zaman daha çok kazandırır.
 </Callout>
 
+**Latency ve throughput bazen birbiriyle çatışır.** İstekleri *toplu* (batch) işlersen throughput artar (tek seferde çok iş), ama bir istek batch dolana kadar beklediği için o isteğin latency'si *artar*. Tersine, her isteği anında işlersen latency düşer ama sabit ek yük throughput'u kısar. "Doğru" cevap yoktur; hangisini önemsediğine bağlıdır.
+
+**Ortalama latency yalanı — kuyruk (tail) latency.** "Ortalama 50 ms" rahatlatıcı gelir ama kullanıcıyı ya da bir kontrol döngüsünü asıl rahatsız eden **p99** (isteklerin en yavaş %1'i) olabilir: ortalama 50 ms iken p99 800 ms çıkabilir. Gerçek-zamanlı sistemlerde önemli olan çoğu zaman *en kötü durum*dur, ortalama değil.
+
+**Amdahl'ın gizli varsayımı ve sınırı.** Amdahl yasası **problem boyutunu sabit** varsayar: aynı işi daha çok çekirdeğe böldüğünde tavan `1/(1-p)`'dir. Ama çoğu gerçek durumda çekirdek arttıkça *daha büyük* problem çözersin (daha yüksek çözünürlük, daha çok veri); bu bakışta **Gustafson yasası** daha iyimserdir. Ayrıca Amdahl, paralelliğin *ek yükünü* (thread/process başlatma, veri taşıma, senkronizasyon) hiç saymaz — gerçek hızlanma bu yüzden formülün verdiğinden **daha kötü** çıkar, daha iyi değil.
+
 ## ▶️ Canlı Örnek
 
 Önce latency ile throughput'un farkını sayılarla görelim. Eşzamanlılığın throughput'u artırırken latency'yi nasıl *değiştirmediğini* fark et — bu kod tarayıcıda çalışır:
@@ -93,6 +99,8 @@ print("Gozlem: p=0.90 satirinda N'i kac katlarsan katla 10x'i gecemiyorsun.")`} 
 4. **Paralellik düşünüyorsan Amdahl'ı uygula:** İşin yüzde kaçı gerçekten paralelleşebiliyor (`p`)? Seri kısım tavanı belirler.
 5. **Önce seri kısmı küçült:** `(1 - p)`'yi düşürmek, çekirdek eklemekten çoğu zaman daha kârlı. Tavanı yükseltir.
 6. **Ölç, sonra karar ver:** `p`'yi tahminle değil, profil çıkararak (cProfile) bul. Yanlış `p` ile yanlış yere yatırım yaparsın.
+7. **Latency mi throughput mu, çatışıyor mu?** Batch'leme throughput'u artırır ama tek isteğin latency'sini artırır. Gerçek-zamanlı bir sistemde tail (p99) latency'ye bak, ortalamaya değil.
+8. **Ek yükü unutma.** Amdahl tavanı iyimserdir; gerçekte thread/process başlatma, veri kopyalama ve kilit senkronizasyonu hızlanmayı formülün altına çeker. Küçük işlerde bu ek yük kazancı tamamen yiyebilir.
 
 ## ⚠️ Sık Hatalar
 
@@ -118,6 +126,10 @@ print("Gozlem: p=0.90 satirinda N'i kac katlarsan katla 10x'i gecemiyorsun.")`} 
   hintOnFail={`def amdahl(p, N):\n    return 1 / ((1 - p) + p / N)`}
   solution={`def amdahl(p, N):\n    return 1 / ((1 - p) + p / N)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom aracın algı-planlama-kontrol zincirini düşün. **Kontrol döngüsü** için önemli olan **latency**tir: direksiyon komutu, sensör okunduktan en fazla birkaç milisaniye sonra çıkmalı (sıkı deadline); throughput'u ikiye katlaman işe yaramaz, geç gelen tek bir komut aracı yoldan çıkarır. **Algı boru hattı** (kamera + LIDAR füzyonu) için ise **throughput** önemlidir: saniyede kaç kare işleyebildiğin. Şimdi Amdahl devreye girer: bu boru hattını 8 çekirdeğe dağıtsan bile, tüm sensörlerin çıktısını tek bir **sensör füzyonu** adımında birleştirmek zorundaysan (seri kısım), o adım tavanını çakar — 8 çekirdek 8x vermez. Senior refleksi burada işler: önce o seri füzyon adımını hızlandır (daha iyi algoritma, daha az kopyalama), sonra çekirdek ekle. Ayrıca gerçek-zamanlı bir sistemde **ortalama değil p99 latency**'ye bakılır: 100 döngüden 99'u zamanında bitip 1'i deadline'ı kaçırırsa, o tek kaçırma sistemi kararsızlaştırabilir.
+</Callout>
 
 ## 📝 Özet
 - **Latency** = tek bir işin süresi. **Throughput** = birim zamanda biten iş sayısı. Farklı şeyler, ayrı ayrı optimize edilir.

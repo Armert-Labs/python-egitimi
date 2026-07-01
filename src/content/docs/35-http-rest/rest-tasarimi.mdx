@@ -41,6 +41,21 @@ REST'in temel fikri: API'nin sunduğu her şey bir **kaynaktır** (resource — 
 Idempotency neden önemli? İnternet güvenilmezdir. İstek gitti ama yanıt yolda kayboldu mu? İdempotent bir işlemi **gönül rahatlığıyla tekrar** deneyebilirsin — zarar yok. POST'ta ise tekrar denersen yanlışlıkla iki kayıt oluşturabilirsin (örneğin iki kez sipariş!).
 </Callout>
 
+### "Mutlak" mı, "artımlı" mı? — idempotency'nin özü
+Idempotency'yi ezberlemek yerine sez: bir işlem **mutlak bir durum** mu belirliyor, yoksa **var olana ekliyor/çıkarıyor** mu? "42'nin fiyatını 100 **yap**" mutlaktır — kaç kez söylesen sonuç 100. "42'nin fiyatını 10 **artır**" ise artımlıdır — her tekrar fiyatı biraz daha yükseltir, yani idempotent **değildir**. PUT genelde mutlak (tüm kaynağı verilen hâle getir), POST genelde artımlı (koleksiyona yeni bir şey kat) düşünülür. Bu ayrım, "bu isteği ağ koptuğunda güvenle tekrarlayabilir miyim?" sorusunun cevabıdır.
+
+### Koleksiyon, tekil kaynak ve alt kaynak
+REST'te üç kalıbı ayırt et:
+- **Koleksiyon** (`/users`): çokluk. GET listeler, POST **içine** yeni ekler.
+- **Tekil kaynak** (`/users/5`): tek bir öğe. GET getirir, PUT/PATCH günceller, DELETE siler.
+- **Alt kaynak** (`/users/5/orders`): bir kaynağa ait çokluk. Aidiyeti URL'in yapısı anlatır.
+
+### Yol parametresi mi, sorgu parametresi mi?
+**Hangi** kaynak olduğunu **yol** söyler (`/users/5`); o kaynağı **nasıl** süzeceğini/sıralayacağını **sorgu** söyler (`/users?rol=admin&sirala=ad`). Filtreleme, sayfalama, arama sorgu parametresine gider — kaynağın kimliğine değil. `/users/5` ile `/users?id=5` aynı şey değildir: ilki "5 numaralı kullanıcı kaynağı", ikincisi "id'si 5 olanları süzülmüş liste".
+
+### PUT vs PATCH
+PUT kaynağı **tümüyle** değiştirir (gönderdiğin gövde yeni tam hâlidir; eksik alanlar silinebilir). PATCH ise **kısmi** günceller (yalnızca gönderdiğin alanlar değişir). "Sadece e-postayı güncelle" için PATCH daha doğrudur; tüm kaydı yeniden yazmak için PUT.
+
 ## 📄 Örnek (iyi tasarım vs. kötü tasarım)
 
 Aynı işi yapan iki API. Biri RESTful, biri değil:
@@ -106,6 +121,8 @@ print(url_coz("DELETE", "/users/5"))`} />
 3. **İki parça** (`/users/5`) → tek bir kayıt. GET getirir, PUT günceller, DELETE siler.
 4. Eylemi her zaman **metot** belirler; URL sadece "neyin" üzerinde çalıştığımızı söyler.
 
+Bu `url_coz`, gerçek bir yönlendiricinin (router) minyatürüdür: parça **sayısı** koleksiyon mu tekil kaynak mı olduğunu, **metot** ise eylemi belirler — ikisi çaprazlanır. Dikkat et ki aynı URL (`/users/5`) metoda göre tamamen farklı işler yapar; bu, REST'in "az sayıda fiil, çok sayıda kaynak" felsefesidir. Kenar durumları da düşün: `parcalar` boşsa (`/` kök) fonksiyon "Tanınmayan istek" der; üç parçalı bir alt kaynak (`/users/5/orders`) bu basit sürümde ele alınmaz — gerçek router'lar bunu iç içe kurallarla çözer. Ve `kimlik` her zaman **metin** olarak gelir (`"5"`); onu sayıya çevirmek ve "böyle bir kayıt var mı?" diye bakmak bir sonraki katmanın işidir — router yalnızca **yönlendirir**, veriyi doğrulamaz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -126,6 +143,10 @@ print(url_coz("DELETE", "/users/5"))`} />
   hintOnFail={`return metot in ("GET", "PUT", "DELETE")  # POST listede yok, otomatik False olur`}
   solution={`def idempotent_mi(metot):\n    return metot in ("GET", "PUT", "DELETE")\n\nprint(idempotent_mi("GET"))\nprint(idempotent_mi("POST"))\nprint(idempotent_mi("DELETE"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kol denetleyicisine REST arayüzü tasarladığını düşün. Kaynaklar donanımın kendisidir: `/eklemler/2`, `/motorlar/1`, `/sensorler/imu`. Fiil URL'e değil metoda gider: eklemin açısını okumak `GET /eklemler/2`, hedef açıyı **belirlemek** `PUT /eklemler/2` (gövde: `{"aci": 90}`). Burada idempotency doğrudan **güvenliktir**: "eklem 2'yi 90°'ye **getir**" mutlaktır — kablosuz hat koptuğunda isteği gönül rahatlığıyla tekrarlarsın, kol yine 90°'de olur. Ama "eklem 2'yi 10° **artır**" artımlıdır; bunu tekrarlarsan kol fazladan döner, belki mekanik limite çarpar. Bu yüzden gömülü/robotik API'lerde hareket komutları mümkün olduğunca **mutlak konum** (idempotent PUT) olarak tasarlanır, artımlı komutlar (idempotent olmayan) ise ancak Idempotency-Key gibi bir korumayla kullanılır. "Kaynak = isim, eylem = metot" disiplini, bir arıza anında hangi komutu güvenle yeniden gönderebileceğini net kılar.
+</Callout>
 
 ## 📝 Özet
 - **REST:** API'leri kaynak (resource) ve HTTP metotları etrafında tasarlama stili.

@@ -43,6 +43,12 @@ async def selam(isim):          # async def -> bu bir coroutine
 
 Önemli: `selam("Ada")` yazmak fonksiyonu **çalıştırmaz**, sadece bir coroutine **nesnesi** üretir. Onu gerçekten çalıştırmak için `await` etmen ya da `asyncio.run` ile başlatman gerekir.
 
+**Coroutine neden "duraklayabilir"?** Normal fonksiyon çağrısı yığına (stack) bir kare koyar ve `return`'e kadar o kareyi terk etmez. Coroutine ise nerede kaldığını ve yerel değişkenlerini kendi içinde saklar; `await`'te kareyi **askıya alıp** kontrolü event loop'a geri verir, sonra tam kaldığı satırdan geri yüklenir. Yani `await`, "buradan sonrasını sonra çalıştır" diyen bir yer imidir (bookmark). Bu yüzden coroutine'ler tek thread'de birbirinin arasına **girip çıkabilir**.
+
+**`await` neyi bekleyebilir?** `await` bir **awaitable** ister: bir coroutine, bir Task ya da bir Future. `await asyncio.sleep(1)` bir coroutine'i, `await gorev` bir Task'ı bekleyebilir. Sıradan bir değeri (`await 5`) await edemezsin — `TypeError: object int can't be used in 'await' expression` alırsın.
+
+**Kenar durum — tek coroutine'de kazanç yoktur.** Elinde yalnız bir coroutine varsa ve onu `await` ediyorsan, beklerken geçebileceğin başka iş yoktur; async hiçbir şey kazandırmaz, hatta minik bir ek yük getirir. Kazanç ancak **birden çok bekleme** üst üste bindiğinde doğar (sonraki derste `gather` ile göreceğiz). Async'in özü tek işi hızlandırmak değil, **birçok beklemeyi paralel yürütmektir**.
+
 ```
 asyncio.run(selam("Ada"))
 ```
@@ -97,6 +103,8 @@ uv run python kahve.py
 5. 2 saniye sonra kaldığı yerden devam eder: "Kahve hazır!" yazar ve `"☕"` döndürür.
 6. `main`, dönen değeri alır ("Aldım: ☕") ve program biter.
 
+Perde arkasında 4. adım kritiktir: `await asyncio.sleep(2)` CPU'yu 2 saniye **meşgul etmez**; event loop'a "beni 2 sn sonra uyandır" notunu bırakıp kenara çekilir. Bu sürede loop, hazır olan başka coroutine'leri çalıştırabilir. Burada tek coroutine olduğu için loop sadece bekler; ama iki `kahve_yap` çalışsaydı ikisi de **aynı** 2 saniyede demlenirdi. Sık karışan nokta şudur: `await` bir "dur ve herkesi beklet" komutu değil, "ben beklerken sıra başkasına geçsin" davetidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -119,6 +127,10 @@ Bu alıştırma async **syntax**'ını pekiştirir; gerçek bekleme yerine sade 
   hintOnFail={`sonuc = topla(3, 4) yaz. async kodda bu, sonuc = await topla(3, 4) ile aynı fikirdir: dönen değeri alırsın.`}
   solution={`def topla(a, b):\n    return a + b\n\nsonuc = topla(3, 4)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çoğu dijital sensör okunduğunda anında cevap vermez; bir **dönüşüm süresi** (conversion time) bekler. Örneğin DS18B20 sıcaklık sensörü ölçümü tamamlaması için ~750 ms, HC-SR04 ultrasonik sensör ise ekonun geri dönmesi için birkaç milisaniye ister. Senkron kodda `time.sleep(0.75)` yazıp CPU'yu boş beklettiğinde, o sürede başka hiçbir sensörü tetikleyemezsin. `await asyncio.sleep(0.75)` ise tam bir coroutine'in "duraklama" anıdır: bir sensörün dönüşümünü beklerken event loop başka bir sensörün ekosunu okuyabilir. Böylece dört sensörlü bir robotta okuma turunu, sensörleri tek tek beklemek yerine beklemeleri üst üste bindirerek çok daha kısa sürede tamamlarsın. Kural bu derste öğrendiğimizin aynısıdır: async hesabı hızlandırmaz, **sensörün cevabını beklerken geçen ölü zamanı** değerlendirir.
+</Callout>
 
 ## 📝 Özet
 - **Coroutine** (`async def`), çalışırken duraklayıp sonra devam edebilen özel fonksiyondur.

@@ -25,9 +25,13 @@ import Callout from '../../../components/Callout.astro';
 
 Güzel yanı: **aynı kod**. Sadece executor adını değiştirirsin, geri kalan her şey aynı kalır.
 
+Neden "yüksek seviye"? Alt seviyede (`threading`/`multiprocessing`) işçiyi *sen* açar, başlatır (`start`), beklersin (`join`) ve sonucu elle bir kuyruğa/paylaşılan değişkene taşırsın. `concurrent.futures` bu döngüyü senin yerine yönetir: bir **havuz** (pool) tutar, işleri sıraya koyar, biten işçiyi bir sonraki işe atar ve sonucu sana temiz bir nesne (`Future`) olarak geri verir. Sen "ne yapılacağını" söylersin, "nasıl koşturulacağını" havuz halleder.
+
 İki temel yöntem:
 - `executor.map(fonksiyon, liste)` → tıpkı `map` gibi, sonuçları *sırayla* döndürür.
 - `executor.submit(fonksiyon, arg)` → tek bir iş gönderir, geriye bir **`Future`** (geleceğe dair söz: "sonuç birazdan hazır olacak") nesnesi verir; `.result()` ile sonucu alırsın.
+
+İkisi arasındaki temel fark bir zihinsel model: **`map` = toplu ve sıralı** (girdi listesini ver, sonuç listesini giriş sırasında al — kod okunması kolay); **`submit` = tekil ve esnek** (her işi ayrı bir `Future` olarak elde tutarsın, hataları tek tek yönetir, bitiş sırasına göre işlersin — bir sonraki ders `as_completed` bunun üstüne kurulur). Basit "hepsini işle, sırayla topla" senaryosunda `map`; "biteni hemen işle, hataları ayrı yönet" senaryosunda `submit` seç.
 
 ## 📄 Örnek
 
@@ -76,6 +80,10 @@ with ThreadPoolExecutor() as executor:
 3. `list(...)` → `map` tembel (lazy) çalışır; sonuçları görmek için listeye çeviririz. Sonuçlar **giriş sırasıyla** gelir.
 4. CPU-bound işe geçmek için sadece `ThreadPoolExecutor` yerine `ProcessPoolExecutor` yazarız — kodun mantığı değişmez.
 5. `submit` tek iş gönderir ve hemen bir `Future` döner; gerçek sonucu `.result()` çağırınca (gerekiyorsa bekleyerek) alırız.
+6. **`max_workers` varsayılanı (kenar durum):** Belirtmezsen `ThreadPoolExecutor` `min(32, os.cpu_count()+4)`, `ProcessPoolExecutor` ise `os.cpu_count()` kadar işçi açar. I/O-bound işte bazen elle daha yüksek bir sayı vermek mantıklıdır (işçiler çoğunlukla beklediği için); CPU-bound'da çekirdek sayısını aşmak fayda getirmez.
+7. **`map` hatayı gezerken fırlatır (kenar durum):** `executor.map` bir işte hata olursa, o sonuca *sıra gelince* istisnayı yükseltir ve orada durur. "Biri patlasa diğerleri sürsün" istiyorsan `submit` + tek tek `result()` (try/except ile) kullan — bir sonraki derste `as_completed` ile derinleştireceğiz.
+8. **`map` sırayı korur ama bitişi değil:** `map`'in sana sonucu *giriş sırasında* vermesi, işlerin o sırada *bittiği* anlamına gelmez. 3. iş 1.'den önce bitse bile `map` seni 1.'nin sonucu için bekletir. "Biteni hemen işle" istiyorsan `map` değil `as_completed` gerekir.
+9. **Havuzu yeniden kullan (kenar durum):** Her küçük iş için yeni bir executor açıp kapatmak, havuz kurulum maliyetini boşa tekrarlar. Çok sayıda işi *tek* bir `with` bloğu içinde topla; işçiler ısınıp işleri sırayla devralsın.
 
 ## ⚠️ Sık Hatalar
 
@@ -96,6 +104,10 @@ with ThreadPoolExecutor() as executor:
   hintOnFail={`ciktilar = [isle(n) for n in girisler]`}
   solution={`girisler = [3, 5, 7]\ndef isle(n):\n    return n * 10\nciktilar = [isle(n) for n in girisler]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot test/kalibrasyon istasyonu düşün: 20 üretim biriminden aynı anda telemetri toplaman gerekiyor (her biri ağ/seri üzerinden, çoğu zaman *bekleme* = I/O-bound). `ThreadPoolExecutor(max_workers=20)` + `executor.map(topla, cihazlar)` ile hepsini paralel yoklarsın; kod, tek cihazı yoklayan koddan neredeyse farksızdır. Aynı istasyonda topladığın veriyi ağır bir analizden (FFT ile titreşim spektrumu, kalibrasyon eğrisi uydurma — CPU-bound) geçireceksen, *tek satır* değişiklikle `ProcessPoolExecutor`'a geçersin; iş mantığın aynı kalır. `concurrent.futures`'ın asıl gücü budur: "önce çok cihazdan hızlıca veri çek (thread), sonra o veriyi çekirdeklere yayıp hesapla (process)" iki-aşamalı boru hattını **tek, tutarlı arayüzle** kurarsın. Gerçek-zaman kontrol döngüsünde değil, döngü *dışındaki* toplu iş/test/analiz katmanında kullanılır.
+</Callout>
 
 ## 📝 Özet
 - `concurrent.futures` paralelliği **tek, sade arayüzden** yönetir.

@@ -57,6 +57,12 @@ async def main():
 - `gather`'a coroutine'leri **çağırarak** (parantezli) verirsin; o hepsini event loop'a görev olarak ekler.
 - `gather`'ın döndürdüğü liste, **verdiğin sırayı** korur - ilk biten değil, ilk verdiğin önce gelir.
 
+**`gather` perde arkasında ne yapar?** Verdiğin her coroutine'i bir **Task**'a çevirip event loop'a ekler (yani hepsini hemen "başlatır"), sonra hepsi bitene kadar bekleyen tek bir awaitable döndürür. Bu yüzden `gather`'a coroutine verdiğin an işler çalışmaya başlamış olur.
+
+**Hata olursa ne olur?** Varsayılan davranışta işlerden biri hata atarsa `gather` o hatayı **hemen dışarı fırlatır** ve kalan görevleri beklemez; diğerleri arka planda "kaçık" kalabilir. Hepsinin sonucunu (hata dahil) toplamak istiyorsan `asyncio.gather(*coros, return_exceptions=True)` kullanırsın — o zaman hatalar da sonuç listesine istisna **nesnesi** olarak konur, program patlamaz. Kenar durum: sonuç listesini kontrol etmeyi unutursan, patlamış bir işi başarılı sanabilirsin.
+
+**Sıra korunur ama bitiş sırası korunmaz.** Dönen liste girdi sırasındadır; ama işlerin gerçekte hangi sırayla bittiğini bilmezsin. "İlk biten hangisi?" sorusunu yanıtlamak için `asyncio.as_completed(...)` gerekir; `gather` bunun için değildir.
+
 <Callout type="ipucu">
 **Eşzamanlı ≠ paralel.** `gather` hâlâ **tek thread** kullanır; işler gerçekten aynı anda CPU'da koşmaz. Olan şu: bir iş `await` ile duraklayınca event loop diğerine geçer. Bu yüzden async, **bekleme (ağ, disk, sleep)** içeren işlerde muhteşemdir; ama saf CPU hesabını (örneğin büyük çarpım) hızlandırmaz.
 </Callout>
@@ -123,6 +129,8 @@ uv run python indir.py
 5. Yaklaşık 1 saniye sonra üçü birden biter; `gather` `["A", "B", "C"]` listesini döndürür.
 6. Sonuç: aynı iş **3 kat hızlı** tamamlanır - çünkü beklemeler üst üste bindi.
 
+Dikkat: 2-3. adımda üç coroutine "art arda" başlatılır ama bu bir **döngü değildir**. Event loop üçünü de hazır kuyruğuna koyar; ilkini `sleep`'e kadar çalıştırır, o duraklayınca ikinciye, o da duraklayınca üçüncüye geçer. Üçü de saniyeler değil **mikrosaniyeler** içinde `await`'e ulaştığı için pratikte "aynı anda" beklemeye başlarlar. Kazanç tam buradan gelir: beklemeler paralel yürür, kod hâlâ tek thread'dir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -145,6 +153,10 @@ uv run python indir.py
   hintOnFail={`sonuclar = [isle(3), isle(1), isle(2)] yaz. gather da tam boyle sirayi korur: ilk verdigin once gelir.`}
   solution={`def isle(n):\n    return n * 2\n\nsonuclar = [isle(3), isle(1), isle(2)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun çevresinde dört ultrasonik mesafe sensörü (ön, arka, sağ, sol) olduğunu düşün; her biri tetiklendikten sonra ekonun dönmesi için ~30 ms bekler. Sensörleri tek tek `await` edersen bir tam tarama turu 4 × 30 = 120 ms sürer ve saniyede ancak ~8 tur atarsın. Dördünü `asyncio.gather(oku(on), oku(arka), oku(sag), oku(sol))` ile aynı anda tetikleyip beklersen tur ~30 ms'ye iner (en yavaş sensör kadar) ve tarama hızın dört katına çıkar — engelden kaçınan bir robotta bu, tepki süresini doğrudan belirler. Aynı fikir IMU + GPS + enkoder gibi farklı gecikmeli veri kaynaklarını **eşzamanlı** toplamak için de geçerlidir. Unutma: sensörler I2C/seri hatta gerçekten paralel "beklerken" çekirdek tek thread'de kalır; bu yüzden kazanç yalnızca **bekleme** içeren okumalarda vardır, veriyi işleyen bir Kalman filtresinde değil.
+</Callout>
 
 ## 📝 Özet
 - **Sıralı** (`await` peş peşe) işlerin süreleri **toplanır**; iş sayısı kadar yavaşlar.

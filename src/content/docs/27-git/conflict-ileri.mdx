@@ -44,6 +44,10 @@ git config --global rerere.enabled true
 git mergetool        # yapilandirilmis gorsel aracı acar (VS Code, meld, vb.)
 ```
 
+Üç panelin ne olduğunu bilmek görsel çözümü çok hızlandırır: solda **ours** (senin dalın), sağda **theirs** (gelen dal), ortada **base** (ikisinin ortak atası, yani çatallanmadan önceki hâl). Base panel altın değerindedir çünkü "bu satır *aslında* neydi, kim neyi değiştirdi?" sorusunu cevaplar — iki taraf da aynı satıra dokunmuşsa base'e bakarak her birinin *niyetini* anlar, ikisini doğru harmanlarsın. İşaretleri elle silmek yerine mergetool kullanmanın asıl kazancı bu üçüncü referans noktasıdır.
+
+Çakışmanın anatomisini de netleştirelim. Git bir çakışmayı üç işaretle sarar: `<<<<<<<` ile `=======` arası **ours**, `=======` ile `>>>>>>>` arası **theirs**. `merge.conflictStyle diff3` ayarını açarsan Git ortaya bir de `|||||||` bloğuyla **base**'i ekler — böylece elle çözerken bile üç yönlü bağlamı görürsün. Çözüm bittiğinde bu işaretlerin *hiçbiri* dosyada kalmamalıdır; `git diff --check` kalan çakışma işaretlerini yakalayan hızlı bir kontroldür.
+
 ## 💻 Canlı Örnek
 ours/theirs/birleştir seçimini bir çözüm fonksiyonuyla modelleyelim. Gerçekte editörde yaparsın; mantık aynıdır.
 
@@ -75,6 +79,8 @@ print("birlestir ->", repr(conflict_coz(a, b, "birlestir")))`} />
 4. **Onayla ve devam et** → her çözülen dosya için `git add`. Merge'de `git commit`; rebase'de `git rebase --continue`.
 5. **Tekrarda rerere devreye girer** → aynı çakışma yine gelirse Git çözümü otomatik uygular; sen sadece `git add` ile onaylarsın. Çıkmaza girersen merge'de `git merge --abort`, rebase'de `git rebase --abort` seni başa döndürür.
 
+rerere'nin neden bu kadar hayat kurtardığını bir senaryoyla düşün: 20 commit'lik bir dalı rebase ediyorsun ve aynı yapılandırma satırı 6 farklı commit'te değiştirilmiş. rerere olmadan aynı çakışmayı 6 kez elle çözersin — hem yorucu hem de her seferinde biraz farklı çözüp tutarsızlık yaratma riski var. rerere açıkken ilk çözümünü kaydeder ve kalan 5 tekrarı otomatik uygular; sen sadece `git add` ile onaylarsın. "Reuse recorded resolution" (kaydedilen çözümü yeniden kullan) adı tam da bunu anlatır. Bir kez alışkanlık hâline gelince `rerere.enabled true` ayarını global bırakır, bir daha düşünmezsin.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -96,6 +102,10 @@ print("birlestir ->", repr(conflict_coz(a, b, "birlestir")))`} />
   hintOnFail={`cozum = bizim if strateji=="ours" else (gelen if strateji=="theirs" else bizim + "\\n" + gelen)`}
   solution={`if strateji == "ours":\n    cozum = bizim\nelif strateji == "theirs":\n    cozum = gelen\nelse:\n    cozum = bizim + "\\n" + gelen`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir gömülü projede en tehlikeli çakışmalar donanım yapılandırma dosyalarında çıkar: pin haritası (`board_config.h`), register tanımları, ya da CAN veri yolu mesaj ID tablosu. İki mühendis paralel çalışırken ikisi de aynı `#define MOTOR_PWM_PIN` satırına dokunmuş olabilir. Burada düşünmeden `git checkout --theirs board_config.h` ile tüm dosyayı bir tarafa ezmek felakettir — çünkü dosyanın *bir kısmı* senin yeni enkoder pinlerin, *başka kısmı* onların düzelttiği motor sürücü register'ıdır; birini ezmek sessizce yanlış bir donanım eşlemesi üretir ve kart üstünde "neden hiçbir şey çalışmıyor?" saatlerine yol açar. Doğru yol: `git mergetool` ile üç paneli (base dahil) açıp her tarafın *hangi pini neden* değiştirdiğini görerek satır satır harmanlamak. Ve çözümden sonra soyut kural mutlaktır: **derleniyor olması doğru olduğu anlamına gelmez** — çakışma çözümünü mutlaka gerçek donanımda veya HIL testinde doğrula. rerere ise aynı pin tablosu çakışması uzun bir rebase boyunca tekrarlarsa seni ezberlenmiş doğru çözümle kurtarır.
+</Callout>
 
 ## 📝 Özet
 - **ours** = bulunduğun dal, **theirs** = gelen dal; `git checkout --ours/--theirs dosya` ile tüm dosyayı bir tarafa göre çöz.

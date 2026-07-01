@@ -33,6 +33,16 @@ uv'nin çözdüğü problemler:
 
 ruff'ın en büyük avantajı **hızıdır**: eskiden bu işler için kullanılan `flake8` + `black` + `isort` araçlarının yaptığını tek başına ve saniyenin çok altında yapar.
 
+**Neden bu kadar hızlılar?** İkisi de Rust ile yazılmıştır (Python değil). uv, indirdiği paketleri makine genelinde tek bir **global önbellekte** tutar ve her projeye onları kopyalamak yerine **hardlink** (sabit bağ: aynı dosyaya işaret eden ikinci bir isim) ile bağlar. Yani `requests`'i on ayrı projede kursan bile disk üzerinde tek kopya durur; kurulum "indir" değil, "bağla" olduğu için milisaniyeler sürer. ruff da tek dosyayı bir kez okuyup hem lint hem format kararını aynı geçişte verir; bu yüzden binlerce satırı göz açıp kapayana kadar tarar.
+
+**`uv add` ile `uv pip install` farkı — sık karışır:**
+- `uv add requests` → paketi kurar **ve** `pyproject.toml` ile `uv.lock`'a yazar; projenin kalıcı bir bağımlılığı olur (tercih edilen yol).
+- `uv pip install requests` → sadece o anki ortama kurar, `pyproject.toml`'a **dokunmaz**; pip'e alışkın olanlar için düşük seviyeli bir kaçış kapısıdır. Kalıcı bağımlılık istiyorsan `uv add` kullan, yoksa bir sonraki `uv sync` paketi silebilir.
+
+**ruff'ta `select` ve kural kodları:** ruff'ın her kuralının bir kodu vardır: `E` (pycodestyle stil), `F` (pyflakes hataları), `I` (isort import sıralama), `W` (uyarılar), `B` (bugbear: sık böcek desenleri), `UP` (pyupgrade: eskimiş sözdizimini modernleştir). `select` ile hangi ailelerin **açık** olduğunu seçersin. Tek bir satırı denetimden muaf tutmak istersen satır sonuna `# noqa: F401` (bu kod için sus) yazarsın — `# type: ignore`'un ruff karşılığıdır ve yine daraltılmış kullanılmalıdır.
+
+**Kenar durum — check ile format çakışabilir:** `ruff check --fix` mantıksal düzeltmeler yapar (kullanılmayan import'u siler), `ruff format` ise görünümü değiştirir. Nadiren biri diğerinin işini bozacak bir sıra oluşturur; güvenli akış **önce `check --fix`, sonra `format`**'tır. Ayrıca `--fix` yalnızca "güvenli" düzeltmeleri uygular; riskli olanlar için ayrıca `--unsafe-fixes` gerekir, onu bilerek ve gözden geçirerek aç.
+
 ## 🧾 Komut Örneği
 Aşağıdaki komutlar terminalde çalışır (tarayıcıda değil). Yorum satırları her komutun ne yaptığını anlatır.
 
@@ -97,6 +107,8 @@ Kurduktan sonra ruff'ı ayrıca indirmene gerek yok; `uv add --dev ruff` ile pro
 6. **Kodunu biçimlendir.** `uv run ruff format` ile tüm dosyaları standart biçime sok.
 7. **Başka makinede kur.** Projeyi klonlayan biri `uv sync` der ve birebir aynı ortamı elde eder.
 
+Bu akışın sırası tesadüf değil: **önce ortam, sonra denetim.** `uv add --dev ruff` demeden `uv run ruff` çağırırsan araç henüz o ortamda yok demektir; `uv run`, komutu bulamazsa hata verir. Aynı şekilde `check` ve `format`'ı **her ikisini birden** günlük akışa koy: `check` mantığı, `format` görünümü düzenler; biri diğerinin yerine geçmez. Pratikte pek çok ekip bu ikisini bir sonraki derste göreceğin **pre-commit** kancasına bağlar, böylece her `git commit` öncesi otomatik çalışır ve kimse elle çalıştırmayı unutmaz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -121,6 +133,10 @@ Kurduktan sonra ruff'ı ayrıca indirmene gerek yok; `uv add --dev ruff` ile pro
   hintOnFail={`Fonksiyonun içinde gereksiz değişken oluşturma; doğrudan return a + b yaz.`}
   solution={`def topla(a, b):\n    return a + b\n\nsonuc = topla(3, 4)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Otonom bir robotun beyin bilgisayarı çoğu zaman bir Raspberry Pi'dir ve üstünde `pyserial` (mikrodenetleyiciyle UART haberleşme), `numpy` (IMU/enkoder verisini filtreleme) ve `RPi.GPIO` gibi paketler koşar. Bu paketleri Pi'ye elle `pip install` ile yığarsan, sahadaki ikinci robotta farklı `numpy` sürümü çıkar ve Kalman filtren bir robotta çalışıp diğerinde sapıtır. **uv**, geliştirme dizüstünde ve robotun Pi'sinde `uv.lock` sayesinde **birebir aynı** ortamı kurar — "test aracımda çalışıyordu, sahada patladı" sınıfını kökten kaldırır. **ruff** ise koda daha derlemeden bakar: kontrol döngüsünde kullanılmayan bir import, yanlış girinti yüzünden döngü dışında kalmış bir `motor.durdur()` çağrısı gibi hataları, kod robota yüklenmeden yakalar. Gömülü bir sistemde bir hatayı sahada bulmanın maliyeti, laptopte bulmanın kat kat üstündedir; uv + ruff bu maliyeti geliştirme anına çeker.
+</Callout>
 
 ## 📝 Özet
 - **uv**, paket kurma, sanal ortam ve kilit dosyası yönetimini tek çatıda toplayan çok hızlı bir araçtır.

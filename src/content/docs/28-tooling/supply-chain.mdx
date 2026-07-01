@@ -33,6 +33,14 @@ Savunma katmanları:
 - **Lockfile + hash:** `uv.lock` her paketin yanına bir **kriptografik hash** (içeriğin parmak izi) yazar. Kurulumda hash tutmazsa (paket yolda değiştirilmişse) kurulum durur.
 - **Dependabot / Renovate:** Bağımlılıklarını izleyen botlar. Yeni bir güvenlik yaması çıkınca otomatik bir pull request açar; sen sadece gözden geçirip birleştirirsin.
 
+**Katman katman savunma (defense in depth) neden şart?** Tek bir aracın kör noktaları vardır; bu yüzden bunları **üst üste** koyarsın. SCA senin *bağımlılıklarındaki* bilinen açıkları görür ama *senin kodundaki* güvensiz `eval` çağrısını göremez — onu SAST (Bandit) görür. Bandit ise bir bağımlılığın gizli CVE'sini bilemez. Hash doğrulaması, kilit dosyasındaki paketin **yolda değiştirilmediğini** kanıtlar ama paketin kendisinin en baştan kötü niyetli olmasını engellemez. Hiçbiri tek başına yeterli değildir; birlikte bir ağ örerler.
+
+**En sinsi tehdit: transitive (dolaylı) açıklar.** Senin doğrudan kurduğun `requests` temiz olabilir ama onun çektiği `urllib3`'te bir CVE çıkabilir — sen o paketin adını bile yazmadın. SCA araçları tam da bu yüzden **kurulu tüm ağacı** (kilit dosyasındaki her paketi, alt bağımlılıklar dâhil) tarar, sadece senin yazdıklarını değil. Bir CVE keşfedildiğinde topluluk bunu numaralı bir kayıt olarak açık veritabanlarına (OSV, GitHub Advisory) yazar; pip-audit bu veritabanlarıyla kurulu sürümlerini karşılaştırır.
+
+**Neden "tek sefer tara" bir yanılgı?** Bugün taradığında temiz olan bir paketin CVE'si **yarın** açıklanabilir; kod hiç değişmese de risk değişir. Bu yüzden tarama kod değişikliğine değil, **zamana** da bağlanır: CI'da her koşuda çalışır, ayrıca Dependabot/Renovate ya da zamanlanmış bir gece işi (scheduled workflow) dünya değiştikçe seni uyarır.
+
+**Eşik ve yanlış pozitif (false positive):** Her uyarı gerçek bir tehlike değildir; bazen bir CVE senin kullanmadığın bir kod yolundadır. Bu yüzden araçları **önem derecesiyle** ayarlarsın: Bandit'te her bulgunun bir *severity* (ciddiyet) ve *confidence* (güven) düzeyi vardır; başta yalnızca yüksek/kritik olanları "build kır" yapar, gerisini raporda tutar, olgunlaştıkça eşiği sıkılaştırırsın. Amaç, gerçek tehditleri kaçırmadan ekibi uyarı gürültüsüyle boğmamaktır.
+
 ## 🧾 Komut Örneği
 Güvenlik taramaları (terminalde / CI adımı olarak):
 
@@ -110,6 +118,8 @@ for paket, mevcut, guvenli in acikli_paketler(kurulu, guvenlik_db):
 6. **Yükselt ve doğrula.** Açık çıkınca yamalı sürüme yükselt, testleri çalıştırıp bir şeyin bozulmadığını gör.
 7. **Yanlış yazımı kontrol et.** Paket eklerken adını resmi kaynaktan doğrula; typosquatting tuzağına düşme.
 
+Bu adımların birlikte oluşturduğu resim şudur: **önleme + tespit + tepki** üçlüsü. 1-3. adımlar (SCA, SAST, hash) her koşuda **tespit** eder; 4. adım (Dependabot) yeni yamaları getirip **tepki**yi otomatikleştirir; 7. adım (adı doğrulama) ise en baştan kötü paketi almayı **önler**. En çok atlanan adım 5'tir (eşik ayarı): yeni bir projede her uyarıyı hemen "build kır" yaparsan akış tıkanır ve ekip taramayı tümden kapatma eğilimine girer — bu en kötü sonuçtur. Doğru yol, kritik açıkları kapı yapıp gerisini raporda tutmak, güven arttıkça sıkılaştırmaktır. 6. adımdaki "yükselt ve doğrula" da kritik bir kapanıştır: bir güvenlik yamasını körlemesine uygulamak yeni bir uyum sorunu doğurabilir; yükselttikten sonra testleri koşup bir şeyin bozulmadığını görmek, güvenlik ile kararlılığı birlikte korur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -138,6 +148,10 @@ for paket, mevcut, guvenli in acikli_paketler(kurulu, guvenlik_db):
   hintOnFail={`def t(s): return tuple(int(p) for p in s.split(".")). Sonra paket db'de varsa ve t(kurulu) < t(guvenli) ise listeye ekle; sorted(...) ile sıralı döndür.`}
   solution={`def yukseltilecekler(kurulu, db):\n    def t(s):\n        return tuple(int(p) for p in s.split("."))\n    acik = []\n    for paket, surum in kurulu.items():\n        if paket in db and t(surum) < t(db[paket]):\n            acik.append(paket)\n    return sorted(acik)\n\nsonuc = yukseltilecekler({"requests": "2.20.0"}, {"requests": "2.31.0"})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Modern bir robot artık yalnız bir mekanik sistem değil, ağa bağlı bir bilgisayardır: telemetri gönderir, OTA (over-the-air) firmware güncellemesi alır, belki bir bulut paneline bağlanır. Bu bağlantı katmanı `requests`, `paramiko` (SSH), `cryptography`, `paho-mqtt` gibi paketlere dayanır — ve bunlardaki bir CVE, doğrudan robotun ele geçirilme yoludur; bir saldırgan güvenlik açıklı bir SSH kütüphanesinden robotun motor kontrolüne erişebilir. **pip-audit** bu bağımlılıkları bilinen açıklara karşı, **Bandit** ise senin kodundaki sabit gömülü Wi-Fi parolası ya da güvensiz `subprocess` çağrısı gibi desenleri tarar. **Lockfile + hash** (`uv sync --locked`) burada özellikle hayatidir: robotun Pi'sine kurulan paketin, senin doğruladığın paketin **birebir aynısı** olduğunu — yolda bir aynalama sunucusunda değiştirilmediğini — kanıtlar; bir robot filosunda tek bir kurcalanmış paket, tüm filoyu tehdit eder. Bir robot yıllarca sahada kalabildiği için "bir kez tara" hiç yeterli değildir: bugün güvenli firmware bağımlılığının CVE'si gelecek yıl açıklanabilir, bu yüzden zamanlanmış taramalar ve Dependabot ile sürekli izlersin.
+</Callout>
 
 ## 📝 Özet
 - **Tedarik zinciri güvenliği**, kullandığın paketlerin ve onların bağımlılıklarının riskini yönetmektir; CVE, typosquatting ve dependency confusion başlıca tehditlerdir.

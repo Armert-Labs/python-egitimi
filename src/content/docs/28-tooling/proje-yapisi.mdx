@@ -44,6 +44,12 @@ benim_proje/
 
 **Neden `src/` içine koyuyoruz?** Çünkü kodu doğrudan proje köküne koyarsan, projeyi test ederken Python yanlışlıkla "kurulmamış" yerel klasörü import edebilir. `src/` katmanı, kodu ancak gerçekten **kurduktan sonra** import edilebilir hale getirir; bu da testlerin tıpkı son kullanıcının ortamındaki gibi çalışmasını garanti eder. Bu yüzden bu yerleşime "src layout" denir ve modern projelerde standart kabul edilir.
 
+**Mekanizma tam olarak nasıl işliyor?** Python bir modülü import ederken `sys.path` denen bir klasör listesinde arar ve bu listenin başında genelde **çalıştığın dizin** (cwd) vardır. Kodun kökteyse, `import benim_paket` doğrudan o yerel klasörü bulur — henüz kurmasan bile. Bu tehlikelidir: paketleme ayarında bir dosyayı listeye eklemeyi unutsan bile testler geçer, çünkü yerel klasörü okurlar; ama son kullanıcı `pip install` ettiğinde o dosya eksik olduğu için çöker. `src/` katmanı köke `benim_paket` adında import edilebilir hiçbir şey bırakmaz; dolayısıyla testlerin çalışması için paketi **gerçekten kurman** (editable install) gerekir ve böylece test ettiğin şey, kullanıcının kuracağı şeyin **tıpatıp aynısı** olur.
+
+**Modül mü, paket mi?** İkisi karışır: bir **modül** tek bir `.py` dosyasıdır (`utils.py`); bir **paket** ise modülleri gruplayan bir klasördür (`benim_paket/`). `__init__.py`, o klasörü paket yapan işarettir ve aynı zamanda paketin **genel arayüzünü** (public API) belirleyebileceğin yerdir: içine `from benim_paket.core import topla` yazarsan, kullanıcı doğrudan `from benim_paket import topla` diyebilir. Boş bırakmak da geçerlidir; o zaman sadece "burası bir paket" der. (Teknik not: modern Python'da `__init__.py` olmadan da "namespace package" mümkündür, ama sıradan bir paket için onu koymak hem net hem de eski araçlarla uyumludur.)
+
+**Testler neden paketin dışında?** `tests/` klasörünü `src/`'nin dışına koymanın sebebi, paketlenirken testlerin **son ürüne dâhil olmamasıdır**. Kullanıcı senin testlerini indirmek istemez; onlar sadece senin geliştirme ve CI sürecinin parçasıdır. Aynı mantıkla `pyproject.toml`, `README.md`, `.github/` gibi dosyalar da kökte kalır, pakete girmez.
+
 ## 🧾 Örnek: pyproject.toml
 Aşağıda küçük bir projenin `pyproject.toml` dosyası var. Bu dosya çalıştırılan bir kod değil, bir **ayar dosyasıdır**: araçlar (uv, pip, ruff...) bunu okuyup projeni nasıl ele alacaklarını öğrenir.
 
@@ -96,6 +102,8 @@ Paket içinden import şöyle olur:
 from benim_paket.utils import yardimci_fonksiyon
 ```
 
+Dikkat edilecek bir incelik: yukarıdaki import `from benim_paket.utils import ...` biçiminde, yani **paket adından** başlar — `from src.benim_paket...` **değil**. `src` bir paket değil, sadece kodu barındıran bir klasördür ve paketleme ayarı Python'a "gerçek paket `src/`'nin *içinde* başlıyor" der. Bu yüzden hem kendi kodun içinde hem testlerde import her zaman `benim_paket`'ten başlar; `src`'yi import yoluna hiç katmazsın. 3. adımdaki `__init__.py`'yi unutmak da en sık tökezlenen yerdir: klasör dolu olsa bile o işaret dosyası yoksa import beklenmedik biçimde davranabilir — boş bir dosya olarak eklemek en garantilisidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -120,6 +128,10 @@ from benim_paket.utils import yardimci_fonksiyon
   hintOnFail={`version.split('.') ile parçalara ayır, ilkini al ve int(...) ile sayıya çevir: major = int(version.split('.')[0])`}
   solution={`version = "0.1.0"\nmajor = int(version.split(".")[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolu yazılımını tek bir dev `robot.py` dosyasına yığmak, projeler büyüdükçe felç eder. Bunun yerine `src/robot_kol/` paketi altında sorumlulukları modüllere ayırırsın: `kinematik.py` (ileri/ters kinematik hesapları), `motor.py` (servo/step motor sürücü arayüzü), `sensor.py` (enkoder ve IMU okuma), `guvenlik.py` (limit ve acil durdurma). Böylece kinematik matematiğini, gerçek motora hiç bağlanmadan `tests/test_kinematik.py` içinde saf fonksiyonlar olarak test edebilirsin — donanım olmadan CI'da koşan hızlı, güvenilir testler. src layout burada özellikle değerlidir: robota dağıttığın paketin, test ettiğin paketin **tıpatıp aynısı** olduğunu garanti eder; "laptopte import oluyordu ama Pi'de modül bulunamadı" tuzağına düşmezsin. Bir uyarı da isimlendirmeden gelir: PyPI/paket adı tire (`robot-kol`), Python'da `import` edilen modül adı ise alt çizgi (`robot_kol`) kullanır — donanım kütüphanelerinde bu ayrımı karıştırmak sık yapılan bir hatadır.
+</Callout>
 
 ## 📝 Özet
 - Bir proje üç temel parçadan oluşur: **`pyproject.toml`** (kimlik kartı), **`src/`** (kod) ve **`tests/`** (testler).

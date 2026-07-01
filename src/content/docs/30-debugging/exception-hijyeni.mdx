@@ -30,6 +30,12 @@ Bu derste hataları **doğru yakalamayı** öğreneceksin. En sık junior hatas�
 
 **Exception grupları (`except*`).** Bazen *aynı anda birden çok* iş yapılır (örn. paralel görevler) ve birden fazla hata oluşur. Python 3.11+ bunları bir `ExceptionGroup` içinde toplar; `except*` ile gruptaki *belirli tipleri* ayrı ayrı yakalarsın.
 
+**Neden geniş `except` bu kadar tehlikeli — sınıf hiyerarşisi.** Python'da tüm hatalar bir ağaçtır: `BaseException` en tepede, altında `Exception`, onun altında `ValueError`, `KeyError`, `TypeError`... `except Exception` yazdığında bu ağacın *tüm alt dalını* yakalarsın — dahil olmak üzere senin öngörmediğin `AttributeError` (yazım hatası) veya `MemoryError`. Daha da kötüsü, `KeyboardInterrupt` (Ctrl+C) ve `SystemExit` `Exception`'ın değil doğrudan `BaseException`'ın altındadır; bu yüzden `except Exception` onları yutmaz — ama çıplak `except:` (tipsiz) *onları da* yutar ve programını kapatılamaz hâle getirir. Bu yüzden çıplak `except:` neredeyse her zaman bir hatadır.
+
+**`__cause__` vs `__context__` — ince ama önemli fark.** `raise Yeni() from e` yazdığında orijinal hata `e`, yeni hatanın `__cause__` alanına gider ("bu, *şunun yüzünden* oldu" — açık, kasıtlı zincir). Ama `from` yazmayı unutursan ve zaten bir `except` bloğunun içindeysen, Python orijinali sessizce `__context__` alanına koyar ve traceback'te "During handling of the above exception, another exception occurred" yazar — bu genelde "yeni bir bug çıktı" anlamına gelir, kasıtlı değil. `from None` ise zinciri *bilerek keser* (hassas iç detayı kullanıcıdan saklamak için).
+
+**Kenar durum — `else` ve `finally`.** `try` bloğu sadece `except` değil, `else` (hata *olmazsa* çalışır) ve `finally` (hata olsa da olmasa da çalışır) alabilir. `try` içine sadece *hata fırlatabilecek tek satırı* koy, gerisini `else`'e al: böylece `except` yanlışlıkla *başka* bir satırın hatasını yakalamaz. `finally` ise kaynak temizliği (dosya/bağlantı kapatma) için garantidir — `return` içeriyor olsan bile çalışır.
+
 ## ▶️ Canlı Örnek
 Önce geniş yakalamanın neden tehlikeli olduğunu görelim. Aşağıda bir yazım hatası `except`'in arkasında saklanıyor:
 
@@ -70,6 +76,10 @@ except GirdiHatasi as e:
 3. **Ele al ya da yeniden fırlat:** Gerçekten düzeltebiliyorsan (varsayılan değer ver) ele al; düzeltemiyorsan anlamlı bir hataya `raise ... from e` ile çevir.
 4. **Traceback'i oku:** Hata çıkınca en alt satırdan başla (tip + mesaj), yukarı doğru zinciri izle. `from e` varsa "asıl sebep" de görünür.
 5. **Yutma:** `except: pass` yazma. En azından logla; sessiz yutma, en pahalı hatadır.
+
+**`try` bloğunu dar tut.** Yaygın hata, koca bir kod bloğunu tek `try` içine sarmaktır. Sorun: `except ValueError` yazdığında, bloğun *hangi* satırının o hatayı fırlattığını bilemezsin — belki hiç beklemediğin bir satır. Kural: `try` içine yalnızca hata *fırlatabileceğini bildiğin* satırı koy. Böylece yakaladığın hata tam olarak öngördüğün kaynaktan gelir; başka bir satırın aynı tipteki hatasını yanlışlıkla "ele aldın" sanmazsın.
+
+**Yeniden fırlatmak (re-raise) meşrudur.** Her `except` bir çözüm sunmak zorunda değil. Bir hatayı yakalayıp *loglayıp* sonra çıplak `raise` (argümansız) ile aynen yukarı fırlatabilirsin — orijinal traceback korunur. Bu, "burada not aldım ama karar vermek üst katmanın işi" demenin yoludur. Hatayı yutmak (`return None`) ile yeniden fırlatmak (`raise`) arasındaki fark, bir gömülü sistemde sensör arızasını "yok saymak" ile "üst kontrol katmanına bildirmek" arasındaki farktır.
 
 ## 💻 Exception grupları (3.11+)
 Aşağıdaki kod **kavram gösterimidir** (Python sürümüne göre tarayıcıda çalışmayabilir). Birden çok hatayı bir grupta toplayıp `except*` ile tek tek ayıklarsın:
@@ -116,6 +126,10 @@ except* KeyError as eg:
   hintOnFail={`try icine int(metin) koy; except ValueError as e: raise YasHatasi('gecersiz yas') from e. 'from e' sayesinde __cause__ orijinal ValueError olur.`}
   solution={`def parse_yas(metin):\n    try:\n        return int(metin)\n    except ValueError as e:\n        raise YasHatasi(f"gecersiz yas: {metin!r}") from e`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir seri port (UART) üzerinden sensör okuyan sürücü yazıyorsun: `pyserial` ile gelen baytı parse edip float'a çeviriyorsun. Buraya `except Exception: return 0.0` koymak felakettir — çünkü bu, hem `ValueError`'ı (bozuk paket) hem de `SerialException`'ı (kablo çıktı, port kapandı) *aynı* sessiz sıfırla gizler. Robot, kablosu kopmuş bir mesafe sensöründen sürekli "0 cm" okuyup engele toslar. Doğrusu dar yakalamaktır: `except ValueError as e: raise SensorParseError(f"bozuk paket: {ham!r}") from e` ile veri hatasını anlamlı kıl, ama `SerialException`'ı yukarı bırak (yeniden fırlat) ki bağlantı yöneticisi portu yeniden açsın. Gömülü/robotik kodda hangi hatanın "kurtarılabilir" (retry) hangisinin "ölümcül" (dur, güvenli moda geç) olduğunu ayırmak, exception hijyeninin can alıcı noktasıdır — `from e` ile de kök nedeni (hangi ham bayt?) kaybetmeden loglarsın.
+</Callout>
 
 ## 📝 Özet
 - **Dar yakala:** sadece beklediğin tipi (`except ValueError:`), asla çıplak `except:` ya da geniş `except Exception:` ile her şeyi yutma.

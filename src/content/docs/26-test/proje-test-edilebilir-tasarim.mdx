@@ -110,6 +110,12 @@ print("Iki test de gecti: kod artik belirlenimci ve test edilebilir")`} />
 5. **Belirlenimci assert:** Artık çıktı öngörülebilir; `==` ile net doğrula.
 6. **Etkileşimi doğrula (gerekiyorsa):** Sayaç fake'i ile "kaç kez çağrıldı" gibi yan etkileri kontrol et.
 
+Bu adımların altında yatan tek fikir şudur: **bağımlılık nereden gelmeli?** İki seçenek vardır. Kod bağımlılığı *içeride* yaratır (`datetime.date.today()`, `random.randint(...)` doğrudan gövdede) — bu, bağımlılığı betona gömmektir; test onu değiştiremez. Ya da bağımlılık *dışarıdan* parametre olarak gelir — bu, bağımlılığı prize takmaktır; test istediği fişi takar. DI, ikinci yolu seçmektir. "Test yazılamıyorsa sorun testte değil tasarımdadır" ilkesinin somut karşılığı budur: test edilemezlik, çoğu zaman bağımlılığın betona gömülü olmasından kaynaklanır.
+
+Neden global `patch` yerine DI? İkisi de "gerçek yerine sahte koymayı" başarır, ama DI çok daha temizdir. `patch` global bir ismi geçici olarak değiştirir — kırılgandır (patch'i nereye uygulayacağın sorunu), gizlidir (testi okuyan biri neyin sahtelendiğini görmez) ve modül içi durumu bozma riski taşır. DI'da ise sahte, fonksiyon imzasında **açıkça** görünür: `kupon_uret(sahte_tarih, sabit_kod)` satırına bakan herkes neyin enjekte edildiğini anlar. Kural: kodu baştan enjekte edilebilir tasarlarsan, `patch`'e neredeyse hiç ihtiyacın kalmaz.
+
+Küçük bir kenar not: gerçek değerleri **varsayılan parametre** yapman, DI'yi "bedava" kılar. `def kupon_uret(bugun_fn=datetime.date.today)` yazınca, çağıran normal kod hiçbir şey değiştirmez (varsayılan gerçeği kullanır); sadece test sahteyi geçirir. Böylece test edilebilirlik, üretim kodunu hiç karmaşıklaştırmadan gelir.
+
 ## ✅ Kontrol Listesi
 - [ ] Fonksiyon/sınıf, dış dünyayı (saat/rastgele/ağ/DB) **içeride** yaratmıyor; dışarıdan alıyor.
 - [ ] Gerçek kullanım, varsayılan değerler sayesinde **değişmeden** çalışıyor.
@@ -119,6 +125,10 @@ print("Iki test de gecti: kod artik belirlenimci ve test edilebilir")`} />
 
 <Callout type="ipucu">
 "Önce testi yaz" (TDD) zaten seni DI'ye iter: testi *önce* yazmaya çalışınca, gerçek saati/rastgeleliği geçiremediğini hemen fark eder ve kodu enjekte edilebilir tasarlarsın. Test edilebilirlik, iyi tasarımın bir yan ürünüdür — ayrı bir iş değil.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir PID kontrolcü ya da durum makinesi, doğası gereği **zamana ve sensöre** bağımlıdır — ve tam bu yüzden naif yazıldığında test edilemez. "Hasta kod" gövdesinde `time.time()` ve `sensor.read()` doğrudan çağırırsa, çıktısı her koşuda değişir; hiçbir `assert` yazamazsın. Tedavi aynen bu projedeki gibidir: saati ve sensör okumasını **dışarıdan enjekte et** — `kontrol_adimi(hedef, sensor_fn, time_fn)`. Testte `sensor_fn`'e sabit bir "hata = 10 °C" ve `time_fn`'e kontrollü, adım adım ilerleyen bir sahte saat geçirirsin. Artık kontrol döngüsünü **belirlenimci** olarak sınayabilirsin: "hata 10 iken çıktı tam şu kadar olmalı", "iki adım sonra integral terimi şu değere ulaşmalı", "sensör sabit kaldığında türev terimi sıfıra inmeli". Gerçek motoru döndürmeden, gerçek zamanı beklemeden, tekrarlanabilir biçimde. Bu, HIL (donanım-döngü) simülasyonunun yazılım tarafındaki temelidir. Üstelik "önce testi yaz" (TDD) seni doğal olarak buraya iter: kontrolcünün testini yazmaya çalışınca, gerçek saati geçiremediğini fark eder ve zamanı enjekte edilebilir tasarlarsın. Gömülü kontrol yazılımında test edilebilirlik, iyi tasarımın bir yan ürünüdür — ayrı bir iş değil.
 </Callout>
 
 ## 📝 Özet

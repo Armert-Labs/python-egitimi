@@ -55,6 +55,18 @@ Varsayılan olarak pytest test isimlerini parametre değerinden üretir (`test_c
 ### indirect: parametreyi fixture'dan geçirmek
 Bazen parametre ham bir değer değil, **kurulması gereken bir nesnedir** (örneğin farklı türde veritabanı bağlantıları). `indirect=True` dersen, pytest parametreyi doğrudan teste değil, **aynı isimli fixture'a** verir; fixture o değerden gerçek nesneyi hazırlar ve testi onunla besler. Yani "ham değer listesi" ile "kurulum mantığı"nı ayırırsın.
 
+### Neden döngü değil de parametrize?
+Sık sorulan soru: "Aynı listeyi tek testin içinde `for` ile dönsem olmaz mı?" Olmaz, ve fark önemlidir. `parametrize` her satırı **ayrı bir test** yapar; pytest bunları ayrı ayrı sayar, raporlar ve çalıştırır. Bunun üç somut faydası:
+
+- **İzolasyon:** Bir çift kalınca diğerleri yine koşar. Döngüde ilk kalan `assert` testi çökertir ve kalan durumları *hiç görmezsin*.
+- **Teşhis:** Rapor `test_ciftmi[sifir] FAILED` der; tam olarak hangi girdinin kaldığını isimle söyler. Döngüde ise sadece "bir yerde kaldı" bilgisi vardır.
+- **Seçilebilirlik:** Tek bir vakayı `pytest "test_ciftmi[sifir]"` ile ayrı koşabilirsin. Döngüdeki tek vakayı ayrı koşmak imkânsızdır.
+
+### Boş liste ve dinamik veri
+İnce bir kenar durum: `parametrize`'a **boş liste** verirsen (`[]`), o test hiç çalışmaz — sessizce atlanır, hata da vermez. Veriyi bir fonksiyondan üretiyorsan (dosyadan okuyup çift üretmek gibi) ve o fonksiyon boş dönerse, test "geçmiş" gibi görünür ama aslında hiçbir şey sınanmamıştır. Parametre listesinin **dolu** olduğundan emin ol.
+
+Bir başka nokta: parametre değerleri **toplama (collection) zamanında**, yani testler koşmadan *önce* değerlendirilir. Bu yüzden listeye pahalı ya da yan etkili (dosya açan, ağa giden) ifadeler koyma; ham, sade veriler koy. Kurulum gereken nesneleri `indirect` ile fixture'a bırak.
+
 ## ▶️ Canlı Örnek
 pytest tarayıcıda koşmaz, ama `parametrize`'ın *çekirdek fikrini* saf Python ile görebilirsin: test mantığını bir kez yaz, veri listesi üzerinde döndür ve hangi durumun kaldığını raporla.
 
@@ -88,6 +100,8 @@ print("Tum durumlar gecti! (pytest de boyle, ama her satir AYRI test sayilir)")`
 4. Her çift için pytest testi **ayrı** çalıştırır; biri kalsa bile diğerleri çalışır ve sadece kalan raporlanır.
 5. `ids=[...]` ekleyerek her duruma okunur bir ad ver; rapor netleşir.
 6. Parametre kurulum gerektiren bir nesneyse `indirect=True` ile aynı isimli fixture'a geçir.
+7. Kenar durumları bilinçli olarak listeye ekle: sınır değerleri (tam 90, tam 0), negatifler, boş girdi, taşma noktaları. `parametrize`'ın en büyük gücü, "bir satır daha ekle" maliyetinin neredeyse sıfır olmasıdır; bu ucuzluğu uç durumları kapsamak için kullan.
+8. Beklenen değeri **elle ve sabit** yaz. Girdiden hesaplayıp (test edilen fonksiyonun aynısıyla) doğrularsan test kendini onaylar; "doğru cevabı" senin bilmen gerekir.
 
 <Callout type="ipucu">
 İki `parametrize` üst üste konursa pytest **kartezyen çarpım** üretir: `[a, b]` ve `[1, 2]` birlikte 4 test verir (a-1, a-2, b-1, b-2). Tablo halinde girdi kombinasyonlarını test etmenin pratik yoludur.
@@ -113,6 +127,10 @@ print("Tum durumlar gecti! (pytest de boyle, ama her satir AYRI test sayilir)")`
   hintOnFail={`not_harfi icinde sirayla kontrol et: if puan >= 90: return "A"; elif puan >= 80: return "B"; elif puan >= 70: return "C"; else: return "F". Sonra kalan = [ad for ad,p,b in durumlar if not_harfi(p)!=b] yaz, assert kalan == [].`}
   solution={`def not_harfi(puan):\n    if puan >= 90:\n        return "A"\n    elif puan >= 80:\n        return "B"\n    elif puan >= 70:\n        return "C"\n    else:\n        return "F"\n\ndurumlar = [\n    ("yuksek-A", 95, "A"),\n    ("sinir-B", 80, "B"),\n    ("orta-C", 72, "C"),\n    ("dusuk-F", 50, "F"),\n]\n\nkalan = [ad for ad, p, b in durumlar if not_harfi(p) != b]\nassert kalan == []\nprint("Tum durumlar gecti")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir termistörün direncini sıcaklığa çeviren `direnc_to_sicaklik(ohm)` fonksiyonunu, kalibrasyon eğrisinin (lookup table) bilinen noktalarıyla test etmek `parametrize` için biçilmiş kaftandır. Veri sayfasından (datasheet) aldığın çiftleri bir listeye dizersin: `[("buz", 32650, 0.0), ("oda", 10000, 25.0), ("sicak", 3600, 55.0)]`. Her nokta **ayrı bir test** olur; eğriyi düzelttiğinde 25 °C tuttu ama 0 °C kaydıysa, rapor sana tam olarak `[buz]` vakasının kaldığını söyler — döngüyle asla bu netliği alamazsın. Aynı yöntem bir durum makinesinin (state machine) geçiş tablosunu ((durum, giriş) → yeni_durum) veya bir enkoderin kadran çevrimini bilinen (ham, açı) çiftleriyle sınamak için de kullanılır. Kenar noktaları (eğrinin uçları, taşma değerleri) listeye bir satır ekleyerek kapsarsın; bu ucuzluk, sensör lineerleştirmede uç bölgelerde saklanan hataları yakalamanın en pratik yoludur.
+</Callout>
 
 ## 📝 Özet
 - **Veri tabanlı test**, aynı test mantığını bir girdi-çıktı listesi üzerinde tekrarlatır; kopyala-yapıştır testi ortadan kaldırır.

@@ -41,6 +41,14 @@ Bir **seviye eşiği** (threshold) belirlersin; o seviyenin *altındaki* mesajla
 
 **Kurulum:** `logging.basicConfig(level=..., format=...)` ile eşiği ve biçimi belirlersin.
 
+**Seviye bir sayıdır — sezgiyi güçlendir.** `DEBUG=10`, `INFO=20`, `WARNING=30`, `ERROR=40`, `CRITICAL=50`. `basicConfig(level=20)` demek "20 ve üstünü göster, altını sustur" demektir. Bu yüzden eşiği yükseltmek gürültüyü azaltır: `WARNING` (30) eşiği `DEBUG` (10) ve `INFO` (20) mesajlarını eler. Sayı olması, "üretimde INFO, hata avında DEBUG" gibi bir çeviriyi tek satırla yapmanı sağlar — kodun geri kalanına dokunmadan.
+
+**Logger, handler, formatter — üç katman.** `logging.info(...)` aslında üç parçadan geçer: (1) **Logger** mesajı üretir ve seviyeye göre süzer; (2) **Handler** mesajı bir hedefe yollar (konsol, dosya, ağ) — bir logger'a birden çok handler bağlayabilirsin (aynı anda hem ekrana hem dosyaya); (3) **Formatter** her satırın *nasıl* görüneceğini belirler (`%(asctime)s %(levelname)s %(message)s`). `basicConfig` bu üçünü tek hamlede kurar; ileri kullanımda üçünü ayrı ayrı yapılandırırsın.
+
+**Neden modül başına logger?** Büyük projelerde kök logger yerine `log = logging.getLogger(__name__)` kullanılır. `__name__` modülün adıdır (`app.sensors.imu` gibi), böylece log satırından hangi modülün konuştuğunu görürsün *ve* seviyeyi modül bazında ayarlayabilirsin — "sadece `app.sensors` DEBUG bassın, gerisi WARNING". Bu, gürültüyü cerrahi keserek asıl şüpheliye odaklanmanın yoludur.
+
+**Kenar durum — `logging.exception`.** Bir `except` bloğunun *içinde* `logging.exception("mesaj")` çağırırsan, mesajın altına *tam traceback'i* de otomatik ekler (seviyesi `ERROR`'dır). `logging.error("mesaj")` ise sadece mesajı yazar, traceback'i değil. Hata yakaladığın yerde neredeyse her zaman istediğin `logging.exception`'dır.
+
 ## ▶️ Canlı Örnek
 Aşağıda bir bölme fonksiyonu farklı seviyelerde log basıyor. Eşiği `DEBUG` yaptığımız için hepsi görünür:
 
@@ -76,6 +84,10 @@ print(bol(5, 0))`} />
 4. **Değişkeni güvenle yaz:** `logging.debug("a=%s b=%s", a, b)` biçimini kullan (mesaj string'ini elle birleştirme).
 5. **Eşiği çevir:** Üretimde `level=logging.INFO` yaparsın; DEBUG susar, gürültü azalır. Hata ararken `DEBUG`'a çekersin.
 
+**Seviyeyi doğru seçmek bir disiplindir.** Pratik bir kural: `DEBUG` = "sadece ben, hata avlarken bakarım" (döngü içi değerler, ara sonuçlar); `INFO` = "sistem normal çalışırken de görmek istediğim kilometre taşları" (başladı, bağlandı, tamamlandı); `WARNING` = "şimdilik idare ettim ama birinin görmesi lazım" (yeniden denedim, varsayılana düştüm); `ERROR` = "bir iş başarısız oldu, müdahale gerekebilir". Yanlış seviye, ya gürültüde boğulmana (her şey INFO) ya da kritik olayı kaçırmana (gerçek hata DEBUG'da) yol açar.
+
+**Log performans maliyeti.** `logging.debug(...)` çağrısı, eşik altındaysa bile *çağrı yapılır* ve argümanlar değerlendirilir. Bu yüzden `logging.debug("veri: %s", pahali_hesap())` yazarsan, DEBUG kapalı olsa da `pahali_hesap()` yine de çalışır — boşuna. Çok sıcak (hot) bir döngüde bundan kaçınmak için ya `if log.isEnabledFor(logging.DEBUG):` ile sararsın ya da o satırı hiç loglamamayı seçersin. Gerçek-zaman/gömülü döngülerde bu maliyet önemlidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -101,6 +113,10 @@ print(bol(5, 0))`} />
   hintOnFail={`if stok < 0: logging.error("Negatif stok!"); return False -- else dalinda logging.info("Stok uygun"); return True. 0 negatif degildir, True doner.`}
   solution={`def kontrol_et(stok):\n    if stok < 0:\n        logging.error("Negatif stok!")\n        return False\n    logging.info("Stok uygun")\n    return True`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom aracın kontrol döngüsünü düşün: 50 Hz'de (saniyede 50 kez) sensör okuyup direksiyon açısı hesaplıyor. Her döngüde `logging.debug("hiz=%s hedef_aci=%s", hiz, aci)` yazarsan, hata avında bu paha biçilmez — ama üretimde eşiği `INFO`'ya çekince bu satırlar susar ve döngü hızlanır (log I/O gerçek-zaman timing'i bozabilir). Motor sürücü bir akım limitine takıldığında `logging.warning("akim limiti, tork kisildi")`, bir enkoder cevap vermediğinde `logging.error("enkoder timeout")` uygun seviyelerdir. Kritik nokta: gerçek-zaman döngüsünde log *maliyetsiz olmalı* — `debug` çağrısındaki string birleştirmeyi Python'un tembel `%s` biçimine bırak (`logging.debug("x=%s", x)`), asla döngü içinde ağır string kurma. Bir gömülü olay sonrası, bu loglar aracın "kara kutusu"dur: kaza anında hangi sensörün ne dediğini yalnızca onlar anlatır.
+</Callout>
 
 ## 📝 Özet
 - **logging** = programın kara kutusu; ne olduğunu seviye ve biçimle kaydeder.

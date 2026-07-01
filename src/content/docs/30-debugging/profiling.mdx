@@ -30,6 +30,12 @@ Bu derste **profiling** (profilleme: programın hangi kısmının ne kadar zaman
 
 **Altın kural:** Önce **ölç**, sonra **optimize et**. Hangi satırın yavaş olduğunu *tahmin etme*; insan tahmini neredeyse her zaman yanılır. Profilleme sana gerçeği gösterir, sen de sadece o %3'lük kritik kodu hızlandırırsın.
 
+**`timeit` neden çok kez çalıştırır — gürültü ve ısınma.** Tek bir ölçüm birçok gürültüye maruz kalır: işletim sistemi o an başka bir işe geçebilir, önbellek (CPU cache) soğuk olabilir, çöp toplayıcı devreye girebilir. `timeit` kodu `number` kez çalıştırıp *toplam* süreyi verir; birim başına düşen süre böylece gürültüye karşı sağlamlaşır. Ayrıca `timeit` ölçüm sırasında çöp toplayıcıyı geçici kapatır ki onun rastgele duraklamaları sonucu kirletmesin. İlk çalıştırma çoğu zaman yavaştır (import, cache ısınması); bu yüzden "en küçük" tekrar süresine bakmak, "ortalama"dan bazen daha dürüsttür — çünkü en küçük, en az kesintiye uğramış temiz ölçümdür.
+
+**`cumtime` vs `tottime` — çağrı ağacını okumak.** `cProfile` her fonksiyon için iki süre verir. `tottime` (total time) = fonksiyonun *yalnızca kendi gövdesinde* geçen süre, çağırdığı alt fonksiyonlar *hariç*. `cumtime` (cumulative) = fonksiyon *artı* çağırdığı her şey. Fark ayırt edici: `main()`'in `cumtime`'ı her zaman en büyüktür (her şeyi o çağırır) ama `tottime`'ı sıfıra yakındır (kendisi iş yapmaz, sadece dağıtır). Gerçek darboğazı ararken: `cumtime` "zaman *hangi dalda* gidiyor" der, `tottime` "*hangi fonksiyonun kendi kodu* yavaş" der. İkisini birlikte oku.
+
+**Neden erken optimizasyon "kötü"?** Donald Knuth: "erken optimizasyon tüm kötülüklerin anasıdır." Sebep matematikseldir: bir programın süresinin %90'ı çoğu zaman kodun %10'unda geçer. Rastgele bir yeri optimize edersen, muhtemelen o %90'lık zamana dokunmayan %90'lık koddasındır — emeğin toplam süreyi neredeyse hiç değiştirmez, üstelik kodu karmaşıklaştırıp okunmaz kılar. Önce profil, sonra *sadece* darboğaza dokun.
+
 ## ▶️ Canlı Örnek
 Aynı işi yapan iki yöntemi `timeit` ile kıyaslayalım: sayıları döngüyle toplamak mı, `sum` ile mi daha hızlı?
 
@@ -81,6 +87,10 @@ cProfile.run("program()", sort="cumtime")`} />
 4. **Alternatifleri kıyasla:** İki çözüm yolunu `timeit.timeit(kod, number=...)` ile ölç, hangisi daha az saniye sürüyor seç.
 5. **Tekrar ölç:** Düzelttikten sonra `cProfile`'ı yeniden çalıştır; gerçekten hızlandı mı doğrula.
 
+**Optimizasyon bir döngüdür, tek atış değil.** Bir darboğazı düzeltince iş bitmez: en yavaş fonksiyonu hızlandırdığında, *bir sonraki* en yavaş fonksiyon yeni darboğaz olur. Profil → düzelt → tekrar profil → yeni darboğaz... Bu döngü, ek hızlanma çabaya değmeyene kadar sürer (azalan getiri). Her turda tek bir şeyi değiştir ki hangi değişikliğin ne kazandırdığını ayırt edebilesin.
+
+**Temsili girdiyle ölç.** Profil, ölçtüğün *girdiye* bağlıdır. 10 elemanlı bir listeyle profillersen O(n²) bir hata darboğaz görünmez (küçük veride hızlıdır); ama üretimdeki 100.000 elemanla program dize gelir. Bu yüzden profillemeyi *gerçekçi boyutta* veriyle yap — darboğazlar ancak veri büyüdüğünde ortaya çıkar. Yanlış boyutta ölçmek, yanlış yeri optimize etmeye götürür.
+
 <Callout type="ipucu">
 **`number` ne işe yarar?** `timeit.timeit(kod, number=1000)` kodu 1000 kez çalıştırıp *toplam* süreyi verir. Kod çok hızlıysa `number`'ı artır (örn. 100000), yoksa süre 0'a yakın çıkar ve kıyas anlamsızlaşır.
 </Callout>
@@ -110,6 +120,10 @@ cProfile.run("program()", sort="cumtime")`} />
   hintOnFail={`sure = timeit.timeit("toplam = sum(range(500))", number=2000) yaz. Donen deger toplam suredir (float).`}
   solution={`sure = timeit.timeit("toplam = sum(range(500))", number=2000)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir görüntü işleme boru hattı (pipeline) düşün: kameradan gelen kareyi işleyip robotun engelden kaçmasını sağlıyorsun. Döngü 30 FPS'de (saniyede 30 kare, ~33 ms bütçe) çalışmalı ama 12 FPS'e düşüyor — robot geç tepki veriyor. Panikle "OpenCV yavaştır" demeden `cProfile.run("kareyi_isle()", sort="cumtime")` ile ölç: belki zamanın %80'i beklemediğin bir yerde, örneğin her karede yeniden kurulan bir Gauss çekirdeğinde ya da gereksiz bir `copy()`'de gidiyordur. Gerçek-zaman kontrolde **deadline** kutsaldır: ortalama 33 ms yetmez, *en kötü kare* de 33 ms altında kalmalı — bu yüzden ortalamaya değil en yavaş tekrara bak. Ayrıca profillemeyi *gerçek kamera çözünürlüğüyle* yap; 320x240 test görüntüsüyle hızlı görünen kod, 1080p canlı akışta bütçeyi aşar. Kesin ama ağır `cProfile` bench'te kullanılır; canlı gömülü döngüde ölçüm yükü timing'i bozacağı için örnekleme profiler'ı (py-spy) tercih edilir.
+</Callout>
 
 ## 📝 Özet
 - **Profiling** = programın zamanını nerede harcadığını *ölçerek* bulma.

@@ -33,6 +33,12 @@ Bellek sızıntısı budur: her işlem küçük bir bellek tutar ve bırakmaz. T
 
 **`weakref` (zayıf referans):** Normal bir referans nesneyi "canlı tutar". **Zayıf referans** ise tutmaz: nesneye başka kimse bakmıyorsa silinebilir. Cache'lerde altın değerindedir — `weakref.WeakValueDictionary` ile bir nesneyi cache'lersin ama cache *yüzünden* bellekte kalmaz; gerçek sahibi gidince cache'ten de düşer.
 
+**`tracemalloc` içeriden nasıl çalışır?** `tracemalloc.start()` çağrıldığı andan itibaren Python'un bellek ayırıcısına (allocator) bir kanca takar: her `malloc` çağrısında o anki çağrı yığınını (frame'i) kaydeder. Bu yüzden snapshot "kim, hangi satırda, ne kadar ayırdı" bilgisini taşır. Dikkat: **tracemalloc'un kendisi de bellek harcar** (her ayırma için iz tutar) ve programı yavaşlatır; bu yüzden sadece avlama sırasında aç, iş bitince `stop()`. `start(25)` gibi bir derinlik verirsen tek satır yerine 25 kareli tam çağrı zincirini saklar — "bu bellek nereden *çağrıldı*" sorusunu cevaplar. `compare_to(..., "lineno")` satır bazında gruplar; `"traceback"` verirsen çağrı zinciri bazında gruplar.
+
+**Referans döngüsü (reference cycle) — sinsi kenar durum:** İki nesne birbirini tutuyorsa (`a.b = b; b.a = a`) ve dışarıdan kimse onlara bakmıyorsa, basit referans sayımı ikisini de "hâlâ 1 referansı var" sanıp silmez. Python'un **döngü toplayıcısı** (`gc`) bunu ayrı bir geçişte çözer — ama bir nesnenin `__del__` metodu varsa ve döngüdeyse, toplayıcı onu `gc.garbage`'a koyup *silmeyebilir*. Sızıntı avında "referans sayımı sıfır değil ama kimse kullanmıyor" durumunu `gc.collect()` döndürdüğü sayıyla teşhis edersin.
+
+**`WeakValueDictionary` vs `WeakKeyDictionary`:** Birincisinde *değer* zayıf tutulur (nesne gidince giriş düşer — cache için ideal). İkincisinde *anahtar* zayıf tutulur; bir nesneye ek veri (metadata) iliştirip nesne ölünce o veriyi otomatik unutmak istediğinde kullanılır. Zayıf referans kurulamayan tipler de vardır: `int`, `str`, `tuple` gibi yerleşikler `weakref` desteklemez — sadece kendi tanımladığın sınıflar ve çoğu nesne destekler.
+
 ## ▶️ Canlı Örnek
 `tracemalloc` ile iki nokta arasında belleğin nasıl büyüdüğünü ölçelim — hangi satırın bellek yediğini gösterir:
 
@@ -115,6 +121,10 @@ uv run python -m memory_profiler program.py
 4. **Referansı kes:** Gereksiz tutulan listeyi temizle, kaynağı `with` ile kapat, ya da cache'i `weakref` ile zayıf referansa çevir.
 5. **Tekrar ölç:** Düzeltmeden sonra aynı `tracemalloc` ölçümünü yeniden çalıştır; büyüme durmuş mu doğrula.
 
+**Kritik ayrım — "yüksek bellek" ile "sızıntı" aynı şey değildir.** Bir program 500 MB kullanıyor olabilir ama bu bir sızıntı *değildir* eğer o rakam sabit kalıyorsa (örn. büyük bir veri kümesini bellekte tutuyorsundur). Sızıntının tanımı **zamanla monoton artıştır**: aynı işi tekrar tekrar yaptıkça bellek düşmeden yükseliyorsa sızıntı vardır. Bu yüzden tek bir snapshot yeterli değil; ölçümü *aynı iş döngüsünü birkaç kez* çalıştırarak tekrarla ve eğrinin yönüne bak. Düz çizgi = temiz; sürekli yükselen merdiven = sızıntı.
+
+**Peak vs current farkı:** `get_traced_memory()` iki sayı verir — `current` (şu an tutulan) ve `peak` (ölçüm boyunca görülen en yüksek). Bir fonksiyon geçici olarak büyük bir liste kurup sonra bırakıyorsa `current` düşük ama `peak` yüksek çıkar. Gömülü/kısıtlı bellekte asıl önemli olan çoğu zaman `peak`'tir: o an bellek yetmezse program orada çöker, sonradan boşaltması işe yaramaz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -140,6 +150,10 @@ uv run python -m memory_profiler program.py
   hintOnFail={`tracemalloc.start(); fn(); current, peak = tracemalloc.get_traced_memory(); tracemalloc.stop(); return int(peak / 1024).`}
   solution={`def tepe_bellek_kb(fn):\n    tracemalloc.start()\n    fn()\n    current, peak = tracemalloc.get_traced_memory()\n    tracemalloc.stop()\n    return int(peak / 1024)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir Raspberry Pi üzerinde çalışan, IMU'dan (ivmeölçer + jiroskop) saniyede 200 örnek okuyan bir veri toplama düğümü düşün. Her örneği bir global listeye `oku_ve_ekle()` ile ekliyorsun ama hiç boşaltmıyorsun — 24 saat sonra süreç OOM (out of memory) ile ölüyor ve robot durup kalıyor. Bu tam bir cache/buffer sızıntısıdır: burada `tracemalloc` sana en çok büyüyen satırın o `append` olduğunu gösterir, çözüm ise sınırlı bir `collections.deque(maxlen=1000)` (kayan pencere) veya işlenmiş örneği bırakan bir akış tasarımıdır. Uzun süre çalışacak gömülü kontrol yazılımında bellek *sabit* kalmalı: bir sensör okuma döngüsünün belleği zamanla artıyorsa, o düğüm er ya da geç sahada çöker. `peak` bellek, mikrodenetleyici/SBC'nin RAM sınırının altında mı — teslim etmeden önce ölçülmesi gereken şey budur.
+</Callout>
 
 ## 📝 Özet
 - CPU profili **zamanı**, bellek profili **belleği** ölçer; sızıntı için bellek aracı gerekir.

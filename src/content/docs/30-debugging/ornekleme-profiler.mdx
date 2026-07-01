@@ -34,6 +34,12 @@ import Callout from '../../../components/Callout.astro';
 
 **Flame graph (alev grafiği):** Yatay genişlik = harcanan zaman, dikey = çağrı derinliği. En geniş kutuyu ararsın; zaman orada yanıyor demektir. Üretim profillemesinin standart görselidir.
 
+**Örnekleme neden "istatistiksel olarak doğru"?** Örnekleme profiler'ı programını hiç değiştirmeden, saniyede N kez (örn. 100) "şu an hangi satırdasın?" diye yığın fotoğrafı çeker. Bir fonksiyon toplam zamanın %40'ını yiyorsa, çekilen fotoğrafların da yaklaşık %40'ında o fonksiyon yakalanır — **büyük sayılar yasası**. Bu yüzden tek tek çağrı süreleri kesin değildir ama *oranlar* doğrudur. Sonuç: hangi fonksiyonun baskın olduğunu ~%1 ek yükle öğrenirsin. Ödünleşim: çok kısa çalışan (birkaç ms) bir programda yeterli örnek toplanamaz — örnekleme *uzun süre* çalışan programlarda parlar; kısa mikro-kıyaslar için `timeit` daha uygundur.
+
+**Neden `py-spy` "dışarıdan" bağlanabiliyor?** `py-spy` Rust ile yazılmıştır ve işletim sistemi seviyesinde başka bir sürecin belleğini okur (`process_vm_readv` gibi çağrılarla). Yani hedef Python programına *hiçbir kod eklemeden*, onu import etmeden, hatta yavaşlatmadan yığınını okur. Bu, `cProfile`'dan temel farkıdır: `cProfile` programın *içinde* çalışır (kod eklemen gerekir); `py-spy` *dışarıda* durup pencereden bakar. Bu yüzden zaten çalışan, "restart edemem" dediğin canlı bir servise anında uygulanabilir.
+
+**Deterministik profiler neden ölçümü *bozar* (probe effect)?** `cProfile` her fonksiyon çağrısına bir kayıt yükü bindirir. Çok sayıda küçük fonksiyon çağıran bir kodda bu yük, fonksiyonların *göreli* ağırlığını çarpıtabilir: çok çağrılan küçük bir fonksiyon, ölçüm yükü yüzünden olduğundan ağır görünür. Örnekleme bu tuzağa düşmez çünkü çağrı sayısıyla değil, *zamanla* orantılı örnek alır. "Ölçmek ölçüleni değiştirir" — profillemede bunun farkında ol.
+
 ## 💻 Komutlar (Pro Mod)
 Bu araçlar **tarayıcıda çalışmaz** (çalışan sürece işletim sistemi seviyesinde bağlanırlar). Kendi makinende:
 
@@ -109,6 +115,10 @@ print(akis.getvalue())`} />
 4. **Görselleştir:** Karmaşık çağrı ağacında `snakeviz` ya da `py-spy record` flame graph üret; en geniş blok darboğaz.
 5. **Donmuş süreç:** Bir servis takıldıysa `py-spy dump --pid <PID>` ile o anki yığını al — yeniden başlatmadan teşhis et.
 
+**"Hangi fonksiyon?" ile "hangi satır?" ayrı sorulardır.** Profilleme iki katmanlıdır: önce *fonksiyon* seviyesinde darboğazı bul (`cProfile`, `py-spy top`), sonra o fonksiyonun *içinde hangi satırın* suçlu olduğunu bul (`line_profiler`). İkinci adımı atlayıp "fonksiyon yavaş" deyip kör optimizasyon yapmak zaman kaybıdır — belki fonksiyonun 20 satırından yalnızca 1'i (bir iç içe döngü) tüm süreyi yiyordur. Katman katman in: dosya/servis → fonksiyon → satır.
+
+**GIL ve I/O — profil sana ne göstermez?** Python'un GIL'i (Global Interpreter Lock) yüzünden çoğu profiler *CPU* zamanını ölçer; bir thread ağdan/diskten cevap beklerken (I/O-bound) "bekliyor" görünür, CPU yakmaz. `py-spy` gibi wall-clock (duvar saati) örnekleyen araçlar bu bekleme zamanını da yakalar — `--idle` bayrağıyla "boşta bekleyen" thread'leri de görürsün. Ayrım kritik: darboğazın *hesap* mı (CPU) yoksa *bekleme* mi (I/O, kilit) olduğunu bilmeden yanlış şeyi optimize edersin. CPU-bound ise algoritma/veri yapısı; I/O-bound ise eşzamanlılık (async) veya toplu işlem çözümdür.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -134,6 +144,10 @@ print(akis.getvalue())`} />
   hintOnFail={`pr = cProfile.Profile(); pr.enable(); fn(); pr.disable(); st = pstats.Stats(pr); en cok tottime'li anahtari bul: max(st.stats.items(), key=lambda kv: kv[1][2]); anahtar[2] fonksiyon adidir (kv[1][2] tottime).`}
   solution={`def en_sicak_fonksiyon(fn):\n    pr = cProfile.Profile()\n    pr.enable()\n    fn()\n    pr.disable()\n    st = pstats.Stats(pr)\n    anahtar, _ = max(st.stats.items(), key=lambda kv: kv[1][2])\n    return anahtar[2]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir ROS (Robot Operating System) düğümü canlıda "takıldı" — robot komutlara cevap vermiyor ama süreç de çökmemiş. Refleksle `restart` demek kanıtı siler; bunun yerine `py-spy dump --pid <düğüm_PID>` ile o donmuş sürecin o anki yığınını *yeniden başlatmadan* okursun. Yığın sana örneğin "bir mutex/kilit bekliyor" ya da "bir `serial.read()` çağrısında I/O bekliyor" (kablo koptu) diyebilir — canlı incident'in en hızlı teşhisi. Örnekleme profiler'ının robotikte asıl değeri: gerçek-zaman kontrol düğümünü `cProfile` ile profilleyemezsin çünkü deterministik profiler'ın ek yükü döngü deadline'ını kaçırtır ve robotun davranışını *değiştirir* (probe effect). `py-spy` ~%1 yükle, üretimdeki düğümü hiç yavaşlatmadan "50 Hz döngü neden 40 Hz'e düştü?" sorusunu cevaplar. Ayrıca darboğazın CPU mu (yol planlama hesabı) yoksa bekleme mi (sensör I/O) olduğunu ayırt et — çözüm tümüyle buna bağlıdır.
+</Callout>
 
 ## 📝 Özet
 - **Deterministik (`cProfile`):** her çağrıyı sayar, kesin ama yavaşlatır → geliştirme/test.

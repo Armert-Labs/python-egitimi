@@ -56,6 +56,16 @@ def gunluk_rapor():
 
 O zaman `patch("hava.sicaklik")` **doğru olur** — çünkü kod ismi çağrı anında `hava` modülünden okuyor, kopya yok. Bu yüzden `import modul` + `modul.fonksiyon()` biçimi mock'lamayı kolaylaştırır.
 
+### Neden böyle? İsimler etikettir, nesneler ayrıdır
+Python'da bir isim (değişken/fonksiyon adı) bir kutunun üstündeki **etikettir**; asıl nesne kutunun içindedir. `from hava import sicaklik` yaptığında, `hava.sicaklik` etiketinin işaret ettiği fonksiyon **nesnesine** `rapor` modülünde *ikinci bir etiket* yapıştırırsın. Artık aynı nesneye iki etiket bakıyor: `hava.sicaklik` ve `rapor.sicaklik`.
+
+`patch("hava.sicaklik", ...)` yaptığında sadece **`hava` modülündeki etiketi** başka bir nesneye (mock'a) çevirirsin. Ama `rapor.sicaklik` etiketi hâlâ *eski* nesneye bakmaya devam eder — çünkü etiketler bağımsızdır. Kod `rapor.sicaklik`'i okuduğu için hâlâ gerçek fonksiyonu çağırır. Doğru olan, kodun *baktığı* etiketi (`rapor.sicaklik`) değiştirmektir.
+
+`import hava` + `hava.sicaklik()` biçiminde ise `rapor` modülünde hiç kopya etiket yoktur; kod her çağrıda `hava` modülüne gidip oradaki güncel etiketi okur. Bu yüzden `patch("hava.sicaklik")` işe yarar. Kural tek cümle: **"Bu ismi kod hangi modülden okuyor?"** — patch'i oraya uygula.
+
+### En tehlikeli sonuç: yalancı yeşil
+Yanlış yere yamanan mock bir *hata* fırlatmaz; sessizce devreye girmez. Gerçek kod çalışır. Eğer gerçek kod o an tesadüfen doğru sonucu verirse test **geçer** ve sen "izolasyon var" sanırsın — oysa yok. Bu yüzden mock'un sadece sonucu değil, **çağrıldığını** da doğrula: `mock.assert_called_once()`. Mock hiç çağrılmadıysa (`assert_called` başarısızsa), hedefin yanlış demektir.
+
 ## ▶️ Canlı Örnek
 İki modülü saf Python ile sözlük olarak taklit edip "kopyalanan isim" sorununu **gözünle** göreceksin: yanlış yere mock devreye girmez, doğru yere girer.
 
@@ -113,6 +123,8 @@ Pratik kural: patch hedefini yazarken **kodun import satırına bak.** `from X i
 4. `import kaynak` + `kaynak.f()` ise → `patch("kaynak.f")`. İsim her çağrıda kaynaktan okunur.
 5. Testi çalıştır ve mock'un **gerçekten** çağrıldığını doğrula (örn. `mock.assert_called()` ya da sahte dönüşün sonuçta görünmesi).
 6. Mock devreye girmiyor gibiyse (gerçek kod çalışıyorsa), neredeyse her zaman hedef yanlıştır; 2. adıma dön.
+7. Kural şüphesini ortadan kaldıran pratik: yeni kod yazarken `import modul` + `modul.f()` biçimini tercih et. Bu biçimde kopya etiket oluşmadığından, patch'i her zaman kaynağa (`patch("modul.f")`) uygularsın; "nereye yamayacağım" ikilemi hiç doğmaz.
+8. Emin olmak için mock'un `call_args`'ına bak: fonksiyonun **doğru argümanlarla** çağrıldığını da doğrula. Böylece hem "çağrıldı mı" hem "nasıl çağrıldı" sorularını yanıtlarsın.
 
 ## ⚠️ Sık Hatalar
 
@@ -134,6 +146,10 @@ Pratik kural: patch hedefini yazarken **kodun import satırına bak.** `from X i
   hintOnFail={`Kodun okudugu isim rapor_oku. Onu degistir: rapor_oku = sahte_oku (global oldugu icin fonksiyon disinda yaz). Sonra sonuc = uyari_ver(). hava sozlugune dokunma; o yanlis hedef.`}
   solution={`def gercek_oku():\n    return 10\n\nhava = {"sicaklik": gercek_oku}\nrapor_oku = hava["sicaklik"]\n\ndef uyari_ver():\n    return "YUKSEK" if rapor_oku() > 30 else "NORMAL"\n\ndef sahte_oku():\n    return 99\n\nrapor_oku = sahte_oku\nsonuc = uyari_ver()\n\nassert sonuc == "YUKSEK"\nassert hava["sicaklik"] is gercek_oku\nprint("Dogru yere patch: mock devreye girdi")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sürücü katmanında `donanim.py` içinde `sensor_oku()` var; `kontrol.py` ise `from donanim import sensor_oku` yazıp döngüsünde kullanıyor. Testte gerçek sensöre gitmemek için `sensor_oku`'yu mock'larsın — ama `patch("donanim.sensor_oku")` yazarsan mock devreye **girmez**, çünkü `kontrol` modülü ismi kendine kopyalamıştır; doğrusu `patch("kontrol.sensor_oku")`'tur. Bu hata gömülü test ortamında özellikle sinsidir: eğer CI makinesinde sahte bir donanım katmanı (HAL stub) gerçek sensör yerine tesadüfen "makul" bir değer döndürüyorsa, yanlış patch'li test **yalancı yeşil** verir; sen izolasyon var sanırken kontrol döngün aslında gerçek/varsayılan donanım okumasıyla çalışıyordur. Bir mikrodenetleyici sürücüsünü sınarken mock'un *çağrıldığını* (`assert_called`) açıkça doğrula, sadece sonuca güvenme — yoksa "testler geçiyor ama sahada sensör hiç okunmuyor" gibi bir tuzağa düşersin. Kural nettir: ismi kod hangi modülden okuyorsa, mock'u oraya koy.
+</Callout>
 
 ## 📝 Özet
 - Mocking'in 1 numaralı junior hatası: patch'i **tanımlandığı** yere uygulamak.

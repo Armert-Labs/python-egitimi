@@ -30,6 +30,12 @@ Bir program beklediğin sonucu vermiyorsa üç soru sorarsın:
 
 **Traceback nasıl okunur?** Aşağıdan yukarı oku. En alt satır: hata tipi (örn. `ZeroDivisionError`) + açıklama. Hemen üstündeki satırlar: hangi dosya, hangi satır, hangi fonksiyon.
 
+**Neden "önce bak, sonra düşün"?** İnsan beyni hatayı *tahmin etmeye* meyillidir: "herhâlde şu satırdır" der ve yanlış yerde saatlerce dönenir. Debugging'in altın kuralı bunu tersine çevirir: **varsayımını sınayacak bir gözlem yap.** `print` bir gözlem aracıdır — kafandaki modelle programın gerçek davranışı arasındaki farkı ortaya çıkarır. Neredeyse her bug, "programın *şunu* yaptığını sandım ama aslında *bunu* yapıyormuş" cümlesine iner. O farkı gördüğün an, bug çözülmüş demektir.
+
+**İkiye bölme neden bu kadar güçlü?** 1000 satırlık bir kodda hatayı tek tek arasan en kötü durumda 1000 bakış gerekir. İkiye bölmede her bakış arama alanını yarıya indirir: 1000 → 500 → 250 → ... yaklaşık 10 bakışta sıfıra iner. Buna **logaritmik arama** denir; `log₂(1000) ≈ 10`. Aynı fikir `git bisect` (hangi commit bozdu?) ve ikili arama algoritmasının temelidir — "yarısını ele" stratejisi programcılığın her yerinde karşına çıkar.
+
+**Kenar durum — hata mesajı *yanıltıcı* olabilir.** Traceback her zaman hatanın *doğduğu* yeri değil, *patladığı* yeri gösterir. Örneğin bir fonksiyona 50 satır önce `None` atadın; hata 50 satır sonra `None.foo()` çağrısında patlar. Traceback sana patlama noktasını verir; asıl suçlu (None'ın *nereden geldiği*) yukarıda bir yerdedir. Bu yüzden "en alt satır" başlangıç noktandır, bitiş değil — oradan geriye doğru "bu değer buraya nereden geldi?" diye izlersin.
+
 ## ▶️ Canlı Örnek
 Aşağıdaki fonksiyon bir listenin ortalamasını hesaplamalı ama yanlış sonuç veriyor. `print` ile içine bakıp neyin yanlış gittiğini görelim.
 
@@ -53,6 +59,10 @@ print("ortalama =", sonuc)   # 20 beklerdik
 3. **Çalıştır ve oku:** Çıktı `toplam = 30`. Ama 10+20+30 = 60 olmalıydı. Toplama hiç birikmemiş.
 4. **Daralt:** Demek ki sorun `toplam`'ın güncellendiği satırda. `toplam = s` her turda üzerine yazıyor; `toplam += s` olmalı.
 5. **Düzelt ve doğrula:** Satırı düzelt, tekrar çalıştır, `print`'i kaldır.
+
+**`print` ile ne basmalı?** Sadece `print(toplam)` değil, *etiketli* bas: `print("toplam =", toplam)`. Çünkü ekranda üç dört değer birden akarken hangisinin hangisi olduğunu karıştırırsın. İki değeri karşılaştırıyorsan tipi de bas: `print("tip:", type(x), "deger:", repr(x))`. `repr()` özellikle önemli — `""` (boş string), `" "` (tek boşluk) ve `None` ekranda `print(x)` ile neredeyse aynı görünür ama `repr` ile ayırt edilir. "Boş görünüyor ama neden?" sorularının çoğu buradan çıkar.
+
+**Nereye `print` koymalı?** Şüpheli değeri *iki noktada* bas: bir kez fonksiyona *girerken* (girdi doğru mu geldi?), bir kez de *çıkarken/hesaptan sonra* (çıktı ne oldu?). Girdi doğru ama çıktı yanlışsa hata o aradadır — arama alanını daha ilk denemede yarıya indirdin. Bu, ikiye bölmenin fonksiyon ölçeğindeki hâlidir.
 
 <Callout type="ipucu">
 **İkiye bölme pratiği:** 100 satırlık bir kodda hata varsa, 50. satıra bir `print("buraya geldim")` koy. Yazı ekrana basılıyorsa hata 50. satırdan *sonradır*; basılmıyorsa *öncedir*. Her seferinde aramayı yarıya indirirsin. Bu, en hızlı arama yöntemidir.
@@ -82,6 +92,10 @@ print("ortalama =", sonuc)   # 20 beklerdik
   hintOnFail={`Karşılaştırma ters: en büyüğü arıyorsan 'if s > en' olmalı. Ayrıca en'i listenin ilk elemanıyla başlatmak negatif sayılarda da güvenlidir: en = sayilar[0].`}
   solution={`def enbuyuk(sayilar):\n    en = sayilar[0]\n    for s in sayilar:\n        if s > en:\n            en = s\n    return en\n\nsonuc = enbuyuk([3, 9, 4, 7])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolun ters kinematik (inverse kinematics) hesabı yanlış açı üretiyor ve uç işlemci hedefi ıskalıyor. Panik yapıp PID kazançlarıyla oynamak (shotgun debugging) yerine el fenerini ve ikiye bölmeyi kullan: pipeline `sensör → koordinat dönüşümü → IK çözücü → açı → motor komutu` şeklinde. Ortadaki noktaya `print("hedef xyz:", hedef)` koy — koordinatlar doğru mu geliyor? Doğruysa hata IK çözücüde veya sonrasında; yanlışsa dönüşümde. Enkoder verisinin radyan mı derece mi olduğunu `repr` ile bas: çoğu mekatronik bug'ı birim karışıklığıdır (`1.57` radyan mı `90` derece mi?). Traceback'in "patladığı yer" çoğu zaman motor komutu satırıdır ama asıl suçlu 3 adım yukarıda bozuk gelen sensör okumasıdır — geriye doğru izle.
+</Callout>
 
 ## 📝 Özet
 - **Debugging** = hatayı tahmin etmeden, gözlemleyerek bulma işidir.

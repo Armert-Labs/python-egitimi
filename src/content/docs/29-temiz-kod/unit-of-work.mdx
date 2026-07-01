@@ -30,6 +30,14 @@ Repository tek tek nesneleri saklar. Peki ya bir işlemde **birden çok** deği�
 
 **Optimistic locking (iyimser kilit).** İki kişi aynı kaydı aynı anda değiştirirse biri diğerinin işini ezebilir. İyimser kilit der ki: her kayda bir **sürüm (version)** numarası koy. Yazarken "okuduğum sürüm hâlâ aynı mı?" diye bak; değiştiyse çakışma vardır, işlemi reddet. ("Çakışma nadirdir" varsayımıyla baştan kilitlemez, *yazarken* kontrol eder.)
 
+**ACID'in "A"sı burada.** Unit of Work, veritabanı işlemlerinin (transaction) *atomiklik* (atomicity) garantisini uygulama koduna taşır. "Ya hepsi ya hiçbiri" kuralı; yarım kalmış, tutarsız bir durumun asla kalıcı olmamasını sağlar. UoW, birden çok repository değişikliğini tek bir işlem sınırında toplar.
+
+**UoW ile repository ilişkisi.** UoW genelde repository'leri *içinde barındırır*: `with uow: uow.urunler.ekle(...)`. Böylece tüm repository işlemleri aynı işlemi/bağlantıyı paylaşır. Commit tek yerde, en dışta yapılır; her repository kendi başına commit etmez. Bu, "kim commit'ler?" karmaşasını çözer: sorumluluk UoW'undur.
+
+**Optimistic vs pessimistic.** *Pessimistic* (kötümser) kilit "çakışma olacak" varsayar ve kaydı baştan kilitler — güvenli ama yavaş, kilitlenme (deadlock) riski taşır. *Optimistic* "çakışma nadir" varsayar, kilitlemez, sadece *yazarken* sürüm kontrol eder — hızlı ama çakışma olursa işlemi yeniden denemen gerekir. Okuma ağırlıklı, çakışması az sistemlerde optimistic tercih edilir.
+
+**Kenar durum — context manager'da hata yutma.** `__exit__` içinde `return True` dersen exception'ı *yutarsın* (dışarı çıkmaz). UoW'da bu tehlikelidir: rollback yapıp hatayı yutarsan, çağıran taraf işlemin başarısız olduğunu bilmez. Kural: rollback yap ama `return False` ile hatanın yükselmesine izin ver.
+
 ## ▶️ Canlı Örnek
 
 UoW'u bir **context manager** olarak yazıyoruz. `with` bloğu hatasız biterse commit, hata olursa rollback. Gerçek atomikliği görmek için `sqlite3`'ün bellek veritabanını kullanıyoruz (tarayıcıda yerleşik).
@@ -105,6 +113,8 @@ print("Rollback çalıştı, atomiklik korundu")`} />
 3. **Çıkışta karar ver.** Blok hatasız biterse `__exit__` commit eder; bir exception fırlarsa rollback eder.
 4. **Bir UoW = bir aggregate.** Tek işlemde tek tutarlılık sınırını değiştir; iki ayrı aggregate'i tek işlemde zorla bağlama.
 5. **Çakışmayı sürümle yakala.** Aynı kaydı eşzamanlı değiştirme riskinde, kayda `version` ekle; yazarken sürüm değiştiyse işlemi reddet (optimistic locking).
+6. **Commit'i tek noktada topla.** UoW içindeki repository'ler kendi başına commit etmesin; kalıcılaştırma kararı yalnızca `__exit__`'te, işin sonunda verilir.
+7. **Hatayı yutma.** `__exit__` rollback yaptıktan sonra `return False` döndür; böylece exception çağırana ulaşır ve "sessizce başarısız" tuzağına düşmezsin.
 
 <Callout type="ipucu">
 Servis katmanı (önceki ders) ile UoW birlikte çalışır: servis use-case'i `with uow:` içinde yürütür, içeride `uow.repo` ile veriye erişir. Böylece "veriyi al → kuralı uygula → kaydet" zincirinin tamamı tek bir atomik sınırda olur.
@@ -134,6 +144,10 @@ Servis katmanı (önceki ders) ile UoW birlikte çalışır: servis use-case'i `
   hintOnFail={`yap içinde self.degisiklikler.append(x). __exit__ içinde: if exc_type is None: self.commit_edildi = True; else: self.degisiklikler = []. Sonra return False.`}
   solution={`class UoW:\n    def __enter__(self):\n        self.degisiklikler = []\n        self.commit_edildi = False\n        return self\n    def yap(self, x):\n        self.degisiklikler.append(x)\n    def __exit__(self, exc_type, exc, tb):\n        if exc_type is None:\n            self.commit_edildi = True\n        else:\n            self.degisiklikler = []\n        return False`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir CNC denetleyicisine yeni bir iş profili yüklerken birden çok register'ı (hız, ivme, jerk sınırı, yön) güncellersin. Bu güncelleme *atomik* olmalı: yarısı yazılıp diğer yarısı yazılmadan makine çalışırsa, tutarsız bir hareket profili tehlikeli bir harekete yol açabilir. **Unit of Work** burada "ya tüm register'lar yeni değere geçer ya hiçbiri" garantisini verir — bir yazma hata verirse tümü eski değere *rollback* edilir. Bir `with` bloğu (context manager) bunu doğal ifade eder: blok hatasız biterse register'ları commit et, ortada bir hata (örn. sınır ihlali) olursa hepsini geri al. Çok eksenli sistemde bu atomiklik, "yarım güncellenmiş kontrol parametresi" kaynaklı senkronizasyon kazalarını önler.
+</Callout>
 
 ## 📝 Özet
 - **Unit of Work**, bir use-case'teki tüm değişiklikleri *atomik* bir sınırda toplar: ya hepsi commit, ya hepsi rollback.

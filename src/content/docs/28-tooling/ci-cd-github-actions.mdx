@@ -35,6 +35,17 @@ GitHub Actions'ın yapı taşları (büyükten küçüğe):
 
 En kritik kavram **kalite kapısı** (quality gate): job'lar başarısız olursa pull request **birleştirilemez**. Yani lint, mypy ve testler yeşil olmadan kod ana dala giremez. Bu, "bozuk kod main'e sızmaz" garantisidir.
 
+**Runner neden "temiz" bir garantidir?** Her job **sıfırdan kurulan, geçici (ephemeral)** bir sanal makinede çalışır; iş bitince makine yok edilir. Yani senin laptopunda yıllardır birikmiş yarım kurulu paketler, unutulmuş ortam değişkenleri, "elle kurdum" bağımlılıklar burada **yoktur**. CI yeşilse, kod tarifin (`uv.lock` + ayar dosyaları) gerçekten yeterli demektir; "benim makinemde çalışıyordu" bahanesi teknik olarak imkânsız hale gelir.
+
+**Tetikleyici olaylar (`on:`) düşündüğünden zengindir:**
+- `push` / `pull_request` → en yaygın; kod değişince çalış.
+- `workflow_dispatch` → GitHub arayüzünden **elle** tetikleme düğmesi (örneğin bir yayın akışını istediğinde başlatmak için).
+- `schedule` → cron ile **zamanlanmış** koşu (örneğin her gece güvenlik taraması). Kod değişmese bile çalışır; dünya değişir (yeni bir CVE çıkar), sen de düzenli tararsın.
+
+**Job'lar arası ilişki — paralel mi, sıralı mı?** Varsayılan olarak job'lar **paralel** koşar. Bir job'un ancak diğeri bittikten sonra çalışmasını istiyorsan `needs:` ile bağımlılık kurarsın (örneğin "önce testler geçsin, sonra yayın job'u çalışsın"). Matrix'in bir kenar durumu da şudur: varsayılan `fail-fast` davranışında bir kombinasyon (örn. Python 3.10) patlarsa diğerleri (3.11, 3.12) **iptal edilir**; hepsinin sonucunu görmek istersen `fail-fast: false` dersin.
+
+**Cache anahtarı (key) nasıl çalışır?** Önbellek, bir **anahtara** göre saklanır; genelde bu anahtar kilit dosyasının hash'idir. `uv.lock` değişmediyse anahtar aynı kalır ve bağımlılıklar önbellekten anında yüklenir; kilit dosyası değişince anahtar değişir ve önbellek tazelenir. `astral-sh/setup-uv`'daki `enable-cache: true` bu mantığı senin için kurar. **Secrets** (API token gibi gizli değerler) ise repo ayarlarında şifreli tutulur ve `${{ secrets.AD }}` ile okunur; asla loglara basılmaz, YAML'a düz yazılmaz.
+
 ## 🧾 Örnek: workflow dosyası
 `.github/workflows/ci.yml` — gerçek bir kalite kapısı:
 
@@ -111,6 +122,8 @@ Tek bir `False` bile kapıyı kırmızıya çevirir; CI'nın mantığı budur.
 6. **Matrisi aç.** Birden çok Python sürümünde paralel test için `strategy.matrix` kullan.
 7. **Branch protection ekle.** Ana dalı koru: CI yeşil olmadan birleştirme kapalı olsun.
 
+Bu adımlarda gizli bir tasarım kararı vardır: **kapıların sırası.** Ucuz ve hızlı denetimleri (ruff lint, format kontrolü) **önce** koyarsın, pahalı olanları (mypy, sonra pytest) sonra; çünkü bir geliştirici saniyeler içinde "girinti bozuk" geri bildirimini alırsa, dakikalarca test bekledikten sonra almaktan çok daha hızlı düzeltir. En kritik ve çok atlanan adım yine sonuncusudur: 1-6 arası **iş akışını** kurar ama onu **zorunlu** kılmaz. Branch protection eklemezsen CI kırmızıyken bile "Merge" düğmesi tıklanabilir kalır ve kapı bir süsten ibaret olur. Kural: yeşil olmayan hiçbir şey main'e giremiyorsa kapı gerçektir, aksi halde sadece bir öneridir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -139,6 +152,10 @@ Tek bir `False` bile kapıyı kırmızıya çevirir; CI'nın mantığı budur.
   hintOnFail={`all(gecti for _, gecti in adimlar) True dönerse 'yesil', aksi halde 'kirmizi' döndür. Boş listede all(...) zaten True'dur.`}
   solution={`def kapi_durumu(adimlar):\n    if all(gecti for _, gecti in adimlar):\n        return "yesil"\n    return "kirmizi"\n\nsonuc = kapi_durumu([("ruff", True), ("pytest", False)])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun uçuş/hareket kontrol yazılımında bir hata, kodun sahaya çıktığı anda fiziksel bir kaza demektir — geri alma düğmesi yoktur. CI kapısı burada güvenlik ağıdır: her PR'da, PID kazançlarını hesaplayan saf matematik, kinematik dönüşümler, birim çevrimleri ve durum makinesi geçişleri **otomatik testten** geçmeden kod ana dala giremez; yani hiçbir mühendis, gözden geçirilmemiş bir kontrol değişikliğini robota yükleyemez. **Matrix** burada da işe yarar: robotun beyin bilgisayarında (companion computer) hangi Python sürümü koşacaksa, testleri o sürümlerin hepsinde paralel koşarsın; birinde geçip diğerinde patlayan bir davranışı sahada değil, PR'da yakalarsın. Donanımın kendisini (motor, sensör) test etmek ayrı bir **hardware-in-the-loop** adımı gerektirir ve genelde özel bir runner'da koşar; ama kontrol kodunun **saf mantığı** — ki hataların çoğu oradadır — bu ucuz ve hızlı yazılım kapısında tamamen doğrulanabilir. Gerçek-zamanlı bir sistemde bir böceği laptopte yakalamak bedava, sahada yakalamak felakettir.
+</Callout>
 
 ## 📝 Özet
 - **CI**, her kod değişikliğini tarafsız bir sunucuda otomatik denetler; "bende çalışıyordu" yerine "kapıdan geçti" güvencesini verir.

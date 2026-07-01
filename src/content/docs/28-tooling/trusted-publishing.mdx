@@ -31,6 +31,12 @@ Paketleme dersinde PyPI'a API token ile yükledik. Ama bir token, sızabilen bir
 
 Kazanç: **saklanacak token yok**, **döndürme yok**, **sızacak kalıcı sır yok**. Üstelik izin, belirli bir depoya ve workflow'a bağlıdır; başka bir repo onu kullanamaz.
 
+**OIDC belirtecinin içinde ne var?** Bu belirteç imzalı bir **JWT** (JSON Web Token: içinde doğrulanabilir iddialar taşıyan, kriptografik olarak imzalı küçük bir belge)'dir. İçindeki "iddialar" (claims) şunları söyler: hangi depodan (`repository`), hangi workflow dosyasından (`workflow`), hangi daldan/etiketten (`ref`) ve hangi environment'tan geliyor. PyPI, belirtecin imzasını **GitHub'ın açık anahtarıyla** doğrular (yani "bunu gerçekten GitHub üretti mi?") ve iddiaları kendi kayıtlarındaki güvenilen yayıncı tanımıyla karşılaştırır. Hepsi tutarsa — ve yalnızca o an için — yükleme izni verir. Sen hiçbir sır girmezsin; güven, "GitHub'ın imzası" ile "PyPI'daki kaydın" birebir eşleşmesinden doğar.
+
+**Kısa ömür neden bu kadar önemli?** API token'ın gücü, **çalınabilir bir sır** olmasından gelir: bir kez sızarsa, sen fark edip iptal edene kadar geçerlidir; bu yüzden düzenli döndürmen gerekir (kolayca unutulan bir angarya). OIDC belirteci ise dakikalar içinde ölür; birisi onu logdan çekse bile ertesi gün — hatta o iş bittikten saniyeler sonra — işe yaramaz. Güvenlikte altın kural "en az var olan sır, en güvenli sırdır"; saklanmayan bir anahtar çalınamaz.
+
+**Environment koruması ekstra bir kilit:** Workflow'daki `environment: pypi` yalnızca bir etiket değil, bir **kapıdır**. GitHub'da bu environment'a koruma kuralları koyabilirsin: örneğin yayının ancak belirli bir dalda çalışabilmesi ya da bir kişinin **elle onayı** olmadan tetiklenememesi. Böylece OIDC'nin verdiği "kim" güvencesine, "hangi koşulda" güvencesini de eklemiş olursun — yanlışlıkla bir test dalından üretime yayın yapmayı da engellersin.
+
 ## 🧾 Örnek: yayın workflow'u
 Trusted Publishing ile `.github/workflows/publish.yml`:
 
@@ -103,6 +109,8 @@ OIDC kullanan kurulumda saklanan token olmadığı için bu denetim daima temiz 
 6. **Release oluştur.** GitHub'da bir release yayınla; workflow tetiklenir ve PyPI'a güvenli yükleme yapılır.
 7. **Eski token'ları temizle.** Trusted Publishing'e geçtikten sonra PyPI'daki eski API token'larını iptal et.
 
+Bu adımlarda başarının kilidi 1. ve 3. adımların **birbiriyle tam eşleşmesidir**. 1. adımda PyPI'a "şu depo, şu workflow dosyası, şu environment benim adıma yayın yapabilir" diye kaydedersin; 3. adımda ise workflow'a `permissions: id-token: write` verirsin. Bu izin olmadan GitHub belirteci hiç üretmez ve yayın "kimlik doğrulanamadı" ile durur — en sık yaşanan hata budur. İkinci sık hata, 1. adımdaki kayıt ile gerçek workflow'un **birebir uyuşmamasıdır**: depo adı, `publish.yml` dosya adı ya da environment adında tek harflik bir fark bile PyPI'ın belirteci reddetmesine yeter, çünkü doğrulama tam eşleşme arar. 7. adım da güvenlik hijyeninin parçasıdır: OIDC'ye geçtikten sonra eski API token'larını bırakırsan, artık kullanılmayan ama hâlâ çalınabilir bir sır ortada kalır — "atıl sır" da bir risktir, iptal et.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -131,6 +139,10 @@ OIDC kullanan kurulumda saklanan token olmadığı için bu denetim daima temiz 
   hintOnFail={`any(k.startswith("pypi-") for k in kelimeler) ifadesini döndür. Boş listede any(...) zaten False'tur.`}
   solution={`def token_var_mi(kelimeler):\n    return any(k.startswith("pypi-") for k in kelimeler)\n\nsonuc = token_var_mi(["UV_PUBLISH_TOKEN", "pypi-AgEIExample"])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robotik ekiplerinde tekrar kullanılan sürücü kütüphaneleri (IMU süzgeci, motor sürücüsü, kinematik yardımcıları) CI'dan otomatik yayınlanır. Bu pipeline'a uzun ömürlü bir PyPI token'ı gömmek, tıpkı tüm robot filosunun ana anahtarını bir sunucuda saklamak gibidir: sızarsa saldırgan senin paketinin üzerine kötü niyetli bir sürüm yayınlar ve bir sonraki `pip install`'da bu kod **her robota** iner — tedarik zinciri saldırısının ta kendisi. Trusted Publishing (OIDC) bu ana anahtarı ortadan kaldırır: GitHub, her yayın için yalnızca dakikalar geçerli, imzalı ve "şu depodan, şu workflow'dan geliyorum" diyen bir belirteç üretir; PyPI bunu doğrulayıp o an için izin verir, saklanan bir sır kalmaz. Bu, gömülü ve gerçek-zamanlı sistemlerde alışık olduğun **en az yetki** ve **kısa ömürlü kimlik** ilkelerinin yazılım dağıtımına taşınmış hâlidir — bir servoya sadece ihtiyaç duyduğu anda güç vermek gibi, yayın yetkisini de yalnızca o yayın anında ve yalnızca o iş için verirsin.
+</Callout>
 
 ## 📝 Özet
 - **API token** uzun ömürlü bir şifredir: sızabilir, döndürülmesi gerekir, çalınırsa paketin tehlikeye girer.

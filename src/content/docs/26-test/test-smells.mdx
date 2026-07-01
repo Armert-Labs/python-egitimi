@@ -41,6 +41,15 @@ Tek başına geçen ama başka bir testten **sonra** koşunca kalan (ya da tersi
 
 Bu üçlü, testi okunur yapar: "neyi hazırladık, neyi çalıştırdık, neyi bekledik" bir bakışta görünür. Her test **tek bir şeyi** doğrulamalı; "Act" tek olmalı.
 
+### Her kokuyu nasıl tanır ve tedavi edersin?
+Kokuları ezberlemek yetmez; her birinin *belirtisini* ve *ilacını* bilmelisin:
+
+- **Kırılgan test — belirti:** Kodun davranışı hiç değişmediği halde, sen bir değişkenin adını değiştirince ya da bir satırı böldüğünde test kırılıyor. **Sebep:** Test, sonucun *ne olduğuna* değil, kodun *nasıl yazıldığına* bağlanmış (aşırı-mock, koca bir metni `==` ile eşleştirme). **İlaç:** İmplementasyon detayından kopar, gözlemlenebilir davranışa bağla; koca çıktının anlamlı bir *parçasını* doğrula.
+- **Yavaş test — belirti:** Paket saniyeler/dakikalar sürüyor, bu yüzden kimse sık çalıştırmıyor. **Sebep:** Test gerçek dış dünyaya dokunuyor (ağ, disk, `sleep`, kocaman döngü). **İlaç:** Dış dünyayı fake/stub ile değiştir; `sleep` yerine zamanı mock'la. Çalıştırılmayan test koruma sağlamaz — hız bir okunabilirlik değil, *işlevsellik* meselesidir.
+- **Sıraya-bağımlı test — belirti:** Test tek başına geçiyor ama başka bir testten sonra koşunca kalıyor; ya da sırayı değiştirince sonuç değişiyor. **Sebep:** Neredeyse her zaman **paylaşılan değiştirilebilir durum** — global değişken, ortak sözlük, temizlenmeyen dosya/veritabanı. **İlaç:** Her teste taze veri ver (fixture/yeni nesne); paylaşılan durumu yok et.
+
+Bu üçünün ortak düşmanı **güven kaybıdır.** Kötü testler bir süre sonra "yine yanlış alarm" diye görmezden gelinir; o an test paketi işlevini tamamen yitirir. AAA ve izolasyon, testin *güvenilir* kalmasını sağlar — asıl amaç budur.
+
 ## ▶️ Canlı Örnek
 En sinsi koku olan **sıraya-bağımlı testi** canlı görelim: paylaşılan global yüzünden testler sıraya göre geçip kalıyor. Sonra AAA + izolasyonla düzeltiyoruz.
 
@@ -84,7 +93,9 @@ print("Iyi testler sirali-bagimsiz: her biri kendi verisini kurdu (AAA)")`} />
 3. **Paylaşılan değiştirilebilir durumu** (global, ortak sözlük) yok et; her test kendi verisini kursun (fixture/taze nesne).
 4. Yavaş kısımları (ağ, disk, uyku) **fake/stub** ile değiştir; testler milisaniyede koşsun.
 5. Kırılgan eşleştirmeleri gevşet: koca metin yerine **anlamlı parçayı** doğrula (örn. "şu alan şu değeri içeriyor mu").
-6. Testleri **rastgele sırada** çalıştırmayı dene (`pytest-randomly`); sıraya-bağımlı kokuları ortaya çıkarır.
+6. Testleri **rastgele sırada** çalıştırmayı dene (`pytest-randomly`); sıraya-bağımlı kokuları ortaya çıkarır. Sabit sırada gizlenen sızıntılar, karışık sırada anında yüzeye çıkar.
+7. İyi bir **test ismi** yaz: `test_3` değil, `test_bos_sepete_eklenince_uzunluk_bir_olur`. İsim testin *ne doğruladığını* anlatmalı; kaldığında raporda ismi okuyup ne bozulduğunu hemen anlarsın.
+8. Bir testte **birden çok Act** görürsen böl. Önce ekle, sonra sil, sonra güncelle diye zincir kurma; her davranış ayrı test olsun ki kalınca hangi adımın bozulduğunu bilesin.
 
 <Callout type="ipucu">
 İyi test ismi de AAA kadar önemlidir: `test_3` değil, `test_bos_sepete_eklenince_uzunluk_bir_olur`. İsim, testin **ne doğruladığını** anlatmalı; kaldığında raporda ismi okuyup ne bozulduğunu anlamalısın.
@@ -110,6 +121,10 @@ print("Iyi testler sirali-bagimsiz: her biri kendi verisini kurdu (AAA)")`} />
   hintOnFail={`yeni_kullanici icinde her seferinde return {'puan': 0} yaz (disarida bir global sozluk PAYLASMA, yoksa testler birbirini etkiler). test_puan_ekle: k = yeni_kullanici(); k['puan'] = 10; assert k['puan'] == 10.`}
   solution={`def yeni_kullanici():\n    return {"puan": 0}\n\ndef test_puan_ekle():\n    k = yeni_kullanici()\n    k["puan"] = 10\n    assert k["puan"] == 10\n\ndef test_baslangic_sifir():\n    k = yeni_kullanici()\n    assert k["puan"] == 0\n\ntest_puan_ekle()\ntest_baslangic_sifir()\nprint("Izole, AAA duzeninde testler")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kontrol modülünün testlerinde bu kokular somut biçimde ortaya çıkar. **Sıraya-bağımlılık:** Testler paylaşılan bir global cihaz durumunu (mod, kayıt değerleri, tampon) kirletirse, "kalibrasyon testi" tek başına geçer ama "normal okuma testi"nden sonra koşunca kalır — çünkü cihaz bozuk moddan başlar. İlaç: her test öncesi cihazı bilinen bir başlangıç durumuna sıfırlayan taze kurulum (fixture). **Yavaş test:** Bir kontrol döngüsünün "100 ms sonra timeout ver" davranışını gerçek `time.sleep(0.1)` ile sınarsan test yavaşlar ve kimse çalıştırmaz; zamanı mock'layıp anında sınarsın. **AAA** ise bir kontrol testini okunur yapar: *Arrange* — sensör okumasını 30 °C'ye sabitle; *Act* — `regulator.hesapla()` çağır (tek iş); *Assert* — çıktının motoru soğutma yönünde sürdüğünü doğrula. Her test tek bir davranışı sınar; "önce ısıt, sonra soğut, sonra durdur" gibi zincirlenmiş bir dev test kaldığında hangi aşamada bozulduğunu asla bulamazsın. Güvenilir test paketi, gömülü sistemde sahaya çıkmadan önce en değerli sigortadır — ama sadece kimse "yine yanlış alarm" diye onu görmezden gelmediği sürece.
+</Callout>
 
 ## 📝 Özet
 - **Test kokuları**: kırılgan (davranış değişmeden kırılan), yavaş (sık koşulmayan), sıraya-bağımlı (paylaşılan durumdan birbirini etkileyen).

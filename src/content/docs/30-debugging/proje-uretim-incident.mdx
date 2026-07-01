@@ -31,6 +31,10 @@ Projeyi dört parçaya böleceğiz:
 
 Veri kaynağımız gerçek bir dosya değil (tarayıcıda dosya yok); logları bir `io.StringIO` içinde simüle edeceğiz — gerçek hayatta bu satırlar log toplayıcıdan gelir.
 
+**Neden bu sıra? — teşhis bir hunidir.** Geniş başlar, daralarak kök nedene iner. **Metrik** (Parça 1) huninin ağzıdır: "sorun *gerçek mi*, ne kadar yaygın?" — bir kullanıcının şikayeti mi yoksa isteklerin %30'u mu? Bu, panikle yanlış şeyi kovalamanı önler. **Correlation ID** (Parça 2) huniyi daraltır: binlerce satırdan *tek bir isteğin* hikâyesini çeker. **Minimal repro** (Parça 3) en dibe iner: hatayı tekrar üreten en küçük kodu izole eder — burada sebep çoğu zaman gözüne batar. **Regresyon testi** (Parça 4) huniyi kapatır: "bir daha olmasın" diye kilitler.
+
+**Belirti ile kök neden ayrımı — bu projenin kalbi.** Belirti, *nerede patladığıdır* (`komisyon_hesapla` `None` ile çöküyor). Kök neden, *sorunun nereden doğduğudur* (sepet `null` tutarla okunmuş, yukarıdan). Acemi hata: belirtinin olduğu yere `try/except` koyup "düzelttim" demek — bu, `None`'ın *neden geldiğini* gizler ve hata başka bir yerde tekrar patlar. Correlation ID ile isteğin hikâyesini yukarı doğru izlemenin sebebi tam budur: patlama noktasından kaynağa yürümek. Sorunu *kaynağında* çöz, semptomun görüldüğü yerde değil.
+
 ## 🧩 Parça 1 — Metrikle Doğrula
 Önce JSON log akışını okuyup hata oranını ölçelim. "Bana öyle geliyor" değil, **sayı**:
 
@@ -149,6 +153,10 @@ Artık bir **regresyon testin** var. Birisi gelecekte `if tutar is None` kontrol
 
 <Callout type="uyari">
 **Belirtiyi kök neden sanmak.** Ödeme fonksiyonu patlıyor diye sadece oraya `try/except` koymak, boş tutarın *neden geldiğini* gizler. Correlation ID ile yukarı çık; sorunu kaynağında (sepet okuma) çöz.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu sahada "araçlar bazen aniden duruyor" incident'i yaşıyor. Aynı teşhis hunisini robotiğe uygula: **Parça 1 (metrik)** — telemetri loglarından "acil durdurma" olay oranını çıkar: 6 araçtan 2'sinde tekrarlıyor mu, yoksa tek seferlik mi? **Parça 2 (correlation ID)** — her hareket komutuna eklenen `komut_id` ile suçlu bir durma olayının *tüm* hikâyesini topla: `plan → yol_bulma → hız_profili → motor_komutu → ACİL_DUR`. Görürsün ki `hız_profili` adımında hedef hız `null` gelmiş (belki bir sensör okuması eksikti). **Parça 3 (minimal repro)** — `hiz_profili(None)` tek satırda `TypeError` üretiyor; kök neden motor sürücüde değil, *yukarıda* eksik sensör verisinde. **Parça 4 (regresyon testi)** — `None` hızı sınırda anlamlı bir hataya (`ValueError` + güvenli dur) çevir ve bunu kilitleyen bir test yaz. Gömülü/güvenlik-kritik sistemlerde bu son adım pazarlık konusu değildir: her sahada yaşanan incident, aynı arıza bir daha sessizce dönmesin diye bir regresyon testiyle kapanmalı — bir robotun "bazen duran" davranışı, insan güvenliği demektir.
 </Callout>
 
 ## 📝 Özet

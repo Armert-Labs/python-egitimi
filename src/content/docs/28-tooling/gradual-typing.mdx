@@ -28,6 +28,12 @@ Python'un tip sistemi **kademeli** (gradual) olacak şekilde tasarlandı: tip ip
 
 Strateji şu: **yeni kod her zaman strict**, eski kod **modül modül** sıkılaştırılır. Bir modül yeşile döndüğünde onu strict listesine ekler, geri kaymasını engellersin. Böylece tip kapsama oranın (typed coverage) sürekli artar, hiç azalmaz.
 
+**"Tipsiz" ile `Any` aynı şey değil — sık karışır.** Tip ipucu **hiç yazmadığın** bir fonksiyon (`def f(x):`) ile, açıkça `x: Any` yazdığın fonksiyon mypy'ye farklı görünür. İpuçsuz fonksiyonda mypy varsayılan olarak **gevşek** davranır (gövdeyi denetlemez); `disallow_untyped_defs = true` açıkça "artık ipuçsuz fonksiyon yasak" diyene kadar. `Any` ise senin **bilinçli** kararındır: "buraya her şey girebilir, denetimi durdur". Kademeli geçişin özü, örtük gevşekliği (implicitly untyped) tek tek açık ve dar tiplere çevirmektir; `Any` sadece gerçekten sınırda kaçınılmaz olduğunda kalır.
+
+**Gradual'ın teknik kalbi:** `Any` tipi, tip sisteminde **her tiple uyumlu** kabul edilir — hem `Any`'ye her şey atanabilir, hem `Any`'den her şeye. Bu "iki yönlü geçirgenlik" işte tipli ve tipsiz kodun aynı projede sürtünmesiz yan yana yaşamasını sağlayan mekanizmadır; ama aynı geçirgenlik, `Any`'nin bir fonksiyonun dönüşünden sızıp bütün çağrı zincirinde denetimi sessizce kapatmasının da sebebidir. `warn_return_any` tam bu sızıntıyı yakalamak içindir.
+
+**Üçüncü parti tipsiz kütüphaneler — kaçınılmaz bir sınır:** Kullandığın eski bir kütüphanenin hiç tip ipucu yoksa, mypy "bu import'un tipi yok" diye şikâyet eder. İki çözüm var: (1) o kütüphane için topluluğun yazdığı **stub paketi** varsa kur (`types-requests` gibi; mypy `--install-types` ile önerir) — stub'lar, kodun kendisi olmadan sadece tip imzalarını taşıyan `.pyi` dosyalarıdır. (2) Stub yoksa, o modül için `ignore_missing_imports = true` ile sınırı `overrides` altında **daraltarak** susturursun; tüm projeyi değil, yalnızca o kütüphaneyi.
+
 ## 🧾 Komut ve Örnek
 `# type: ignore` ve `Any` kullanımı:
 
@@ -99,6 +105,8 @@ print("Sıkılaştırılacak modüller:", kalan)`} />
 6. **Modülü kilitle.** `overrides` ile o modülü strict listesine al; geri kaymasın.
 7. **Tekrarla.** Kapsama oranı yükseldikçe global ayarı da sıkılaştır; sonunda proje geneli `strict = true` olur.
 
+Bu döngüde en kritik ve en çok atlanan adım **6. adım (kilitleme)**'dir. Bir modülü tipleyip yeşile döndürmek yarım iştir; onu `overrides` ile strict listesine eklemezsen, yarın bir ekip arkadaşın (ya da acele eden sen) oraya tipsiz kod ekler ve kazandığın kapsama sessizce geri düşer — mypy yeşil kaldığı için kimse fark etmez. "Kilitleme", bir mandal gibi çalışır: yalnızca ileri döner, geri kaymaya izin vermez. Sıralama konusunda da bir sezgi kuralı: 3. adımda modül seçerken **en kritik ve en çok değişen** modülden başla (örneğin çekirdek iş mantığı), en sona da nadiren dokunulan, düşük riskli eski modülleri bırak; çünkü tiplemenin faydası en çok, en sık dokunduğun kodda birikir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -127,6 +135,10 @@ print("Sıkılaştırılacak modüller:", kalan)`} />
   hintOnFail={`Boşsa 0.0 döndür. Aksi halde tipli = sum(1 for v in moduller.values() if v); return round(100 * tipli / len(moduller), 1).`}
   solution={`def kapsama_yuzdesi(moduller):\n    if not moduller:\n        return 0.0\n    tipli = sum(1 for v in moduller.values() if v)\n    return round(100 * tipli / len(moduller), 1)\n\nsonuc = kapsama_yuzdesi({"a": True, "b": False})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek robotik ekiplerinde tipik senaryo şudur: yıllar önce yazılmış, hiç tip ipucu olmayan bir **motor sürücü / enkoder okuma katmanı** devralırsın — çalışıyor ama dokunmaya korkuluyor. Bunu bir gecede `strict` yapmaya kalkarsan yüzlerce hatayla felç olursun. Kademeli tipleme burada tam yerine oturur: önce **en kritik** modülü, yani kontrol döngüsünü ve güvenlik durdurmasını (emergency stop) içeren çekirdeği tipler, strict'e kilitlersin; çünkü orada bir tip hatası robotu fiziksel olarak zarar verebilecek bir duruma sokabilir. Alt seviyedeki I2C/SPI sürücüsünü ise geçici olarak gevşek bırakırsın. Donanım kütüphaneleri (`RPi.GPIO`, `smbus`, üretici SDK'ları) çoğu zaman tipsizdir; bunlar için `ignore_missing_imports`'u yalnızca o modüle daraltarak sınırı çizersin — böylece kendi kontrol kodunun tip güvencesini, tipleyemediğin donanım katmanı yüzünden feda etmezsin. Tip kapsama oranın her sprint'te artar, güvenlik-kritik yol en önce ve en sıkı korunur.
+</Callout>
 
 ## 📝 Özet
 - Python'un tip sistemi **kademeli**dir: tipli ve tipsiz kod aynı projede yan yana yaşar.

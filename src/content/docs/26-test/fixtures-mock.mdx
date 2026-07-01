@@ -36,6 +36,24 @@ Bazı şeyleri testte gerçekten çalıştıramayız ya da çalıştırmak istem
 
 **Mock**, bu gerçek nesnenin yerine geçen, "ben çağrılınca hep şunu döndür" diyebildiğin sahte bir nesnedir. Böylece testin hızlı, tekrarlanabilir ve güvenli olur.
 
+### Fixture neden sadece "ortak fonksiyon" değil?
+"Aynı veriyi hazırlıyorsam bir yardımcı fonksiyon yazsam yetmez mi?" Fixture bundan fazlasını yapar:
+
+- **Otomatik enjeksiyon:** Test fonksiyonu fixture'ın **adını parametre olarak** yazınca pytest onu bulup çalıştırır ve sonucu içeri verir. Elle çağırmazsın; bağlantıyı isim üzerinden pytest kurar.
+- **Kurulum + yıkım bir arada:** Fixture içinde `yield` kullanırsan, `yield`'den öncesi kurulum, sonrası **temizliktir** (dosya kapat, bağlantı bırak). Test kalsa bile temizlik çalışır; `try/finally` yazmana gerek kalmaz.
+- **Kapsam (scope):** Bir fixture her test için mi, yoksa tüm dosya için bir kez mi kurulsun? Bunu ayarlayabilirsin (ayrı derste). Yardımcı fonksiyonda bu esneklik yoktur.
+- **İç içe geçebilirlik:** Fixture'lar birbirini isteyebilir; küçük hazırlıkları birleştirip büyük ortamlar kurarsın.
+
+### Mock'un iki ayrı işi
+Mock aslında iki farklı ihtiyaca cevap verir ve bunları karıştırmak yaygın bir kafa karışıklığıdır:
+
+1. **Cevabı sabitlemek** (`return_value=25`): "çağrılınca hep 25 dön" — dış dünyayı öngörülebilir yapmak için.
+2. **Çağrıyı doğrulamak** (`assert_called_once_with(...)`): "bu fonksiyon gerçekten, doğru argümanla çağrıldı mı?" — bir yan etkinin (e-posta, komut gönderme) yapıldığını kanıtlamak için.
+
+Birincisi *girdiyi* kontrol eder, ikincisi *çıktı/etkiyi* denetler. Hangisine ihtiyacın olduğunu bilmek, doğru test yazmanın anahtarıdır.
+
+En kritik ve en sık takılınan nokta ise **mock'un nereye uygulandığıdır**: mock, fonksiyonun tanımlandığı yere değil, *kullanıldığı* yere yamanır. Bu o kadar önemlidir ki aşağıda ayrı bir ipucu ve ilerleyen bir ders tamamen buna ayrılmıştır.
+
 ## 💻 Örnek
 
 pytest fixture'ı şöyle yazılır (çalıştırma yerel pytest gerektirir):
@@ -107,6 +125,8 @@ print("Test gecti (mock sayesinde internete hic baglanmadik)")`} />
 4. **Mock**'ta önce neyin sahte olacağını seçersin (örn. internete giden fonksiyon).
 5. `patch(...)` ile o ismi geçici olarak sahte sürümle değiştirirsin; test bitince eski hâline döner.
 6. Artık testin gerçek dünyaya hiç dokunmadan, hep aynı kontrollü cevapla çalışır.
+7. Neyi mock'layacağını ayırt et: yalnızca **kontrol edemediğin dış dünyayı** (ağ, saat, veritabanı, donanım) sahtele. Kendi mantığını mock'larsan test aslında hiçbir şeyi sınamaz; sadece "sahte cevabın sahte olduğunu" doğrularsın.
+8. Fixture'da temizlik gerekiyorsa `return` yerine `yield` kullan: `yield`'den önce kur, sonra temizle. pytest, testi `yield` noktasında çalıştırır, test bitince (kalsa bile) `yield` sonrasını yürütür.
 
 <Callout type="ipucu">
 **Mock "kullanıldığı yere" uygulanır, tanımlandığı yere değil.** Yani `hava.sicaklik` fonksiyonu başka bir dosyada `from hava import sicaklik` ile alınıp `rapor.sicaklik` olarak kullanılıyorsa, mock'u `patch("rapor.sicaklik")` ile uygularsın — `patch("hava.sicaklik")` ile değil. Çünkü kod o ismi nereden okuyorsa, sahtesini de oraya koymalısın. Bu, mock'ta en sık takılınan noktadır.
@@ -132,6 +152,10 @@ print("Test gecti (mock sayesinde internete hic baglanmadik)")`} />
   hintOnFail={`selamla icinde return "Merhaba " + isim_fonksiyonu() yaz. sahte_isim icinde return "Ada" de. Sonra assert selamla(sahte_isim) == "Merhaba Ada".`}
   solution={`def selamla(isim_fonksiyonu):\n    return "Merhaba " + isim_fonksiyonu()\n\ndef sahte_isim():\n    return "Ada"\n\nassert selamla(sahte_isim) == "Merhaba Ada"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir seri port (UART) üzerinden sensör okuyan sürücü kodunu test etmek istiyorsun ama CI sunucusunda ne gerçek sensör ne de `/dev/ttyUSB0` var. Çözüm mock: `serial.Serial.read` çağrısını, hep bilinen bir bayt dizisi (örneğin `b"T:25.0\n"`) döndüren sahte ile değiştirirsin; ayrıştırma (parse) mantığını gerçek donanım olmadan, milisaniyede ve tekrarlanabilir biçimde sınarsın. Fixture ise burada "her test için taze bir sahte cihaz + temiz tampon" kurar; `yield` ile testten sonra sahte portu kapatır. Zaman-bağımlı kodda da aynı fikir: `time.time()`'ı mock'layıp bir kontrol döngüsünün "100 ms geçince timeout ver" davranışını, gerçekten 100 ms beklemeden test edersin. Böylece donanım masasına gitmeden, robotun tüm yazılım katmanını hızlı ve güvenli doğrularsın.
+</Callout>
 
 ## 📝 Özet
 - **Fixture**, testlerin paylaştığı hazır veriyi/ortamı bir kere kurar; pytest'te `@pytest.fixture` ile yazılır ve test fonksiyonuna parametre olarak gelir.

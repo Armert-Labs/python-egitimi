@@ -45,9 +45,18 @@ def test_iki_kez_ters_aslini_verir(liste):
 hypothesis bir karşı örnek bulunca (kuralı yıkan girdi), onu **en küçük** hâline indirger. Hata `[5, -2, 999, 0, 17]` ile çıksa bile, sana muhtemelen `[0]` ya da `[1, 0]` gibi **minimal** karşı örneği gösterir. Böylece hatayı anlamak çok kolaylaşır — "şu devasa girdide bir yerde" yerine "tam olarak `[0]`'da kırılıyor".
 
 ### Hangi özellikler aranır?
-- **Tersine çevirme (round-trip):** `decode(encode(x)) == x`.
-- **Değişmezler (invariant):** `sorted(L)`'nin uzunluğu `L` ile aynı; çıktı her zaman artan.
-- **Eşdeğerlik:** Hızlı sürüm ile basit/yavaş sürüm aynı sonucu verir.
+Özellik bulmak, property-based testin en zor ama en öğretici kısmıdır. En sık kullanılan kalıplar:
+
+- **Tersine çevirme (round-trip):** `decode(encode(x)) == x`. Bir dönüşümün tersi kendisini geri veriyorsa, gidiş-dönüş orijinali korumalıdır. Kodlama, sıkıştırma, birim çevrimi hep bu kalıba uyar.
+- **Değişmezler (invariant):** Girdi ne olursa olsun *hep* doğru kalan bir kural. `sorted(L)`'nin uzunluğu `L` ile aynıdır; sıralı çıktının her elemanı bir öncekinden büyük-eşittir; bir toplamın sonucu parçaların toplamıdır.
+- **Eşdeğerlik (oracle):** Hızlı/karmaşık sürüm ile basit/yavaş referans sürüm **aynı** sonucu vermeli. Optimize ettiğin bir fonksiyonu, apaçık doğru ama yavaş bir sürümle karşılaştırırsın.
+- **Metamorfik ilişkiler:** Girdiyi belli bir şekilde değiştirince çıktının nasıl değişmesi gerektiğini bilirsin. Örneğin listeye bir eleman eklemek, `topla`'nın sonucunu tam o eleman kadar artırmalıdır.
+
+### Neden rastgele girdi işe yarar?
+Örnek tabanlı testte örnekleri **sen** seçersin — ve insan doğası gereği çoğunlukla "kolay", "beklediğin" girdileri seçersin. Hatalar ise genelde senin *aklına gelmeyen* uçlarda saklanır: boş girdi, tek eleman, devasa sayı, negatif, tekrar eden değerler, Unicode metin. hypothesis bu uçları senin yerine, kasıtlı olarak "sınır zorlayarak" üretir. Yani property-based test, kendi kör noktalarına karşı bir sigortadır: "benim düşünmediğim bir girdide bu kural kırılıyor mu?" sorusunu otomatik sorar.
+
+### shrinking'in değeri
+Rastgele test bulduğu hatayı devasa, karmaşık bir girdiyle gösterse işe yaramazdı — "şu 40 elemanlı listede bir yerde bir sorun var" ile hata ayıklayamazsın. hypothesis'in **shrinking**'i tam burada devreye girer: karşı örneği, hâlâ hatayı tetikleyen **en küçük** hâline indirger. `[5, -2, 999, 0, 17]` yerine sana `[0]` verir. Minimal karşı örnek, hatanın *tam sebebini* bir bakışta gösterir; bu, property-based testi pratikte kullanılabilir kılan asıl özelliktir.
 
 ## ▶️ Canlı Örnek
 hypothesis tarayıcıda kurulu olmayabilir; ama *çekirdek fikrini* saf Python + `random` ile görebilirsin: bir özelliği yüzlerce rastgele girdiyle sına, kırılırsa **küçült** (shrink). Burada kasıtlı hatalı bir `tekrar_say` fonksiyonunu yakalıyoruz.
@@ -127,6 +136,8 @@ hypothesis bu kuralı yüzlerce girdiyle dener, kırılınca **minimal** karşı
 4. Çalıştır; hypothesis yüzlerce rastgele girdi üretip kuralı yıkmaya çalışır.
 5. Karşı örnek bulunursa **shrinking** ile en küçük hâlini verir; o minimal örnekle hatayı anla.
 6. Düzelt, tekrar koş; hypothesis bulduğu karşı örneği hatırlar ve bir daha öncelikle dener.
+7. Özelliği **bağımsız bir gerçeklikle** doğrula. Kuralı sınarken yine test ettiğin fonksiyonu (ya da kopyasını) kullanırsan test kendini onaylar. Bağımsız gerçeklik: matematiksel bir değişmez, apaçık doğru bir referans uygulaması ya da round-trip mantığı olabilir.
+8. Örnek tabanlı testi **atma**; property'yi onun *yanına* koy. Birkaç somut örnek niyeti belgeler ve okunurdur; property geniş girdi alanını tarar. İkisi birlikte en sağlam koruma katmanıdır.
 
 ## ⚠️ Sık Hatalar
 
@@ -148,6 +159,10 @@ hypothesis bu kuralı yüzlerce girdiyle dener, kırılınca **minimal** karşı
   hintOnFail={`benzersiz: gorulen = set(); sonuc = []; for x in liste: if x not in gorulen: gorulen.add(x); sonuc.append(x); return sonuc. Dongude: c = benzersiz(L); if len(c) != len(set(c)) or len(c) > len(L): kirilan.append(L).`}
   solution={`import random\n\ndef benzersiz(liste):\n    gorulen = set()\n    sonuc = []\n    for x in liste:\n        if x not in gorulen:\n            gorulen.add(x)\n            sonuc.append(x)\n    return sonuc\n\nrandom.seed(1)\nkirilan = []\nfor _ in range(200):\n    n = random.randint(0, 8)\n    L = [random.randint(0, 4) for _ in range(n)]\n    c = benzersiz(L)\n    if len(c) != len(set(c)) or len(c) > len(L):\n        kirilan.append(L)\n\nassert benzersiz([1, 1, 2, 3, 3, 3]) == [1, 2, 3]\nassert benzersiz([]) == []\nassert kirilan == []\nprint("Tum rastgele girdilerde ozellik saglandi")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robotikte property-based test için mükemmel bir aday: **koordinat/açı dönüşümleri**. `derece_to_radyan` ve `radyan_to_derece` bir *round-trip* çiftidir — herhangi bir açı için `radyan_to_derece(derece_to_radyan(a))` yaklaşık `a` olmalı (float olduğu için toleransla). Bunu tek tek örnekle değil, hypothesis'in ürettiği yüzlerce açıyla sınarsın; senin aklına gelmeyen `360.0`, `-0.0`, çok büyük açılar orada kırılırsa yakalanır. Daha güçlüsü: bir robot kolunun **ileri kinematik → ters kinematik** çifti de round-trip'tir — bir eklem açısı setinden uç-efektör konumunu hesapla, sonra ters kinematikle geri çöz; ulaşılabilir uzaydaki her konfigürasyon için orijinal açılara dönmelisin. Değişmez (invariant) örneği: bir quaternion normalizasyon fonksiyonunun çıktısının normu **her zaman** 1 olmalı; bir alçak-geçiren filtrenin sabit girdiye çıktısı o sabite yakınsamalı. Bu kuralları property olarak yazmak, sensör füzyonu ve kontrol matematiğindeki, elle asla deneyemeyeceğin uç girdilerde saklanan hataları ortaya çıkarır. shrinking sayesinde hata "şu devasa açıda" değil, "tam olarak `[0.0]`'da kırılıyor" diye minimal biçimde önüne gelir.
+</Callout>
 
 ## 📝 Özet
 - **Özellik tabanlı test**, tek tek örnek yerine kodun **her girdi için** sağlaması gereken bir kuralı sınar; araç yüzlerce rastgele girdiyle kuralı yıkmaya çalışır.

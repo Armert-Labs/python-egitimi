@@ -34,6 +34,14 @@ Python'da port genelde bir **Protocol** (yapısal sözleşme — "şu metotlara 
 
 **Composition root (bileşim kökü).** Tüm somut adaptörlerin seçilip parçaların birbirine bağlandığı **tek nokta** — genellikle programın en dışı (`main`). DI burada gerçekleşir: "bugün `SqlDepo` mu `BellekDepo` mu kullanacağız" kararı sadece burada verilir; domain bu kararı hiç görmez.
 
+**Bağımlılığın yönü tek kural.** Hexagonal'ı bir cümlede özetlersen: "kaynak kod bağımlılıkları hep içeriye, domain'e doğru bakar." Adaptör domain'i import eder, domain adaptörü asla. Bu yön sayesinde teknolojiyi (DB, framework) değiştirmek domain'i hiç ellemez; çekirdek, dış dünyanın çalkantısından yalıtılır.
+
+**Driven vs driving port'u karıştırma.** Driving (birincil) port, uygulamayı *dışarıdan tetikleyen* giriştir (web isteği, CLI komutu → servis çağrısı). Driven (ikincil) port, uygulamanın *dışarıya ihtiyaç duyduğu* çıkıştır (veritabanı, e-posta). Kabaca: driving "beni çağıran", driven "benim çağırdığım"dır. İkisi de port ama okun yönü zıttır.
+
+**Port'u kim tanımlar? — domain.** Kritik incelik: port arayüzü *domain'e aittir*, adaptöre değil. Yani "ihtiyacım olan sözleşmeyi ben (domain) yazarım, sen (adaptör) ona uyarsın." Bu tersine çevirme (dependency inversion) sayesinde domain hiçbir somut teknolojiye ismen bağlanmaz.
+
+**Kenar durum — anemik/şişkin port.** Port'u, arkasındaki teknolojinin tüm metotlarını kopyalayan dev bir arayüz yaparsan (örn. bir DB oturumunun 20 metodu), soyutlama sızıntılıdır ve gizli bir sıkı bağdır. Port, domain'in *gerçekten kullandığı* birkaç metodu içermeli; teknolojinin değil, ihtiyacın şeklini almalı.
+
 ## ▶️ Canlı Örnek
 
 Port'u bir `Protocol` ile, adaptörleri somut sınıflarla yazıyoruz. Domain servisi sadece port'a bağlı; composition root somut adaptörü seçiyor.
@@ -105,6 +113,8 @@ print("Domain doğrulandı, gerçek e-posta gerekmedi ✓")`} />
 3. **Adaptörleri yaz.** Port'u gerçekleyen somut sınıflar: biri üretim (`EpostaAdapter`), biri test (`SahteAdapter`).
 4. **DI ile bağla.** Domain, port'u `__init__` parametresi olarak alır; içinde somut sınıf *yaratmaz*.
 5. **Composition root'ta birleştir.** `main` (veya test kurulumu) hangi adaptörün takılacağına karar verir. Tek karar noktası burasıdır.
+6. **Bağımlılık okunu doğrula.** `domain/` klasöründeki hiçbir dosya `adapters/` veya somut teknoloji (`sqlalchemy`, `requests`) import etmemeli. Ederse ok tersine dönmüş, hexagonal bozulmuştur.
+7. **Port'u ihtiyaca göre boyutlandır.** Adaptörün sunduğu her yeteneği değil, domain'in çağırdığı metotları port'a koy. Küçük port = kolay sahte adaptör = kolay test.
 
 <Callout type="ipucu">
 Hexagonal'ın "altıgen" çizimi bir metafordur: çekirdeğin etrafında *birden çok* kenar (port) olduğunu, her kenara farklı adaptör takılabildiğini anlatır. Kenar sayısının altı olması önemli değil; önemli olan "içeri bağımlılık akar, port'lar dışa açılır" fikridir.
@@ -161,6 +171,10 @@ Testlerde sahte adaptör, üretimde gerçek adaptör enjekte edersin; domain iki
   hintOnFail={`__init__ içinde self.depo = depo de. kaydet içinde self.depo.sakla(x) çağır.`}
   solution={`class Kaydedici:\n    def __init__(self, depo):\n        self.depo = depo\n    def kaydet(self, x):\n        self.depo.sakla(x)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom aracın karar çekirdeği (rota planlama, engelden kaçınma) hiçbir donanım bilmemeli; dış dünyaya iki **port** üzerinden bağlanır: `SensorPort` (`mesafe_oku`, `konum_al`) ve `EyleyiciPort` (`hiz_ver`, `don`). Gerçek araçta bu port'lara LIDAR + motor sürücü **adaptörleri** takılır; simülasyonda (Gazebo/PyBullet) aynı port'lara sanal adaptörler. Çekirdek hangisinin takılı olduğunu fark etmez — aynı kontrol kodu hem masaüstü simülasyonda hem sahada koşar. Hangi adaptörün seçileceği kararı tek bir **composition root**ta (`bootstrap.py` / launch dosyası) verilir. Bu yapı, gömülü robotikte "önce simülasyonda doğrula, sonra donanıma indir" iş akışının ve donanım-in-the-loop testinin temelidir; domain'e `import RPi.GPIO` sızdırdığın an bu taşınabilirliği kaybedersin.
+</Callout>
 
 ## 📝 Özet
 - **Hexagonal (ports & adapters):** domain çekirdeği ortada, korunaklı; bağımlılıklar hep *içeriye* akar.

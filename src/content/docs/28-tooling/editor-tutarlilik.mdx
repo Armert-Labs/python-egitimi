@@ -33,6 +33,14 @@ Bir önceki derste pre-commit'in adını duydun. Bu derste iki şeyi derinleşti
 
 En kritik fikir: **pre-commit ile CI aynı kapıları çalıştırmalı.** Yani commit öncesi lokalde çalışan denetimlerin aynısı, sunucuda (CI) da çalışır. Böylece "lokalde geçti ama CI'da patladı" durumu büyük ölçüde ortadan kalkar; iki kapı tek kaynaktan beslenir.
 
+**`.editorconfig` ile formatter çakışır mı?** Hayır, katman farklıdır ve sık karışır. `.editorconfig` **sen yazarken** editörün davranışını ayarlar (Enter'a basınca kaç boşluk gelsin, dosyayı kaydederken satır sonu ne olsun). ruff-format gibi bir formatter ise **kaydettikten sonra** kodun bütününü yeniden biçimlendirir. İkisi aynı yöne bakmalı: `.editorconfig`'te `indent_size = 4` yazıp formatter'ı 2 boşluğa ayarlarsan sürekli birbirlerinin işini bozarlar. Doğru kurulumda `.editorconfig` "yazarken iyi başlat", formatter "commit'te kesinleştir" der.
+
+**pre-commit perde arkasında ne yapar?** Her kanca için **izole bir ortam** kurar (kendi mini-venv'i gibi) ve o aracı orada çalıştırır; böylece ruff'ın senin projendeki sürümüyle kancanın sürümü çakışmaz. Varsayılan olarak kancalar yalnızca **stage'lenmiş** (git'e eklenmiş, commit'e girecek) dosyalarda çalışır — tüm depoyu değil, sadece değiştirdiğin dosyaları denetler, bu yüzden hızlıdır. Tüm dosyaları taramak istediğinde `run --all-files` dersin (ilk kurulumda ve CI'da tam da bunu yaparsın).
+
+**`rev` neden bu kadar önemli?** `.pre-commit-config.yaml`'daki `rev: v0.6.0` satırı, kancanın **tam sürümünü** sabitler. Bu bir tür kilit dosyasıdır: sabitlemezsen bir gün ruff yeni bir kural ekler, senin commit'in dün geçerken bugün patlar ve neyin değiştiğini anlamazsın. `pre-commit autoupdate` bu sürümleri **bilinçli** olarak yükseltir; aradaki fark, "kontrollü güncelleme" ile "sürprizle karşılaşma" arasındaki farktır.
+
+**CRLF/LF neden gerçek bir sorun?** Windows satır sonunu iki görünmez karakterle (CR+LF), Unix tek karakterle (LF) yazar. Bir Windows'lu ve bir Linux'lu aynı dosyaya dokununca git, tek bir harf değişmese bile **tüm satırları** "değişmiş" gösterir; `git blame` anlamsızlaşır, kod incelemesi gürültüye boğulur. `.editorconfig`'teki `end_of_line = lf` bunu tek kaynakta sabitleyip bu gürültüyü kökten keser.
+
 ## 🧾 Örnek Dosyalar
 Proje kökündeki `.editorconfig`:
 
@@ -115,6 +123,8 @@ print(repr(temizle(kirli)))`} />
 5. **CI'da tekrarla.** İş akışına aynı `pre-commit run --all-files` komutunu koy; kapılar aynı olsun.
 6. **Güncel tut.** Ara ara `pre-commit autoupdate` ile kanca sürümlerini yükselt.
 
+Bu akışta en çok atlanan adım **3. adımdaki `install`**'dır: YAML dosyasını yazmak, kancaların çalışacağı anlamına **gelmez**. `pre-commit install`, git'in `.git/hooks/` klasörüne bir tetikleyici yazar; ancak bundan sonra `git commit` kancaları çalıştırır. Depoyu her klonlayan bu komutu yeniden çalıştırmalı (kancalar git geçmişine değil, yerel `.git`'e yazılır) — bu yüzden ekipler onu README'nin "kurulum" adımına ya da bir kurulum scriptine koyar. İkinci incelik: 4. adımdaki `run --all-files`, mevcut depoyu **bir kez** baştan sona temizler; bunu yapmazsan kancalar yalnızca yeni değişikliklere bakar ve eski dosyalardaki birikmiş sorunlar görünmez kalır. 5. adım ise güvence halkasını kapatır: aynı `pre-commit run --all-files`'ı CI'da da koşarak, kancayı `--no-verify` ile atlayan birinin bile sunucuda yakalanmasını sağlarsın.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -143,6 +153,10 @@ print(repr(temizle(kirli)))`} />
   hintOnFail={`Önce satirlar = [s.rstrip() for s in satirlar]. Sonra while satirlar and satirlar[-1] == "": satirlar.pop(). En sonda return satirlar.`}
   solution={`def temizle(satirlar):\n    satirlar = [s.rstrip() for s in satirlar]\n    while satirlar and satirlar[-1] == "":\n        satirlar.pop()\n    return satirlar\n\nsonuc = temizle(["a   ", "b  ", "", ""])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotik ekibi çoğu zaman karışık platformludur: kimi mühendis Windows'ta masaüstü simülasyon çalışır (CRLF), kimi Linux'ta doğrudan robotun beyin bilgisayarına dağıtır (LF). Bu ekipte `.editorconfig` olmadan, mikrodenetleyici için yazılmış bir konfigürasyon dosyası ya da bir ROS `launch` dosyası her el değiştirdiğinde satır sonu karmaşasıyla "tümü değişmiş" görünür ve gerçek değişiklik gözden kaçar. `detect-private-key` kancası ise burada kritik bir güvenlik işi görür: robotun buluta telemetri gönderdiği MQTT parolasını, OTA (over-the-air) güncelleme sunucusunun SSH anahtarını ya da bir üretici API token'ını yanlışlıkla commit'lemeni **commit anında** durdurur — çünkü bir robot filosunun kimlik anahtarının sızması, tek bir cihazın değil, tüm filonun ele geçmesi demektir. Üstelik pre-commit ile CI aynı kapıyı çalıştırdığından, sahaya kod dağıtan pipeline'ın da lokaldeki denetimlerin **birebir aynısını** uygular; "benim kurulumumda temizdi" ile robota giden kod arasındaki fark kapanır.
+</Callout>
 
 ## 📝 Özet
 - **`.editorconfig`**, takımdaki tüm editörlere ortak temel ayarları (girinti, satır sonu, kodlama) dayatır; "boşluk gürültüsü" git geçmişini kirletmez.

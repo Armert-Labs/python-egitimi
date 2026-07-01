@@ -35,8 +35,16 @@ Stub gibi cevap verebilir ama asıl işi **çağrının olduğunu doğrulamaktı
 ### Fake (gerçek davranışlı, hafif)
 Gerçek bileşenin **çalışan ama basit** bir sürümüdür. Klasik örnek: gerçek veritabanı yerine **in-memory fake repo** (verileri bir sözlük/listede tutan, ekle/bul/sil yapabilen sahte repo). Gerçek gibi davranır: eklediğini geri bulursun, silmeyince orada kalır. Ama disk/ağ yoktur, milisaniyede çalışır.
 
+### Durum vs etkileşim doğrulaması — asıl ayrım
+Üç ikizi ezberlemek yerine tek bir soruya indirge: **"Neyi doğruluyorum — sonucun durumunu mu, yoksa çağrının kendisini mi?"**
+
+- **Durum doğrulaması (state verification):** İşlem bittikten sonra dünyanın *durumuna* bakarsın: "kayıt eklendi mi, bakiye düştü mü, listede var mı?" Bunun için **fake** (veya gerçek nesne) idealdir; çünkü fake gerçek gibi durum tutar, sen de o durumu okursun.
+- **Etkileşim doğrulaması (interaction verification):** Sonucu göremediğin, ama *yapılmış olması gereken* bir çağrıyı denetlersin: "e-posta gönderildi mi, motora komut yollandı mı?" Bunun için **mock** kullanırsın; çünkü mock çağrının olup olmadığını hatırlar.
+
+Fake'i mock'a tercih etme sebebi budur: durum doğrulaması, kodun *nasıl* yazıldığından bağımsızdır — sadece sonuca bakar. Mock ise çağrı biçimine bağlanır.
+
 ### Aşırı-mock'lama anti-pattern'i
-Her bağımlılığı mock'larsan testin, kodun **nasıl yazıldığını** test eder hâle gelir, **ne yaptığını** değil. Sonuç: kodu refactor edince (davranış aynı kalsa bile) onlarca mock testi kırılır. Senior yaklaşım: implementasyon detayına bağlanmayı reddet, mümkünse **gerçek davranışlı bir fake** kullan; mock'u yan etkileri (e-posta, ödeme) doğrulamak için sakla.
+Her bağımlılığı mock'larsan testin, kodun **nasıl yazıldığını** test eder hâle gelir, **ne yaptığını** değil. Sonuç: kodu refactor edince (davranış aynı kalsa bile) onlarca mock testi kırılır. Bu, testin görevine terstir: test seni koruması gerekirken, davranış hiç değişmediği halde sırf iç yapıyı değiştirdin diye kırmızı yanar — yani *refactor'u cezalandırır*. Zamanla ekip "bu testler yine gereksiz kırıldı" diye onlara güvenmez olur. Senior yaklaşım: implementasyon detayına bağlanmayı reddet, mümkünse **gerçek davranışlı bir fake** kullan; mock'u yalnızca yan etkileri (e-posta, ödeme) doğrulamak için sakla.
 
 ## ▶️ Canlı Örnek
 **In-memory fake repo**'yu canlı görelim. `Service`, bir "repo" üzerinden çalışır. Gerçek veritabanı yerine bir sözlükle çalışan fake repo veriyoruz — gerçek gibi davranır: eklediğini bulur, çift kayda izin vermez.
@@ -81,6 +89,8 @@ print("Mock olsaydi sadece 'bul cagrildi mi' bakardik; davranisi kacirirdik")`} 
 4. Bağımlılığın *davranışı* testin parçasıysa (eklediğini bulmalı, durumu hatırlamalı) → **fake** (in-memory).
 5. Kodunu, bağımlılığı **dışarıdan alacak** şekilde tasarla (Dependency Injection); böylece testte fake'i kolayca geçirirsin.
 6. Refactor sonrası kırılan testlere bak: çok mock testi kırıldıysa, muhtemelen davranış yerine implementasyon test ediliyordu — fake'e geçmeyi düşün.
+7. Fake yazarken **onu da basit tut.** Fake tüm uç durumları taklit etmeye kalkarsa kendisi bir hata kaynağı olur ve onu da test etmen gerekir. Gerçeğin kritik/karmaşık davranışını ayrıca gerçek bağımlılıkla (entegrasyon testi) doğrula.
+8. Karar ağacını hafızana kaz: sonucun durumu mu önemli → fake; çağrının kendisi mi kanıtlanmalı → mock; sadece sabit bir cevap mı lazım → stub; gerçek nesne hızlı ve yan etkisiz mi → doğrudan onu kullan.
 
 <Callout type="ipucu">
 Pratik tercih sırası: **gerçek nesne > fake > stub > mock.** Gerçek nesne hızlı ve yan etkisizse onu kullan (en gerçekçi test). Değilse hafif bir fake yaz. Sadece sabit cevap yetiyorsa stub. Mock'u en sona, "etkileşimin kendisini doğrulamam şart" durumuna sakla.
@@ -106,6 +116,10 @@ Pratik tercih sırası: **gerçek nesne > fake > stub > mock.** Gerçek nesne h�
   hintOnFail={`ekle: self._d[urun] = self._d.get(urun, 0) + adet. adet: return self._d.get(urun, 0). sat: if self.stok.adet(urun) >= n: self.stok.ekle(urun, -n); return 'satildi' else return 'yetersiz'.`}
   solution={`class FakeStok:\n    def __init__(self):\n        self._d = {}\n    def ekle(self, urun, adet):\n        self._d[urun] = self._d.get(urun, 0) + adet\n    def adet(self, urun):\n        return self._d.get(urun, 0)\n\nclass SatisServis:\n    def __init__(self, stok):\n        self.stok = stok\n    def sat(self, urun, n):\n        if self.stok.adet(urun) >= n:\n            self.stok.ekle(urun, -n)\n            return "satildi"\n        return "yetersiz"\n\nstok = FakeStok()\nstok.ekle("elma", 5)\nsvc = SatisServis(stok)\nassert svc.sat("elma", 3) == "satildi"\nassert stok.adet("elma") == 2\nassert svc.sat("elma", 10) == "yetersiz"\nassert svc.sat("armut", 1) == "yetersiz"\nprint("Fake ile davranis dogrulandi")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun yörünge planlayıcısını (trajectory planner) test ediyorsun; gerçek motoru döndürmek hem yavaş hem tehlikeli. Burada bir **fake aktüatör** yazarsın: komut edilen açıyı bir değişkende *tutar*, "şu an neredesin?" diye sorunca son komutu döndürür — gerçek sürücü gibi durum hatırlar. Planlayıcının "hedefe üç adımda ulaştı ve son açı 90°" davranışını, fake'in durumunu okuyarak (durum doğrulaması) sınarsın. Bu, aslında donanım-döngüde (HIL, hardware-in-the-loop) simülasyonun küçük kardeşidir: gerçek yerine gerçek gibi davranan hafif bir model. **Mock**'u ise "acil durdurma sinyali gelince `motor.disable()` *çağrıldı mı*?" gibi, sonucu göremediğin ama yapılmış olması hayati bir yan etkiyi kanıtlamak için saklarsın (etkileşim doğrulaması). Her şeyi mock'larsan, dişli oranı gibi bir iç detayı değiştirdiğinde onlarca test boş yere kırılır — fren davranışı hiç değişmese bile. Kol davranışını test et, çağrı sırasını değil.
+</Callout>
 
 ## 📝 Özet
 - **Stub** hep sabit cevap verir (dönüş değeri önemliyken); **mock** çağrının/etkileşimin olduğunu doğrular; **fake** gerçek gibi davranan hafif sürümdür (in-memory repo).

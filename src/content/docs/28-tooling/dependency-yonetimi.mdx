@@ -35,6 +35,16 @@ Bağımlılıklar iki gruba ayrılır:
 
 Son kavram: **editable install** (düzenlenebilir kurulum). `uv pip install -e .` ile kendi paketini "bağ" olarak kurarsın; kaynak dosyada yaptığın değişiklik anında geçerli olur, her seferinde yeniden kurmana gerek kalmaz. Geliştirme sırasında çok kullanışlıdır.
 
+**Görünmeyen bağımlılıklar (transitive dependencies):** Sen `requests` istersin ama `requests` da kendi başına `urllib3`, `certifi`, `charset-normalizer` gibi paketleri çeker. Sen bunları hiç yazmadın ama ortamına girerler. İşte kilit dosyasının asıl değeri budur: senin doğrudan istediklerinle birlikte **onların da alt bağımlılıklarını**, tam sürümleriyle kaydeder. Bir güvenlik açığı çoğu zaman senin adını bile duymadığın bir alt bağımlılıkta çıkar; kilit dosyası olmadan onun hangi sürümde olduğunu bilemezsin.
+
+**Çözümleme (resolution) nedir?** `uv lock`, "herkesin sürüm aralığını **aynı anda** memnun eden bir kombinasyon bul" problemini çözer. A paketi `urllib3>=1.26` isterken B paketi `urllib3<2.0` istiyorsa, çözücü ikisini de karşılayan tek bir sürüm seçer. Böyle bir sürüm **yoksa** çözümleme başarısız olur; bu bir hata değil, "bu iki bağımlılık uyumsuz" uyarısıdır ve erkenden bilmek iyidir. `uv.lock`'a yazılan **hash**'ler (dosya parmak izleri) ise ayrı bir güvence katmanıdır: kurulumda indirilen dosyanın hash'i tutmuyorsa (paket yolda değiştirilmişse) kurulum durur.
+
+**`~=` inceliği ve uygulama/kütüphane ayrımı:** `~=2.31.0` "2.31.x serisi" (patch'e izin, minor kilitli) demektir; `~=2.31` ise "2.x serisi, en az 2.31" (minor'a izin) demektir — konum önemlidir. Genel kural: bir **uygulama** (deploy edilen son ürün) sürümleri katı sabitler, çünkü tek bir ortamda çalışır ve tam öngörülebilirlik ister; bir **kütüphane** ise aralık verir, çünkü onu kuran kullanıcının başka paketleriyle çakışmaması gerekir. Aşırı katı bir kütüphane, kullanıcının bağımlılık çözümlemesini kilitler.
+
+**`uv sync`'in gizli gücü:** `sync` sadece eksikleri kurmaz; ortamı kilit dosyasıyla **birebir eşitler**. Yani elle kurup pyproject'e yazmadığın "başıboş" bir paket varsa onu **siler**. Bu yüzden ortamın hep kilit dosyasının tam bir yansımasıdır; sürpriz paket kalmaz. Bu davranış `uv add` ile eklemeyi (`uv pip install`'a karşı) neden tercih ettiğimizin de sebebidir.
+
+Son bir ayrım: **dev grubu ile extras (opsiyonel bağımlılıklar) farklıdır.** `[dependency-groups] dev` senin *geliştirme* araçlarındır ve kullanıcıya **hiç** gitmez. `[project.optional-dependencies]` (extras) ise kullanıcının *isteğe bağlı* seçebileceği ek özelliklerdir; `pip install paket[grafik]` diyen kullanıcı `grafik` extra'sını da kurar. İlki senin için, ikincisi kullanıcı için opsiyoneldir.
+
 ## 🧾 Komut Örneği
 Bağımlılıkları gruplara göre eklemek (terminalde):
 
@@ -102,6 +112,8 @@ print(karsilar_mi("3.0.0", "2.31.0"))   # True: 3.0 > 2.31`} />
 6. **Geliştirirken editable kur.** `uv pip install -e .` ile kendi paketini bağla; değişiklikler anında geçerli olsun.
 7. **Kilit dosyasını commit'le.** `uv.lock` git'e girer; reproducibility'nin garantisidir.
 
+Bu adımlarda 4. ve 5. adımın (`lock` sonra `sync`) sırası ve rolü sık karışır. `uv lock` sadece **tarifi çözer** — ortama dokunmaz, sadece `uv.lock`'u günceller. `uv sync` ise **ortamı** o tarife göre kurar. Aslında `uv add` çoğu zaman ikisini de arka planda kendisi yapar; ayrı komutları CI'da ya da ince kontrol gerektiğinde kullanırsın. CI'da özellikle `uv sync --locked` dersin: bu bayrak, "kilit dosyasını olduğu gibi uygula, çözümlemeyi yeniden yapıp değiştirme" demektir; böylece sunucu senin doğruladığın **tam** sürümleri kurar, sessizce yeni bir minor sürüme kaymaz. Kenar durum: bir bağımlılığı yükseltmek istediğinde `pyproject.toml`'daki aralığı elle genişletir, sonra `uv lock` ile tarifi tazeler, testleri koşarsın — kilit dosyasını **elle** düzenlemek yerine hep aracı bırakırsın.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -130,6 +142,10 @@ print(karsilar_mi("3.0.0", "2.31.0"))   # True: 3.0 > 2.31`} />
   hintOnFail={`def t(s): return tuple(int(p) for p in s.split(".")) yaz; sonra return t(kurulu) >= t(en_az).`}
   solution={`def karsilar_mi(kurulu, en_az):\n    def t(s):\n        return tuple(int(p) for p in s.split("."))\n    return t(kurulu) >= t(en_az)\n\nsonuc = karsilar_mi("2.31.4", "2.31.0")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sahaya çıkan bir robot bir **uygulamadır**, kütüphane değil — yani tam öngörülebilirlik ister ve sürümleri katı sabitlemelisin. Robotun çalışması için `pyserial` (UART), `numpy` (sensör füzyonu), `smbus2` (I2C) *çalışma bağımlılıklarıdır* ve Pi'ye giderler; `pytest`, `ruff`, `mypy` ise sadece senin masanda gereken *geliştirme araçlarıdır* ve robota **hiç** yüklenmemeli — hem yeri boşa harcamamak hem de saldırı yüzeyini küçültmek için. Asıl kritik nokta transitive bağımlılıklardır: Kalman filtreni belirli bir `numpy` sürümüne karşı doğrularsın; `uv.lock` yoksa sahadaki robotun Pi'sine bir alt sürüm farkı gelir ve filtrenin sayısal davranışı sessizce kayar — laboratuvarda düzgün süzülen sinyal, sahada titrer. `uv sync --locked` ile robota **tam olarak** doğruladığın sürümleri kurarsın; "aynı kod, farklı sayı" sınıfı hatalar buradan doğar ve kilit dosyası bunları kapatır.
+</Callout>
 
 ## 📝 Özet
 - Bağımlılıklar **çalışma** (dependencies) ve **geliştirme** (dev-dependencies) olarak ayrılır; araçlar `--dev` grubuna girer.

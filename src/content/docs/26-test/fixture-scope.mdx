@@ -31,6 +31,15 @@ pytest fixture'ı bir `scope` parametresi alır: `@pytest.fixture(scope="...")`.
 
 Kural sezgisi: **Kurulum ucuzsa `function` kullan** (her test taze). **Kurulum pahalıysa ve testler onu değiştirmiyorsa** daha geniş scope ile bir kez kur, paylaş.
 
+Doğru kapsamı seçmek için iki eksene bakarsın:
+
+- **Maliyet ekseni:** Kurulum ne kadar pahalı (zaman, kaynak)? Bir liste yaratmak bedavadır; bir veritabanı başlatmak ya da seri bağlantı açmak saniyeler sürebilir.
+- **Paylaşılabilirlik ekseni:** Testler bu fixture'ı **değiştiriyor mu**? Sadece okuyorlarsa güvenle paylaşılır; içine yazıyorlarsa paylaşmak tehlikelidir.
+
+Karar tablosu net: ucuz → her zaman `function` (izolasyon bedava). Pahalı **ama** salt-okunur → geniş scope (`module`/`session`) ile bir kez kur. Pahalı **ve** değiştiriliyor → zor durum; ya her test sonunda eski hâline döndür (teardown), ya da maliyete katlanıp `function`'da taze üret. Şüphe hâlinde **izolasyondan yana** seç; hız uğruna kaybedilen izolasyon, bulması en zor test hatalarını (sıraya-bağımlılık) doğurur.
+
+Neden `function` "en güvenli"? Çünkü her test kendi taze kopyasını alır; bir testin fixture'ı kirletmesi (listeye eleman eklemesi, sözlüğü değiştirmesi) bir sonraki testi **etkileyemez**. Geniş scope'ta ise aynı nesne paylaşılır: bir test onu bozarsa, sonraki test bozuk hâlini görür. İşte **test sızıntısı** (leakage) budur ve genelde "testler tek tek geçiyor ama birlikte koşunca kalıyor" ya da "sırayı değiştirince sonuç değişiyor" biçiminde ortaya çıkar.
+
 ### Kurulum ve yıkım: yield
 Fixture içinde `yield` kullanırsan, `yield`'den **önce**ki kısım kurulum, **sonra**ki kısım yıkımdır (temizlik). pytest yield noktasında testi çalıştırır, test bitince yield sonrasını çalıştırır:
 
@@ -83,6 +92,8 @@ print("Gozlem: function izolasyon verir, module hizi verir ama sizinti riski tas
 4. Kurulum + temizlik gerekiyorsa `yield` kullan: öncesi kurulum, sonrası yıkım.
 5. Her testte sessizce gereken ortak hazırlık → `autouse=True`, ama ölçülü kullan.
 6. Bir test diğerini etkiliyorsa (sıraya bağlı kalma/geçme) ilk şüphelin: **çok geniş scope**'lu, değiştirilen bir fixture.
+7. Geniş scope kullanmak zorundaysan, fixture'ın verdiği nesneyi **salt-okunur** kabul et. Testin onu değiştirmesi gerekiyorsa, testin içinde bir **kopya** al (`liste[:]`, `dict(...)`) ve kopyayı değiştir; paylaşılan aslına dokunma.
+8. `yield`'li fixture'da yıkımın (temizlik) **her koşulda** çalıştığını unutma: test kalsa bile pytest `yield` sonrasını yürütür. Bu yüzden kaynak bırakma (bağlantı kapat, dosya sil) işlerini `yield` sonrasına koymak `try/finally`'den daha temizdir.
 
 <Callout type="ipucu">
 Geniş scope'lu bir fixture'da **değiştirilebilir** veri (liste, sözlük, nesne) paylaşıyorsan, her testin işini bitince eski hâline döndürdüğünden emin ol; ya da o veriyi `function` scope'unda taze üret. "Hız" uğruna izolasyonu kaybetmek, bulması en zor test hatalarını doğurur.
@@ -108,6 +119,10 @@ Geniş scope'lu bir fixture'da **değiştirilebilir** veri (liste, sözlük, nes
   hintOnFail={`kur icinde: sayac[scope] = sayac[scope] + 1; return [1,2,3]. function dongusunde her tur kur('function', sayac) cagir (3 kez). module icin dongu disinda 1 kez kur('module', sayac) cagir.`}
   solution={`def kur(scope, sayac):\n    sayac[scope] += 1\n    return [1, 2, 3]\n\nsayac = {"function": 0, "module": 0}\n\nfor _ in range(3):\n    veri = kur("function", sayac)\n\npaylasilan = kur("module", sayac)\nfor _ in range(3):\n    _ = paylasilan\n\nassert sayac["function"] == 3\nassert sayac["module"] == 1\nprint("Scope sayaclari dogru")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir CAN veri yolu (bus) ya da seri bağlantı üzerinden konuşan cihaz test paketini düşün. Bağlantıyı açmak — port açma, el sıkışma (handshake), cihazı başlatma — pahalı bir kurulumdur; bunu her test için tekrar yapmak paketi dakikalarca sürdürür. Doğru seçim: bağlantıyı `session` scope'unda **bir kez** aç, tüm testler paylaşsın (`yield` ile koşu bitince kapat). Ama dikkat: cihazın **durumu** (kayıt değerleri, mod, tampon) testler arasında sızıntı yapabilir — bir test cihazı "kalibrasyon moduna" alıp bırakırsa, sonraki test bozuk moddan başlar. Bu yüzden pahalı **bağlantıyı** session scope'ta paylaşırken, cihazın **durumunu** her test öncesi sıfırlayan bir `autouse` fixture eklersin (function scope: her testten önce cihazı bilinen bir başlangıç durumuna reset). Klasik mühendislik dengesi: pahalı ve paylaşılabilir olanı bir kez kur, değişen/kirlenen durumu her test için taze yap. İzolasyonu hıza feda edersen, "tek başına geçen ama sırayla kalan" sinsi donanım testi hatalarıyla boğuşursun.
+</Callout>
 
 ## 📝 Özet
 - **Scope**, bir fixture'ın ne kadar sık kurulup yıkılacağını belirler: `function` (her test), `class`, `module`, `session` (tüm koşu).

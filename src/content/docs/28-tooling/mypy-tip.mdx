@@ -31,6 +31,17 @@ Bunu mümkün kılan iki parça var:
 
 Önemli nokta: **Python tip ipuçlarını çalışırken zorlamaz.** `def kare(n: int) -> int:` yazsan bile, çalışırken `kare("a")` çağırabilirsin; Python itiraz etmez. İtiraz eden mypy'dir, üstelik kod çalışmadan önce.
 
+**İpuçları nerede yaşar?** Yazdığın `: int`, `-> str` etiketleri çalışma anında yok olmaz; her fonksiyonun `__annotations__` sözlüğünde durur (dilersen `kare.__annotations__` diye okuyabilirsin). Ama Python bunlara **bakarak bir kontrol yapmaz**; sadece saklar. mypy işte bu saklanan bilgiyi kaynak koddan okuyup tutarlılığı denetler. Bu yüzden tip ipuçlarının **çalışma anı maliyeti sıfıra yakındır**: ne döngünü yavaşlatır ne belleği şişirir — bir gömülü/gerçek-zamanlı sistemde bile gönül rahatlığıyla kullanabilirsin.
+
+**Sık karışan tipler:**
+- `Optional[float]` (veya modern yazımla `float | None`) → "ya bir float ya da `None`". Bir sensör okuması başarısız olabiliyorsa dönüş tipin budur; mypy seni `None` gelme ihtimalini **ele almaya** zorlar, böylece `None + 1` gibi çökme daha yazarken yakalanır.
+- `list[int]`, `dict[str, float]` → sadece "liste" değil, "**ne'lerin** listesi". İçeriğin tipi de denetlenir.
+- `Any` → "her tür"; mypy o noktada denetimi bırakır. Güçlü ama tehlikeli; bir sonraki derste (kademeli tipleme) ne zaman kullanılacağını göreceğiz.
+
+**mypy mi, pyright mı?** İkisi de aynı tip ipuçlarını okur ama farklı programlardır: **mypy** referans denetleyicidir, terminalde/CI'da çalıştırılır; **pyright** (Microsoft) çok hızlıdır ve editör eklentisi olarak sen yazarken anlık altını çizer. Pratikte çoğu ekip ikisini birden kullanır: editörde pyright anlık geri bildirim, CI'da mypy kesin kapı. Bazen ikisi bir uç durumda farklı karar verebilir; kapı olarak **birini** seçip ona göre yeşile döndürmek en sağlıklısıdır.
+
+**Kenar durum — ileri referans (forward reference):** Bir sınıf, henüz tanımlanmamış başka bir tipe atıfta bulunacaksa tip adını tırnak içinde (`"Robot"`) yazarsın ya da dosyanın başına `from __future__ import annotations` koyarsın; böylece Python ipucu ifadesini o an çalıştırmaya kalkmaz, mypy ise yine okuyup denetler.
+
 ## 🧾 Komut ve Örnek
 Önce tip ipuçlu bir Python kodu (`hesap.py` diyelim):
 
@@ -109,6 +120,8 @@ print(topla(10, 20))`} />
 5. **Düzelt veya açıkla.** Ya tipi düzelt ya da gerçekten bilerek yaptıysan ilgili satıra `# type: ignore` yorumu ekle (dikkatli kullan).
 6. **Sıkılaştır.** Yeni projede `strict = true` ile başla; baştan disiplinli olmak sonradan toparlamaktan kolaydır.
 
+Bu adımların can alıcı noktası 3. ve 6. adımlardır. 3. adımda mypy'yi **elle bir kez** çalıştırmak öğretici olsa da gerçek fayda, onu **otomatikleştirdiğinde** doğar: tıpkı ruff gibi mypy'yi de pre-commit kancasına ve CI'ya bağlarsın, böylece "çalıştırmayı unutmak" diye bir şey kalmaz. 6. adımdaki `strict = true` aslında bir kısayoldur; arka planda `disallow_untyped_defs` (tipsiz fonksiyona izin verme), `warn_return_any` ve bir dizi kuralı birden açar. Yeni bir projede bunu ilk günden açmak bedavadır; ama devraldığın eski, tipsiz bir kod tabanında bir anda açarsan yüzlerce hatayla boğulursun — o senaryonun çözümü olan **kademeli tipleme**yi bir sonraki derste göreceğiz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -133,6 +146,10 @@ print(topla(10, 20))`} />
   hintOnFail={`Fonksiyonun gövdesinde return n * n yaz; tip ipuçları (n: int) -> int zaten yerinde.`}
   solution={`def kare(n: int) -> int:\n    return n * n\n\nsonuc = kare(5)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mesafe sensörünü okuyan `oku_mesafe_cm(pin: int) -> float` fonksiyonu düşün. Tip ipuçları burada iki hayati işi görür. Birincisi: pini yanlışlıkla `oku_mesafe_cm("A0")` gibi bir string ile çağırırsan, bu hata Python'da ancak o satır çalıştığında — belki de robot tam bir engele yaklaşırken — patlar; mypy ise onu robota kod yüklenmeden, laptopte yakalar. İkincisi ve daha incesi: dönüş tipini `float | None` yaparsan (sensör zaman aşımına uğrayıp okuma **başaramayabilir**), mypy seni `None` durumunu ele almaya zorlar; böylece `mesafe < 20` karşılaştırmasını `None` ile yapıp kontrol döngüsünü çökertme ihtimalini daha yazarken kapatırsın. Tip sistemi ayrıca **niyeti belgeler**: `hiz_ mm_s: float` mü yoksa `hiz_cm_s: float` mü olduğunu isimle, birim karışıklığını ise gerekirse `NewType` ile ayrıştırırsın — Mars'a çakılan sondaları hatırlatan "mm mi cm mi?" hataları buradan doğar. En güzeli: tüm bunların çalışma anı maliyeti sıfırdır, yani gerçek-zamanlı kontrol döngünü asla yavaşlatmaz.
+</Callout>
 
 ## 📝 Özet
 - Python **dinamik tipli**dir; tip hataları varsayılan olarak ancak çalışma anında ortaya çıkar.

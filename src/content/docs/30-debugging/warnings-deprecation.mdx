@@ -34,6 +34,12 @@ Bu derste hata ile uyarı arasındaki farkı öğreneceksin. `warnings` modülü
 
 Kural: kullanıcı verisini `assert` ile kontrol etme (üretimde kapanır); bunun için `raise` kullan. `assert`'i sadece "bu kod doğruysa bu hiç olmamalı" türü iç varsayımlar için sakla.
 
+**Uyarılar varsayılan olarak *bir kez* gösterilir — sinsi kenar durum.** Python'un varsayılan uyarı filtresi (`"default"`), aynı (mesaj, kategori, konum) üçlüsünü *yalnızca ilk kez* gösterir; sonraki tekrarlar sessizce yutulur. Bu yüzden bir döngü içinde `warnings.warn(...)` çağırsan bile ekranda tek satır görürsün — "uyarım kayboldu" sanırsın ama aslında bastırıldı. Test ederken `warnings.simplefilter("always")` ile bu bastırmayı kapatıp *her* uyarıyı yakalarsın. Filtre seçenekleri: `"error"` (uyarıyı exception yap), `"ignore"` (tümünü sustur), `"always"` (hepsini göster), `"once"` (tüm kaynaklardan sadece bir kez).
+
+**Neden ayrı uyarı *kategorileri* var?** `DeprecationWarning`, `UserWarning`, `RuntimeWarning`, `FutureWarning`... Kategori, uyarının *kime* seslendiğini belirtir ve *filtrelenebilir* olmasını sağlar. `DeprecationWarning` özellikle önemli: varsayılan olarak *son kullanıcıya gizlidir* (sadece `__main__`'de ve test araçlarında görünür), çünkü bir kütüphanenin iç emeklilik uyarısı son kullanıcıyı ilgilendirmez — *geliştiriciyi* ilgilendirir. `stacklevel=2` parametresi de bu yüzden var: uyarının senin kütüphane satırını değil, *çağıran geliştiricinin* satırını göstermesini sağlar ki "benim kodumda nereyi düzelteyim?" belli olsun.
+
+**`assert`'in `-O` ile silinmesi — tam olarak neden tehlikeli?** Python `-O` (optimize) bayrağıyla çalıştırıldığında `assert` ifadeleri bytecode'dan *tamamen çıkarılır* — sanki hiç yazmamışsın gibi. Eğer kullanıcı girdisini `assert yas >= 0` ile doğrularsan, üretimde biri `-O` ile çalıştırdığında bu kontrol yok olur ve negatif yaş sessizce sisteme sızar. Bu yüzden `assert` yalnızca "geliştirici olarak *eminim* ki bu asla olmaz" varsayımları içindir (iç tutarlılık); onun *yokluğunda da* doğru çalışması gereken her kontrol `if ...: raise` olmalı.
+
 ## ▶️ Canlı Örnek
 Bir fonksiyonu emekliye ayıralım: hâlâ çalışsın ama uyarsın. Sonra uyarıyı yakalayıp görelim.
 
@@ -88,6 +94,10 @@ Boş liste *dış* bir sorundur → `raise ValueError`. Ortalamanın 0-100 aras�
 4. **Uyarıları test ederken yakala:** `with warnings.catch_warnings(record=True)` + `simplefilter("always")` ile uyarıyı listeye al, tipini ve mesajını doğrula.
 5. **Dengeyi koru:** Her satıra `assert` koyma; sadece "burada yanlışsa kod baştan bozuktur" dediğin kritik varsayımlara koy.
 
+**Savunmacı programlama nerede yapılmalı — sınırda bir kez.** İyi mimari, doğrulamayı sistemin *sınırında* (girdi noktası: API ucu, dosya okuma, kullanıcı formu) bir kez yapar; oradan geçen veri artık "temiz" kabul edilir ve iç fonksiyonlar onu tekrar tekrar kontrol etmez. Buna "kale duvarı" modeli denir: dış dünyaya karşı bir kez sağlamca doğrula, içeride güven. Her fonksiyonun başına 10 satır `None`/tip kontrolü koymak (aşırı savunma) kodu okunmaz yapar, asıl mantığı boğar ve çoğu zaman *zaten temiz* veriyi boşuna sınar. Sınırda `raise`, içeride (gerekiyorsa) `assert`.
+
+**Deprecation bir *nezaket* ve *süreçtir*.** Bir API'yi bir anda silmek, ona bağlı tüm kullanıcı kodunu kırar. Kademeli geçiş: (1) yeni API'yi ekle, (2) eskisine `DeprecationWarning` koy ve dokümanda alternatifi göster, (3) birkaç sürüm boyunca ikisini de çalışır tut, (4) ancak yeterli zaman geçince eskiyi kaldır. Bu, kullanıcılara "geçiş için zamanınız var" demenin standart yoludur — bir kütüphane yazarının en önemli sorumluluklarından biri.
+
 <Callout type="ipucu">
 **Uyarıları hataya çevirmek (CI'da faydalı).** Test ortamında `warnings.simplefilter("error")` dersen, her uyarı bir exception olur. Böylece bir bağımlılığın `DeprecationWarning`'ı sessizce birikmez; testin kırılır ve sen erkenden görürsün. Üretimde ise uyarıları açık (sarı ışık) bırakırsın.
 </Callout>
@@ -117,6 +127,10 @@ Boş liste *dış* bir sorundur → `raise ValueError`. Ortalamanın 0-100 aras�
   hintOnFail={`Once if sayi < 0: raise ValueError(...). Sonra if sayi == 0: warnings.warn('kok(0)=0', UserWarning); return 0.0. En son return sayi ** 0.5.`}
   solution={`def kok(sayi):\n    if sayi < 0:\n        raise ValueError("negatif sayinin karekoku yok")\n    if sayi == 0:\n        warnings.warn("kok(0) = 0", UserWarning)\n        return 0.0\n    return sayi ** 0.5`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor sürücü kütüphanesi yazıyorsun. Kırmızı/sarı ışık ayrımı burada güvenlikle doğrudan ilgilidir: sıcaklık sensörü kritik eşiği aştıysa bu *devam edilemez* bir durumdur → `raise OverTemperatureError` (motoru durdur, kırmızı ışık); ama sıcaklık uyarı bandına girdiyse robot çalışmaya devam edebilir, sadece dikkat gerekir → `warnings.warn("motor ısınıyor, tork kısıldı", RuntimeWarning)` (sarı ışık). Kritik ayrım: kullanıcının/dış sistemin verdiği hedef hızı **asla `assert` ile** doğrulama — çünkü kod `python -O` ile çalıştırılırsa bu kontrol *silinir* ve geçersiz hız komutu motora ulaşır; daima `if hiz > MAX: raise ValueError`. `assert`'i yalnızca *iç* varsayımlara sakla ("PID çıktısı bu noktada zaten sınırlandırılmış olmalı"). Bir de deprecation: sürücü API'sinin eski `set_speed_rpm()` fonksiyonunu bir anda silme; `DeprecationWarning` ile önce uyar, birkaç sürüm geçiş süresi tanı — ona bağlı üretim robotlarını bir günde kırmak, sahada durmuş hatlar demektir. CI'da `simplefilter("error")` ile bir bağımlılığın deprecation'ını erken yakalarsın.
+</Callout>
 
 ## 📝 Özet
 - **Exception** = devam edilemez (`raise`); **warning** = devam edilir ama dikkat (`warnings.warn`).

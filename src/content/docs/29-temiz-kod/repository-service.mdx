@@ -31,6 +31,14 @@ Mimari dersinde katmanlara ve DI'ya değindik. Bu derste iki temel deseni netle�
 - **Üretimde:** servise gerçek `SqlDepo` verirsin.
 - **Testte:** servise `BellekDepo` (fake) verirsin — kurulum yok, hız ışık hızı.
 
+**Repository "koleksiyon gibi" davranır.** İyi bir repository sana bir `dict`/`set` hissi verir: `ekle`, `getir`, gerekiyorsa `hepsi`. Fikir şu: domain, verinin bir bellek koleksiyonunda mı yoksa uzaktaki bir veritabanında mı olduğunu ayırt edemesin. Bu illüzyon ne kadar tamsa, testte bellek deposunu üretimdeki SQL deposuyla değiştirmek o kadar sorunsuz olur.
+
+**Repository ile DAO farkı.** DAO (Data Access Object) genelde tabloya/tek satıra odaklıdır ("kullanıcıyı id ile getir"). Repository ise *domain koleksiyonu* soyutlamasıdır ve her zaman *domain nesnesi* döndürür — ham satır değil. Repository, DAO'nun bir adım daha domain'e yaklaşmış halidir.
+
+**Service Layer neden "ince" olmalı?** Servis kural içermeye başlarsa, aynı kural farklı servislerde tekrarlanır ve domain zayıflar. Servisin görevi *koordinasyon*dur: hangi adım hangi sırada. Karar (kural) domain'in, sıralama servisin işidir. İyi bir sağlama: servis metodunu okuyunca use-case'i tek cümleyle anlatabiliyorsan ("veriyi al, kuralı çağır, kaydet") ince demektir.
+
+**Kenar durum — repository'de sorgu mantığı.** "Aktif üyeleri getir" gibi filtreler nereye gider? Basitse repository'e özel bir metot (`aktifleri_getir`) olabilir; karmaşıklaşıyorsa bu bir *okuma modeli* (CQRS) sinyalidir. Repository'i her türlü sorguyla şişirmek onu yeniden bir "tanrı sınıfı"na çevirir.
+
 ## ▶️ Canlı Örnek
 
 Tam bir mini sistem: domain (`Urun`), repository soyutlaması (`BellekUrunDepo`) ve servis (`StokServisi`). Hepsi bellekte, tarayıcıda çalışır.
@@ -117,6 +125,8 @@ except ValueError:
 3. **Bellek deposunu yaz.** Bir `dict` ile koleksiyon davranışını taklit et. İlerde aynı sözleşmeyle `SqlDepo` yazarsın.
 4. **Servisi yaz.** `StokServisi`, repoyu *dışarıdan* alır ve use-case adımlarını sıralar; kural koymaz, sadece çağırır.
 5. **Fake ile test et.** Servise `FakeDepo` verip hem mutlu yolu hem kural ihlalini doğrula. Kurulum maliyeti sıfır.
+6. **Sözleşmeyi soyut tut.** Servis, `SqlDepo` mu `BellekDepo` mu aldığını bilmemeli; sadece `ekle`/`getir` metotlarının var olduğuna güvenmeli. Somut tipe bakan bir `if isinstance(...)` görürsen, soyutlama sızıyordur.
+7. **Kural sızıntısını yakala.** Serviste bir `if/raise` iş kuralı belirdiyse (yetersiz stok, negatif tutar), onu domain nesnesine geri taşı. Servis yalnızca çağırsın.
 
 <Callout type="ipucu">
 Servis katmanının "ince" olması bir hedeftir: içinde `if/else` ile dolu iş kuralı görmeye başlarsan, o kural muhtemelen domain'e (Urun gibi sınıflara) ait demektir. Servis sadece *sıralar*, *karar vermez*.
@@ -171,6 +181,10 @@ Testlerde `FakeDepo` enjekte ederek veritabanı kurmadan hızlı koşarsın; ent
   hintOnFail={`__init__ içinde self.depo = depo de. kayit_say içinde return len(self.depo.hepsi()) yaz.`}
   solution={`class UyeServisi:\n    def __init__(self, depo):\n        self.depo = depo\n    def kayit_say(self):\n        return len(self.depo.hepsi())`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot hücresinde (cell) "kalibrasyon turu kaydet" use-case'ini düşün: enkoder ofsetlerini oku, geçerli mi diye kuralı uygula, kalıcılaştır. *Domain* (`Kalibrasyon`) "ofset sınır dışıysa reddet" kuralını tutar; *repository* ofsetleri nereye yazacağını (SD kart, EEPROM, bulut veritabanı) gizler; *service* (`KalibrasyonServisi`) adımları sıralar. Repository soyut olduğu için, saha testinde gerçek EEPROM yerine bir `BellekDepo` (fake) enjekte edip kalibrasyon mantığını donanımsız, saniyeler içinde doğrularsın. Kural domain'de yaşadığından "geçersiz ofset" kontrolü, hangi depolama kullanılırsa kullanılsın tek yerde kalır — üretimde EEPROM, CI boru hattında bellek deposu.
+</Callout>
 
 ## 📝 Özet
 - **Repository**, verinin nasıl saklandığını gizleyen "koleksiyon gibi" bir soyutlamadır; `ekle`/`getir` sözleşmesini sunar, domain nesnesi döndürür.

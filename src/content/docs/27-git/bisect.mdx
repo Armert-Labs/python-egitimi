@@ -42,6 +42,10 @@ git bisect run pytest test_ozellik.py   # her commit'te testi calistirir, suclu 
 
 `git bisect run` çalıştırdığın komutun **çıkış kodunu** kullanır: 0 = iyi, sıfırdan farklı = kötü.
 
+İkili aramanın neden bu kadar güçlü olduğunu sayılarla hisset: her adım arama alanını **yarıya** böler. 1000 commit'i tek tek denemek 1000 test demektir; bisect ise 1000 → 500 → 250 → ... → 1 yolunu izleyerek yaklaşık `log2(1000) ≈ 10` testte biter. Aradaki fark lineer ile logaritmik büyüme farkıdır — commit sayısı katlandıkça bisect'in üstünlüğü uçurum gibi açılır. İşte "iğneyi samanlıkta değil, samanlığı sürekli ikiye bölerek bulmak" budur.
+
+Bir ince nokta: bisect'in "iyi/kötü" kararının **tekil (monotonik)** olduğunu varsayar — yani bir noktaya kadar her şey iyi, o commit'ten sonra her şey kötü. Eğer hata bazı commit'lerde ortaya çıkıp bazılarında kaybolan *aralıklı* bir hataysa, bisect yanlış commit'i suçlayabilir. Bu yüzden ava başlamadan önce hatanın "bir commit'te kesin başladığı" varsayımının geçerli olduğundan emin ol; değilse önce testini deterministik hâle getir.
+
 ## 💻 Canlı Örnek
 Bisect'in kalbindeki ikili aramayı Python ile yazalım: hangi commit'te değer ilk kez "bozuk" oluyor?
 
@@ -76,6 +80,8 @@ print("Regresyonu getiren commit indeksi:", suclu)`} />
 4. **Tekrarla** → birkaç adım sonra Git "şu commit ilk bozuk olan" der ve suçlu commit'i (hash + mesaj + yazar) gösterir.
 5. **Bitir** → `git bisect reset` ile başladığın dala dönersin. Suçlu commit'in diff'ine bakarak hatayı anlar, düzeltmeni yazarsın.
 
+`git bisect reset` adımını atlamak yaygın bir tuzaktır: bisect sırasında Git seni ortadaki commit'lere checkout ettiği için **detached HEAD** durumundasındır; `reset` yapmadan iş bırakırsan "neden garip bir commit'teyim, dalım nerede?" diye kafan karışır. Ava başlamadan hangi dalda olduğunu not et, bitince mutlaka `git bisect reset` ile oraya dön. Bir adımda test edilemeyen bir commit'e denk gelirsen (örneğin o commit zaten derlenmiyor) `git bisect skip` diyerek o commit'i atlayabilir, aramayı komşu commit'lerle sürdürebilirsin.
+
 <Callout type="ipucu">
 **Otomatikleştir:** Hatayı yakalayan bir test yazabiliyorsan `git bisect run <komut>` ile tüm süreci Git'e bırak. Sen kahveni içerken Git her adımı kendi test edip suçluyu bulur. Bu, senior'ların "bir saatlik avı beş dakikaya indiren" reflexidir.
 </Callout>
@@ -101,6 +107,10 @@ print("Regresyonu getiren commit indeksi:", suclu)`} />
   hintOnFail={`ilk_bozuk = durum.index(False)  # ilk False'un indeksi`}
   solution={`ilk_bozuk = durum.index(False)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kendiliğinden dengelenen (self-balancing) robotun geçen ay pürüzsüz durduğunu, bugün ise hafifçe titrediğini (oscillation) fark ediyorsun — aradan 150 firmware commit'i geçmiş. Titremeyi ölçen tek bir kesin test yazabilirsin: robotu HIL simülasyonunda çalıştırıp gövde açısının standart sapması bir eşiği aşarsa "bad", aşmazsa "good" döndüren bir betik. Sonra `git bisect start`, `git bisect bad` (bugün), `git bisect good <gecen-ayki-tag>` ve `git bisect run python test_denge.py` dersin. Git ~8 adımda hangi commit'in titremeyi getirdiğini bulur — büyük olasılıkla birinin dokunduğu bir PID kazancı, bir filtre kesim frekansı ya da kontrol döngüsü zamanlaması. Suçlu commit'in diff'i sana "türev kazancı Kd yanlışlıkla yarıya indirilmiş" gibi tek satırlık gerçeği verir. 150 firmware sürümünü elle karta yükleyip test etmek yerine, çıkış koduyla otomatikleşen bisect avı bir günü beş dakikaya indirir — mekatronikte regresyon avının altın standardıdır.
+</Callout>
 
 ## 📝 Özet
 - **git bisect** regresyonu getiren commit'i **ikili arama** ile bulur: N commit ≈ `log2(N)` deneme.

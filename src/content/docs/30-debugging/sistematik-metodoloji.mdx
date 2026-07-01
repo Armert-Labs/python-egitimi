@@ -31,6 +31,12 @@ Sistematik döngünün dört adımı vardır:
 
 **Minimal repro neden bu kadar değerli?** Hatayı 5 satıra indirgediğinde sebep çoğu zaman *gözüne batar*. Üstelik bu küçük örneği bir arkadaşına ya da hata kaydına (issue) yapıştırabilirsin; kimse senin 2000 satırlık projeni okumak istemez.
 
+**Hipotez neden "sınanabilir" olmalı?** Bilimsel yöntemin özü budur: bir iddia ancak *yanlışlanabiliyorsa* işe yarar. "Bir terslik var" yanlışlanamaz — hiçbir deney onu çürütemez, dolayısıyla seni hiçbir yere götürmez. "`liste` fonksiyona boş giriyor" ise sınanabilir: bir `print(len(liste))` koyar, `0` görürsen doğrulanır, `5` görürsen çürür ve *yeni bir hipoteze* geçersin. Her çürüyen hipotez bile ilerlemedir — arama alanını daralttın. Debugging, doğru tahmin etmek değil, *hızlı eleme* yapmaktır.
+
+**"Tek değişken" kuralı — neden aynı anda iki şey değiştirmemeli?** Bir deneyde iki şeyi birden değiştirirsen ve sonuç değişirse, hangisinin etkili olduğunu bilemezsin (belki biri düzeltti, öbürü yeni bir bug ekledi ve birbirlerini gizlediler). Bilimde buna "kontrollü deney" denir: bir seferde tek değişkeni oynat, gerisini sabit tut. Debugging'de bu, "tek hipotez, tek değişiklik, tek doğrulama" demektir. Sabırsızlıkla üç şeyi birden değiştirmek, çözüm hızını artırmaz — genelde yeni bir kafa karışıklığı üretir.
+
+**Kenar durum — "Heisenbug" ve tekrar üretilemezlik.** Bazı hatalar sen bakınca kaybolur (`print` eklediğinde timing değişir ve yarış koşulu ortadan kalkar) — bunlara Heisenbug denir. "Bazen oluyor" dediğin şey, aslında *henüz tetikleyicisini bulamadığın* bir hatadır: hangi girdi? hangi sıra? hangi zamanlama? hangi thread? Tetikleyiciyi bulmadan yaptığın "düzeltme"nin işe yarayıp yaramadığını asla doğrulayamazsın — çünkü hatayı isteyerek üretemiyorsun. Önce güvenilir bir tekrar üretme reçetesi çıkar; o olmadan geri kalan her adım havada kalır.
+
 ## ▶️ Canlı Örnek
 Aşağıdaki fonksiyon bir cümledeki kelimelerin ortalama uzunluğunu bulmalı. Bazı girdilerde patlıyor. Hipotez kurup doğrulayalım.
 
@@ -58,6 +64,10 @@ print("kelime sayisi:", len(kelimeler))   # hipotez: 0 olmali
 3. **Hipotez yaz:** Tek cümlede, sınanabilir biçimde: "boş cümlede bölen 0 oluyor".
 4. **Doğrula:** Hipotezin tam o iddiasını ölçen küçük deneyi yap (`print(len(kelimeler))`). Sonuç hipotezi tutuyor mu?
 5. **Düzelt ve geri koy:** Tek ve hedefli düzeltmeyi uygula, sonra çıkardığın gürültüyü (ağ, döngü) geri ekleyip hâlâ çalıştığını gör.
+
+**İzole etmek nasıl yapılır — "yarıya böl" ile birleştir.** Minimal repro'ya inerken her seferinde bir parçayı çıkar ve hata *hâlâ duruyor mu* diye bak. Duruyorsa o parça suçsuzdur, sil. Kaybolduysa o parça sürece dahildir, geri koy. Bu, ikiye bölmenin (bisection) veri/kod ölçeğindeki hâlidir: veritabanını çıkar (hata durdu mu?), döngüyü tek iterasyona indir (hâlâ mı?), girdiyi tek elemana düşür... Kalan çekirdek, hatanın *gerçekten* ihtiyaç duyduğu minimum ortamdır — ve o kadar küçüktür ki sebep genelde apaçık ortaya çıkar.
+
+**Doğrulama deneyi *en küçük* olmalı.** Hipotezi sınamak için koca fonksiyonu yeniden çalıştırma; sadece hipotezin *tam o iddiasını* ölçen 1-2 satır yaz. "Boş cümlede kelime sayısı 0" hipotezini sınamak için `print(len("".split()))` yeterli — tüm `ortalama_uzunluk`'u değil. Küçük deney hızlı çalışır, tek bir şeyi ölçer ve sonucu tartışmasızdır. Büyük deney ise başka değişkenleri de karıştırıp "acaba başka bir şey mi?" şüphesi bırakır.
 
 <Callout type="ipucu">
 **Lastik ördek yöntemi (rubber duck).** Hipotezini yüksek sesle, sanki masandaki bir oyuncak ördeğe anlatır gibi söyle: "Şuraya boş liste giriyor, çünkü..." Çoğu zaman cümleyi bitirmeden hatayı kendin görürsün. Sesli anlatmak, beynini sıralı düşünmeye zorlar.
@@ -87,6 +97,10 @@ print("kelime sayisi:", len(kelimeler))   # hipotez: 0 olmali
   hintOnFail={`Bolmeden once kontrol et: if not sayilar: return 0.0  -- ardindan sum(sayilar) / len(sayilar). Bos liste 'falsy' oldugu icin 'if not sayilar' bos listede True olur.`}
   solution={`def guvenli_ortalama(sayilar):\n    if not sayilar:\n        return 0.0\n    return sum(sayilar) / len(sayilar)\n\nsonuc = guvenli_ortalama([])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir dört rotorlu drone (quadcopter) "bazen kalkışta bir tarafa yalpalıyor" — klasik "bazen oluyor" tuzağı. Doktor gibi düşün: önce **tekrar üret** — hangi koşulda? Belki sadece batarya %50 altındayken, ya da belirli bir motor sıcakken. Tetikleyiciyi bulana kadar "ara sıra" bir hata, henüz anlamadığın bir hatadır. Sonra **izole et**: sorunu daraltmak için sistemi katman katman ayır — motor mu (tek motoru bench'te test et), ESC mi, IMU verisi mi (jiroskop drift'i var mı?), yoksa PID kontrol hesabı mı? Her katmanı çıkarıp "yalpalama hâlâ var mı?" diye sor. **Hipotez kur** sınanabilir biçimde: "sol-ön motorun ESC'si düşük voltajda daha az tork üretiyor" — bu ölçülebilir, "bir terslik var" ölçülemez. **Doğrula**: o tek motoru sabit PWM'de çalıştırıp akım/RPM'i ölç. Gömülü sistemlerde minimal repro genelde HIL (hardware-in-the-loop) veya tek-bileşen bench testidir; 2000 satırlık uçuş yazılımını değil, hatayı tetikleyen en küçük donanım+kod parçasını izole edersin — sebep çoğu zaman orada gözüne batar.
+</Callout>
 
 ## 📝 Özet
 - Hata ayıklama bir döngüdür: **tekrar üret → izole et → hipotez kur → doğrula**.

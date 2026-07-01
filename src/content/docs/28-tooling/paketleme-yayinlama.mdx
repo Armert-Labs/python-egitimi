@@ -29,6 +29,12 @@ Kodunu paylaşmanın en temiz yolu onu **paketlemektir**. Paketleme iki adımdan
 
 Yüklemeyi yapan klasik araca **twine** denir; uv ise bunu kendi içinde `uv publish` ile yapabilir.
 
+**wheel ile sdist arasındaki fark neden önemli?** **wheel** (`.whl`) "pişmiş" biçimdir: kurulumda derleme/hazırlık gerektirmez, dosyalar doğrudan yerine kopyalanır — bu yüzden hızlıdır ve tercih edilir. **sdist** (`.tar.gz`) ise "çiğ" kaynaktır; kurulumda yerelde bir build adımı gerekebilir. Saf-Python bir paket için wheel her platformda çalışır (`...-py3-none-any.whl`); ama içinde C ile derlenen parçalar varsa her işletim sistemi/mimari için ayrı wheel gerekir (numpy'nin onlarca farklı wheel'i olmasının sebebi budur). sdist ise "elimde hazır wheel yoksa kaynaktan derle" güvencesi olarak hep bulunması iyidir.
+
+**Build backend nedir?** `[build-system]`'daki `build-backend`, kaynağını gerçek pakete çeviren **motordur**. `hatchling`, `setuptools`, `flit` gibi seçenekler vardır; hepsi aynı işi yapar, farklı ayar tarzlarıyla. `uv build` bu motoru çağırır, kendi başına derleme yapmaz. Yani `uv`/`pip` "ne yapılacağını", backend "nasıl yapılacağını" bilir.
+
+**PyPI sürümleri değişmez (immutable):** Bir sürümü yükledikten sonra o numarayı **geri alıp üzerine yazamazsın** — milyonlarca kişi o tam sürümü kilitlemiş olabilir, altını değiştirmek reproducibility'yi kırardı. Ciddi bir sorun çıkarsa sürümü **yank** edebilirsin (yeni kurulumlar onu seçmez ama o sürümü açıkça kilitlemiş olanlar çalışmaya devam eder); ama düzeltme her zaman **yeni bir sürümdür**.
+
 **pre-commit**, ayrı bir konudur ama paketleme disipliniyle birlikte anılır. Bu araç, **git kancaları** (git hooks: belirli git olaylarında otomatik çalışan scriptler) kurar. En çok kullanılanı, sen `git commit` yazdığında **commit tamamlanmadan önce** ruff, mypy gibi denetimleri otomatik çalıştıran kancadır. Bir denetim başarısız olursa commit durur; böylece bozuk kod hiç depoya girmez.
 
 ## 🧾 Komut Örneği
@@ -109,6 +115,8 @@ Bir sürümü PyPI'a yükledikten sonra **aynı sürüm numarasını tekrar yük
 6. **pre-commit kur.** `.pre-commit-config.yaml` ekle, `pre-commit install` ile kancaları yükle; bundan sonra kalite denetimi her commit'te otomatik çalışır.
 7. **Sürümü artırarak güncelle.** Yeni bir yayın için `version`'ı yükselt, tekrar build + publish yap.
 
+Bu akışta 4. adım (**TestPyPI provası**) en çok atlanan ama en çok pişmanlık önleyen adımdır. Gerçek PyPI bir sürümü yalnızca bir kez kabul ettiği için, doğrudan oraya yükleyip `README`'nin bozuk göründüğünü ya da bir dosyanın pakete girmediğini fark edersen o sürüm numarasını "harcamış" olursun. TestPyPI birebir aynı akışı risksizce prova ettirir: yükle, **başka bir ortamda** kurup `import` et, çalıştığını gör, sonra gerçeğine geç. Bir sonraki adımda göreceğin daha da güvenli yol, 5. adımdaki token'ı hiç kullanmadan CI'dan **Trusted Publishing (OIDC)** ile yayınlamaktır — token'ı elle taşımanın getirdiği sızma riskini tümden ortadan kaldırır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -137,6 +145,10 @@ Bir sürümü PyPI'a yükledikten sonra **aynı sürüm numarasını tekrar yük
   hintOnFail={`parcalar = surum.split('.') ile ayır. parcalar[2] = str(int(parcalar[2]) + 1) ile son parçayı artır. Sonra '.'.join(parcalar) ile birleştir.`}
   solution={`def bump_patch(surum):\n    parcalar = surum.split(".")\n    parcalar[2] = str(int(parcalar[2]) + 1)\n    return ".".join(parcalar)\n\nyeni = bump_patch("0.1.0")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Diyelim bir IMU (jiroskop + ivmeölçer) okuyup açıya çeviren küçük bir sürücü yazdın ve ekibindeki üç ayrı robot projesi de aynı işe ihtiyaç duyuyor. Bu kodu her projeye kopyala-yapıştır yapmak yerine `imu-suzgec` adında bir pakete dönüştürüp yayınlarsın; artık her robot projesi `pip install imu-suzgec` ile aynı, doğrulanmış sürücüyü çeker ve bir hata bulduğunda düzeltmeyi **tek yerde** yaparsın. Saf-Python bir sürücü (`py3-none-any` wheel) hem geliştirme laptopunda hem robotun ARM tabanlı Raspberry Pi'sinde aynı wheel'le kurulur; ama içine hız için C ile yazılmış bir filtre koyduysan, Pi'nin mimarisi (ARM) için ayrı bir wheel derlemen ya da sdist'ten kaynaktan derlenmesine izin vermen gerekir — "laptopta kuruldu ama Pi'de wheel bulunamadı" hatası tam buradan doğar. Sürüm değişmezliği de mekatronikte bir güvencedir: sahadaki robotların `imu-suzgec==1.2.0`'a kilitlendiğini bilir, düzeltmeyi asla o numaranın üstüne değil, yeni bir `1.2.1` olarak yayınlarsın; hiçbir robot altından sürümü kayarak sürprizle karşılaşmaz.
+</Callout>
 
 ## 📝 Özet
 - **Paketleme** iki adımdır: **build** (`uv build` ile wheel + sdist üretmek) ve **publish** (`uv publish` ile PyPI'a yüklemek).

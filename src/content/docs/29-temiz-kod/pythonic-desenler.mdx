@@ -30,6 +30,14 @@ GoF desenlerini Python'a *kelime kelime* çevirmek de öyle: Java'daki "Singleto
 
 **Factory → registry / entry_points.** Büyüyen `if/elif` factory'si yerine bir **registry** (kayıt defteri — ad → üretici eşlemesi olan sözlük) kullanırsın. Yeni tür eklemek = sözlüğe bir satır. Paketler arası eklenti için Python'ın **entry_points** mekanizması (kurulu paketlerin kendini "kaydettirdiği" standart yol) aynı fikri ölçeklendirir.
 
+**Neden Python "daha az desen" ister?** GoF kalıplarının çoğu, statik dillerdeki *eksiklikleri* telafi eder: birinci sınıf fonksiyon yoksa Strategy'yi sınıfa sararsın, modül-seviyesi tekillik yoksa Singleton makinesi kurarsın. Python'da bu eksiklikler yoktur; dolayısıyla desenin *amacı* kalır ama *makinesi* buharlaşır.
+
+**Protocol'ün inceliği — yapısal vs nominal tip.** ABC'den türemek *nominal*dir: "ben açıkça bu tipim" dersin. Protocol *yapısaldır*: "şu metotlara sahibim, yeter" der. Bu, kaynağını değiştiremediğin üçüncü parti bir sınıfı senin sözleşmene uydurmanı sağlar — o sınıf senin Protocol'ünü hiç görmese bile uyar. `@runtime_checkable` eklersen `isinstance` ile çalışma anında da kontrol edebilirsin.
+
+**Registry'nin bedeli — import zamanı yan etkisi.** Dekoratörle kayıt (`@kaydet("json")`) ancak o modül *import edildiğinde* çalışır. Modül hiç import edilmezse kaydı da olmaz. Büyük sistemlerde "eklenti neden görünmüyor?" sorusunun cevabı çoğu zaman "o modül import edilmemiş"tir. entry_points bu sorunu çözer: kurulu paketleri açıkça import etmeden keşfeder.
+
+**Kenar durum — modül-singleton ve test.** Modül seviyesi durum tek örnektir ama testler arasında *sıfırlanmaz*; bir test onu kirletirse diğerini etkiler. Paylaşılması gereken değişmez yapılar için idealdir, değişken durum için tehlikelidir.
+
 ## ▶️ Canlı Örnek
 
 **Strategy → fonksiyon.** Sınıf yığını yerine sade fonksiyonlar; istersen `Protocol` ile sözleşmeyi belirt.
@@ -104,6 +112,8 @@ print(yazici_uret("csv")([1, 2, 3]))
 3. **Sözleşme lazımsa Protocol kullan.** Türetme zorunluluğu olmadan "şu metoda sahip olan uyar" demek için `Protocol` yaz; tip denetçileri (mypy) yine de kontrol eder.
 4. **Factory büyüyorsa registry'e geç.** `if/elif` zinciri yerine bir sözlük + dekoratörle kayıt. Yeni tür = yeni satır, mevcut kod sabit (OCP).
 5. **Paketler arası eklenti istiyorsan entry_points.** Üçüncü parti paketlerin senin uygulamana eklenti tanıtması için `pyproject.toml`'da entry_points ilan edilir (Pro Mod).
+6. **Protocol'ü küçük tut.** Sözleşmeye yalnızca gerçekten çağırdığın metotları koy. "İleride lazım olur" diye metot eklemek, uyum sağlaması gereken sınıfları gereksiz yere zorlar (ISP).
+7. **Kaydın çalıştığını doğrula.** Registry kullanıyorsan, kayıt modülünün gerçekten import edildiğinden emin ol; boş bir `KAYIT` çoğu zaman "import edilmemiş modül" demektir, "desen bozuk" değil.
 
 <Callout type="ipucu">
 Karar kuralı: "Bu deseni neden yazıyorum?" sorusuna cevabın "kitapta öyle yazıyordu" ise dur. Cevabın "şu *somut* esnekliğe ihtiyacım var" ise, o esnekliği veren *en kısa* Python yapısını seç — genelde bir fonksiyon, bir sözlük veya bir Protocol yeter.
@@ -154,6 +164,10 @@ for ep in entry_points(group="benim_app.yazicilar"):
   hintOnFail={`sarmalayici içinde: KAYIT[ad] = fn; return fn yaz.`}
   solution={`KAYIT = {}\n\ndef kaydet(ad):\n    def sarmalayici(fn):\n        KAYIT[ad] = fn\n        return fn\n    return sarmalayici`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok sensörlü bir veri toplama (DAQ) düğümünde her sensör tipinin ham baytı işleyen bir çözümleyicisi (parser) vardır. `if tip == "imu": ... elif "gps": ...` yerine bir **registry** kurarsın: `@parser_kaydet("imu")` dekoratörüyle her çözümleyici kendini kaydeder; yeni sensör = yeni fonksiyon, dağıtım kodu sabit. Sinyal *filtresini* (hareketli ortalama, medyan, Kalman) tek metotlu bir sınıf yerine doğrudan **fonksiyon-strategy** olarak geçmek, döngüde `filtre(ornek)` demeyi yeterli kılar. Kartın pin/kalibrasyon ayarlarını bir **modül-singleton** (`config.py`) içinde tutarsın: her yerde aynı, değişmez örnek. GoF'un ağır Singleton/Strategy törenlerini gömülü koda taşımak yerine dilin sade yolunu seçmek, hem RAM hem okunurluk açısından kazandırır.
+</Callout>
 
 ## 📝 Özet
 - GoF desenleri çoğunlukla statik dillerde doğdu; Python'da daha sade karşılıkları vardır.

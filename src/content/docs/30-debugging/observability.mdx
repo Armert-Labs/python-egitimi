@@ -37,6 +37,12 @@ Doktor üçünü birden kullanır: monitör bir anormallik gösterir (metrik), d
 
 Bir servisin sağlığını bu dörtle özetlersin. Çoğu üretim sorununu bunlara bakarak yakalarsın.
 
+**Üç ayak neden birbirini tamamlar — maliyet/detay dengesi.** Log en detaylıdır ama en pahalıdır (her olay bir satır, milyonlarca satır → depolama ve arama maliyeti). Metrik en ucuzdur (binlerce olay → tek bir sayı) ama detay yoktur ("hata oranı %2" der, *hangi* hata olduğunu söylemez). Trace ortadadır: bir isteğin *içini* açar ama her isteği trace'lemek pahalıdır, bu yüzden genelde **örnekleme** (sampling) yapılır — isteklerin %1'i trace'lenir. Doğru strateji: **metrikle fark et** (ucuz, sürekli), **trace ile daralt** (istek içinde nerede?), **logla doğrula** (o an tam ne oldu?). Üçü bir merdivenin basamaklarıdır.
+
+**Span nedir, tam olarak?** Bir trace, ağaç biçiminde **span**'lardan oluşur. Her span'ın bir *adı*, *başlangıç zamanı*, *süresi* ve *ebeveyni* vardır. `odeme_al` span'ı içinde `db_sorgu` ve `banka_cagrisi` alt-span'ları varsa, her birinin süresini *ayrı ayrı* görürsün. "İstek 800 ms sürdü" yetmez; span'lar "750 ms'i `db_sorgu`'daydı" der — darboğazı isteğin *içinde* pinpoint eder. Ebeveyn-çocuk ilişkisi sayesinde "hangi alt-adım hangi üst-adımın parçasıydı" hiyerarşisini kaybetmezsin.
+
+**Neden p95/p99, neden ortalama değil?** 100 istekten 99'u 50 ms, biri 5000 ms sürerse ortalama ~100 ms çıkar — "gayet iyi" gibi görünür, oysa bir kullanıcı 5 saniye bekledi. **Yüzdelik dilim** (percentile) bu gizlenen kuyruğu (tail) ortaya çıkarır: p95 = "isteklerin %95'i bu sürenin altında" (yani en yavaş %5'in eşiği); p99 = en yavaş %1'in eşiği. Kullanıcı deneyimini kuyruk belirler; ortalama yalan söyler.
+
 ## ▶️ Canlı Örnek
 "Metrik" fikrini kendi elimizle kuralım: istekleri sayan, süreleri ve hataları toplayan minik bir toplayıcı. Bu, gerçek metrik sistemlerinin (Prometheus) çekirdek fikridir.
 
@@ -109,6 +115,10 @@ sentry_sdk.init(dsn="https://...@sentry.io/123")
 4. **Trace ile darboğazı bul:** Yavaş bir istekte span'lara bak; süre nerede yandıysa (db? dış API?) orayı optimize et.
 5. **Standart araç kullan:** Elle yazma; OpenTelemetry ile üret, Sentry ile hata yakala, bir panelde (Grafana) izle.
 
+**Monitoring ile observability farkını pratikte hisset.** Monitoring önceden tanımladığın soruları izler — bir *dashboard* kurarsın ("CPU %80'i geçti mi?") ve alarm beklersin. Bu, *bildiğin* arızalar için mükemmeldir. Ama üretimde sürprizler bekliyordur: "neden sadece belirli bir donanım sürümündeki cihazlar bağlantı düşürüyor?" — bu soruyu önceden dashboard'a koyamazsın. Observability, sistemin *yeterince zengin* sinyal (etiketli metrik + trace + log) yaymasıdır ki yeni bir soruyu, sistemi yeniden dağıtmadan, elindeki veriyle cevaplayabilesin. Fark: monitoring "biliyorum, izliyorum"; observability "bilmiyordum ama sorabiliyorum".
+
+**Etiket (label/dimension) tasarımı — gücün de tehlikenin de kaynağı.** Bir metriğe `bolge=istanbul`, `platform=android` gibi etiketler eklersen, sonradan "sadece İstanbul + Android" diye dilimleyebilirsin — observability'nin özü budur. Ama dikkat: her benzersiz etiket kombinasyonu ayrı bir zaman serisi yaratır (**kardinalite**). `user_id`'yi etiket yaparsan milyonlarca seri patlar ve metrik sistemin çöker. Kural: düşük kardinaliteli, sınırlı değerli alanları etiket yap (bölge, sürüm, durum); yüksek kardinaliteli alanları (user_id, request_id) *log/trace*'e koy, metriğe değil.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -133,6 +143,10 @@ sentry_sdk.init(dsn="https://...@sentry.io/123")
   hintOnFail={`Bos liste kontrolu once: if not istekler: return 0.0. Hata sayisi = istekler.count(False). Yuzde = 100 * hata / len(istekler).`}
   solution={`def hata_orani(istekler):\n    if not istekler:\n        return 0.0\n    hata = istekler.count(False)\n    return 100.0 * hata / len(istekler)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu (AGV — otonom yük taşıyan araçlar) işletiyorsun; "bazı araçlar bazen duruyor" şikayeti var. Üç ayağı robotiğe uyarla: **metrik** = her aracın golden signal'ları (döngü gecikmesi p95, motor akımı, batarya doyumu/saturation, hata oranı) — filo genelinde hangi araç anormal onu gösterir; **log** = o aracın o andaki tekil olayları ("engel algılandı, durdu"); **trace** = tek bir "hareket komutu"nun span span yolculuğu (`plan → yol_bulma → hız_profili → motor_komutu`) — gecikme hangi adımda yandı? 750 ms `yol_bulma`'daysa, darboğaz algoritmadadır. Kritik bileşen **correlation ID**'dir: burada bir `komut_id` her araç, her span ve her log satırına eklenir; böylece "şu yavaş komut hangi sensör hatasına denk geldi?" diye üç ayağı birleştirirsin. Gerçek-zaman sistemlerde latency'yi **ortalamayla değil p95/p99 ile** izle — 100 döngüden biri deadline'ı kaçırıyorsa ortalama bunu gizler ama robot o bir döngüde engele toslar.
+</Callout>
 
 ## 📝 Özet
 - **Gözlemlenebilirlik** = log + metrik + trace ile sistemin *neden* öyle davrandığını sorabilmek.

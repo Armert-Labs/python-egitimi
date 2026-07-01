@@ -40,6 +40,14 @@ Sistem büyüdükçe "X olunca şunu, bunu, şunu da yap" zincirleri kontrolden 
 
 Aynı modeli hem karmaşık kuralları zorlamak hem hızlı listelemek için kullanmaya çalışmak, ikisini de bozar; CQRS bu gerilimi çözer.
 
+**Command ve event adlandırması bir tasarım aracıdır.** Command *emir kipi*dir (`SiparisOlustur`, `ParaCek`) — henüz olmamış, yapılmasını istediğin şey. Event *geçmiş zaman*dır (`SiparisOlusturuldu`, `ParaCekildi`) — olmuş bitmiş bir gerçek. Bu dilbilgisi farkı, kodun niyetini okuyan herkese anında anlatır ve yanlış kullanımı erken yakalar.
+
+**Message bus ne zaman kazandırır?** Bir olaya *birden çok bağımsız* tepki gerektiğinde. `SiparisOlusturuldu` → stok güncelle + e-posta gönder + analitik kaydet. Doğrudan çağrıyla bunları `siparis_olustur` içine gömersen, sipariş kodu her yeni tepkiyle şişer (OCP ihlali). Bus'la yeni tepki = yeni handler kaydı; üretici kod hiç değişmez.
+
+**CQRS'in özü: iki farklı "doğru".** Yazma tarafının doğrusu *tutarlılık*tır (kural asla ihlal edilmesin). Okuma tarafının doğrusu *hız ve şekil*dir (ekran neye ihtiyaç duyuyorsa o biçimde, hızlıca). Tek bir modeli ikisine birden zorlamak ya yazmayı yavaşlatır ya okumayı çirkinleştirir. CQRS bu iki "doğru"yu ayrı modellere verir.
+
+**Kenar durum — event handler'ları izole olmalı.** Bir event'e üç handler bağlıysa ve ilki patlarsa, kalan ikisi yine de çalışmalı ("e-posta gitmedi" diye "stok güncelleme" iptal olmamalı). Command'de ise tersi: tek handler'dır ve başarısızlığı çağırana ulaşmalıdır. Bu asimetriyi karıştırmak, ya hataları yutar ya akışı gereksiz kilitler.
+
 ## ▶️ Canlı Örnek
 
 Basit bir message bus: handler'ları bir sözlüğe kaydederiz; mesaj gelince tipine göre dağıtırız. Command tek handler'a, event birden çok handler'a gider.
@@ -108,6 +116,8 @@ print("Okuma (query):", k.stok_sorgula("Defter"))`} />
 3. **Bus'a kaydet.** Command'leri `command_kaydet`, event'leri `event_kaydet` ile bağla. Gönderen, handler'ı tanımaz.
 4. **İşten sonra olay yayınla.** Bir command başarıyla işlenince, olan biteni `Event` olarak yayınla; ilgilenenler kendiliğinden tepki versin.
 5. **Okumayı ayır (CQRS).** Ekranda göstereceğin veriyi, kuralları zorlayan yazma modelinden ayrı, sade bir sorgu yoluyla çek.
+6. **Event'leri izole sar.** Her event handler'ını ayrı `try/except` ile çalıştır; birinin patlaması diğerlerini iptal etmesin. Command handler'ında ise hatayı yukarı bırak.
+7. **Okuma modelini tazele.** CQRS'te ayrı bir okuma modeli tutuyorsan, yazma tarafındaki event'leri dinleyip onu güncelle (eventual consistency); okuma modeli "biraz gecikmeli ama hızlı" olabilir.
 
 <Callout type="ipucu">
 Event handler'larını birbirinden bağımsız tut: biri patladığında diğerleri çalışmaya devam edebilmeli. "E-posta gönderme" başarısız oldu diye "stok güncelleme" iptal olmamalı. Gerçek sistemde her event handler'ı ayrı try/except ile sarmalanır.
@@ -137,6 +147,10 @@ Event handler'larını birbirinden bağımsız tut: biri patladığında diğerl
   hintOnFail={`abone_ol içinde self.handlers.setdefault(tip, []).append(handler). yayinla içinde for h in self.handlers.get(tip, []): h(veri).`}
   solution={`class EventBus:\n    def __init__(self):\n        self.handlers = {}\n    def abone_ol(self, tip, handler):\n        self.handlers.setdefault(tip, []).append(handler)\n    def yayinla(self, tip, veri):\n        for h in self.handlers.get(tip, []):\n            h(veri)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** ROS'un yayınla/abone ol (pub/sub) mimarisi tam bir **message bus**tır. Bir IMU düğümü `/imu` konusuna veri *yayınlar* (event: "şu oldu"); konum kestirici, log'layıcı ve görselleştirici bağımsızca *abone* olur — yayıncı kimin dinlediğini bilmez, biri çökse diğerleri çalışır. Bir eyleyici hareketi ise **command**dır: tek bir düğüme "şuraya git" der ve sonucu (başarılı/başarısız) bilmen gerekir; bu yüzden ROS'ta buna "action/service" denir, fire-and-forget topic değil. **CQRS** ayrımı da doğaldır: yüksek frekanslı telemetri *okuma* yolu (dashboard, hızlı ve gecikmeye toleranslı) ile güvenlik-kritik komut *yazma* yolu (kurallı, onaylı) ayrı tasarlanır. Command/event farkını karıştırmak — örneğin "acil durdur"u yutulabilir bir event yapmak — gömülü sistemde ölümcül olabilir.
+</Callout>
 
 ## 📝 Özet
 - **Message bus**, mesajları kayıtlı handler'lara dağıtan merkezdir; gönderen alıcıyı tanımaz, modüller gevşek bağlı kalır.

@@ -36,6 +36,12 @@ bulunur. Ortamı **aktifleştirince** (activate), `pip install` ile kurduğun he
 
 İkinci kritik kavram **reproducibility**: bir kilit dosyası (`uv.lock` ya da `requirements.txt` içinde sabitlenmiş sürümler) tam olarak hangi paketin hangi sürümünün kurulu olduğunu kaydeder. Bu dosya sayesinde senin makinende, arkadaşının makinesinde ve sunucuda **birebir aynı** ortam kurulur. "Bende çalışıyordu" cümlesinin kökü çoğu zaman izolasyon ve sabitlenmiş sürüm eksikliğidir.
 
+**Aktifleştirme aslında ne yapar?** Sihir yoktur: `activate`, kabuğunun **`PATH`** değişkeninin (işletim sisteminin komutları arayıp bulduğu klasör listesi) en başına `.venv/bin` klasörünü ekler. Böylece `python` yazdığında sistem, global Python yerine önce `.venv` içindeki yorumlayıcıyı bulur. `deactivate` bu değişikliği geri alır. Yani ortam "açık" demek, sadece "PATH'in başında benim `.venv`'im var" demektir. Bu yüzden aslında `activate` etmeden `.venv/bin/python main.py` diye tam yolla çağırmak da aynı işi görür; `uv run` de perde arkasında bunu yapar.
+
+**Neden `.venv` başka makinede çalışmaz?** İçindeki dosyalar **mutlak yollar** (senin kullanıcı klasörünün tam adresi) ve işletim sistemine özel ikili dosyalar (compiled extension: C ile yazılmış, `numpy` gibi paketlerin platforma göre derlenmiş `.so`/`.pyd` parçaları) içerir. Bir Linux'ta derlenmiş `.venv`, Windows'ta ya da farklı bir CPU mimarisinde (örneğin ARM'lı bir Raspberry Pi'de) hiç çalışmaz. İşte bu yüzden `.venv` git'e girmez; onun yerine **tarif** (kilit dosyası) girer, her makine tarifi kendi platformuna göre yeniden pişirir.
+
+**Global Python'u kirletmenin bir tehlikesi daha:** Çoğu Linux/macOS sisteminde işletim sisteminin kendi araçları da o global Python'u kullanır. Oraya rastgele paket kurup sürüm bozarsan sadece projeni değil, **sistem araçlarını** da bozabilirsin. Bu yüzden modern sistemler global ortama doğrudan kuruluma bile (`externally-managed-environment` hatasıyla) direnir. Kural nettir: sistem Python'una hiç dokunma, her iş için bir `.venv`.
+
 <Callout type="ipucu">
 Modern dünyada `venv` komutlarını çoğunlukla **elle yazmazsın**; uv senin için otomatik bir `.venv` oluşturur ve `uv run` ile hep o ortamı kullanır. Ama "uv ne yapıyor?" sorusunun cevabı işte bu derste anlattığımız izolasyon mekanizmasıdır.
 </Callout>
@@ -101,6 +107,8 @@ Gördüğün gibi `requests` iki projede farklı sürümde; tek ortam ikisini ba
 6. **`.venv`'i git'e ekleme.** `.gitignore` içine `.venv/` yaz; onun yerine kilit/gereksinim dosyasını paylaş.
 7. **Başka makinede yeniden kur.** `python -m venv .venv && pip install -r requirements.txt` ile birebir aynı ortamı elde et.
 
+Bu yedi adımın gizli özeti şu ikilidir: **ortamın kendisi taşınmaz, tarifi taşınır.** 2-4. adımlar (oluştur, aktifleştir, kur) her makinede **yeniden** yapılır; git'e giren tek şey 5. adımın ürettiği sürüm listesidir. Kenar durum: `requirements.txt`'i `pip freeze` ile üretmenin bir tuzağı vardır — freeze, doğrudan istediklerinle birlikte onların bağımlılıklarını da (transitive dependencies) dümdüz bir listeye döker; hangisini bilerek istediğin kaybolur. Bu yüzden ciddi projelerde niyet (`pyproject.toml`) ile çözülmüş gerçeği (`uv.lock`) **ayrı** tutan uv tercih edilir; bir sonraki derste tam bunu göreceğiz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -129,6 +137,10 @@ Gördüğün gibi `requests` iki projede farklı sürümde; tek ortam ikisini ba
   hintOnFail={`Ortak paketlerde dolaş: for p in a: if p in b and a[p] != b[p]: return False. Döngü biterse return True.`}
   solution={`def uyumlu_mu(a, b):\n    for p in a:\n        if p in b and a[p] != b[p]:\n            return False\n    return True\n\nsonuc = uyumlu_mu({"requests": "2.31"}, {"requests": "2.20"})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotikçi genelde tek bilgisayarda birden çok dünyayı aynı anda yaşatır: bir yanda **ROS 2** düğümlerinin istediği belirli `numpy`/`opencv` sürümleri, öte yanda bir görüntü işleme deneyi için gereken daha yeni `opencv`, bir başka yanda mikrodenetleyiciye firmware yazmak için `platformio` araç zinciri. Bunların hepsini tek global Python'a yığarsan, ROS düğümün bir gün `numpy` sürüm çakışmasından sessizce bozulur — ve bunu ancak robot hareket ederken fark edersin. Her projeye ayrı `.venv` vermek bu çakışmayı imkânsız kılar. Reproducibility ise burada hayat kurtarır: `uv.lock`'u sahadaki robotun ARM tabanlı Raspberry Pi'sine taşıdığında, Pi tarifi kendi mimarisine göre yeniden pişirir ve laboratuvarda doğruladığın kontrol kodu, sahada **birebir aynı** paket sürümleriyle koşar. `.venv` klasörünü Pi'ye kopyalamaya kalkmak ise (farklı mimari + mutlak yollar yüzünden) hiç çalışmaz; taşınan hep tariftir, ortamın kendisi değil.
+</Callout>
 
 ## 📝 Özet
 - **Sanal ortam (venv)**, her projeye izole bir paket alanı verir; A projesinin paketleri B'yi bozmaz.

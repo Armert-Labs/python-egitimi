@@ -35,6 +35,16 @@ Bilgisayar kesirli sayıları ikilik (binary) tabanda yaklaşık tutar. Bu yüzd
 
 pytest'te bunun aracı `pytest.approx`'tur. Saf Python'da karşılığı standart kütüphanedeki `math.isclose`'dur.
 
+### Neden hatayı test etmek "davranış" testidir
+Bir fonksiyonun mutlu yolunu (doğru girdiye doğru cevap) test etmek yarısıdır; diğer yarısı **kötü yolu** test etmektir: "yanlış girdide ne yapıyor?" İyi kod, anlamsız girdiyi sessizce yutup bozuk bir sonuç üretmez — açıkça *durur*. Bu durmayı test etmezsen, biri fonksiyonu bozup "negatif girdide artık hata fırlatmıyor, sıfır dönüyor" hâline getirdiğinde hiçbir test kırmızı yanmaz. Yani hata fırlatmak da bir **sözleşmedir** ve sözleşmeler test edilir.
+
+`pytest.raises` sadece "bir hata çıktı" demez; **doğru türde** hata çıktığını da doğrular. `with pytest.raises(ValueError):` içinde `TypeError` çıkarsa test yine kalır — çünkü beklediğin sözleşme `ValueError`'dı. Bu ayrım önemlidir: "herhangi bir hata" değil, "beklediğim hata" test edilir.
+
+### Float neden tam tutmaz — sezgi
+Ondalık sayı sorunu bir "Python hatası" değil, tüm bilgisayarlarda geçerli bir gerçektir. Bilgisayar sayıları ikilik (binary) tabanda tutar; `0.1` gibi bir kesir, ikilik tabanda `1/3`'ün ondalıkta sonsuz sürmesi gibi **tam yazılamaz**. Sonlu bitlere sığdırılınca minik bir yuvarlama artığı kalır. Bu artıklar toplandıkça `0.1 + 0.2` sonucu `0.3`'ten kıl payı sapar. Kural: bir hesaplama ondalık üretiyorsa (bölme, kök, ortalama, çarpım zinciri), sonucu `==` ile değil, **tolerans** ile karşılaştır.
+
+Toleransın iki türü vardır: **mutlak** (`abs`: "0.000001'den az farksa aynı say") ve **göreli** (`rel`: "değerin binde biri kadar farksa aynı say"). Çok büyük ya da çok küçük sayılarla çalışırken göreli tolerans daha güvenlidir; çünkü milyonlarla çalışırken `0.000001` fark saçmadır, oysa binde bir anlamlıdır. `math.isclose` varsayılan olarak göreli toleransı kullanır; sıfıra yakın karşılaştırmalarda `abs_tol` da vermen gerekir (çünkü göreli tolerans sıfırın yanında çöker).
+
 ## ▶️ Canlı Örnek
 Tarayıcı pytest çalıştıramaz ama her iki fikrin **çekirdeğini** saf Python ile görebilirsin: hatayı `try/except` ile yakalamak ve ondalıkları `math.isclose` ile karşılaştırmak.
 
@@ -103,7 +113,9 @@ def test_ondalik_yakin():
 3. İstersen `match="..."` ile hata mesajının doğru olduğunu da kontrol et.
 4. **Ondalık:** İki ondalık sonucu karşılaştırırken `==` yerine yaklaşık eşitlik kullan.
 5. pytest'te `pytest.approx(beklenen)`, saf Python'da `math.isclose(a, b)`.
-6. Gerektiğinde tolerans ver: çok küçük farkları önemsemeyeceğin eşiği `abs` veya `rel` ile belirle.
+6. Gerektiğinde tolerans ver: çok küçük farkları önemsemeyeceğin eşiği `abs` veya `rel` ile belirle. Kural sezgisi: sıfıra yakın değerlerde `abs` (mutlak eşik) kullan; büyük değerlerde `rel` (göreli eşik) daha güvenlidir.
+7. `pytest.raises(...) as e:` ile yakaladığın hatayı incele: `str(e.value)` mesajı içerir. İstersen mesajın kritik parçasını (`"negatif"`) `match=` ile doğrula — ama tüm mesajı harfi harfine eşleştirme; mesaj metni değişince testin gereksiz yere kırılır (kırılgan test).
+8. Doğru **hata türünü** bekle. Genel `Exception` yerine beklediğin özel türü (`ValueError`, `ZeroDivisionError`) yaz; böylece "beklenmedik bir hata da testi geçirdi" tuzağına düşmezsin.
 
 ## ⚠️ Sık Hatalar
 
@@ -125,6 +137,10 @@ def test_ondalik_yakin():
   hintOnFail={`bol icinde: if b == 0: raise ValueError("sifira bolme"). Sonra return a / b. Sifira bolmeyi try/except ValueError ile yakala. Ondalik icin math.isclose(bol(1,3)*3, 1.0) kullan, == kullanma.`}
   solution={`import math\n\ndef bol(a, b):\n    if b == 0:\n        raise ValueError("sifira bolme")\n    return a / b\n\nhata = False\ntry:\n    bol(5, 0)\nexcept ValueError:\n    hata = True\nassert hata\n\nassert math.isclose(bol(1, 3) * 3, 1.0)\nassert bol(6, 2) == 3\nprint("Hepsi gecti")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Her ikisi de sensör/kontrol kodunun günlük gerçeğidir. Bir IMU'dan gelen ivme verisini metre/saniye-kareye çeviren fonksiyonun test ederken, `9.81` gibi bir sonucu asla `==` ile karşılaştıramazsın — ölçek çevrimi ve filtre matematiği ondalık üretir; `math.isclose(hesap, 9.81, abs_tol=0.01)` ile "yeterince yakın mı" dersin. Aynı şekilde bir PID kontrolcüde kazanç hesabı sıfıra bölme riski taşıyorsa, `regulator_ayarla(periyot=0)` çağrısının **gerçekten** `ValueError` fırlattığını `pytest.raises` ile doğrularsın: geçersiz bir örnekleme periyodu, motoru sonsuz kazançla sürmek yerine güvenle durmalıdır. Bu iki alışkanlık — floatı toleransla karşılaştırmak ve geçersiz parametrede hata beklemek — gömülü kontrol yazılımında hem yanlış "kalan test" gürültüsünü hem de sahada tehlikeli sessiz davranışları önler.
+</Callout>
 
 ## 📝 Özet
 - Bazı durumlarda doğru davranış **hata fırlatmaktır**; bunu test etmek için pytest'te `with pytest.raises(HataTipi):`, saf Python'da `try/except` kullanılır.

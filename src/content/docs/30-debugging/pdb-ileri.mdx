@@ -35,6 +35,12 @@ import Callout from '../../../components/Callout.astro';
 - **Call stack (çağrı yığını):** Hangi fonksiyon hangisini çağırarak buraya gelindiğini gösteren liste. Karelere tıklayıp o seviyedeki yerel değişkenleri görürsün.
 - **Exception breakpoint:** "Herhangi bir `ValueError` fırladığı *anda* dur" diyebilirsin — `try`/`except` onu yakalayıp gizlemeden önce durursun. Hatanın *doğduğu* satırı yakalamanın en hızlı yolu.
 
+**Post-mortem neden mümkün? — traceback bir nesnedir.** Bir exception fırladığında Python, çökme anındaki çağrı yığınını bir **traceback nesnesi** olarak saklar (`sys.exc_info()[2]` veya `sys.last_traceback`). Bu nesne, zincirlenmiş bir bağlı listedir: her `tb.tb_next` bir sonraki (daha derin) kareye götürür ve en derin kare, exception'ın *tam doğduğu* yerdir. Her karenin `f_locals`'ı, o an oradaki yerel değişkenleri *dondurulmuş* olarak tutar. Post-mortem'in sihri budur: program mantıksal olarak öldü ama ölüm anının hafıza fotoğrafı hâlâ elimizde — geri gidip her kareye bakabiliriz.
+
+**Koşullu breakpoint neden `print`'ten üstün?** 10.000 elemanlı bir döngüde `print` serpiştirmek 10.000 satır çıktı üretir; suçlu turu bu selde bulmak imkânsızdır. Koşullu breakpoint (`break dosya.py:42, i == 9999` ya da kodda `if kosul: breakpoint()`) programı *yalnızca* ilgilendiğin durumda durdurur ve seni tam o ana ışınlar. Orada `p` ile *istediğin her değişkene* bakarsın — önceden hangi değeri basacağını bilmene gerek yok, canlı keşfedersin. `print`'te "neyi basacağıma önceden karar vermeliyim" kısıtı yoktur.
+
+**Kenar durum — durma noktasında kod *çalıştırabilirsin*.** `(Pdb)` isteminde sadece değişken bakmakla sınırlı değilsin; herhangi bir Python ifadesi yazabilirsin: `p len([x for x in liste if x is None])` ile canlı sorgu yapar, hatta `liste.sort()` gibi durumu değiştirebilirsin (dikkat: bu programın gerçek durumunu bozar). `!` ön eki, pdb komutuyla çakışan ifadeleri çalıştırır (`!n = 5` ile `n` değişkenine atama — `n` aynı zamanda "next" komutudur).
+
 ## 💻 Komut: Post-mortem (terminal)
 Aşağıdaki oturum **çalıştırılamaz gösterimdir**. Çöken bir programı pdb ile incelemek:
 
@@ -111,6 +117,10 @@ except ZeroDivisionError:
 4. **Koşullu dur:** Tekrarlı bir kodda sorunu izole ettiysen `if kosul: breakpoint()` ile sadece o ana atla.
 5. **IDE'ye geç:** Karmaşık durumlarda VS Code/PyCharm'da exception breakpoint aç, watch'a kritik ifadeleri ekle, call stack karelerine tıklayarak görsel incele.
 
+**`up`/`down` — yığında gezmenin asıl gücü.** Post-mortem'de en derin kareye düşersin (çökme noktası) ama bozuk değer çoğu zaman *oraya başka bir yerden geldi*. `up` ile bir üst kareye (çağıran fonksiyona) çıkar, orada `p` ile "bu argüman buraya hangi değerle geldi?" diye bakarsın. Böylece "boş liste *nereden* çıktı?" sorusunu adım adım yukarı tırmanarak cevaplarsın. `where` (ya da `w`) tüm yığını bir arada gösterir; `down` tekrar aşağı iner. Bu gezinme, statik traceback'i okumaktan temelde farklıdır: her kareye vardığında o karenin *tüm canlı değişkenlerine* erişirsin.
+
+**Belirti ile kök nedeni ayır.** Çökme *satırı* (belirti) ile *kök neden* nadiren aynıdır. `return toplam / sayac` satırında `ZeroDivisionError` alırsın — belirti bu satır. Ama asıl soru: `sayac` neden 0? `up` ile çağıranı incelersin ve görürsün ki `veri` boş liste olarak geldi; asıl kök neden, `veri`'yi üreten *daha yukarıdaki* kod. Post-mortem tam olarak bunu mümkün kılar: patlama noktasından suçun kaynağına doğru yığında yürürsün.
+
 <Callout type="ipucu">
 **Pro Mod: IDE exception breakpoint.** VS Code'da Run/Debug panelinde "Breakpoints" bölümünden "Raised Exceptions" veya "Uncaught Exceptions" kutusunu işaretle. Artık bir exception *fırladığı anda* program durur — `try/except` onu yutmadan önce. Hatanın doğduğu satırı görmenin en hızlı yolu budur.
 </Callout>
@@ -140,6 +150,10 @@ except ZeroDivisionError:
   hintOnFail={`try: fn() except Exception: tb = sys.exc_info()[2]; while tb.tb_next: tb = tb.tb_next; return dict(tb.tb_frame.f_locals). Hata yoksa fonksiyon sonunda return {} kalir.`}
   solution={`def cokme_yerel_degiskenleri(fn):\n    try:\n        fn()\n    except Exception:\n        tb = sys.exc_info()[2]\n        while tb.tb_next:\n            tb = tb.tb_next\n        return dict(tb.tb_frame.f_locals)\n    return {}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör füzyon (sensor fusion) düğümü 10.000 IMU örneğinin 8.734'üncüsünde `ZeroDivisionError` ile çöküyor — belki bir kovaryans normalizasyonunda payda sıfır oldu. Her turda `print` basmak 10.000 satır çöp üretir; bunun yerine `python -m pdb -c continue dugum.py` ile çalıştır, çökünce post-mortem'e düş ve `p ornek`, `p sayac` ile *ölüm anındaki* değerleri oku — hangi bozuk örnek (belki NaN'lı bir jiroskop okuması) buna yol açtı? Sonra `up` ile çağırana çıkıp "bu bozuk örnek sensör sürücüsünden mi böyle geldi?" diye kök nedeni izlersin. Belirli bir koşulda avlamak istiyorsan koşullu breakpoint idealdir: `if ornek.get("gyro") is None: breakpoint()` — 10.000 örnek arasından yalnızca sorunlu olana ışınlanırsın. Not: gerçek-zaman kontrol döngüsünü *canlıda* pdb ile durdurmak tehlikelidir (motorlar komutsuz kalır); pdb'yi bench/simülasyon ortamında kullan, canlı gömülü sistemde ise post-mortem'i log tabanlı kanıtla birleştir.
+</Callout>
 
 ## 📝 Özet
 - **Post-mortem:** program çöktükten sonra ölüm anının değişkenlerine geri dön. `python -m pdb -c continue ...` ya da `pdb.pm()`.

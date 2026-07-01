@@ -34,6 +34,14 @@ Kuralın özü: kullanıcı sürüm numarasına bakarak güncellemenin riskini �
 
 **Deprecation (emekliye ayırma):** Bir özelliği hemen silmek yerine önce "bu artık kullanılmamalı, yerine şunu kullan" uyarısı verirsin (`DeprecationWarning`). Birkaç sürüm uyarı çalar, sonra bir MAJOR sürümde gerçekten kaldırırsın. Bu, kullanıcıya **geçiş süresi** tanır.
 
+**"Uyum bozan" tam olarak ne demek?** SemVer'in tüm sözleşmesi senin **genel arayüzün** (public API) üzerinedir: kullanıcının çağırdığı fonksiyon adları, parametreleri, dönüş tipleri ve gözlemlenebilir davranış. Bir fonksiyonu yeniden adlandırmak, bir parametreyi zorunlu yapmak, dönüş biçimini değiştirmek veya bir istisnayı farklı fırlatmak → **MAJOR**. Buna karşılık `_` ile başlayan (özel) bir yardımcıyı değiştirmek ya da iç uygulamayı hızlandırmak arayüzü bozmaz → PATCH/MINOR. Kritik nokta: kural senin niyetine değil, **kullanıcının görebildiğine** bakar; "küçük düzeltme" sandığın bir davranış değişikliği bile birinin koduna dayanıyorsa uyum bozar.
+
+**`0.x` özel bir dünyadır:** Sürüm hâlâ `1.0.0`'a ulaşmadıysa (`0.y.z`), SemVer "her şey değişebilir" der; `0.4.0`'dan `0.5.0`'a geçiş bile uyum bozabilir. Bu yüzden `0.x`, "henüz stabil söz vermiyorum" işaretidir. `1.0.0`'ı yayınlamak ciddi bir taahhüttür: "artık arayüzüm kararlı, uyum bozan her şey MAJOR'a gidecek".
+
+**Ön sürüm ve derleme etiketleri:** `2.5.0-rc.1` (release candidate) gibi bir **ön sürüm** etiketi, "bu henüz nihai değil, deneyin" der ve normal `2.5.0`'dan **önce** gelir; araçlar onları özellikle istemezsen otomatik seçmez. `2.5.0+build.42` gibi `+` sonrası **derleme meta-verisidir** ve sürüm karşılaştırmasında dikkate alınmaz.
+
+**`DeprecationWarning` neden sessiz olabilir?** Python bu uyarıyı, gürültü olmasın diye **son kullanıcıya varsayılan olarak gizler**; genelde yalnızca test/geliştirme ortamında görünür. Bu bilinçli bir tasarımdır: kütüphaneyi *geliştirenler* uyarıyı erkenden görüp taşınır, sıradan kullanıcı ise ekranı uyarıyla dolmadan kullanmaya devam eder. `warnings.warn(...)` içindeki **`stacklevel=2`** ise uyarının senin kütüphanenin iç satırını değil, kullanıcının onu **çağırdığı** satırı işaret etmesini sağlar — böylece kullanıcı "sorun benim şu satırımda" diye doğru yeri görür.
+
 ## 🧾 Örnek
 Sürümü tek kaynaktan yönetmek (`pyproject.toml`):
 
@@ -114,6 +122,8 @@ Dikkat: MINOR artınca PATCH sıfırlanır; MAJOR artınca hem MINOR hem PATCH s
 6. **MAJOR'da kaldır.** Ancak büyük sürümde gerçekten sil; CHANGELOG'a "Removed" yaz.
 7. **Etiketle.** Yayınladığın her sürümü git etiketiyle (`git tag v2.5.0`) işaretle; geçmiş izlenebilir olsun.
 
+Bu yedi adımın gizli iskeleti bir **döngüdür**, tek seferlik bir liste değil: her yayında 1. adımda "ne tür değişiklik yaptım?" diye sorar, 3. adımda CHANGELOG'a işler, 7. adımda git tag ile mühürlersin. Kaldırma söz konusuysa 4-6. adımlar araya **birden çok sürüm boyunca** yayılır: MINOR'da uyarı ekle (adım 4), birkaç sürüm bekle (adım 5), ancak sıradaki MAJOR'da sil (adım 6). En sık atlanan adım 2'dir (tek kaynak): sürümü hem `pyproject.toml`'a hem koda elle yazarsan, bir gün birini güncelleyip diğerini unutur ve kullanıcıya "hangi sürümdeyim?" diye yalan söylersin. `importlib.metadata.version(...)` ile koddan meta-veriyi okumak bu tutarsızlığı imkânsız kılar. Git tag (adım 7) ise CHANGELOG'un makine tarafını tamamlar: hangi commit'in hangi sürüm olduğunu kesinleştirir, böylece "2.4.1'de tam olarak hangi kod vardı?" sorusu her zaman yanıtlanabilir kalır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -142,6 +152,10 @@ Dikkat: MINOR artınca PATCH sıfırlanır; MAJOR artınca hem MINOR hem PATCH s
   hintOnFail={`major, minor, patch = (int(p) for p in mevcut.split(".")). major ise f"{major+1}.0.0", minor ise f"{major}.{minor+1}.0", patch ise f"{major}.{minor}.{patch+1}".`}
   solution={`def sonraki_surum(mevcut, degisiklik):\n    major, minor, patch = (int(p) for p in mevcut.split("."))\n    if degisiklik == "major":\n        return f"{major + 1}.0.0"\n    if degisiklik == "minor":\n        return f"{major}.{minor + 1}.0"\n    return f"{major}.{minor}.{patch + 1}"\n\nsonuc = sonraki_surum("2.4.1", "minor")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Ekibinde onlarca robotun bağımlı olduğu bir motor sürücü kütüphanesi (`motor_sur`) baktığını düşün. `set_hiz(deger)` fonksiyonunun deger'i -1.0..1.0 arası normalize edilmiş bir oran mı, yoksa RPM mi kabul ettiğini bir gün değiştirmeye kalkarsan — bunu bir PATCH sürümde sessizce yaparsan — sürümü otomatik yükselten robotlar aniden yanlış hızda döner; bu, sahada fiziksel bir arıza, hatta bir güvenlik olayıdır. SemVer bu yüzden bir kontrat gibidir: birim/ölçek değişimi gibi davranışı bozan her şey **MAJOR**'a gider (`2.x` → `3.0.0`), yeni bir `set_ivme()` eklemek MINOR'dır, bir yuvarlama hatasını düzeltmek PATCH'tir. Doğru akış, eski `set_hiz`'i hemen kaldırmak yerine `DeprecationWarning` ile "3.0'da kaldırılacak, yerine `set_hiz_rpm` kullan" demek, CHANGELOG'a yazmak ve robot ekiplerine **geçiş süresi** tanımaktır — tıpkı bir yolu tek yöne çevirmeden önce aylarca uyarı tabelası asmak gibi. Sürümü tek kaynaktan (`__version__`) okumak da telemetride kritiktir: sahadaki bir robot arıza raporu gönderdiğinde, hangi sürücü sürümünü koştuğunu **kesin** bilmen gerekir; kodla `pyproject.toml`'un farklı sürüm söylemesi, hata ayıklamayı imkânsız kılar.
+</Callout>
 
 ## 📝 Özet
 - **SemVer** (`MAJOR.MINOR.PATCH`): MAJOR = uyum bozan, MINOR = geriye uyumlu yeni özellik, PATCH = geriye uyumlu düzeltme.

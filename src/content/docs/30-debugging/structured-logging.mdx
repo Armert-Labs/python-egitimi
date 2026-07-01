@@ -30,6 +30,12 @@ import Callout from '../../../components/Callout.astro';
 
 **`structlog`** bu işi kolaylaştıran üçüncü taraf bir kütüphanedir: anahtar-değer çiftleriyle log yazarsın (`log.info("giris", user_id=42)`) ve çıktıyı JSON'a ya da renkli konsola çevirir. Tarayıcıda kurulu değildir; aşağıda kavramını gösterip standart `logging` ile aynı sonucu üreteceğiz.
 
+**Neden JSON — "grep" ile "sorgu" farkı.** Düz metin logda bir şey ararken `grep "user 42"` yaparsın ama bu kırılgandır: mesaj formatı azıcık değişse (`user_id 42`, `uid=42`) grep kaçırır. Yapılandırılmış (JSON) logda ise her alan *adıyla* bellidir; log toplayıcıda `user_id = 42 AND level = "ERROR"` gibi *sorgu* yazarsın — tıpkı bir veritabanı gibi. Fark şudur: düz log *insan* okuması için, yapılandırılmış log *makine* sorgulaması için tasarlanmıştır. Üretim ölçeğinde (milyonlarca satır) tek çözüm sorgudur; gözle grep etmek çöker.
+
+**Correlation ID nasıl "otomatik" olur — contextvars.** Her log satırına `request_id`'yi elle geçirmek (`extra={"request_id": rid}`) hem yorucu hem hataya açıktır (bir yerde unutursun). Gerçek sistemlerde istek başında `request_id`'yi bir `contextvars.ContextVar`'a koyarsın; bir logging `Filter` her kaydı bu context'ten otomatik zenginleştirir. `contextvars` özellikle async ve çok-thread'li kodda doğru çalışır: her istek/görev kendi context kopyasını taşır, kimlikler birbirine karışmaz. Böylece uygulama kodun `request_id`'yi hiç görmez ama her log satırı onu taşır.
+
+**Maskeleme neden "loglamadan önce" olmalı?** Hassas veriyi (parola, token, kart) *önce* maskeleyip *sonra* loglamalısın — çünkü log bir kez diske yazıldığında geri alınamaz: yedeklere, toplayıcıya, arşive kopyalanır. "Sonra temizleriz" diye bir şey yoktur. Kenar durum: bir nesnenin `__repr__`'ı hassas alan içerebilir (`repr(user)` parolayı basabilir); bu yüzden nesneleri körlemesine loglamak da risklidir. Kural: neyi logladığını *bilinçli* seç; hassas alanları asla ham geçirme.
+
 ## ▶️ Canlı Örnek
 Standart `logging` ile JSON formatlı, request_id ve maskeleme içeren bir kurulum yapalım — hepsi tarayıcıda çalışır:
 
@@ -102,6 +108,10 @@ log.info("giris", user_id=42)
 4. **Maskele:** Loglamadan önce hassas alanları (`parola`, `token`, `tc_no`, kart) bir maskeleme fonksiyonundan geçir.
 5. **Toplayıcıya gönder:** Üretimde bu JSON satırları bir log toplayıcıya (Loki, ELK, CloudWatch) akar; orada alanlara göre sorgularsın.
 
+**Hangi alanları eklemeli — "her istekte sabit + olaya özel".** İyi bir yapılandırılmış log iki tür alan taşır: (1) *bağlamsal* alanlar her satırda aynıdır — `request_id`, `service`, `env`, `version` (bunları bir kez `bind` edersin); (2) *olaya özel* alanlar o kayda mahsustur — `user_id`, `duration_ms`, `status`, `retry_count`. Değerleri mesaj metnine gömme (`f"user {uid} took {ms}ms"`); ayrı alan olarak ver (`event="request_done", user_id=uid, duration_ms=ms`). Sadece o zaman "duration_ms > 500 olan tüm istekler" diye sorgulanabilir olurlar.
+
+**Tutarlı anahtar isimlendirmesi.** Bir yerde `user_id`, başka yerde `userId`, bir üçüncü yerde `uid` yazarsan, sorgu yaparken üçünü de aramalısın — yapılandırmanın faydası buharlaşır. Takım olarak tek bir sözlük belirle (`snake_case`, `user_id`, `request_id`, `duration_ms`) ve her yerde ona sadık kal. Bu sıkıcı görünür ama üretimde bir incident sırasında hayat kurtarır: tek anahtar adıyla tüm sistemi tarayabilmek.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -126,6 +136,10 @@ log.info("giris", user_id=42)
   hintOnFail={`Maskeleme: if len(parola) <= 2: m = '***' else: m = parola[0] + '***' + parola[-1]. Sonra return {'event': event, 'user_id': user_id, 'parola': m}.`}
   solution={`def log_kaydi(event, user_id, parola):\n    if len(parola) <= 2:\n        m = "***"\n    else:\n        m = parola[0] + "***" + parola[-1]\n    return {"event": event, "user_id": user_id, "parola": m}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunda her araç saniyede onlarca olay üretir; düz metin log ("araç 3 durdu") bu ölçekte işe yaramaz. Yapılandırılmış log her satırı sorgulanabilir kılar: `{"vehicle_id": 3, "event": "acil_dur", "sebep": "engel", "mesafe_cm": 12, "batarya_pct": 47}`. Her hareket komutuna bir **correlation ID** (`komut_id`) bağlarsın; böylece "3 numaralı aracın 14:05'teki durması" olayının *tüm* hikâyesini — planlama, yol bulma, sensör okuma, motor komutu — tek kimlikle yan yana dizersin (kargo takip numarası gibi). Değerleri mesaja gömme; `hiz`, `hedef_aci`, `motor_akim` ayrı alanlar olsun ki "motor_akim > 10A olan tüm olaylar" diye sorgulayabilesin. Kritik güvenlik notu: telemetriye asla ham **konum/kimlik** gibi hassas veriyi maskesiz gönderme (GDPR/KVKK) ve alan isimlerini tüm filoda tutarlı tut — bir saha incident'inde tek anahtarla (`vehicle_id`) tüm filoyu taramak, teşhis süresini dakikalardan saniyelere indirir.
+</Callout>
 
 ## 📝 Özet
 - **Yapılandırılmış log** = her satır bir JSON nesnesi; alanlara göre aranabilir (`user_id=42`).

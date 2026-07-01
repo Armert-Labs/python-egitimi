@@ -37,6 +37,18 @@ Ayrıca kendi marker'larını tanımlarsın: `@pytest.mark.slow`, `@pytest.mark.
 ### Flaky test
 **Flaky test** (kararsız test), kodda hiçbir değişiklik olmadan bazen geçip bazen kalan testtir; genelde zamanlama, sıralama veya dış dünya yüzünden. Bunlar paketin güvenini çürütür. Geçici olarak `xfail`/`skip` ile işaretleyip *neden* kararsız olduğunu araştırmak, herkesi yanlış kırmızıyla yormaktan iyidir. (Kalıcı çözüm: testi belirlenimci/deterministik hâle getirmek.)
 
+### skip, skipif ve xfail — hangisi ne zaman?
+Üçü de "bu test şu an normal koşamıyor" der ama davranışları çok farklıdır ve karıştırılır:
+
+- **`skip`** testi **hiç çalıştırmaz.** "Bu testin şu an hiçbir anlamı yok" durumunda: özellik henüz yazılmadı, ortam yok, donanım bağlı değil. Raporda `s` görünür, hiç zaman harcamaz.
+- **`skipif`** aynı şeydir ama **koşullu**: koşul doğruysa atla, yanlışsa normal koş. "Sadece belirli Python sürümünde/işletim sisteminde/donanımda anlamlı" testler için.
+- **`xfail`** testi **çalıştırır** ama "kalması normal" der. Bildiğin ama henüz düzeltmediğin bir hatayı kayıt altına alırsın; test kalırsa paket yine yeşil sayılır (`x`), ama beklenmedik şekilde *geçerse* pytest seni `xpass` ile uyarır — "hey, belki hatayı düzelttin, işareti kaldır."
+
+Özü: `skip`/`skipif` **koşmaz**, `xfail` **koşar ama başarısızlığı hoş görür.** Bir hatayı gözlemeye devam etmek istiyorsan `xfail`; testin o an gerçekten çalıştırılamaz olduğu durumda `skip` kullan.
+
+### Marker'lar sadece etiket değil, bir seçim dilidir
+Kendi marker'larını (`@pytest.mark.slow`, `@pytest.mark.hardware`) tanımlayıp `pyproject.toml`'da kaydettiğinde, aslında test paketini **kategorilere** bölmüş olursun. Sonra `-m` ile "sadece şu kategoriyi koştur" ya da "şu kategoriyi atla" dersin. Bu, büyük projede iki farklı hız katmanı kurmanı sağlar: geliştirici makinesinde her kayıtta hızlı testler (`-m "not slow"`), CI'da ise gece boyunca tüm paket. Marker'ı kaydetmezsen pytest "bilinmeyen marker" uyarısı verir; bu yüzden `pyproject.toml`'daki kayıt bir formalite değil, iyi hijyendir.
+
 ## ▶️ Örnek
 pytest dosyasında marker'lar şöyle görünür:
 
@@ -114,6 +126,8 @@ else:
 4. Yavaş/dış-bağımlı testleri kendi marker'ınla (`@pytest.mark.slow`) etiketle ve `pyproject.toml`'da kaydet.
 5. Günlük geliştirmede `pytest -m "not slow"` ile hızlı tur at; CI'da tüm paketi çalıştır.
 6. Tek bir özelliğe odaklanırken `pytest -k "isim"` ile sadece ilgili testleri koştur.
+7. `-k` ile `-m` farkını unutma: `-k` **isimle** (test fonksiyonunun adında geçen metin), `-m` **marker'la** seçer. `-k "toplama and not negatif"` gibi mantıksal ifadeler her ikisinde de yazılabilir.
+8. Bir testi işaretlerken **sebebini mutlaka yaz** ve mümkünse bir issue numarası bağla. `reason` olmadan atlanan test, aylar sonra "bu neden burada?" diye kimsenin bilmediği ölü bir yüktür. İşaret bir çözüm değil, takip edilen bir görevdir.
 
 <Callout type="ipucu">
 `xfail` ile `skip` farkı önemlidir: `skip` testi **hiç çalıştırmaz**; `xfail` çalıştırır ama "kalması normal" der. Bir hatayı kayıt altına alıp gözlemeye devam etmek istiyorsan `xfail`, testin o an hiç anlamı yoksa (ortam yok, özellik silindi) `skip` kullan.
@@ -139,6 +153,10 @@ else:
   hintOnFail={`for ad, (marker, fn) in testler.items(): if marker == "skip": atlanan.append(ad); else: fn(); calisan.append(ad). t_odeme'yi sakin cagirma, yoksa AssertionError firlar.`}
   solution={`def t_toplama():\n    assert 1 + 1 == 2\n\ndef t_odeme():\n    raise AssertionError("servis yok")\n\ntestler = {\n    "t_toplama": ("run", t_toplama),\n    "t_odeme": ("skip", t_odeme),\n}\n\ncalisan = []\natlanan = []\nfor ad, (marker, fn) in testler.items():\n    if marker == "skip":\n        atlanan.append(ad)\n    else:\n        fn()\n        calisan.append(ad)\n\nassert calisan == ["t_toplama"]\nassert atlanan == ["t_odeme"]\nprint("Secim dogru calisti")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robot firmware'inin test paketinde iki dünya vardır: donanım gerektirmeyen saf mantık testleri (kinematik, filtre, ölçek çevrimi) ve **gerçek cihaz** isteyen testler (motoru döndür, enkoderi oku). İkincisini `@pytest.mark.hardware` ile etiketlersin; CI sunucusunda donanım olmadığı için `pytest -m "not hardware"` koşar, geliştirici tezgâhında ise `pytest -m hardware` ile gerçek cihazı sınarsın. Belirli bir mikrodenetleyici sürümüne özgü testleri `skipif` ile koşula bağlarsın. Gömülü sistemlerde **flaky test** özellikle sinsidir: gerçek zamanlı zamanlama, sensör gürültüsü ya da yarış koşulları (race condition) yüzünden bir test bazen geçer bazen kalır. Onu kalıcı `xfail` ile gömmek yerine — ki bu gerçek regresyonları da gizler — bir issue'ya bağlar, kökenini (deterministik olmayan timing, mock'lanmamış saat) düzeltirsin. Marker'lar, yüzlerce testli bir donanım projesini yönetilebilir katmanlara böler: hızlı geri bildirim için saf mantık, gece koşusu için donanım-döngü.
+</Callout>
 
 ## 📝 Özet
 - **Marker**, testlere yapıştırılan etiketlerdir: `@pytest.mark.<isim>`.

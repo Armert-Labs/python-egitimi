@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Para, stok ve rezervasyon gibi sistemlerin kalbini öğreneceksin: **transaction** (ya hep ya hiç çalışan iş birimi), **ACID** garantileri, **izolasyon seviyeleri** ve buralarda çıkan eşzamanlılık (concurrency) sorunları — **dirty read**, **non-repeatable read**, **phantom read**, **MVCC**, **deadlock**, ve **optimistic** vs **pessimistic** kilitleme.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Para transferi:** Hesabından arkadaşına 30 TL gönderiyorsun. Bu **iki işlem**dir: seninkinden 30 düş, onunkine 30 ekle. Tam ortada elektrik kesilse? İlki olmuş, ikincisi olmamış olursa **para buharlaşır**. **Transaction** der ki: "Bu ikisi tek bir paket; ya **ikisi de** olur (commit), ya **hiçbiri** olmaz (rollback)." Banka kasası gibi: işlem yarım kalırsa kasa sanki hiç açılmamış gibi kapanır. **Atomiklik** (ya hep ya hiç) budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **ACID** bir transaction'ın dört garantisidir:
 - **A**tomicity (atomiklik): ya hepsi ya hiçbiri.
 - **C**onsistency (tutarlılık): kurallar (constraint) hep korunur.
@@ -41,7 +41,7 @@ Yalıtım gevşedikçe ortaya çıkan **okuma anomalileri**:
 
 **MVCC'nin ince yanı:** "Okuyucu yazıcıyı bloklamaz" harika ama bedavaya değil — her `UPDATE` satırın **yeni bir sürümünü** yaratır, eski sürümler (artık kimse görmüyorsa) sonradan temizlenir (PostgreSQL'de `VACUUM`). Çok sık güncellenen satırlar "ölü sürüm" biriktirip tabloyu şişirebilir (bloat). Yani MVCC eşzamanlılığı kilitsiz çözer ama bakım (vacuum) gerektirir.
 
-## 📄 Canlı Örnek — commit / rollback (atomiklik)
+## Canlı Örnek — commit / rollback (atomiklik)
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
 cur = conn.cursor()
@@ -72,7 +72,7 @@ cur.execute("SELECT id, bakiye FROM hesap ORDER BY id")
 print("  bakiyeler :", cur.fetchall())   # degismedi: [(1, 70), (2, 30)]
 cur.close(); conn.close()`} />
 
-## 🔬 Adım adım — optimistic lock (versiyon kontrolü)
+## Adım adım — optimistic lock (versiyon kontrolü)
 İki kullanıcı aynı satırı aynı anda güncellemeye çalışırsa, optimistic lock versiyonu kontrol eder; eskiyse reddeder:
 
 <PyCell code={`# Satir: {"stok": 5, "versiyon": 1}
@@ -95,7 +95,7 @@ Bu emülasyonun kalbi gerçek SQL'de tek bir ifadedir: `UPDATE stok SET stok=?, 
 
 **Neden `SELECT` sonra Python'da hesap = tuzak?** `SELECT stok` (5 oku) → Python'da `5 - 1` → `UPDATE stok = 4` üç ayrı adımdır ve aralarında **başka transaction araya girebilir**. İki istek aynı anda 5 okur, ikisi de 4 yazar → bir satış **kaybolur** (lost update / oversell). Çözüm hep aynı: kararı ve hesabı **tek atomik ifadeye** taşı — ya `UPDATE stok = stok - 1 WHERE stok > 0` (değeri veritabanı okur+yazar), ya `FOR UPDATE` ile satırı kilitle, ya versiyon kontrolü. Üçü de "araya girme penceresini" kapatmanın farklı yollarıdır.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Transaction sınırını yanlış çizmek:** İlişkili yazmaları (stok düş + sipariş oluştur + ödeme kaydet) **ayrı** transaction'lara bölmek, ortada hata olunca veriyi **yarım/bozuk** bırakır. Tutarlı kalması gereken her şey **tek** transaction'da olmalı. Ama transaction'ı gereğinden **uzun** tutmak da (içinde ağ çağrısı, dış API beklemek) kilitleri uzatır ve deadlock üretir — kısa ve odaklı tut.
@@ -105,7 +105,7 @@ Bu emülasyonun kalbi gerçek SQL'de tek bir ifadedir: `UPDATE stok SET stok=?, 
 **"Read-modify-write" yarışı:** `SELECT stok` → Python'da `stok - 1` → `UPDATE stok = ?` deseni iki istek aynı anda gelince **oversell** yapar (ikisi de 5 okur, ikisi de 4 yazar). Çözüm: tek atomik ifade (`UPDATE stok = stok - 1 WHERE stok > 0`), `SELECT ... FOR UPDATE` (pessimistic) ya da versiyon kontrolü (optimistic). Deadlock'ları yakalayıp **yeniden dene**.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/transaction-izolasyon/ex1"
@@ -120,7 +120,7 @@ Bu emülasyonun kalbi gerçek SQL'de tek bir ifadedir: `UPDATE stok SET stok=?, 
 **Mekatronik bağlantısı:** Bir otomatik depoda (warehouse) N adet AGV, tek bir şarj istasyonundaki M yuvaya saldırıyor. Bu tam bir "son bilet" problemidir: iki robot aynı anda "boş yuva var" görüp ikisi de aynı yuvaya giderse fiziksel **çarpışma** olur — dijital oversell'in mekanik karşılığı. Çözüm birebir bu dersteki atomik yazma: `UPDATE yuva SET dolu_robot = :robot_id WHERE id = :yuva AND dolu_robot IS NULL` — `WHERE ... IS NULL` koşulu veritabanında kontrol edildiği için yuvayı **tek robot** kapabilir, `rowcount = 0` dönen robot "yuva alındı, başkasını dene" der. Tüm hareket paketi (yuvayı ayır + görev kaydını yaz + robota komut gönder) **tek transaction** olmalı: ortada hata olursa `rollback` ile yuva serbest kalsın, yoksa hiç gelmeyen bir robota yuva "asılı" kalır (kaynak sızıntısı). Ağ çağrısını (robota komut) transaction'ın **içinde** bekletme — kilit uzar, başka robotlar bloklanır ve deadlock riski doğar; önce commit et, sonra komutu yolla (ya da outbox kullan).
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Transaction:** ya hep ya hiç (atomiklik); `commit` kalıcılar, `rollback` geri alır
 - **ACID:** Atomicity, Consistency, Isolation, Durability
 - Anomaliler: **dirty / non-repeatable / phantom read** (yalıtım gevşedikçe artar)

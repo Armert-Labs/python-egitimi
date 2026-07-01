@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 **Bağlantı havuzunu** (connection pool) ve **kaynak sınırlarını** öğreneceksin: bir servisin veritabanına açtığı bağlantı sayısının nasıl hesaplandığını, neden tükendiğini ve bunun production'da nasıl çökme (outage) ürettiğini. Async bloklama kadar yaygın bir gerçek-dünya kazasıdır; **pool sizing** (havuz boyutlama) matematiğini somut yapmadan servis ayakta kalmaz.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Bankodaki sınırlı sayıda kalem:** Bankada müşterilerin form doldurması için 10 zincirli kalem var (bağlantı havuzu). Bir müşteri kalemi alır, formu doldurur (sorgu), bırakır; sıradaki alır. Her seferinde yeni kalem üretmek (yeni bağlantı açmak) pahalıdır, o yüzden kalemler **havuzda** tutulup paylaşılır. Ama bir müşteri kalemi alıp **uzun uzun** beklerse (yavaş sorgu) ve 10 kalem de tükenirse, kapıda kuyruk birikir. Yeni gelenler "kalem yok" diye geri çevrilir — işte **pool exhaustion** (havuz tükenmesi) budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Her veritabanı sorgusu bir **bağlantı** (connection) gerektirir. Bağlantı açmak pahalıdır (TCP el sıkışma, kimlik doğrulama), bu yüzden uygulama önceden bir **havuz** açar ve sorgular bu havuzdan ödünç alır, işi bitince iade eder.
 
 ### Tükenme nasıl olur
@@ -50,7 +50,7 @@ Query timeout yoksa tek bir yavaş sorgu bağlantıyı dakikalarca tutar; havuz 
 
 **Sık karışan nokta — proxy katmanı sınırı çözer sanmak:** **PgBouncer** gibi bir bağlantı havuzlayıcı (transaction pooling) çok sayıda uygulama bağlantısını az sayıda gerçek DB bağlantısına indirir; ama bu, uygulama içi `max_overflow` matematiğini geçersiz kılmaz — iki katmanı da ayrı ayrı boyutlaman gerekir.
 
-## 📄 Canlı Örnek (pool sizing hesabı)
+## Canlı Örnek (pool sizing hesabı)
 
 Toplam bağlantıyı hesaplayıp DB sınırıyla karşılaştıralım. Bu, dağıtıma çıkmadan önce yapılması gereken hesaptır.
 
@@ -73,7 +73,7 @@ for pool_size, worker, replica, limit in senaryolar:
     durum = "GUVENLI" if ok else "TEHLIKE (DB tukenir)"
     print(f"pool={pool_size} x worker={worker} x replica={replica} = {toplam:>4} | tavan={tavan:.0f} | {durum}")`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. **Bağlantının pahalı olduğunu kabul et:** Her sorgu için yeni bağlantı açma; bir havuzdan ödünç al, iade et.
 2. **DB sınırını öğren:** Veritabanının `max_connections` değerini bul (PostgreSQL ~100 varsayılan).
 3. **Toplamı hesapla:** `pool_size × worker × replica` çarpımını çıkar.
@@ -86,7 +86,7 @@ for pool_size, worker, replica, limit in senaryolar:
 **Pro Mod:** SQLAlchemy'de `create_engine(url, pool_size=5, max_overflow=10, pool_timeout=30)` ile havuzu ayarlarsın. `max_overflow` ani tepelerde geçici fazladan bağlantıdır ama **o da toplama dahildir**. Gunicorn/uvicorn worker sayısını artırırken pool sizing'i yeniden hesapla — yoksa replica eklemek DB'yi çökertir.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Worker ve replica'yı çarpmayı unutmak:** "pool_size 10, sorun yok" demek yanılgıdır. 4 worker x 5 replica ile bu **200 bağlantıdır**. Replica eklemek (yatay ölçek) DB bağlantısını çarpan etkisiyle patlatır; her ölçekte toplamı yeniden hesapla.
@@ -100,7 +100,7 @@ for pool_size, worker, replica, limit in senaryolar:
 **Bellek sınırını saymamak:** "Eşzamanlılığı artırırsam daha hızlı olur" diye worker/connection sayısını yükseltmek, her birinin bellek tuttuğunu unutursa **OOMKilled** ile sonuçlanır. Eşzamanlılığı her zaman mevcut bellekle birlikte boyutla.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="47-system-design/baglanti-havuzu-ve-kaynak-sinirlari/ex1"
@@ -115,7 +115,7 @@ for pool_size, worker, replica, limit in senaryolar:
 **Mekatronik bağlantısı:** Gömülü tarafta "bağlantı havuzu" doğrudan **donanım kaynağı sınırıdır**. Bir mikrodenetleyicide sınırlı sayıda **UART/SPI/I2C çevre birimi**, sınırlı **DMA kanalı** ve çok kısıtlı **RAM** vardır. Onlarca sensörü tek tek "yeni bağlantı açar gibi" sürekli yeni transfer/thread ile yönetemezsin — bunun yerine sabit sayıda DMA kanalı bir **havuz** gibi paylaşılır; her ölçüm kanalı ödünç alır, iş bitince serbest bırakır. `pool × worker × replica` matematiğinin gömülü karşılığı: `eşzamanlı_transfer × sensör_sayısı ≤ DMA_kanal_sayısı`. **Kaynak sızıntısı** buradaki en klasik gömülü buglardan biridir: bir transfer hata verip kanalı/tamponu serbest bırakmazsa, birkaç döngü sonra "kanal yok" ile sistem kilitlenir (tam da havuz tükenmesinin donanım hâli). Ve `statement_timeout` yerine burada **bus timeout** vardır: I2C'de ACK gelmeyen bir sensör hattı kilitleyebilir — watchdog/timeout koymazsan tek arızalı sensör tüm okuma döngüsünü dondurur.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Bağlantı havuzu:** önceden açılıp paylaşılan DB bağlantıları; her sorgu için yeni bağlantı açmak pahalıdır
 - **Pool exhaustion:** havuz dolunca yeni sorgular bekler/hata alır; servis "ayakta ama cevap veremez" hale gelir
 - **Pool sizing:** `toplam = pool_size × worker × replica` ve bu `≤ DB max_connections × 0.8` olmalı

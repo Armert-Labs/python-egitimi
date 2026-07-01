@@ -10,16 +10,16 @@ import Exercise from '../../../components/Exercise.astro';
 
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede bir **producer-consumer** (üretici-tüketici) **veri hattı** kuracağız: bir taraf veri **üretir**, diğer taraf **işler**, aralarında bir **kuyruk** vardır. Birleştireceğimiz parçalar: **`asyncio.Queue`** (görev kuyruğu), **backpressure** (kuyruk dolunca üreticiyi yavaşlatma), **async generator** (veriyi parça parça akıtma) ve **graceful cancellation** (programı kaynak sızdırmadan düzgün durdurma).
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Restoran mutfağı:** Garson (**üretici**) siparişleri bir **rayına** (kuyruk) asar; aşçılar (**tüketiciler**) raydan sırayla alıp pişirir. Ray **dolduğunda** garson yeni sipariş asamaz, biraz bekler - bu **backpressure**'dır; mutfak boğulmaz, kâğıtlar yere saçılmaz. Kapanış saatinde şef "servis bitti" işaretini raya koyar (**sentinel**); aşçılar son siparişleri bitirip **temizce** çıkar - hiçbir tencere ocakta unutulmaz (**graceful cancellation**).
 </Callout>
 
-## 📋 Plan
+## Plan
 Hattı 4 parçaya bölüyoruz:
 
 1. **Kuyruk:** `asyncio.Queue(maxsize=N)` - dolunca üretici otomatik bekler (backpressure).
@@ -31,7 +31,7 @@ Hattı 4 parçaya bölüyoruz:
 
 **`task_done` ve `join` ikilisi neden var?** `queue.join()`, kuyruğa konmuş **her** öğe için bir `task_done()` çağrılana kadar bekler. Yani "kaç iş girdi, o kadarı bitti mi?" sayacıdır: `put` sayacı artırır, `task_done` azaltır; sıfırlanınca `join` döner. Bu, "tüm işler gerçekten işlendi" anını yakalamanın güvenilir yoludur.
 
-## 🧩 Parçalar
+## Parçalar
 
 **Parça 1: Async generator ile veri kaynağı (streaming).**
 
@@ -101,7 +101,7 @@ uv run python hat.py
 `maxsize`'ı 1 ve 100 yapıp davranışı gözle: küçük kuyrukta üretici sık bekler (sıkı backpressure), büyük kuyrukta bellek kullanımı artar.
 </Callout>
 
-## 🔬 Adım Adım
+## Adım Adım
 1. **Kuyruğu kur:** `asyncio.Queue(maxsize=10)` - sınır, backpressure'ı sağlar.
 2. **Tüketicileri başlat:** birkaç `create_task(tuketici(...))`; hepsi aynı kuyruğu paylaşır.
 3. **Üret:** `uretici` async generator'dan parça çekip `await kuyruk.put(...)` yapar; kuyruk doluysa bekler.
@@ -111,7 +111,7 @@ uv run python hat.py
 
 Kapanış sırası burada kritiktir ve sık atlanır: **önce** `join()` ile tüm işlerin bittiğinden emin ol, **sonra** tüketicileri `cancel()` et. Tersini yaparsan (önce cancel) henüz işlenmemiş öğeler kuyrukta kalır ve kaybolur. Tüketiciler `while True` ile sonsuz döngüde olduğu için kendiliğinden bitmezler; onları durduran tek şey ya iptal ya da bir "bitti" nöbetçisidir (sentinel).
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Kuyruk `maxsize` ile sınırlı; **backpressure** çalışıyor.
 - [ ] Üretici veriyi **async generator**'dan parça parça çekiyor (hepsini belleğe almıyor).
 - [ ] Her tüketici `get()` sonrası `finally` içinde **`task_done()`** çağırıyor.
@@ -119,7 +119,7 @@ Kapanış sırası burada kritiktir ve sık atlanır: **önce** `join()` ile tü
 - [ ] Tüketicileri sonunda **`cancel()`** edip `gather(..., return_exceptions=True)` ile bekliyorum.
 - [ ] `maxsize=1` ve `maxsize=100` davranışını gözledim.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **`task_done()`'u unutmak.** Her `kuyruk.get()` için bir `kuyruk.task_done()` çağırmazsan, `kuyruk.join()` **sonsuza kadar bekler** (sayaç hiç sıfırlanmaz) ve program asılı kalır. `task_done`'u `finally` içine koy ki hata olsa bile çağrılsın.
@@ -137,7 +137,7 @@ Kapanış sırası burada kritiktir ve sık atlanır: **önce** `join()` ile tü
 **Mekatronik bağlantısı:** Bu üretici-tüketici hattı, bir **veri toplama (DAQ) hattının** tam iskeletidir. Üretici, IMU/enkoder gibi bir sensörü yüksek hızda (örneğin 1 kHz) okuyup her örneği kuyruğa koyar; tüketiciler bu örnekleri işler — filtreleme (alçak geçiren, Kalman), CSV/SD karta loglama, ağ üstünden telemetri. Kritik nokta **backpressure**'dır: SD karta yazma ya da kablosuz gönderme sensörün üretim hızından yavaşsa, `maxsize`'lı kuyruk dolunca üretici `put`'ta bekler ve gömülü sistemin sınırlı RAM'i sonsuza dek büyüyen bir tamponla **taşmaz**. `maxsize`'ı 1 yaparsan neredeyse gerçek-zamanlı, sıkı eşlenmiş bir hat olur (örnek üretildiği an işlenir); büyütürsen ani örnek patlamalarını (burst) yumuşatan bir tampon kazanırsın ama gecikme (latency) artar. Kapanışta `join()` + `cancel()` ile hiçbir örneği yarıda bırakmadan **temizce** durman, saha kaydının bütünlüğü için şarttır — yarım yazılmış bir log dosyası analizi bozar.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Async veri hattı = **`asyncio.Queue`** + üretici + birden çok tüketici; iş yükü kuyrukla dengelenir.
 - **`maxsize`** backpressure sağlar: kuyruk dolunca üretici `put`'ta bekler, bellek patlamaz.
 - Veriyi **async generator** ile parça parça akıt; hepsini belleğe alma.

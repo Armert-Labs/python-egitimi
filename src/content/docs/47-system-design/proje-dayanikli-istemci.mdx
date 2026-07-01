@@ -8,7 +8,7 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede bu track'in dayanıklılık derslerini **tek bir saf-Python istemci sınıfında** birleştireceğiz. Üreteceğimiz dış-servis istemcisi (resilient API client) beş deseni bir arada taşır:
 - **Circuit breaker** (devre kesici): sürekli hata veren servise istek göndermeyi durdur.
 - **Timeout budget** (zaman aşımı bütçesi): toplam süreyi aşma, her denemeye süre ayır.
@@ -16,19 +16,19 @@ Bu projede bu track'in dayanıklılık derslerini **tek bir saf-Python istemci s
 - **Bulkhead** (bölme duvarı): aynı anda en fazla N istek; biri tüm kaynağı yutmasın.
 - **Idempotency-key:** tekrar denenen yazma işlemi çift işlenmesin.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Tecrübeli itfaiyeci:** Acemi, yanan kapıyı görünce hemen dalar ve sıkışır. Tecrübeli itfaiyeci ise: kapıya elinin tersiyle dokunur, **çok sıcaksa hiç açmaz** (circuit breaker — boşa girme). İçeri girerken **hava tüpündeki süreyi** sürekli takip eder (timeout budget — bütçen bitmeden çık). Bir yol kapalıysa **giderek artan aralıklarla** başka yol dener, hepsi aynı anda değil (backoff + jitter). Aynı binaya **sınırlı sayıda** ekip sokar, hepsini bir yere yığmaz (bulkhead). Ve aynı kişiyi **iki kez** kurtarmaya kalkmaz (idempotency). İstemcimiz bu tecrübeli itfaiyecidir.
 </Callout>
 
-## 🗺️ Plan (parçalar)
+## Plan (parçalar)
 1. **Circuit breaker:** kapalı/açık/yarı-açık durumlu şalter; hata eşiğinde açılır.
 2. **Retry beyni:** geçici hatada exponential backoff + jitter; kırıcı (4xx) hatada anında dur.
 3. **Timeout budget:** toplam süre bütçesi; her deneme bütçeden düşer, bütçe bitince dur.
 4. **Bulkhead + idempotency:** eşzamanlı istek sınırı ve aynı işlem anahtarıyla çift işlemeyi önleme.
 
-## 🧩 Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
+## Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
 Gerçek ağ tarayıcıda çalışmaz; ama istemcinin **karar beynini** sahte bir transport ile saf Python'da canlandırabiliriz. Aşağıdaki kod tarayıcıda **çalışır**: circuit breaker + retry + backoff + idempotency birlikte.
 
 <PyCell code={`import random
@@ -120,7 +120,7 @@ except RuntimeError as e:
 
 Senaryo 1: iki `503`'ü backoff ile yutar, üçüncüde `200` alır. Senaryo 2: hata eşiği aşılınca devre **AÇIK** olur ve sonraki istek servise hiç gitmeden **hızlıca reddedilir** — kendini ve karşı servisi korur.
 
-## 🧩 Parça 4: Bulkhead ve idempotency-key
+## Parça 4: Bulkhead ve idempotency-key
 - **Bulkhead:** Eşzamanlı istek sayısını bir sayaç/semafor ile sınırla. Sınır dolduğunda yeni isteği **hemen reddet** (fail fast) ya da küçük bir kuyruğa al; böylece tek bağımlılık tüm bağlantı havuzunu yutamaz.
 - **Idempotency-key:** Her yazma isteğine benzersiz bir anahtar (`uuid4`) ekle. Retry'da **aynı** anahtar gönderilir; sunucu o anahtarı görmüşse işlemi **tekrar etmez**, ilk sonucu döner. Yukarıdaki `SahteTransport` bunu `gorulen_idem` ile gösterir.
 
@@ -138,7 +138,7 @@ uv pip install httpx tenacity
 Gerçek sürümde timeout `httpx.Timeout(connect=2, read=5)` ile, retry+backoff `tenacity` (`@retry(wait=wait_exponential_jitter())`) ile, circuit breaker `pybreaker` ile, bulkhead `asyncio.Semaphore(20)` veya `httpx.Limits(max_connections=20)` ile kurulur. `httpbin.org/status/503` ile retry'ı, `httpbin.org/delay/10` ile timeout'u tetikleyip gözlemle.
 </Callout>
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] **Circuit breaker** üç durumlu: hata eşiğinde açılır, sonra yarı-açıkta tek deneme hakkı.
 - [ ] Açık devrede istek **servise gitmeden** hızlıca reddediliyor (fail fast).
 - [ ] Retry yalnızca **geçici** kodlarda (429/5xx); kırıcı (`4xx`) hatada anında dur.
@@ -151,7 +151,7 @@ Gerçek sürümde timeout `httpx.Timeout(connect=2, read=5)` ile, retry+backoff 
 **Mekatronik bağlantısı:** Bu dayanıklı istemcinin gömülü karşılığı, **arızalı bir sensör/aktüatör için sağlam bir sürücüdür** (örneğin I2C/UART üzerinden okunan bir mesafe sensörü). **Circuit breaker**: bir sensör üst üste NACK/checksum hatası veriyorsa, her döngüde onu yoklamaya devam etmek kontrol döngüsünü yavaşlatır — bir süre "bu sensör arızalı" deyip **son geçerli değere/fallback'e** düşer, ara sıra tek deneme (half-open) yapar. **Timeout budget**: her okuma, kontrol döngüsü periyodunun (örn. 1 ms) içinde bitmeli; bus'tan cevap gelmezse **beklemeyi kes**, yoksa tek yavaş sensör tüm döngünün deadline'ını kaçırır. **Backoff + jitter**: bus hatası sonrası hemen ve hep aynı anda yeniden denemek (özellikle çok cihazlı bir bus'ta) çakışmayı büyütür; artan aralık + rastgelelik bunu dağıtır. **Bulkhead**: aynı anda açık bus transaction sayısını sınırla, bir cihaz tüm DMA kanallarını yutmasın. **Idempotency**: kaybolan ACK yüzünden tekrarlanan "konuma git" komutu, **mutlak hedef** ile çift hareket yapmaz. Kısacası, tecrübeli itfaiyeci = tecrübeli gömülü sürücüsü.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Dayanıklı istemci beş deseni birleştirir: **circuit breaker + timeout budget + backoff/jitter + bulkhead + idempotency**
 - Çekirdek **karar mantığı** saf Python + sahte transport ile canlandırılıp test edilebilir
 - Devre açıkken istek servise **gitmeden** reddedilir → hem kendini hem karşı servisi korur

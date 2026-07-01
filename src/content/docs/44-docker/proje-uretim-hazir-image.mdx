@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bir FastAPI uygulaması için **üretime hazır** tek bir imaj artefaktı üreteceğiz. Bu proje, önceki dört dersi tek dosyada birleştirir: **multi-stage** (küçük imaj), **non-root + sertleştirme** (güvenlik), **HEALTHCHECK + graceful shutdown** (dayanıklılık) ve **Trivy taraması** (CVE kontrolü). Sonuç: ~180 MB, root değil, taranmış, SIGTERM'e zarif tepki veren bir imaj.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Uçuşa hazır uçak kontrolü:** Bir uçak kalkıştan önce **checklist**'ten geçer: yakıt (bağımlılıklar), ağırlık (imaj boyutu), kapılar kilitli mi (non-root), hasar var mı (CVE tarama), acil prosedürler hazır mı (graceful shutdown). Tek bir madde atlanırsa uçak kalkamaz. Bu projede de imajımızı bir **uçuş öncesi checklist**'inden geçireceğiz; her madde bir önceki dersin karşılığı.
 </Callout>
 
-## 🗺️ Plan
+## Plan
 1. **Uygulama:** Küçük bir FastAPI app — `/health`, `/ready` ve bir iş ucu.
 2. **Bağımlılıklar:** `pyproject.toml` / `requirements.txt`.
 3. **Dockerfile:** multi-stage (builder + final), non-root `USER`, `HEALTHCHECK`, `tini` ENTRYPOINT, gunicorn+uvicorn worker.
@@ -25,7 +25,7 @@ Bir FastAPI uygulaması için **üretime hazır** tek bir imaj artefaktı ürete
 5. **Build + tara + çalıştır:** `docker build`, `trivy image`, `docker run` ile sertleştirme bayrakları.
 6. **Doğrula:** Boyut, kullanıcı, healthcheck, graceful kapanış.
 
-## 🧩 Parça 1: FastAPI uygulaması (`app.py`)
+## Parça 1: FastAPI uygulaması (`app.py`)
 
 ```python
 from fastapi import FastAPI
@@ -56,7 +56,7 @@ async def topla(a: int, b: int):
     return {"sonuc": a + b}
 ```
 
-## 🧩 Parça 2: Bağımlılıklar (`requirements.txt`)
+## Parça 2: Bağımlılıklar (`requirements.txt`)
 
 ```text
 fastapi==0.115.*
@@ -64,7 +64,7 @@ uvicorn[standard]==0.32.*
 gunicorn==23.*
 ```
 
-## 🧩 Parça 3: `.dockerignore`
+## Parça 3: `.dockerignore`
 
 ```text
 .git
@@ -76,7 +76,7 @@ tests/
 .pytest_cache
 ```
 
-## 🧩 Parça 4: Üretim Dockerfile'ı
+## Parça 4: Üretim Dockerfile'ı
 
 ```dockerfile
 # ============ 1. ASAMA: builder ============
@@ -126,7 +126,7 @@ Bu Dockerfile'ın üç kritik kararını açalım, çünkü kopyalanıp geçilen
 
 **COPY --from=builder /install /usr/local inceliği:** builder'da `pip install --prefix=/install` ile paketleri tek bir taşınabilir dizine topladık; final aşamaya sadece onu kopyalıyoruz. Böylece `gcc`, pip cache, build araçları final imaja **hiç girmez** — multi-stage'in tüm kazancı bu tek satırda.
 
-## 🧩 Parça 5: Build, tara, çalıştır
+## Parça 5: Build, tara, çalıştır
 
 ```bash
 # 1) Imaji uret
@@ -161,7 +161,7 @@ docker logs api          # gunicorn worker'larin graceful kapandigini gor
 
 Bu üçlü, non-root `USER` ile birleşince "derinlemesine savunma" (defense in depth) oluşturur: bir katman aşılsa bile diğerleri saldırganı kısıtlar.
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 Aşağıdaki simülasyon, imajının "üretime hazır mı?" checklist'ini puanlar.
 
 <PyCell code={`# Uretim-hazir imaj checklist'i: her madde bir onceki dersin karsiligi.
@@ -189,7 +189,7 @@ if kalan:
 else:
     print("Tum maddeler gecti -> imaj uretime hazir.")`} />
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **`--reload` veya tek uvicorn ile üretime çıkmak:** `uvicorn app:app --reload` geliştirme içindir. Üretimde **gunicorn + UvicornWorker** (çok worker) kullan; reload kapalı olsun.
@@ -207,7 +207,7 @@ else:
 **Mekatronik bağlantısı:** Bu imajın FastAPI servisini bir fabrika sahasında **makine/robot kontrol veya telemetri API'si** olarak çalıştırdığını düşün — PLC'lerden veri toplayan, operatöre durum sunan, hat üstündeki bir kenar sunucusunda. Checklist'in her maddesi burada somut bir OT (operasyonel teknoloji) güvenlik/güvenilirlik gereksinimine karşılık gelir. **Graceful shutdown** (SIGTERM → 30 sn) kritiktir: orkestratör bir güncelleme yayınlarken ya da pod'u küçültürken, **işlenmekte olan bir komut isteği yarıda kesilmemeli** — bir aktüatör hareketi ortasında süreç öldürülürse makine tanımsız durumda kalır; tini'nin sinyali doğru iletmesi temiz kapanış (ve gerekirse e-stop) dizisini garantiler. **Non-root + read-only + cap-drop**, sahaya (üretim ağına) bağlı bir kontrol düğümünün saldırı yüzeyini daraltır — IT/OT sınırında bir konteynerin ele geçirilip PLC ağına sıçraması gerçek bir tehdittir. **HEALTHCHECK/`/health`-`/ready` ayrımı**, henüz sensör bağlantısını kurmamış bir düğüme komut yönlendirilmesini engeller. **Trivy `--exit-code 1`** ise tedarik zinciri güvenliğidir: açıklı bir kütüphaneyle üretilmiş bir kontrol imajının sahaya inmesini CI'da durdurur. Kısacası "üretim-hazır imaj" checklist'i, mekatronik dağıtımda doğrudan **güvenli ve deterministik makine davranışı** demektir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Tek imajda **dört dersi birleştirdik:** multi-stage + güvenlik + dayanıklılık + tarama
 - **Multi-stage + slim:** builder'dan sadece kurulu paketleri taşıdık → küçük imaj
 - **Non-root + read-only + cap-drop + no-new-privileges:** çalışma zamanı sertleştirme

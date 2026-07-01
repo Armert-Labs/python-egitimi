@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Şema (tablo yapısı) tasarımının temelini öğreneceksin: **normalizasyon** (veriyi tekrarsız parçalara bölme — 1NF, 2NF, 3NF, BCNF), ne zaman bilinçli **denormalize** edileceği, **surrogate** (yapay) vs **natural** (doğal) anahtar seçimi, **audit/soft delete** ve **jsonb** (yarı-yapılı veri) kullanımı.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Adres defteri:** Bir arkadaşının telefonunu her not aldığın yere adını, soyadını, şehrini de tekrar tekrar yazsan, taşındığında **onlarca yeri** elle düzeltmen gerekir; birini unutursan veri çelişir. Bunun yerine kişiyi **tek bir kartta** tutar, başka her yerde sadece kartın numarasını yazarsın. Şehri değişince **tek kartı** güncellersin. **Normalizasyon** budur: her bilgi **tek bir yerde** dursun (single source of truth), gerisi ona referans versin.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Normalizasyon**, veriyi tekrarı (redundancy) ve çelişki riskini (anomaly) azaltacak biçimde tablolara bölmektir.
 
 | Form | Kabaca kuralı |
@@ -44,7 +44,7 @@ Bu üç anomaliyi görürsen, o tabloyu bölmen gerekiyordur. Normalizasyon asl�
 
 **Denormalizasyon = bilinçli borç.** 3NF "temiz" ama her okuma birden çok tabloyu `JOIN` etmeyi gerektirir. Çok ağır bir raporda bu maliyetli olursa, kasıtlı tekrar (örn. `siparis` satırına önceden hesaplanmış `musteri_sehir`) eklenir — ama bu bir **borçtur**: o tekrarı güncel tutmak (trigger, materialized view, uygulama mantığı) artık **senin** sorumluluğun. Ölçmeden denormalize etme.
 
-## 📄 Canlı Örnek — tekrarı kaldırmak
+## Canlı Örnek — tekrarı kaldırmak
 Aşağıda müşteri bilgisini her siparişte tekrar etmek yerine ayrı tabloya alıyoruz; şehir **tek yerde** durur:
 
 <PyCell code={`import sqlite3
@@ -74,7 +74,7 @@ for ad, sehir, adet, toplam in cur.fetchall():
     print(f"{ad:7s} {sehir:7s} siparis={adet} toplam={toplam}")
 cur.close(); conn.close()`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. **Tekrarı bul:** Aynı bilgi birden çok satırda mı yazılıyor? (örn. her siparişte şehir.) → ayrı tabloya çıkar.
 2. **Anahtar seç:** Çoğu tabloya **surrogate** `id` ver. Doğal alan (e-posta) için ayrıca `UNIQUE` koy ama anahtar yapma.
 3. **İlişki kur:** Çocuğa `foreign key` (`musteri_id REFERENCES musteri(id)`) ekle — bütünlüğü veritabanı korur.
@@ -89,7 +89,7 @@ cur.close(); conn.close()`} />
 **Pro Mod:** Audit alanlarını her tabloya eklemek iyi alışkanlıktır: `created_at TIMESTAMPTZ DEFAULT now()`, `updated_at`, ve silme yerine `deleted_at TIMESTAMPTZ NULL` (soft delete). Esnek/seyrek alanlar için PostgreSQL'de `jsonb` kullan ama indekslenebilir, doğrulanan çekirdek alanları normal sütun tut.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Doğal anahtarı birincil anahtar yapmak:** E-posta veya TCKN'yi `PRIMARY KEY` yapıp tüm tablolarda ona referans vermek — değer değişince (e-posta güncellenince) **zincirleme** güncelleme ve kırık ilişki doğurur. Değişmez bir **surrogate** `id` kullan; doğal alanı `UNIQUE` ile koru.
@@ -99,7 +99,7 @@ cur.close(); conn.close()`} />
 **Her şeyi jsonb'ye atmak:** "Şema esnek olsun" diye tüm veriyi tek bir `jsonb` sütununa koymak; ilişki, tip doğrulama ve verimli indeksleme kaybolur, sorgular yavaş ve hataya açık olur. `jsonb`'yi sadece gerçekten değişken/seyrek kısım için kullan, çekirdeği normalize et.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/veri-modelleme/ex1"
@@ -114,7 +114,7 @@ cur.close(); conn.close()`} />
 **Mekatronik bağlantısı:** Bir sensör ağı düşün: her sensörün bir tipi (IMU, sıcaklık, akım), bir kalibrasyon eğrisi (offset, kazanç/gain katsayıları) ve seri numarası var. Naif tasarım her ölçüm satırına `sensor_tipi`, `offset`, `gain` alanlarını **tekrar tekrar** yazar — 1 kHz'de milyonlarca satır aynı kalibrasyonu kopyalar, kalibrasyon değişince (yeniden kalibrasyon) hepsini güncellemen imkânsızlaşır (**güncelleme anomalisi**). Doğru model: `sensor` tablosu (id, tip, offset, gain — **tek satır**) ve `olcum` tablosu (sensor_id foreign key, t, ham_deger). Kalibrasyon değişince tek satırı güncellersin; ham ölçümler dokunulmadan kalır, uygulanan katsayı `JOIN` ile gelir. Surrogate `id` de burada kritik: sensörün seri numarası (natural key) arızada değişebilir ama `sensor_id` sabit kalır, böylece tüm geçmiş ölçümler yeni fiziksel sensöre değil kayıtlı mantıksal sensöre bağlı kalır. Kalibrasyon eğrisinin nadir/değişken parametrelerini (polinom katsayıları) ise `jsonb`'de tutabilirsin; çekirdek offset/gain normal sütunlarda kalsın.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Normalizasyon:** her bilgi tek yerde (1NF atomik, 2NF/3NF bağımlılıkları temizler)
 - Pratik hedef **3NF**; aşırı bölme okuma sorgularını yorabilir
 - **Surrogate `id`** tercih et; doğal alanı (e-posta) `UNIQUE` ile koru, anahtar yapma

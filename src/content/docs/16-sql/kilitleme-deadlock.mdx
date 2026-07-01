@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Aynı veriye **aynı anda** iki kullanıcı yazmaya çalıştığında ne olduğunu öğreneceksin: kilitler (lock), `SELECT ... FOR UPDATE`, optimistic (iyimser) ve pessimistic (kötümser) kilitleme yaklaşımları, ve iki işlemin birbirini sonsuza dek beklediği **deadlock**'tan tutarlı kilit sırasıyla nasıl kaçınılacağı.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Son bir koltuk, iki alıcı:** Sinemada tek koltuk kaldı, iki kişi aynı anda "satın al" dedi. İkisi de "koltuk boş" diye okuyup ikisi de satın alırsa koltuk **iki kez** satılır. **Pessimistic locking** "ben okurken bu koltuğu kilitliyorum, sen bekle" der (kötümser: çakışma olacağını varsayar). **Optimistic locking** ise "herkes okusun, ama yazarken 'okuduğumdan beri değişmiş mi?' diye kontrol ederim; değişmişse iptal edip baştan denerim" der (iyimser: çakışma nadir varsayar). Deadlock ise iki kişinin birbirinin tuttuğu kapıyı beklemesidir — ikisi de açmaz, ikisi de bekler.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Kilit (lock):** Bir işlem bir satırı değiştirirken o satıra kilit koyar; başka işlem o kilidi beklemek zorunda kalır. Böylece "ikisi de okudu, ikisi de yazdı" (lost update) önlenir.
 
 **`SELECT ... FOR UPDATE`** (pessimistic): Bir satırı okurken **kilitler** — "bunu güncelleyeceğim, kimse dokunmasın". Stok düşme, koltuk rezervasyonu gibi yerlerde kullanılır.
@@ -38,7 +38,7 @@ Birkaç ek kavram tabloyu tamamlar:
 - **Kilit bekleme ve zaman aşımı:** Kilit alamayan işlem beklemeye geçer; sonsuza dek beklememesi için genelde bir **timeout** vardır (SQLite'ta `busy_timeout`). Süre dolunca hata alır ve tekrar dener.
 - **Atomik güncelleme, kilidi gereksiz kılar:** `UPDATE stok SET adet = adet - 1 WHERE ...` gibi "oku-değiştir-yaz"ı **tek** ifadede yapan komutlar veritabanı tarafından atomik yürütülür; iki işlem çakışsa bile ikisi de doğru düşer. Uygulama tarafında okuyup Python'da hesaplayıp geri yazmak ise kilit/versiyon gerektirir.
 
-## ▶️ Örnek — Optimistic Locking (Versiyon Kontrolü)
+## Örnek — Optimistic Locking (Versiyon Kontrolü)
 
 <PyCell code={`import sqlite3
 
@@ -69,7 +69,7 @@ print("(başka biri kaydı değiştirdi)")
 imlec.execute("SELECT adet, version FROM urun WHERE id=1")
 print("Güncel durum:", imlec.fetchone())`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. Ürün `adet=10, version=1`. İşlem değeri ve versiyonu birlikte **okur**.
 2. `UPDATE ... WHERE id=1 AND version=1` → versiyon hâlâ 1 ise yazar ve versiyonu 2 yapar. `rowcount == 1` → başarı.
 3. Araya başka bir işlem girip versiyonu değiştirirse, ilk işlemin `WHERE version = (eski)` koşulu artık eşleşmez → `UPDATE` **0 satır** etkiler (`rowcount == 0`) → çakışma anlaşılır, işlem baştan denenir.
@@ -81,7 +81,7 @@ print("Güncel durum:", imlec.fetchone())`} />
 **Hangisini seç?** Çakışma **nadirse** optimistic (kilit yok, hızlı, çakışınca tekrar dene) idealdir — örn. profil düzenleme. Çakışma **sıksa** ya da tekrar denemek pahalıysa pessimistic (`SELECT ... FOR UPDATE`) daha uygundur — örn. son bir bilet için yoğun talep.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Oku-değiştir-yaz arasında kilit/versiyon olmaması:** `SELECT adet` → Python'da `adet-1` → `UPDATE SET adet=9`. İki işlem aynı anda 10 okursa ikisi de 9 yazar; bir düşüş **kaybolur**. Ya `FOR UPDATE` ile kilitle, ya optimistic versiyon kullan, ya da atomik yaz: `UPDATE ... SET adet = adet - 1`.
@@ -93,7 +93,7 @@ print("Güncel durum:", imlec.fetchone())`} />
 **`rowcount`'u kontrol etmemek (optimistic):** `UPDATE`'ten sonra kaç satır etkilendiğine bakmazsan çakışmayı **fark etmezsin**; "başarılı sandın ama yazılmadı" durumu oluşur.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="16-sql/kilitleme-deadlock/ex1"
@@ -109,7 +109,7 @@ print("Güncel durum:", imlec.fetchone())`} />
 **Mekatronik bağlantısı:** Bir robot kolu **paylaşılan bir kaynaktır**; iki farklı görev kontrolcüsü (örn. "parça al" ile "parça bırak" düğümleri) aynı anda kola komut verirse hareketler çakışır. Bu, gömülü yazılımdaki **mutex** ile aynı problemdir: kolu kullanacak kontrolcü önce "kilidi" (kaynağı) alır, işini bitirince bırakır — pessimistic yaklaşım (`SELECT ... FOR UPDATE` benzeri), yoğun talep gören tek bir aktüatör için uygundur. Optimistic yaklaşım ise nadir çakışan durumlar için idealdir: bir konfigürasyon parametresini `version` sütunuyla güncellersin, iki düğüm aynı anda değiştirmeye kalkarsa biri `rowcount==0` görüp yeniden dener. Deadlock tehlikesi çok kaynaklı senaryoda gerçektir: kontrolcü A "önce kol, sonra konveyör", kontrolcü B "önce konveyör, sonra kol" kilitlerse sistem donar (ikisi de birbirini bekler — E-stop gerektiren bir kilitlenme). Kural aynı: tüm düğümler kaynakları **aynı sırayla** kilitlesin. Not: sabit zamanlı gerçek-zaman kontrol döngüleri genelde DB kilidi yerine donanım mutex/semaphore kullanır; DB kilitleme, paylaşılan **durum/görev kuyruğu** koordinasyonu içindir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Kilit, aynı satıra eşzamanlı yazmada "kaybolan güncelleme"yi önler; `SELECT ... FOR UPDATE` satırı okurken kilitler (pessimistic).
 - **Optimistic locking**: kilit yok, `version`/`updated_at` ile `WHERE version=?`; `rowcount==0` ise çakışma anlaşılır ve baştan denenir.
 - **MVCC** okuyanlarla yazanları birbirinden bağımsız kılar (her işlem kendi snapshot'ını görür).

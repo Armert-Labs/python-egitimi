@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 İnternetin en sinsi sorunlarından birini çözeceğiz: **ağ hatasında tekrarlanan POST'un çift işlem yaratması**. "REST API Tasarımı" dersinde POST'un idempotent **olmadığını** (her POST yeni kayıt oluşturur) öğrendin. Peki istek gitti ama yanıt yolda kaybolduysa, istemci güvenle tekrar deneyebilir mi? **Idempotency-Key** (idempotentlik anahtarı — her mantıksal işleme verilen tekil etiket) deseniyle, ödeme gibi tehlikeli işlemlerde **çift çekim** olmadan güvenli tekrar nasıl tasarlanır, onu göreceğiz.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Vestiyer fişi:** Tiyatroda paltonu vestiyere bırakırsın ve sana bir **numaralı fiş** verirler. Salonda "acaba paltomu bıraktım mı?" diye paniğe kapılıp tekrar gidersen, görevli fişe bakar: "Bu numara zaten var, paltonuz içeride — **yenisini almıyorum**." Aynı fişle on kez gelsen de tek palto vardır. **Idempotency-Key** işte bu fiştir: istemci her işleme bir tekil anahtar üretir; sunucu o anahtarı görünce "bunu zaten yaptım" der ve **aynı sonucu** döndürür, işlemi **tekrar yapmaz**. Fiş olmasaydı, her panikte bir palto daha asılırdı — yani her tekrar denemede bir ödeme daha çekilirdi.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Sorun şu sırayla oluşur:
 1. İstemci `POST /payments` ile 100 TL çekim isteği gönderir.
 2. Sunucu çekimi **yapar** ve "başarılı" yanıtı yollar.
@@ -48,7 +48,7 @@ Depoyu sadece "bitti → sonuç" olarak düşünmek eksiktir. Ya iki istek **ner
 ### Anahtarı kim, nasıl üretir?
 Anahtarı **istemci** üretir çünkü "bu benim aynı mantıksal işlemim" bilgisi yalnızca onda vardır. Genelde bir **UUID** (rastgele, çakışma olasılığı yok denecek kadar düşük) kullanılır. Kritik nokta: anahtar isteğin *gönderimine* değil, *mantıksal işleme* bağlanmalı — aynı ödemeyi 3 kez denersen 3'ünde de **aynı** anahtarı taşımalısın; yeni bir sipariş verirken **yeni** anahtar üretmelisin.
 
-## 📄 Statik Örnek (istek başlığı)
+## Statik Örnek (istek başlığı)
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -62,7 +62,7 @@ Content-Type: application/json
 
 Aynı `Idempotency-Key` ile ikinci kez gelindiğinde, sunucu yeni çekim yapmaz; ilk yanıtı (aynı `payment_id` ile) tekrar döndürür. Müşteri tek kez ödenmiş olur.
 
-## 🔬 Adım adım (idempotent ödeme deposu)
+## Adım adım (idempotent ödeme deposu)
 Mantık saf Python'la canlandırılabilir; tarayıcıda **çalışır**. Bir "ödeme işlemcisi" yazalım — aynı anahtarla iki kez çağrılırsa **tek** çekim yapsın:
 
 <PyCell code={`# Sunucu tarafi: anahtar -> kaydedilmis sonuc
@@ -98,7 +98,7 @@ print("Gercekte cekilen toplam:", toplam_cekim["tutar"], "TL")`} />
 
 Bu örnekteki `toplam_cekim` sözlüğü aslında bir **kanıt sayacıdır**: gerçek dünyadaki "kaç TL fiziksel olarak çekildi?" değerini izler. Üç çağrıya rağmen 100'de kalması, deseninin çalıştığının somut ölçüsüdür — "yan etki (çekim) tam bir kez oldu mu?" sorusunun cevabı. Kodun sırasına dikkat: anahtar kontrolü **her şeyden önce** gelir; çekim ancak anahtar depoda **yoksa** yapılır. Bu sıralama bilinçlidir — önce doğrula sonra idempotency değil, **önce idempotency** sonra iş. Bir de sonucun ne zaman kaydedildiğine bak: çekim yapıldıktan **sonra** `idempotent_depo[anahtar] = sonuc`. Gerçek bir sistemde bu iki adım (yan etki + kaydı yazma) **atomik** olmalıdır (aynı veritabanı işlemi içinde), yoksa çekim yapılıp kayıt yazılmadan sunucu çökerse tekrar denemede ikinci çekim olur — bu örnekte bellek içi olduğu için görünmez, ama üretimde en kritik ayrıntı budur.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Sadece anahtarı saklamak, sonucu saklamamak:** Anahtarı "gördüm" diye işaretleyip ama ilk yanıtın içeriğini saklamazsan, tekrar isteğinde istemciye **ne döndüreceğini** bilemezsin. Doğru desen `anahtar → tam sonuç` saklamaktır; tekrar geldiğinde ilk seferki yanıtın **birebir aynısını** ver.
@@ -108,7 +108,7 @@ Bu örnekteki `toplam_cekim` sözlüğü aslında bir **kanıt sayacıdır**: ge
 **Aynı anahtarı farklı işlemler için kullanmak:** Idempotency-Key **işleme** özgüdür, isteğe değil. "100 TL çek" ve "200 TL çek" için aynı anahtarı kullanırsan, sunucu ikincisini ilkin tekrarı sanıp **yanlış sonucu** döndürür. Her yeni mantıksal işlem için **yeni** anahtar üret; gövde değiştiğinde sunucu uyuşmazlığı fark edip `409`/`422` döndürmeli.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="35-http-rest/idempotency-key/ex1"
@@ -123,7 +123,7 @@ Bu örnekteki `toplam_cekim` sözlüğü aslında bir **kanıt sayacıdır**: ge
 **Mekatronik bağlantısı:** Bir aktüatör komutunu (robot kolunun "tut/bırak"ı, bir dozaj pompasının "50 ml dök"ü, bir selenoid valfin "aç"ı) güvenilmez bir hat üzerinden gönderdiğini düşün. Sen komutu yolladın, aktüatör işi yaptı, ama **onay (ACK) yolda kayboldu**. Şimdi ne yapacaksın? Tekrar göndersen çift dozaj/çift tutma olur (tehlikeli); göndermesen belki hiç olmadı. İşte Idempotency-Key deseni fiziksel dünyada tam bu ikilemi çözer: istemci her fiziksel komuta tekil bir anahtar (`cmd-7b2c...`) verir; denetleyici o anahtarı görmüşse eylemi **tekrarlamaz**, sadece "zaten yaptım" der. Böylece ACK kaybında komutu gönül rahatlığıyla tekrarlarsın — pompa yine tek sefer 50 ml döker. Bu, endüstriyel protokollerdeki "komut sıra numarası" (sequence number) ile aynı fikirdir: her komut kimliklidir, aynı kimlik iki kez uygulanmaz. Kritik nokta atomiklik: aktüatörü tetiklemek ile "bu komutu işledim" kaydını tutmak **tek** bir kesintisiz adım olmalı, yoksa arada güç kesilirse tekrar denemede eylem iki kez olur. Fiziksel yan etkileri olan sistemlerde exactly-once işleme, bir konfor değil **emniyet** gereğidir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Sorun:** POST gidip yanıtı kaybolunca istemci tekrar dener → **çift işlem** (örn. çift çekim).
 - **Idempotency-Key:** istemci her mantıksal işleme tekil bir anahtar üretir; `Idempotency-Key` başlığında gönderir.
 - Sunucu `anahtar → sonuç` saklar; aynı anahtar gelince işlemi **tekrar etmez**, kayıtlı sonucu döndürür.

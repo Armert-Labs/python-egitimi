@@ -10,10 +10,10 @@ import Exercise from '../../../components/Exercise.astro';
 
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede gerçek bir **incident** (üretim olayı) senaryosunu baştan sona çözeceksin. Elinde bir log akışı var; bir kullanıcı "ödeme bazen başarısız" diye şikayet ediyor. Sırayla: **metrikle** sorunun varlığını doğrulayacak, **correlation ID** ile suçlu isteği izleyeceksin, **minimal repro** çıkaracak ve son adımda hatayı bir **regresyon testine** (aynı hata bir daha dönerse anında yakalayan test) çevireceksin. Bu, önceki derslerin (sistematik metodoloji, observability, structured logging) hepsini tek senaryoda birleştirir.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Uçak kazası araştırması.** Bir kaza olduğunda komisyon panik yapmaz; **kara kutuyu** (loglar) çözümler, **uçuş verisini** (metrikler) inceler, uçağın **rotasını** (trace) çıkarır. Sebebi bulunca da iş bitmez: aynı arızanın bir daha olmaması için bir **kontrol prosedürü** (regresyon testi) eklenir.
@@ -21,7 +21,7 @@ Bu projede gerçek bir **incident** (üretim olayı) senaryosunu baştan sona ç
 Senin incident'ın da böyle: kanıtı oku, sebebi bul, sonra "bu bir daha sessizce geçmesin" diyen bir test yaz.
 </Callout>
 
-## 📋 Plan
+## Plan
 Projeyi dört parçaya böleceğiz:
 
 1. **Parça 1 — Metrik:** Log akışından golden signals çıkar (hata oranı). Sorun gerçek mi, ne kadar yaygın?
@@ -35,7 +35,7 @@ Veri kaynağımız gerçek bir dosya değil (tarayıcıda dosya yok); logları b
 
 **Belirti ile kök neden ayrımı — bu projenin kalbi.** Belirti, *nerede patladığıdır* (`komisyon_hesapla` `None` ile çöküyor). Kök neden, *sorunun nereden doğduğudur* (sepet `null` tutarla okunmuş, yukarıdan). Acemi hata: belirtinin olduğu yere `try/except` koyup "düzelttim" demek — bu, `None`'ın *neden geldiğini* gizler ve hata başka bir yerde tekrar patlar. Correlation ID ile isteğin hikâyesini yukarı doğru izlemenin sebebi tam budur: patlama noktasından kaynağa yürümek. Sorunu *kaynağında* çöz, semptomun görüldüğü yerde değil.
 
-## 🧩 Parça 1 — Metrikle Doğrula
+## Parça 1 — Metrikle Doğrula
 Önce JSON log akışını okuyup hata oranını ölçelim. "Bana öyle geliyor" değil, **sayı**:
 
 <PyCell code={`import json, io
@@ -59,7 +59,7 @@ print("Hata orani  :", round(100 * hata / toplam, 1), "%")`} />
 
 Hata oranı %33 — şikayet gerçek. İlginç olan: hatalı kayıtların hepsinde `tutar` alanı `null`. İlk ipucu burada.
 
-## 🧩 Parça 2 — Correlation ID ile İzle
+## Parça 2 — Correlation ID ile İzle
 Şimdi suçlu bir isteğin `request_id`'sini alıp o kimliğin tüm satırlarını toplayalım. Gerçekte bir istek birçok log satırı bırakır; tek kimlikle hepsini yan yana getiririz:
 
 <PyCell code={`import json, io
@@ -79,7 +79,7 @@ for adim in hikaye:
 
 İsteğin hikâyesi netleşti: `sepet_oku` adımında `tutar` zaten `null` gelmiş; `odeme` ona ulaşınca patlamış. Kök neden ödeme kodunda değil, **boş sepet tutarı** akışın yukarısından geliyor.
 
-## 🧩 Parça 3 — Minimal Repro ve Kök Neden
+## Parça 3 — Minimal Repro ve Kök Neden
 Hikâyeden suçluyu (boş `tutar`) izole ettik. Şimdi hatayı en küçük hâliyle tekrar üretelim ve düzeltelim:
 
 <PyCell code={`# MINIMAL REPRO: hatayi tek satirla tekrar uret
@@ -106,7 +106,7 @@ except ValueError as e:
 
 `None` ile `TypeError` (anlamsız "NoneType * int") yerine artık anlamlı bir `ValueError` veriyoruz. Kök nedeni de biliyoruz: sepet `null` tutarla okunmamalı. Düzeltme hem sınırda doğrulama yapar hem de hatayı *konuşan* bir mesaja çevirir.
 
-## 🧩 Parça 4 — Regresyon Testine Çevir
+## Parça 4 — Regresyon Testine Çevir
 Son ve en önemli adım: bu hata bir daha sessizce dönmesin. Onu kilitleyen bir test yaz:
 
 <PyCell code={`def komisyon_hesapla(tutar):
@@ -131,7 +131,7 @@ print(test_normal_akis())`} />
 
 Artık bir **regresyon testin** var. Birisi gelecekte `if tutar is None` kontrolünü yanlışlıkla silerse, bu test anında "KALDI" der. İncident bir kere yaşanır; iyi bir test onu sonsuza dek kapıda tutar.
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 İncident teşhisini bitirdiğinde şunların hepsi olmalı:
 
 - [ ] **Metrikle doğruladın:** sorun gerçek mi, ne kadar yaygın (hata oranı)?
@@ -145,7 +145,7 @@ Artık bir **regresyon testin** var. Birisi gelecekte `if tutar is None` kontrol
 **Pro Mod: postmortem yaz.** Gerçek ekiplerde her ciddi incident sonrası kısa bir *postmortem* (suçlama içermeyen olay raporu) yazılır: ne oldu, neden oldu, nasıl bulduk, tekrar etmemesi için ne yaptık. Bu projedeki dört parça aslında bir postmortem'in iskeletidir. `uv` ile gerçek bir projede bu testi `pytest tests/test_regresyon.py` ile CI'a bağlarsın.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Hatayı düzeltip testi atlamak.** "Düzelttim, geçtim" demek incident'in yarısıdır. Test yazmazsan aynı hata bir refactor'da geri döner ve kimse fark etmez. Her incident bir regresyon testi doğurmalı.
@@ -159,7 +159,7 @@ Artık bir **regresyon testin** var. Birisi gelecekte `if tutar is None` kontrol
 **Mekatronik bağlantısı:** Bir robot filosu sahada "araçlar bazen aniden duruyor" incident'i yaşıyor. Aynı teşhis hunisini robotiğe uygula: **Parça 1 (metrik)** — telemetri loglarından "acil durdurma" olay oranını çıkar: 6 araçtan 2'sinde tekrarlıyor mu, yoksa tek seferlik mi? **Parça 2 (correlation ID)** — her hareket komutuna eklenen `komut_id` ile suçlu bir durma olayının *tüm* hikâyesini topla: `plan → yol_bulma → hız_profili → motor_komutu → ACİL_DUR`. Görürsün ki `hız_profili` adımında hedef hız `null` gelmiş (belki bir sensör okuması eksikti). **Parça 3 (minimal repro)** — `hiz_profili(None)` tek satırda `TypeError` üretiyor; kök neden motor sürücüde değil, *yukarıda* eksik sensör verisinde. **Parça 4 (regresyon testi)** — `None` hızı sınırda anlamlı bir hataya (`ValueError` + güvenli dur) çevir ve bunu kilitleyen bir test yaz. Gömülü/güvenlik-kritik sistemlerde bu son adım pazarlık konusu değildir: her sahada yaşanan incident, aynı arıza bir daha sessizce dönmesin diye bir regresyon testiyle kapanmalı — bir robotun "bazen duran" davranışı, insan güvenliği demektir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - İncident teşhisi bir zincirdir: **metrik** (gerçek mi?) → **correlation ID** (hangi istek?) → **minimal repro** (en küçük tekrar) → **kök neden** → **regresyon testi**.
 - Metrik sorunun *varlığını ve yaygınlığını* kanıtlar; "bana öyle geliyor"u sayıya çevirir.
 - Correlation ID, dağınık log satırlarını tek isteğin hikâyesinde birleştirir.

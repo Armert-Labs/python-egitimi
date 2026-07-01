@@ -8,22 +8,22 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede bu track'in **gerçek-zamanlı** derslerini tek bir sistemde birleştireceğiz: **ölçekli WebSocket** (birden çok worker, pub/sub ile köprü), **cache invalidation** (kim çevrimiçi bilgisini önbellekte tutup değişince temizleme) ve **dağıtık rate limiting** (her kullanıcının saniyede atabileceği mesajı token-bucket ile sınırlama). Sonuçta: bir kullanıcı mesaj yazar → **rate limit kapısından** geçer → **pub/sub** ile tüm worker'lara dağılır → her worker mesajı kendi bağlantılarına yazar; biri odaya katılınca/ayrılınca **presence önbelleği geçersizleştirilir**.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Telsizli AVM güvenliği + turnike + ziyaretçi defteri:** Her katın güvenlikçisi (worker) yalnızca kendi katındaki ziyaretçileri tanır. Biri anons yapmak isteyince önce **turnikeden** geçer — dakikada en fazla şu kadar anons (rate limit token-bucket). Geçen anons ortak **telsiz kanalına** verilir (pub/sub), tüm güvenlikçiler duyar ve kendi katındakilere iletir. Girişteki **ziyaretçi defteri** (presence cache) "şu an kimler içeride" sorusuna hızlı cevap verir; biri girip çıkınca defter güncellenmezse yanlış bilgi verir — bu yüzden her giriş/çıkışta o satır **silinir/tazelenir** (cache invalidation).
 </Callout>
 
-## 🗺️ Plan (parçalar)
+## Plan (parçalar)
 1. **Rate limit kapısı:** Her kullanıcı için bir token-bucket; saniyede en fazla N mesaj. Atomik düşürme (decrement) ile yarış (race) önlenir.
 2. **Pub/sub yayını:** Mesaj önce ortak kanala publish edilir; her worker subscribe'tır ve mesajı yalnızca **kendi yerel** bağlantılarına dağıtır.
 3. **Presence önbelleği + invalidation:** "Odada kimler var" sorgusu önbellekten döner; katılma/ayrılma o odanın önbelleğini **siler** (write sırasında invalidate).
 4. **Pro Mod:** FastAPI + Redis ile gerçek sürüm (WebSocket + pub/sub + Redis rate limit).
 
-## 🧩 Parça 1: Rate limit kapısı (token-bucket)
+## Parça 1: Rate limit kapısı (token-bucket)
 Her mesaj göndermeden önce kullanıcının "kovasında" jeton olmalı. Kova zamanla **dolum hızı** (refill rate) kadar dolar, üst sınırı **kapasite**dir. Bu kod tarayıcıda **çalışır**:
 
 <PyCell code={`# Token-bucket: kullanici saniyede en fazla "dolum_hizi" mesaj atabilir,
@@ -58,7 +58,7 @@ for i in range(3):
 
 İlk 3 mesaj kovadaki başlangıç jetonuyla geçer, 4-5 reddedilir. 2 saniye sonra kova ~2 jeton dolduğu için yeniden mesaj atılabilir. Gerçek dağıtık sistemde bu düşürme işlemi **Redis'te atomik** (Lua script / `INCR`) yapılır ki iki worker aynı anda jeton sayısını bozmasın.
 
-## 🧩 Parça 2: Pub/sub ile çoklu worker yayını
+## Parça 2: Pub/sub ile çoklu worker yayını
 Mesaj rate limit'ten geçtiyse tek worker'a değil, **tüm** worker'lara ulaşmalı. Her worker yalnızca kendi bağlantılarını bilir; köprü pub/sub'tır. Bu kod tarayıcıda **çalışır**:
 
 <PyCell code={`# Her worker YALNIZCA kendine bagli kullanicilari bilir (yerel defter)
@@ -84,7 +84,7 @@ for kayit in yayinla("genel", "ayse", "Merhaba!"):
 
 `ayse` worker-A'da, `can` worker-B'de olmasına rağmen mesajı alır — çünkü mesaj ortak kanaldan geçti. Pub/sub olmadan `can` hiçbir şey görmezdi.
 
-## 🧩 Parça 3: Presence önbelleği ve invalidation
+## Parça 3: Presence önbelleği ve invalidation
 "Bu odada kimler çevrimiçi?" sorgusu her mesajda DB'ye gitmesin diye önbelleğe alınır. Ama biri katılıp ayrılınca önbellek **bayatlar**; çözüm: yazma anında o odanın önbelleğini silmek. Bu kod tarayıcıda **çalışır**:
 
 <PyCell code={`# "Gercek kaynak": odadaki uyeler (DB yerine bellek sozlugu)
@@ -116,7 +116,7 @@ print("DB okuma sayisi:", db_okuma)   # 2 (katilim arasinda yeniden okundu)`} />
 
 Eğer `katil`/`ayril` önbelleği silmeseydi, üçüncü sorgu hâlâ eski listeyi (can'sız) döndürürdü — kullanıcılar "yeni gireni göremiyorum" derdi. Bu, cache invalidation dersinin **write-time invalidation** kalıbıdır.
 
-## 🧩 Parça 4: Gerçek (Pro Mod) sürüm — FastAPI + Redis
+## Parça 4: Gerçek (Pro Mod) sürüm — FastAPI + Redis
 Yerelde gerçek sistem WebSocket, Redis pub/sub ve Redis rate limit ister (tarayıcıda **çalışmaz**, iskelet):
 
 ```python
@@ -181,7 +181,7 @@ uvicorn app:app --workers 4
 İki tarayıcı sekmesi aç; yük dengeleyicide WebSocket için **sticky session** açık olsun (nginx `ip_hash`). Bir sekmeden gönderdiğin mesajın, farklı worker'a düşen öbür sekmede görünmesi pub/sub'ı kanıtlar. Aynı kullanıcıyla çok hızlı mesaj atıp rate limit reddini gözlemle.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="39-ileri-backend/proje-realtime-chat/ex1"
@@ -192,7 +192,7 @@ uvicorn app:app --workers 4
   solution={`oda_uyeleri = ["ayse", "veli", "can"]\ngonderen = "veli"\nalicilar = [u for u in oda_uyeleri if u != gonderen]`}
 />
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Her mesaj önce **rate limit kapısından** geçiyor (token-bucket); reddedilen mesaj kullanıcıya bildiriliyor.
 - [ ] Rate limit düşürme **atomik** (Redis `INCR`/Lua) — iki worker sayacı bozamaz.
 - [ ] Mesaj doğrudan yerele yazılmıyor; önce **pub/sub kanalına** publish ediliyor.
@@ -205,7 +205,7 @@ uvicorn app:app --workers 4
 **Mekatronik bağlantısı:** Bu ölçekli gerçek-zamanlı sistem, bir **robot filosu telemetri ve komut merkezine** doğrudan çevrilir — aslında ROS'un (Robot Operating System) topic/pub-sub mimarisinin bulut ölçeğindeki halidir. "Oda"lar burada **topic**'lerdir (`/filo/agv-3/telemetri`); her robot bir worker'a bağlıdır ve bir robotun yayınladığı konum/durum mesajının *tüm* izleyen panolara (farklı worker'lara bağlı operatörler) ulaşması için **pub/sub köprüsü** şarttır — tek worker'ın belleğine güvenirsen başka worker'daki operatör robotu "kaybolmuş" görür. **Rate limiting/token-bucket** telemetri seli için hayatidir: yüzlerce robot saniyede yüzlerce mesaj yayarsa merkez boğulur; her robotun yayın hızını kovayla sınırlamak (burst'e izin, ortalamayı sabitle) hem ağı hem işlemciyi korur ve düşürme işlemi **atomik** olmalı ki iki worker sayacı bozup limiti sızdırmasın. **Presence cache + invalidation** ise "şu an hangi robotlar çevrimiçi/görev başında" tablosudur: bir robot bağlanınca/kopunca (telsiz gölgesi) bu önbellek geçersizleştirilmezse operatör *ölü* bir robota komut yollamaya çalışır — güvenlik açısından kabul edilemez, o yüzden katılma/ayrılmada satır anında silinir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Gerçek-zamanlı chat üç dersi birleştirir: **ölçekli WebSocket/pub-sub**, **cache invalidation**, **dağıtık rate limiting**.
 - **Token-bucket** her kullanıcıyı sınırlar; burst'e izin verir ama dolum hızını aşmaya izin vermez — düşürme atomik olmalı.
 - Mesaj **pub/sub** ile tüm worker'lara dağılır; her worker yalnızca kendi yerel bağlantılarına yazar.

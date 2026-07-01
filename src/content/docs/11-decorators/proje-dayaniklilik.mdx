@@ -10,10 +10,10 @@ import Exercise from '../../../components/Exercise.astro';
 
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede, kararsız işlemleri güvene alan yeniden kullanılabilir bir **dayanıklılık (resilience) araç kutusu** yazacaksın: yeniden deneyen **retry**, sonuçları saklayan **cache**, çağrı sayısını sınırlayan **rate-limit** ve süre ölçen **timing**. Sonra bunları **stacking** ile üst üste koyup tek bir fonksiyonu hem önbellekli hem dayanıklı hâle getireceksin. Buradaki her parça önceki derslerden tanıdığın kalıpların bir araya gelmesidir.
 
-## 🗺️ Plan
+## Plan
 Dört decorator + bir birleşik örnek:
 
 1. **`retry(kez)`** — hata fırlatırsa belirtilen kez kadar tekrar dener (gerçek hayatta her turda beklemeyi `kat` ile büyütür — backoff).
@@ -22,13 +22,13 @@ Dört decorator + bir birleşik örnek:
 4. **`timing`** — çalışma süresini ölçer (tarayıcıda `time.perf_counter` güvenli).
 5. **Birleştirme** — hepsini doğru sırayla stack'leyip davranışı gözlemleme.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Bir kalenin savunma katmanları:** Düşman (hata) gelince kalenin tek bir duvarı yoktur; üst üste **katmanlar** vardır. En dışta hız sınırı (rate-limit: "saatte şu kadar saldırı"), sonra hafıza (cache: "bu saldırıyı zaten gördüm, cevabı hazır"), en içte yeniden deneme (retry: "ok geçmediyse tekrar at"). Her katman ayrı bir görev yapar; **stacking** ile bunları üst üste dizersin. Doğru sıralama, kalenin verimini belirler — cache'i retry'ın dışına koyarsan, başarılı sonuç bir kez bulunduktan sonra retry hiç tetiklenmez.
 </Callout>
 
-## 🧩 Parçalar
+## Parçalar
 
 ### Parça 1 — retry
 Bir döngüde fonksiyonu çağırır; hata olursa son denemeye kadar tekrar dener, son denemede de olmazsa hatayı yukarı iletir.
@@ -42,7 +42,7 @@ Bir sayaç (closure ya da örnek durumu) tutar; her çağrıda artırır, sını
 ### Parça 4 — timing
 `time.perf_counter()` ile başlangıç/bitiş alır, geçen süreyi (çok küçük olsa da) raporlar.
 
-## ▶️ Tam Kod
+## Tam Kod
 
 <PyCell code={`from functools import wraps
 import time
@@ -117,7 +117,7 @@ print("1. çağrı:", agir_hesap(5))    # retry devreye girer, sonra cache'lenir
 print("2. çağrı:", agir_hesap(5))    # cache'ten gelir, hesap yok
 print("3. çağrı:", agir_hesap(7))    # yeni argüman, taze hesap`} />
 
-## 🔬 Nasıl Çalışıyor
+## Nasıl Çalışıyor
 1. **Stacking çözümü:** `@timing @cache @retry(3) def agir_hesap` = `timing(cache(retry(3)(agir_hesap)))`. Yani en içte retry, ortada cache, en dışta timing var.
 2. **1. çağrı `agir_hesap(5)`:** timing zamanı başlatır → cache'te 5 yok → retry'a gider. İlk deneme `RuntimeError` verir (`sayac=1`), retry 2. denemeye geçer (`sayac=2`), 25 döner. Cache 25'i `(5,)` anahtarıyla saklar. timing süreyi basar.
 3. **2. çağrı `agir_hesap(5)`:** timing başlar → cache'te `(5,)` **var** → `[cache] (5,) -> defterden` basılır, 25 döner. retry ve gerçek hesap **hiç çalışmaz**. Bu, cache'i retry'ın **dışına** koymanın faydasıdır.
@@ -131,7 +131,7 @@ Bu sıralamayı bir "sorumluluk merdiveni" olarak düşün, içten dışa:
 
 Kenar durum: `cache` yalnızca `*a` (konumsal argümanlar) üzerinden anahtar üretir; `**k` (anahtar kelimeli argümanlar) bu basit sürümde cache anahtarına girmez. Gerçek `lru_cache` her ikisini de dikkate alır. Ayrıca cache anahtarının `tuple` olması, argümanların **hashlenebilir** olmasını gerektirir — `list`/`dict` argümanla bu sade cache patlar. Bunlar, "neden kendi cache'imi değil de `functools.lru_cache`'i kullanmalıyım?" sorusunun cevabıdır.
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Dört decorator da `@wraps(fonk)` kullanıyor.
 - [ ] `retry` son deneme de başarısızsa hatayı `raise` ile iletiyor (yutmuyor).
 - [ ] `cache` argümanları (`a` tuple) anahtar yapıyor ve tekrar eden çağrıda hesaplamıyor.
@@ -151,7 +151,7 @@ Kenar durum: `cache` yalnızca `*a` (konumsal argümanlar) üzerinden anahtar ü
 **Mekatronik bağlantısı:** Bu araç kutusu, bir telemetri/sensör toplama hattının tam kalbidir. Bir aracın CAN veya seri hattından gelen ölçümleri okurken hat anlık kopabilir: **retry** geçici okuma hatalarında yeniden dener, **cache** aynı register/adresin kısa süre içinde tekrar sorgulanmasında pahalı bir bus turunu atlar, **rate_limit** yavaş bir sürücüyü komut seliyle boğmanı önler, **timing** ise her okumanın gecikmesini ölçüp döngü bütçesini aştığında seni uyarır. Sıralama burada da kritik ve tam olarak dersteki gibi: en içte gerçek bus okuması (retry), onu saran hatırlama (cache), en dışta gözlem (timing). Uyarı: gerçek gömülü sistemde retry'ı yalnızca **geçici** hat hatalarına uygula — bir sensörün fiziksel arızasını sonsuz tekrar denemek gerçek-zaman döngünü kilitler; birkaç denemeden sonra fail-safe'e düşmelisin. Tarayıcıda gerçek backoff/rate-limit `time.sleep` gerektirdiği için yukarıdaki Pro Mod komutlarıyla kendi makinende dene.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Dayanıklılık araç kutusu = **retry + cache + rate_limit + timing**, hepsi bağımsız, yeniden kullanılabilir decorator'lar.
 - Her biri tek bir cross-cutting concern'i (yeniden deneme, önbellek, sınır, ölçüm) ana mantıktan ayırır.
 - **Stacking** ile birleştirilir; sıra kritiktir: retry en iç, cache ortada, timing/log en dış.

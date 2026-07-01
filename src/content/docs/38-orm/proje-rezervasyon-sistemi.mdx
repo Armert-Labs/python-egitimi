@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede Transaction/İzolasyon, DB Idempotency, SQLAlchemy 2.0 Derin ve Async SQLAlchemy derslerini **birleştirip** gerçek bir **eşzamanlı rezervasyon/stok sistemi** kuracaksın. İki zor problemi aynı anda çözeceksin: **oversell yok** (kapasiteden fazla satış olmaması — race condition'sız) ve **idempotent yazma** (kullanıcı "rezerve et"e iki kez bassa da tek rezervasyon). En son aynı mantığın **SQLAlchemy** ve **async** versiyonlarını göreceksin.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Konser gişesi, son 2 bilet:** Aynı anda yüzlerce kişi "son 2 bilet"e saldırıyor. Kötü gişe iki sorun yaşar: (1) iki kişi aynı anda "2 bilet var" görüp ikisi de alır → **3 bilet satılır** (oversell). (2) İnternet kopunca kullanıcı iki kez tıklar → **çift ücret**. İyi gişe stok düşmeyi **tek hamlede** yapar ("bilet varsa düş") ve her tıklamaya bir **fiş numarası** verip "bu numarayı gördüm mü?" diye bakar. Kararı **gişenin defteri** (veritabanı) verir — uygulamanın "sanırım vardı" tahminine güvenmeyiz.
 </Callout>
 
-## 📋 Plan
+## Plan
 1. **Veri modeli:** `etkinlik` (kapasite, satilan) ve `rezervasyon` (idem_key UNIQUE, durum).
 2. **Atomik stok:** Oversell'i `UPDATE ... SET satilan = satilan + 1 WHERE satilan < kapasite` ile engelle.
 3. **Idempotent yazma:** `idem_key` UNIQUE + tek transaction; retry aynı sonucu döner, çift düşmez.
@@ -28,7 +28,7 @@ Bu projede Transaction/İzolasyon, DB Idempotency, SQLAlchemy 2.0 Derin ve Async
 
 **Üçüncü ayak — atomiklik (tek transaction).** Rezervasyon kaydı ile stok düşme **aynı** transaction'da olmalı: ya ikisi de olur ya hiçbiri. Aksi hâlde stok düşer ama rezervasyon kaydı yazılamazsa, koltuk "satıldı" görünür ama kime ait olduğu belirsiz kalır (hayalet rezervasyon). Yani bu proje aslında track'in üç kavramını (atomik yazma + idempotency + transaction sınırı) tek bir akışta birleştiren bir sentezdir.
 
-## 🧩 Parça 1 — Veri Modeli
+## Parça 1 — Veri Modeli
 
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
@@ -45,7 +45,7 @@ conn.commit()
 print("Etkinlik 1 -> kapasite:", cur.execute("SELECT kapasite FROM etkinlik WHERE id=1").fetchone()[0])
 print("Rezervasyon tablosu hazir (idem_key UNIQUE).")`} />
 
-## 🧩 Parça 2 — Atomik Stok: Oversell'i Engelle
+## Parça 2 — Atomik Stok: Oversell'i Engelle
 
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
@@ -67,7 +67,7 @@ print("satilan (asla 2'yi gecmez):",
       cur.execute("SELECT satilan FROM etkinlik WHERE id=1").fetchone()[0])
 cur.close(); conn.close()`} />
 
-## 🧩 Parça 3 — Idempotent Rezervasyon (Atomik Stok + Tek Transaction)
+## Parça 3 — Idempotent Rezervasyon (Atomik Stok + Tek Transaction)
 
 Şimdi ikisini birleştiriyoruz: idempotency key kontrolü **ve** atomik stok düşme **ve** hepsi **tek transaction**'da (ya rezervasyon + stok birlikte olur, ya hiçbiri).
 
@@ -106,7 +106,7 @@ print("A k-1 retry:", rezerve_et("k-1", 1))   # ONAYLANDI (idempotent, cift dusm
 print("satilan    :", cur.execute("SELECT satilan FROM etkinlik WHERE id=1").fetchone()[0], "(max 2)")
 cur.close(); conn.close()`} />
 
-## 🧩 Parça 4 — SQLAlchemy 2.0 Versiyonu (statik)
+## Parça 4 — SQLAlchemy 2.0 Versiyonu (statik)
 
 Aynı mantık SQLAlchemy 2.0 ile; PostgreSQL'in `ON CONFLICT DO NOTHING`'i idempotency'yi **veritabanına** zorlar. Bu kod gerçek bir PostgreSQL ister, **tarayıcıda çalışmaz**:
 
@@ -137,7 +137,7 @@ def rezerve_et(idem_key, etkinlik_id):
         return durum
 ```
 
-## 🧩 Parça 5 — Async Versiyonu (yüksek throughput, statik)
+## Parça 5 — Async Versiyonu (yüksek throughput, statik)
 
 Yüksek eşzamanlılıkta (binlerce istek) aynı akışı `AsyncSession` ile yaparsın; worker stok beklerken başka istekleri işler:
 
@@ -174,14 +174,14 @@ uv pip install "sqlalchemy[asyncio]" asyncpg
 Çok yoğun çekişmede (aynı koltuğa onlarca istek) ya **pessimistic lock** (`SELECT ... FOR UPDATE`) ile satırı kilitle, ya **atomik UPDATE**'te kal (kilit kısa, en hızlısı genelde budur). `SERIALIZABLE` izolasyon kullanırsan **serialization failure** alabilirsin — bunu yakalayıp **yeniden dene** (retry). Idempotency key'i **istemci** üretmeli ve retry'larda **aynı** kalmalı.
 </Callout>
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Oversell'i `UPDATE ... WHERE satilan < kapasite` ile, tek atomik ifadeyle engelliyorsun (read-modify-write değil).
 - [ ] `idem_key` `UNIQUE`; idempotency kararını **veritabanı** veriyor (`ON CONFLICT`/`IntegrityError`).
 - [ ] Rezervasyon kaydı + stok düşme **aynı** transaction'da (ya ikisi ya hiçbiri).
 - [ ] Retry (aynı `idem_key`) çift düşürmüyor, eski sonucu döndürüyor.
 - [ ] Async versiyonda tüm I/O `await`'li ve `ON CONFLICT` ile idempotent.
 
-## ✏️ Alıştırma — Idempotent + Oversell'siz Çekirdek
+## Alıştırma — Idempotent + Oversell'siz Çekirdek
 
 <Exercise
   id="38-orm/proje-rezervasyon-sistemi/ex1"
@@ -196,7 +196,7 @@ uv pip install "sqlalchemy[asyncio]" asyncpg
 **Mekatronik bağlantısı:** Bu rezervasyon sistemi, bir otomatik depoda **paylaşılan kaynak tahsisini** birebir modeller. `etkinlik/kapasite` yerine "şarj istasyonu / yuva sayısı", `rezervasyon` yerine "AGV görev talebi" koy. Yüzlerce AGV aynı anda sınırlı şarj yuvasına ya da tek bir daraltılmış koridor geçiş hakkına saldırır — dijital oversell'in fiziksel karşılığı **çarpışma** ya da kaynak çakışmasıdır. Oversell'i tam bu dersteki atomik ifadeyle engellersin: `UPDATE istasyon SET dolu = dolu + 1 WHERE id = ? AND dolu < yuva` — iki AGV aynı anda gelse bile yuvayı **tek** robot kapar, `rowcount = 0` dönen "dolu, başka istasyon dene" der. İdempotency de kritik: kablosuz ağ komutu düşürüp AGV "yuva rezerve et"i iki kez gönderirse, `idem_key UNIQUE` sayesinde robot iki yuva işgal etmez. Görev kaydı + yuva düşme **tek transaction**'da olmalı ki ortada hata olursa yuva serbest kalsın (yoksa hiç gelmeyen robota yuva asılı kalır — deadlock/starvation). Çok yoğun çekişmede (aynı koridora onlarca robot) ya atomik `UPDATE`'te kal (kilit kısa, en hızlısı), ya `SELECT ... FOR UPDATE` ile satırı kilitle; `SERIALIZABLE` kullanırsan serialization failure'ı yakalayıp **yeniden dene**. Yüksek istek hacminde (binlerce AGV) `AsyncSession` ile tek worker, bir tahsis DB yanıtını beklerken başka robotların taleplerini işler.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Oversell'i** atomik `UPDATE ... SET satilan = satilan + 1 WHERE satilan < kapasite` ile engelle (read-modify-write yarışını çöz)
 - **Idempotency'yi** `idem_key UNIQUE` + `ON CONFLICT DO NOTHING`/`IntegrityError` ile **veritabanına** zorla
 - Rezervasyon kaydı + stok düşme **tek transaction**'da → ya ikisi ya hiçbiri (atomiklik)

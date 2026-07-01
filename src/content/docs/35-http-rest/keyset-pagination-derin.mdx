@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 "Pagination ve Kimlik Doğrulama" dersinde offset ve cursor'ı tanıdın. Burada **gerçek ölçekte** ne olduğuna ineceğiz: neden offset pagination 100.000'inci sayfada **çöker** (deep-pagination collapse), veritabanının `OFFSET 100000`'da neden ilk 100.000 kaydı **sayıp atmak** zorunda kaldığı (O(offset) maliyet), ve keyset/cursor'ın bunu nasıl **sabit maliyetle** çözdüğü. Ayrıca **kompozit cursor** (sıralama anahtarı tekil değilse eşitlik bozucu) ve **sıralama kararlılığı** (araya kayıt girince satır atlamamak/tekrarlamamak) — gerçek ölçek bug'ları.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kalın sözlükte kelime aramak:** "1000. sayfayı aç" demek için sözlüğün başından **991 sayfa tek tek sayarak** ilerlersen, sayfa numarası büyüdükçe iş katlanır — bu **offset**'tir. Oysa kelimenin baş harfini bilirsen (örn. "S" bölümü) doğrudan oraya **parmağını atarsın**, kaç sayfa olduğu önemli değil — bu **keyset/cursor**'dır. "Neyden sonra?" diye sorarsın, "kaçıncı?" diye değil. Ama bir incelik var: sözlükte aynı kelime birden çok geçiyorsa (eş sesliler), "S'den sonrası"nı söylerken **hangi S** olduğunu da belirtmen gerekir — işte **kompozit cursor** budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 
 ### Offset'in çöküşü
 `OFFSET 100000 LIMIT 20` veritabanına "ilk 100.000 satırı **üret, say ve at**, sonra 20 tanesini ver" der. İş, offset ile **doğru orantılı** büyür — O(offset). 1. sayfa anında gelir; 5000. sayfa veritabanını dize getirir. Buna **deep-pagination collapse** denir.
@@ -51,7 +51,7 @@ Keyset doğal olarak **tek yönlüdür** ("son gördüğümden sonrası"). Geri 
 ### "Toplam kaç kayıt?" de pahalıdır
 Offset arayüzlerinin sevdiği "sayfa 7 / 340" göstergesi gizli bir maliyet taşır: toplam sayıyı bulmak için `COUNT(*)` çoğu zaman tüm tabloyu taramak demektir — derin veride bu da çöker. Keyset dünyasında bu yüzden "toplam sayfa" göstermek yerine yalnızca "daha var mı?" (`has_next`) bilgisi verilir. Sonsuz kaydırmanın "toplam" göstermemesi bir eksiklik değil, bilinçli bir ölçek kararıdır.
 
-## 📄 Statik Örnek (SQL: offset vs keyset)
+## Statik Örnek (SQL: offset vs keyset)
 
 ```sql
 -- OFFSET: derin sayfada ilk 100000 satiri uretip atar (yavas)
@@ -66,7 +66,7 @@ ORDER BY olusturma, id
 LIMIT 20;
 ```
 
-## 🔬 Canlı Örnek (offset işi derinlikle büyür, keyset sabit)
+## Canlı Örnek (offset işi derinlikle büyür, keyset sabit)
 İki yöntemin "kaç kayıt dokunduğunu" saf Python'la sayalım; tarayıcıda **çalışır**:
 
 <PyCell code={`def offset_is(offset, limit):
@@ -84,7 +84,7 @@ for sayfa in [1, 10, 100, 5000]:
 
 Offset'in dokunduğu kayıt sayısı sayfa derinleştikçe **patlar** (5000. sayfada ~100.000), keyset ise hep **20**'de kalır. Gerçek bir veritabanında bu fark, milisaniyeler ile dakikalar arasındaki farktır.
 
-## 🔬 Adım adım (kompozit cursor — eşitlik bozucu)
+## Adım adım (kompozit cursor — eşitlik bozucu)
 Tekil olmayan bir sıralama anahtarında kayıt atlamadan/tekrarlamadan ilerleyelim:
 
 <PyCell code={`# (deger, id)'ye gore SIRALI kayitlar. 'deger' tekil DEGIL (20 uc kez var).
@@ -110,7 +110,7 @@ print("Sayfa 2:", s2)                 # [(20,4),(20,5),(30,6)]
 
 Buradaki sihir Python'un **tuple karşılaştırmasıdır** ve tam olarak SQL'deki satır (row) karşılaştırmasına karşılık gelir: `(20, 4) > (20, 3)` ilkin ilk elemanları (`20 == 20`) eşit görür, **sonra** ikinci elemana (`4 > 3`) bakar — sözlük sırası (lexicographic) mantığı. İşte "eşitlik bozucu" (tiebreaker) budur: birincil anahtar eşit olduğunda ikincil anahtar (tekil `id`) kararı verir. Neden `id` seçilir? Çünkü **tekil** ve **hiç değişmez** olmalı — iki kaydın aynı `(deger, id)` çiftini paylaşması imkânsızdır, dolayısıyla sınır her zaman **kesin** çizilir. Kenar durumu: başlangıç için `(-1, -1)` kullandık çünkü tüm gerçek kayıtlardan küçük olması gerekiyor; gerçekte `deger` negatif olabiliyorsa `None` ya da `float('-inf')` benzeri bir "en küçük" sentinel kullanılır. Test satırlarına da dikkat: `keyset_sayfa(k, 10, 1, 2) == [(10,2),(20,3)]` — `(10,1)`'den başlayıp önce **aynı değerdeki** `(10,2)`'yi, sonra bir sonraki değere geçer; işte kompozit anahtarın "aynı değer grubunu bölebilme" yeteneği.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Tekil olmayan sütunda eşitlik bozucusuz keyset:** Sadece `WHERE olusturma > son_tarih` ile ilerlemek, aynı `olusturma` değerine sahip kayıtlarda satır **atlar veya tekrarlar**. Sıralama anahtarına her zaman **tekil bir eşitlik bozucu** (genelde `id`) ekle ve karşılaştırmayı kompozit yap: `(olusturma, id) > (son_tarih, son_id)`.
@@ -120,7 +120,7 @@ Buradaki sihir Python'un **tuple karşılaştırmasıdır** ve tam olarak SQL'de
 **Derin sayfalama için offset + ham id'li cursor:** Sonsuz kaydırma veya büyük dışa aktarmada offset kullanmak veritabanını çökertir; ayrıca cursor'a **ham `id`** koymak bilgi sızdırır ve sıralama değişince eski cursor'ları kırar. Derin akışta **keyset** kullan ve cursor'ı **opak** (base64) tut.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="35-http-rest/keyset-pagination-derin/ex1"
@@ -135,7 +135,7 @@ Buradaki sihir Python'un **tuple karşılaştırmasıdır** ve tam olarak SQL'de
 **Mekatronik bağlantısı:** Bir cihazın veritabanında milyonlarca satırlık zaman serisi telemetri (her tick'te birçok sensörün ölçümü) biriktiğini ve bunu dışa aktardığını düşün. İşte tam da bu dersin kompozit cursor'ı burada zorunludur: aynı **zaman damgası** altında birden çok kayıt olur — 100 Hz örneklenen bir sistemde IMU, enkoder ve sıcaklık aynı `t` anına yazılır. Yalnızca `WHERE olusturma > son_zaman` ile ilerlersen, o eşit-zamanlı ölçümlerin bir kısmını **atlar** ya da **tekrarlarsın** — dışa aktarılan veride sessiz delikler ya da yinelenen satırlar oluşur, ki bir kontrol/analiz sisteminde bu felakettir. Çözüm dersteki `(olusturma, id)` kompozit anahtarıdır: eşit zaman damgalarını tekil `id` bozar, hiçbir örnek kaçmaz. Offset'in derin sayfada çökmesi de gömülü bağlamda kritiktir: sınırlı işlem gücüne sahip bir kenar cihazının veritabanı, `OFFSET 900000`'ı taramaya kalkarsa dakikalarca kilitlenir; keyset ise index'e atlayıp sabit maliyetle akıtır. Sürekli büyüyen, eş-zamanlı örnekli sensör akışlarını güvenle dışa aktarmanın tek doğru yolu kararlı keyset'tir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Offset çöküşü:** `OFFSET n` ilk n kaydı sayıp atar — maliyet O(offset), derin sayfada çöker.
 - **Keyset sabit:** `WHERE anahtar > son ORDER BY anahtar LIMIT k` index'e atlar; maliyet derinlikten **bağımsız**.
 - **Kompozit cursor:** sıralama anahtarı tekil değilse `(sütun, id)` kullan; tuple karşılaştırması eşitliği bozar — satır atlamaz/tekrarlamaz.

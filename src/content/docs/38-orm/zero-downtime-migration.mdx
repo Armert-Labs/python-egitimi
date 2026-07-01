@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Migration dersinde **expand-contract**'ı kavramsal öğrendin; burada onu **gerçek deploy akışına** bağlayacaksın: bir şema değişimini uygulamayı **hiç durdurmadan** (zero-downtime), rolling deploy (sunucuları teker teker yenileme) sırasında yapmak. Üç somut tuzağı çözeceğiz: **`CREATE INDEX CONCURRENTLY`** (tabloyu kilitlemeden index), **`NOT NULL` ekleme sırası** (büyük tabloyu kilitlemeden), ve Alembic **autogenerate**'in **göremedikleri**.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Köprüyü trafiğe kapatmadan genişletmek:** Şehrin tek köprüsünü genişleteceksin ama trafiği **durduramazsın**. Önce eski şeritlerin **yanına** yeni şerit eklersin (kimse fark etmez), sonra arabaları yavaşça yeni şeride yönlendirirsin, en son boşalan eski şeridi sökersin. Hiçbir an köprü kapanmaz. Zero-downtime migration budur: her adım, o sırada çalışan **hem eski hem yeni** kod için güvenli olmalı — çünkü rolling deploy'da bir süre **ikisi aynı anda** trafik alır.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Anahtar kural:** Rolling deploy'da bir an için **eski kod** ve **yeni kod** birlikte çalışır. O yüzden bir migration, **ikisinin de** ihtiyaç duyduğu şemayı bozmamalı. Bu yüzden değişimi adımlara böleriz:
 
 - **Expand (genişlet)** migration'ı **kod deploy'undan ÖNCE** çalışır: yeni sütun/tablo eklenir (nullable), eskisi durur. Eski kod hiç etkilenmez.
@@ -35,7 +35,7 @@ Migration dersinde **expand-contract**'ı kavramsal öğrendin; burada onu **ger
 
 **Neden `NOT NULL` dört adım?** Tek `ALTER ... SET NOT NULL` tüm tabloyu tarayıp her satırın dolu olduğunu doğrular (uzun kilit). Bunun yerine: **(1)** nullable ekle (anlık), **(2)** batch backfill (kilitsiz, parça parça), **(3a)** `CHECK (... IS NOT NULL) NOT VALID` — bu kısıt yeni satırlara **hemen** uygulanır ama eskiyi taramaz (kısa kilit), **(3b)** `VALIDATE CONSTRAINT` eskiyi **ağır kilit almadan** tarar, **(4)** artık PostgreSQL 12+ geçerli bir `CHECK` varsa `SET NOT NULL`'ı **taramadan** kabul eder (anlık). Uzun taramayı kilitsiz `VALIDATE`'e devretmiş olursun.
 
-## 📄 Komut Örneği — CONCURRENTLY ve NOT NULL sırası (statik)
+## Komut Örneği — CONCURRENTLY ve NOT NULL sırası (statik)
 
 PostgreSQL DDL'i ve Alembic terminal aracıdır; **tarayıcıda çalışmaz**. Doğru sıralama:
 
@@ -71,7 +71,7 @@ uv pip install alembic
 Migration'ı **kod ile aynı deploy'a koyma**. Pipeline sırası: **(1)** expand migration job → **(2)** yeni kod rolling deploy → **(3)** backfill job → **(4)** contract migration job (sonraki release'te). Her migration'ı önce bir **staging** veritabanı kopyasında çalıştırıp süreyi ölç; uzun süren `ALTER`'ı `lock_timeout` ile sınırla ki bir kilit tüm trafiği boğmasın.
 </Callout>
 
-## 🔬 Adım adım — deploy güvenliğini saf Python'la doğrula
+## Adım adım — deploy güvenliğini saf Python'la doğrula
 Bir adım "güvenli" ise, o an çalışan **hem eski hem yeni** kodun ihtiyaç duyduğu sütunlar şemada **vardır**. Tek-adım rename'in neden çökerttiğini, expand-contract'ın neden çökertmediğini canlandıralım:
 
 <PyCell code={`def guvenli_mi(sema, eski_ihtiyac, yeni_ihtiyac):
@@ -95,7 +95,7 @@ print("3) contract            :", guvenli_mi(sema, eski_ihtiyac, yeni_ihtiyac)) 
 
 Bu emülasyonun anlattığı tek şey aslında **rolling deploy'un altın kuralıdır**: bir an için eski ve yeni kod **birlikte** trafik alır, bu yüzden şema **ikisinin de** ihtiyacını aynı anda karşılamalı — kod matematiksel olarak `eski_ihtiyac ⊆ sema AND yeni_ihtiyac ⊆ sema`. Tek adımda rename (`eski_ad` → `tam_ad`) bu koşulu bozar: yeni sütun eklendiği an eski kod hâlâ `eski_ad`'ı arar, `eski_ad ⊆ sema` yanlış olur → eski sunucular patlar. Expand-contract koşulu her adımda korur: **expand**'de her iki sütun da vardır (kesişim tam), geçiş tamamlanınca **contract**'ta artık kimse eskisini istemez, güvenle kaldırılır. Migration sırasının (`expand kod öncesi, contract kod sonrası`) tek gerekçesi bu küme koşulunu hiçbir anda ihlal etmemektir.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Autogenerate'e körü körüne güvenmek:** `alembic revision --autogenerate` her şeyi yakalamaz. Bir **sütun yeniden adlandırmayı** "eskisini DROP + yenisini ADD" olarak üretir → **veri kaybı!** Ayrıca server default değişimi, `CHECK` constraint, bazı tip değişimleri, view/trigger ve **veri taşıma** (data migration) algılanmaz. Üretilen dosyayı **her zaman elle gözden geçir**: rename için `op.alter_column(..., new_column_name=...)` yaz, veri taşımayı elle ekle, staging'de çalıştır.
@@ -105,7 +105,7 @@ Bu emülasyonun anlattığı tek şey aslında **rolling deploy'un altın kural�
 **Yıkıcı adımı kod deploy'undan önce çalıştırmak:** Eski sütunu kaldıran (contract) migration'ı, eski kod hâlâ ayaktayken çalıştırırsan eski sunucular **anında patlar**. Kural: **expand kod öncesi, contract kod sonrası**. Aynı şekilde `NOT NULL`'ı tek `ALTER`'da default'suz eklemek veya düz `CREATE INDEX` (CONCURRENTLY'siz) büyük tabloda **kilit fırtınası** yaratır — sırayı boz, parçala, kilitsiz varyantı kullan.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/zero-downtime-migration/ex1"
@@ -120,7 +120,7 @@ Bu emülasyonun anlattığı tek şey aslında **rolling deploy'un altın kural�
 **Mekatronik bağlantısı:** 7/24 üretim hattının telemetri veritabanı düşün — robotlar ve PLC'ler saniyede binlerce ölçüm yazıyor, hattı **durduramazsın**. `olcum` tablosuna hızlı sorgu için `(robot_id, t)` index'i eklemen gerekiyor. Düz `CREATE INDEX` bu dev tabloya ağır kilit alır ve index kurulana kadar (dakikalar) **ingest durur** — yani telemetri kör kalır, canlı dashboard boşalır, alarmlar kaçar. `CREATE INDEX CONCURRENTLY` ise kilitlemeden kurar; akış hiç kesilmez. Benzer şekilde her `olcum`'a `NOT NULL firmware_versiyon` eklemek istersen tek `ALTER` ile tüm tabloyu tarayıp kilitlemek yerine dört adımlı sırayı (nullable → batch backfill → `CHECK NOT VALID` + `VALIDATE` → `SET NOT NULL`) izlersin ki hat bir an bile durmasın. Deploy sırası da kritik: yeni firmware alanını **kod deploy'undan önce** (expand) ekle, saha cihazlarını rolling güncelle, eski kolonu **herkes geçtikten sonra** (contract) kaldır — çünkü bir süre eski ve yeni firmware toplayıcıları aynı veritabanına birlikte yazar. Her migration'ı önce bir **staging** kopyasında süre ölçerek dene; `lock_timeout` ile uzun bir `ALTER`'ın tüm hattı boğmasını engelle.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Zero-downtime: rolling deploy'da **eski + yeni kod birlikte** çalışır → her migration ikisi için de güvenli olmalı
 - **Expand migration kod deploy'undan ÖNCE**, **contract migration SONRA** çalışır
 - **`CREATE INDEX CONCURRENTLY`** tabloyu kilitlemez ama transaction dışında (autocommit) çalışır

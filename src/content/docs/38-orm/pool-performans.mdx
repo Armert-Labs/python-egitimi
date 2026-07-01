@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 İki kritik performans konusunu öğreneceksin: **connection pool** (bağlantı havuzu) boyutlandırması ve **N+1 sorgu** tuzağı. İkisi de ORM'i yavaşlatan en yaygın sebeplerdir; ikisinin de çözümü basittir.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Banka veznesi ve kuyruk:** Veritabanına her bağlanmak, bankada yeni bir vezne açmak gibi pahalıdır. Bu yüzden önceden birkaç **vezne** (bağlantı) açık tutarsın — bu açık veznelerin kümesi **connection pool**'dur. Müşteri (istek) gelir, boş vezneyi kullanır, işi bitince vezneyi kapatmaz, **havuza geri bırakır**. Az vezne açarsan kuyruk uzar (istekler bekler); çok açarsan banka (veritabanı) tıkanır. Doğru sayıyı bulmak iştir.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 
 ### Connection pool (bağlantı havuzu)
 Veritabanı bağlantısı **kurmak pahalıdır** (el sıkışma, kimlik doğrulama). **Pool**, hazır bağlantıları açık tutup yeniden kullanır. SQLAlchemy `create_engine`'de iki ana ayar:
@@ -34,7 +34,7 @@ Bir listedeki her öğe için **ayrı bir sorgu** atmak. Örneğin 100 kullanıc
 
 **Pool'un asıl işi — bağlantı kurmanın gizli maliyeti.** Yeni bir TCP bağlantısı + TLS el sıkışma + veritabanı kimlik doğrulama, sorgunun kendisinden **kat kat** pahalı olabilir (onlarca ms). Pool bunu bir kez ödeyip bağlantıyı yeniden kullanır. `pool_pre_ping=True` ise incedir: havuzdaki bir bağlantı, veritabanı tarafından (zaman aşımı, yeniden başlatma) sessizce kapatılmış olabilir; pre-ping onu kullanmadan önce "canlı mısın?" diye yoklar ve ölüyse tazeler — yoksa istek ölü bağlantıyla patlar.
 
-## 📄 Örnek (statik kod — çalıştırılamaz)
+## Örnek (statik kod — çalıştırılamaz)
 
 Pool ayarı `create_engine`'de yapılır (**tarayıcıda çalışmaz**):
 
@@ -78,7 +78,7 @@ uv pip install sqlalchemy
 Pool davranışını izlemek için `create_engine(..., echo_pool=True)` ekleyebilirsin; N+1'i yakalamak için `echo=True` ile üretilen SQL'i terminalde say. Aynı döngüde onlarca neredeyse aynı `SELECT` görüyorsan N+1 vardır.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 
 ### Pool boyutlandırma sezgisi
 1. Veritabanının `max_connections` sınırını öğren (örn. PostgreSQL varsayılanı ~100).
@@ -112,7 +112,7 @@ Bu aritmetik iki dersi netleştirir. **Pool tarafında** `(pool_size + max_overf
 
 **Pratik uyarı — havuz sadece yukarı değil aşağı da sınırlıdır.** Havuz **tükenirse** (tüm bağlantılar meşgul), yeni istekler `pool_timeout` süresince **bekler**, sonra hata alır. Bu yüzden bir isteği işlerken bağlantıyı gereğinden uzun tutmak (transaction içinde ağ çağrısı, yavaş dış API beklemek) tüm havuzu boğar — session'ı **kısa** tut, işi bitince bırak.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Pool'u sınırsız büyütmek:** "Daha çok bağlantı = daha hızlı" yanlıştır. Her worker'ın havuzu ayrı; `(pool_size+max_overflow)×worker` veritabanı sınırını aşarsa veritabanı bağlantıları reddeder ve uygulama çöker. Önce veritabanı sınırını hesapla, ona göre dağıt.
@@ -122,7 +122,7 @@ Bu aritmetik iki dersi netleştirir. **Pool tarafında** `(pool_size + max_overf
 **N+1'i görmezden gelmek:** Geliştirmede 10 kayıtla her şey hızlı görünür; üretimde 10.000 kayıtla aynı kod yüzlerce/binlerce sorgu atıp servisi dondurur. İlişkili veriye döngüde erişiyorsan `selectinload`/`joinedload` ile **önceden** yükle.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/pool-performans/ex1"
@@ -137,7 +137,7 @@ Bu aritmetik iki dersi netleştirir. **Pool tarafında** `(pool_size + max_overf
 **Mekatronik bağlantısı:** Bir filo telemetri ingest servisi düşün: 200 robot aynı anda veri akıtıyor, bir de dashboard sorguları var. Havuzu robot sayısı kadar (`pool_size=200`) açmak cazip gelir ama PostgreSQL varsayılan `max_connections ≈ 100`; üstelik 4 worker çalışıyorsa `200×4 = 800` bağlantı ister — veritabanı bağlantıları **reddeder** ve tüm ingest çöker. Doğru yaklaşım küçük havuz + hızlı bırakma: robotların çoğu zaman **bekliyor**, aktif sorgu anı kısa; `pool_size=10, max_overflow=10, worker=4` → tepe 80, sınırın altında. N+1 ise dashboard'da vurur: "her robotu çek, sonra her robotun son sensör okumasını ayrı sorgula" 200+ gidiş-dönüş demektir ve panel donar; `selectinload(Robot.sensor_loglari)` ile 2 sorguya inersin. Gömülü/kenar tarafta ek incelik: kablosuz bağlantı kopabilir, bu yüzden `pool_pre_ping=True` ile ölü bağlantıları kullanmadan önce yokla — yoksa robot yeniden bağlandığında ilk sorgu bayat bir soketle patlar.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Connection pool:** bağlantıları açık tutup yeniden kullanır (kurmak pahalıdır)
 - `pool_size` + `max_overflow` = tepe bağlantı; `×worker ≤ veritabanı sınırı` olmalı
 - Pool'u sınırsız büyütme; veritabanı sınırını aşma

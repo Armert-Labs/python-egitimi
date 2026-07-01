@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Dağıtık sistemlerin **#1 veri-bütünlüğü tuzağını** öğreneceksin: **dual-write problemi** (aynı anda hem veritabanına hem mesaj kuyruğuna yazma) ve onu çözen **outbox pattern** (giden-kutusu deseni) ile **transactional messaging** (işlem-güvenli mesajlaşma). Amaç: "DB'ye yazdım ama kuyruğa olay gitmedi" (ya da tersi) felaketini imkânsız kılmak.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **İki ayrı kasaya para koymak:** Bir işlemde hem evdeki kumbaraya (veritabanı) hem bankaya (mesaj kuyruğu) 100 lira koyman gerekiyor. Önce kumbaraya koydun, sonra bankaya giderken elektrikler kesildi (servis çöktü). Kumbarada para var, bankada yok — kayıtlar **tutarsız**. İki ayrı yere "aynı anda" yazmanın garantisi yoktur. Çözüm: parayı önce **tek bir deftere** (DB içindeki outbox tablosu) yaz; defter güvende. Sonra bir görevli o defteri okuyup bankaya **ayrı bir adımda** taşır. Defter tek kaynak olunca tutarsızlık olmaz.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Modern bir servis çoğu zaman tek işte iki şey yapmak ister: **veritabanını güncellemek** (siparişi kaydet) ve **bir olay yayınlamak** (kuyruğa "sipariş oluştu" mesajı at, böylece fatura/kargo servisleri haberdar olsun).
 
 ### Dual-write problemi
@@ -55,7 +55,7 @@ Akla ilk gelen çözüm "DB ile broker'ı tek bir dağıtık transaction'a (2PC)
 
 **Sık karışan nokta — outbox sırası:** Relay, outbox satırlarını **ekleme sırasına** (artan id/zaman) göre okumalı; sırasız gönderirsen tüketici olayları karışık alır. Aynı varlıkla ilgili olayları (aynı `siparis_id`) sıralı tutmak için relay'i tek tüketicili/anahtar-bazlı gönderecek şekilde kur.
 
-## 📄 Canlı Örnek (outbox)
+## Canlı Örnek (outbox)
 
 İş verisi ve olay **tek transaction**'da yazılır; sonra bir relay outbox'u okuyup yayınlar.
 
@@ -86,7 +86,7 @@ relay_yayinla()
 kalan = db.execute("SELECT COUNT(*) FROM outbox WHERE yayinlandi=0").fetchone()[0]
 print(f"Yayinlanmamis olay: {kalan}")`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. **Dual-write tehlikesini gör:** İki ayrı sisteme (DB + kuyruk) yazmak arada çökmeyle tutarsızlık üretir.
 2. **Outbox tablosu ekle:** Olayı kuyruğa değil, **aynı DB'deki** `outbox` tablosuna yaz.
 3. **Tek transaction'da commit et:** İş verisi + outbox satırı aynı `COMMIT` ile kalıcı olur (atomik).
@@ -99,7 +99,7 @@ print(f"Yayinlanmamis olay: {kalan}")`} />
 **Pro Mod:** Outbox'u yoklamak (polling) yerine **CDC** (Change Data Capture) kullanılabilir: Debezium gibi araçlar veritabanının **WAL/binlog**'unu (yazma kayıt günlüğü) okuyup outbox satırlarını otomatik Kafka'ya akıtır. Böylece relay'i kendin yazmadan, DB commit'i doğrudan olay yayınına dönüşür.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **"Önce DB'ye yaz, sonra kuyruğa gönder" sanmak yeterli:** İki ayrı `INSERT`/`publish` arasındaki çökme olayı kaybettirir. Tek başına sıralama dual-write'ı çözmez; olay, iş verisiyle **aynı transaction** içinde kalıcı olmalıdır (outbox).
@@ -113,7 +113,7 @@ print(f"Yayinlanmamis olay: {kalan}")`} />
 **Relay'i exactly-once sanmak:** Relay kuyruğa gönderip işaretlemeden çökerse, aynı olayı tekrar gönderir. Bu beklenen davranıştır; **tüketiciyi idempotent** yapmazsan tekrarlanan olay çift iş (çift fatura) üretir.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="47-system-design/veri-tutarliligi-desenleri/ex1"
@@ -131,7 +131,7 @@ print(f"Yayinlanmamis olay: {kalan}")`} />
 **Mekatronik bağlantısı:** Bir robot/araç, tek bir işlemde hem **iç durumunu** günceller (enkoder konumu, görev durumu) hem de bu olayı bir **kara kutuya / uzak telemetriye** bildirmek ister — birebir dual-write. İkisini iki ayrı yere ayrı ayrı yazarsan, aradaki bir güç kesintisi kayıtları **çatallar**: durum değişti ama kara kutu bilmiyor (kayıp olay), ya da telemetri gitti ama kalıcı durum yazılmadı (hayalet olay) — kaza sonrası analiz güvenilmez olur. **Outbox'ın gömülü karşılığı atomik NVRAM/flash journaling'dir:** durum değişikliğini ve "gönderilecek telemetri kaydını" **tek bir atomik yazma** ile kalıcı belleğe (journal) yazarsın; sonra bir arka plan görevi bu journal'ı okuyup telemetriyi merkeze **ayrı adımda** iletir ve "iletildi" işaretler (at-least-once — link koparsa tekrar dener). Böylece "önce yazdım sonra göndereceğim ama arada öldüm" senaryosu tutarsızlık üretmez. Merkez tarafı da **inbox** ile aynı telemetri kaydını iki kez almaya karşı korunur. Uçakların flight data recorder mimarisi tam olarak bu ilkeyle çalışır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Dual-write problemi:** DB ve mesaj kuyruğuna ayrı ayrı yazmak, arada çökme olunca tutarsızlık (kayıp olay veya hayalet olay) üretir
 - **Outbox pattern:** olayı kuyruk yerine **aynı DB transaction'ında** bir `outbox` tablosuna yaz → iş verisi + olay atomik
 - **Relay/publisher:** ayrı süreç outbox'u okur, kuyruğa gönderir, `yayinlandi=1` işaretler (at-least-once)

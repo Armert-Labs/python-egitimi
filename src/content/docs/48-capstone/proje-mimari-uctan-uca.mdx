@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Temel backend projesinin (önceki ders) **üretim sınıfı** halini kuracaksın. Tek bir uygulama değil; bir **API**, kalıcı bir **veritabanı** (Postgres), bir **önbellek/kuyruk** (Redis), arka planda iş yapan bir **worker** ve bunları güvenle birbirine bağlayan **outbox** deseni. Üzerine 47. fazın **gözlemlenebilirlik** (observability) ve **kanarya dağıtım** (canary deploy) bilgisini koyarak gerçek bir dağıtık sistem ortaya çıkar.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kargo şirketi:** Şube (API) müşteriden paketi alır ve deftere yazar (Postgres). Ama "paketi aldım" bilgisini hemen merkeze telefonla bildirmeye kalkarsa, telefon o an çalışmıyorsa kayıt ile bildirim **birbirinden kopar**. Akıllı şube, paketi deftere yazarken **aynı kalemle** "merkeze bildirilecek" notunu da yan sayfaya (outbox — giden kutusu) düşer. Sonra bir kurye (worker) o sayfayı okuyup merkeze taşır. Böylece "deftere yazıldı ama bildirilmedi" ya da tersi **asla** olmaz.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Sistemin parçaları ve her birinin görevi:
 
 - **FastAPI (API katmanı):** Dış istekleri karşılar, doğrular, veritabanına yazar. Hızlı yanıt verir; uzun işleri kendisi yapmaz.
@@ -36,7 +36,7 @@ Burada anlaşılması gereken kritik kavram **teslimat garantisi**dir. Kuyruklar
 
 Bir kenar durum: **observability** bu mimaride lüks değil, zorunluluktur. Tek bir istek API'den Postgres'e, oradan relay'e, Redis'e ve worker'a uzanır; bir yerde takılırsa **hangi** parçada takıldığını ancak isteği baştan sona izleyen bir **trace id** ile bulabilirsin. Dağıtık bir sistemde log/metric/trace olmadan hata ayıklamak, karanlık bir odada elle eşya aramaktır.
 
-## 📄 Mimari (uçtan uca akış)
+## Mimari (uçtan uca akış)
 
 ```text
        istek
@@ -60,7 +60,7 @@ Bir kenar durum: **observability** bu mimaride lüks değil, zorunluluktur. Tek 
  yeni surum: once %5 trafik (canary) -> izle -> %100
 ```
 
-## 📄 API + Outbox Yazımı (statik — sunucu tarayıcıda çalışmaz)
+## API + Outbox Yazımı (statik — sunucu tarayıcıda çalışmaz)
 Kritik nokta: sipariş **ve** olay kaydı **aynı transaction** içinde yazılır. İkisi ya birlikte olur ya hiç olmaz:
 
 ```python
@@ -90,7 +90,7 @@ def siparis_olustur(veri: schemas.SiparisYaz, db: Session = Depends(get_db)):
     return {"siparis_id": siparis.id}
 ```
 
-## ▶️ Canlı Örnek — outbox desenini simüle et (sqlite3, gerçekten çalışır)
+## Canlı Örnek — outbox desenini simüle et (sqlite3, gerçekten çalışır)
 Postgres tarayıcıda yok ama `sqlite3` yerleşiktir ve transaction mantığı aynıdır. Aşağıda sipariş + outbox tek transaction'da yazılır, sonra bir **relay** yayınlanmamış olayları okuyup işaretler. Tekrar çalıştırınca **aynı olay iki kez yayınlanmaz** (idempotent):
 
 <PyCell code={`import sqlite3, json, uuid
@@ -130,7 +130,7 @@ print("--- 2. relay (tekrar) ---"); relay()   # bos: ayni olay tekrar yayinlanma
 Worker tarafında **idempotency** (aynı olayı iki kez işlemenin zararsız olması) şarttır: ağ aksaklığında bir olay iki kez teslim edilebilir. Worker, işlediği `olay_id`'leri bir kümede tutup tekrarı atlamalıdır — bir sonraki alıştırmada bunu yazacaksın.
 </Callout>
 
-## 📄 Kanarya Dağıtım (statik — strateji)
+## Kanarya Dağıtım (statik — strateji)
 Yeni sürümü tüm trafiğe birden vermek risklidir. Kademeli ver, metriği izle, kötüyse geri al:
 
 ```text
@@ -150,7 +150,7 @@ uv pip install fastapi uvicorn sqlalchemy psycopg2-binary redis celery
 `docker-compose.yml` içinde `api`, `postgres`, `redis`, `worker` servislerini tanımla; worker için Celery/RQ kullan. Outbox relay'ini ya periyodik bir görev ya da Postgres `LISTEN/NOTIFY` ile tetikle. Trace için OpenTelemetry, metrik için Prometheus + Grafana ekle.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 1. **Çekirdek API + DB:** Önceki backend projesinden başla — sipariş CRUD'u Postgres'e yazsın. (→ FastAPI / ORM track'i)
 2. **Outbox tablosu:** Her durum değiştiren yazımı, **aynı transaction**'da bir `outbox` kaydıyla eşle. Dual-write'ı baştan engelle.
 3. **Relay + Redis:** Yayınlanmamış outbox kayıtlarını okuyup Redis kuyruğuna basan bir relay yaz.
@@ -164,7 +164,7 @@ Bu sıralamanın altında bir mantık var: her adım bir **dayanıklılık katma
 
 İki incelik: birincisi **cache invalidation** (5. adım) programcılıkta meşhur zor problemlerdendir — önbelleğe aldığın veri değiştiğinde önbelleği ne zaman tazeleyeceğine dair net bir kural yazmazsan, kullanıcılara **eski veri** sunarsın ve bu hatayı fark etmek çok zordur. İkincisi **retry'ın idempotency'e bağımlılığı** (7. adım): otomatik yeniden deneme (retry) ancak worker idempotent'se güvenlidir; değilse retry, hatayı düzeltmek yerine **çoğaltır** (aynı e-posta üç kez, stok üç kez düşer). Yani dayanıklılık desenleri yalnız çalışmaz, birbirine dayanır.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Dual-write tuzağı:** Önce Postgres'e yazıp **sonra ayrı bir çağrıyla** Redis/kuyruğa yazmak. İki yazım arası uygulama çökerse veri ile olay **kopar** — sipariş var ama bildirim hiç gitmez (ya da tersi). Çözüm: olayı **outbox** ile aynı transaction'da yaz, yayını sonra relay yapsın.
@@ -178,7 +178,7 @@ Bu sıralamanın altında bir mantık var: her adım bir **dayanıklılık katma
 **Gözlemlenebilirlik olmadan dağıtmak:** Trace/metric/log yokken canary'nin "iyi mi kötü mü" olduğunu **anlayamazsın** — geri alma kararını neye göre vereceksin? Önce gözleri tak, sonra dağıt.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="48-capstone/proje-mimari-uctan-uca/ex1"
@@ -193,7 +193,7 @@ Bu sıralamanın altında bir mantık var: her adım bir **dayanıklılık katma
 **Mekatronik bağlantısı:** Outbox + idempotent worker deseni, bir **robot komut dağıtım servisine** doğrudan uyar ve orada teslimat garantisi bir güvenlik meselesine dönüşür. Sipariş yerine "kol robotunu şu pozisyona hareket ettir" komutunu düşün: komut Postgres'e ve outbox'a **aynı transaction**'da yazılır, relay bunu robota ileten worker'a taşır. Kritik nokta şu: kuyruklar "en az bir kez" teslim ettiği için, bir "solenoidi tetikle" ya da "1 tur ilerle" komutu ağ tekrarında **iki kez** gelebilir — ve bir aktüatörü iki kez tetiklemek fiziksel dünyada geri alınamaz (parça iki kat ilerler, robot çarpar). Bu yüzden komut worker'ı **idempotent** olmalı: her komuta benzersiz bir `komut_id` ver, işlenmiş id'yi kaydet, tekrarı **sessizce atla**. Endüstriyel protokollerde (Modbus, CANopen) aynı fikir "komut sıra numarası" (sequence number) ile çözülür. Observability tarafında ise her isteğe eklediğin trace id, gerçek zamanlı sistemlerdeki **komut→hareket gecikmesini** (latency budget) uçtan uca izlemenin karşılığıdır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Üretim sınıfı backend: **FastAPI + Postgres + Redis + worker + outbox + observability + canary**
 - **Outbox deseni:** durum yazımı ile olay yayınını **tek transaction**'da birleştirir → dual-write tutarsızlığını çözer
 - **Relay** outbox'ı okuyup kuyruğa basar; **worker** olayı **idempotent** işler (at-least-once teslimat)

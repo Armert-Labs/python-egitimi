@@ -8,26 +8,26 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede bu track'in istemci tarafı derslerini **tek bir SDK'da** (Software Development Kit — bir API'yi tüketmeyi kolaylaştıran hazır kütüphane) birleştireceğiz. Üreteceğimiz client:
 - **Dayanıklı:** timeout + retry + exponential backoff (İstemci Tarafı Dayanıklılık dersi).
 - **Cache-aware:** ETag ile koşullu istek, 304'te önbellekten oku (Cache Header dersi).
 - **Tipli:** yanıtı Pydantic modeline doğrula (Pydantic v2 dersi).
 - **Protokol-bilinçli:** tek client nesnesi → bağlantı havuzu (HTTP Protokol Derinliği dersi).
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Deneyimli kurye:** Acemi kurye kapı açılmazsa pes eder, her seferinde haritayı sıfırdan açar ve paketin içine bakmadan teslim eder. **Deneyimli** kurye ise: kapı açılmazsa **artan aralıklarla** tekrar çalar (backoff), aynı rotayı **ezberler** (connection pool), "bu paketi zaten getirmiştim, değişti mi?" diye sorar (ETag/304) ve paketi açıp **içeriğin doğru** olduğunu kontrol eder (tipli doğrulama). SDK'mız bu deneyimli kuryedir.
 </Callout>
 
-## 🗺️ Plan (parçalar)
+## Plan (parçalar)
 1. **Tipli modeller:** request ve response için ayrı Pydantic modelleri.
 2. **Önbellek katmanı:** `url → (etag, veri)` saklayan bir sözlük; istekte `If-None-Match` gönder, `304`'te önbellekten dön.
 3. **Dayanıklı transport:** timeout, geçici hatada retry, exponential backoff + jitter.
 4. **Client sınıfı:** hepsini birleştiren tek nesne (havuzu paylaşır).
 
-## 🧩 Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
+## Parça 1-2-3: Çekirdeği saf Python'la kur ve çalıştır
 Gerçek `httpx`/`pydantic` tarayıcıda çalışmaz; ama SDK'nın **karar beynini** sahte (fake) bir transport ile saf Python'da **canlı** kurabiliriz. Aşağıdaki kod tarayıcıda **çalışır** ve retry + ETag önbelleğini birlikte gösterir:
 
 <PyCell code={`import random
@@ -91,7 +91,7 @@ Dikkat: ilk `get` birkaç `503`'ü backoff ile yutup `200` alır ve önbelleğe 
 
 Bu tasarımın en öğretici yanı **transport soyutlamasıdır**. `ApiClient`, gerçek ağı bilmez; yalnızca "`istek(yol, if_none_match)` çağırınca `(kod, etag, govde)` dönen" bir nesne bekler. Burada `SahteTransport` verdik (rastgele 503 üreten, ETag'i taklit eden); üretimde aynı arayüzü sağlayan gerçek bir httpx sarmalayıcı verirdin. Bu ayrım sayesinde **dayanıklılık mantığını ağ olmadan test edebilirsin** — `random.seed(7)` ile 503'lerin ne zaman geleceğini sabitleyip, retry'ın gerçekten devreye girdiğini deterministik doğrularsın. `get` metodundaki karar sırasına dikkat: `304` (önbellekten dön) → `200` (tazele ve dön) → `4xx` (kırıcı, **anında** fırlat, tekrar deneme) → geçici (backoff'la döngüye devam). Bu sıra rastgele değildir; en spesifik/başarılı durumlar önce, "pes et" en sonda. Ayrıca `if_none_match`'in yalnızca **bir kez** (döngüden önce) hesaplandığına bak — önbellekteki ETag denemeler arasında değişmez, her turda yeniden okumaya gerek yok. Katmanların **birbirini beslediğini** gör: protokol dersi tek client (havuz) verir, dayanıklılık dersi retry döngüsünü, cache dersi ETag dalını, Pydantic dersi ise (Pro Mod'da) `model_validate` ile tipli doğrulamayı — dördü tek `get` içinde buluşur.
 
-## 🧩 Parça 4: Gerçek (Pro Mod) sürüm — httpx + Pydantic
+## Parça 4: Gerçek (Pro Mod) sürüm — httpx + Pydantic
 Yerelde gerçek SDK şöyle görünür (ağ ister, tarayıcıda çalışmaz):
 
 ```python
@@ -149,7 +149,7 @@ uv pip install "httpx[http2]" pydantic
 `ApiClient("https://jsonplaceholder.typicode.com")` ile `get_user(1)`'i iki kez çağır; ikinci çağrıda ETag varsa `304` ve önbellek davranışını gözlemle. `httpbin.org/status/503` ile retry/backoff'u tetikle.
 </Callout>
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Timeout (connect + read) tanımlı — sonsuz bekleme yok.
 - [ ] Retry yalnızca **geçici** kodlarda (429/5xx); `4xx`'te anında hata.
 - [ ] Exponential backoff + **jitter** var (thundering herd yok).
@@ -162,7 +162,7 @@ uv pip install "httpx[http2]" pydantic
 **Mekatronik bağlantısı:** Bu SDK aslında bir **kenar ağ geçidi (edge gateway) istemcisinin** tam kalıbıdır — bir robotun ya da IoT filosunun buluta konuşan katmanı. Dört dersin birleşimi sahada birebir işe yarar: **tek client/havuz**, pilden çalışan bir cihazın her istekte TLS el sıkışması yapıp enerji harcamasını önler; **retry + backoff + jitter**, dalgalı hücresel hattaki geçici kopmaları yutar ve baz istasyonu düşüp kalkınca tüm filonun aynı anda saldırmasını (thundering herd) engeller; **ETag/304**, cihazın yapılandırmasını her seferinde indirmek yerine "değişti mi?" diye sorup değişmediyse minik bir 304 almasını sağlar (bant ve enerji tasarrufu); **tipli doğrulama** ise buluttan gelen komut/config'i donanıma uygulamadan önce bir güvenlik kapısından geçirir — bozuk bir değer aktüatöre ulaşmadan reddedilir. `SahteTransport` deseni de gömülü test için altın değerindedir: gerçek radyo/bulut olmadan, ağ hatalarını (503, timeout) taklit ederek istemcinin dayanıklılık mantığını laboratuvarda deterministik doğrularsın. Gerçek bir kenar cihazı istemcisi tam olarak böyle inşa edilir: dört dayanıklılık katmanı, tek bir çağrının arkasında.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Dayanıklı bir SDK dört dersi birleştirir: **timeout + retry + backoff** (dayanıklılık), **ETag/304** (cache), **tipli doğrulama** (Pydantic), **tek client/havuz** (protokol).
 - Çekirdek karar mantığı (retry + önbellek) saf Python'la **canlandırılabilir**; sahte transport ile test edilir.
 - Geçici hatada tekrar dene, kırıcı (`4xx`) hatada anında dur; backoff'a jitter ekle.

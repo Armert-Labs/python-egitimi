@@ -10,16 +10,16 @@ import Exercise from '../../../components/Exercise.astro';
 
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Bu projede şimdiye kadar öğrendiğin tüm async parçaları **tek dayanıklı tarayıcıda** birleştireceğiz: bir API'den (ya da web sayfalarından) çok sayıda adresi **eşzamanlı** ama **kibarca** (rate-limited) çeken bir araç. Kullanacağımız parçalar: tek **`httpx.AsyncClient`** (bağlantı havuzu), **`Semaphore`** (eşzamanlılık sınırı), **`TaskGroup`** (yapılandırılmış eşzamanlılık), **retry/backoff** (geçici hatada tekrar) ve sonucu güvenle yazan bir **async context manager**.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kibar kurye filosu:** 10 kuryen var (Semaphore=10) ve dağıtacak 500 paketin (URL). Hepsini aynı anda tek kapıya yığmazsın - mahalleyi (karşı sunucuyu) çıldırtır, kapıdan içeri kovulursun (ban/429). Bunun yerine her an en çok 10 kurye yolda; biri dönünce sıradakini gönderirsin. Bir adres kapalıysa kurye **biraz bekleyip tekrar** dener (backoff). Filo şefi (TaskGroup) hiçbir kuryeyi sahada unutmaz - akşam herkes geri döner.
 </Callout>
 
-## 📋 Plan
+## Plan
 Tarayıcıyı 5 parçaya bölüyoruz:
 
 1. **Tek istemci:** tüm istekler için bir `httpx.AsyncClient` (paylaşılan havuz, timeout).
@@ -32,7 +32,7 @@ Tarayıcıyı 5 parçaya bölüyoruz:
 
 **Sonuç sözleşmesi (contract).** `getir()` her durumda `(url, kod, boyut)` üçlüsü döndürür — başarısızlıkta bile `(url, None, 0)`. Bu bilinçli bir tasarım kararıdır: bir görev hata atıp tüm `TaskGroup`'u iptal ettirmek yerine, başarısızlığı **veri olarak** döndürür. Böylece 500 URL'den 3'ü çökse bile kalan 497 sonuç toplanır; hangi URL'lerin düştüğünü `kod is None` ile ayıklarsın.
 
-## 🧩 Parçalar
+## Parçalar
 
 **Parça 1-3: Dayanıklı tek-URL çekme (Semaphore + retry/backoff).**
 
@@ -98,7 +98,7 @@ uv run python tarayici.py
 `eszaman` değerini 1 yapıp süreyi ölç, sonra 10/20 yapıp farkı gör - Semaphore'un kazancını hissedersin.
 </Callout>
 
-## 🔬 Adım Adım
+## Adım Adım
 1. **İstemciyi bir kez aç:** `async with httpx.AsyncClient(...)` - tüm istekler havuzu paylaşır.
 2. **Semaphore kur:** `asyncio.Semaphore(10)`; her `getir` çağrısı `async with sem:` ile sırasını bekler.
 3. **Dayanıklı çek:** geçici hatada (5xx/timeout) backoff'la tekrar dene, kalıcı (4xx) hatada hemen dön.
@@ -108,7 +108,7 @@ uv run python tarayici.py
 
 Dikkat: 4. adımda `TaskGroup` bloğu **içinde** görev listesini oluşturursun ama `result()`'ları blok **çıktıktan sonra** okursun — çünkü grup, çıkışta tüm görevlerin bittiğini garanti eder. Blok içinde `result()` çağırmak erken olurdu (görev henüz bitmemiş olabilir). Ayrıca Semaphore ve istemci görevlerin **dışında bir kez** yaratılıp hepsine paylaştırılır; bunları görev başına yeniden kurmak hem rate limit'i hem havuzu bozar.
 
-## ✅ Kontrol Listesi
+## Kontrol Listesi
 - [ ] Tüm istekler **tek** `AsyncClient` kullanıyor (her istekte yeni client yok).
 - [ ] `Semaphore` ile eşzamanlılık sınırlı; sunucuyu boğmuyorum.
 - [ ] Geçici hatada retry + **exponential backoff + jitter** var.
@@ -117,7 +117,7 @@ Dikkat: 4. adımda `TaskGroup` bloğu **içinde** görev listesini oluşturursun
 - [ ] İstemci `async with` ile açılıp kapanıyor (bağlantı sızıntısı yok).
 - [ ] `eszaman=1` ve `eszaman=10` sürelerini ölçüp farkı gördüm.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Semaphore'u client içinde değil, her görevde yeniden yaratmak.** `Semaphore` ve `AsyncClient` **bir kez** oluşturulup tüm görevlere paylaştırılmalı. Her `getir` içinde yeni `Semaphore()`/`AsyncClient()` yaratırsan ne rate limit çalışır ne de havuz - tarayıcı hem yavaşlar hem sunucudan ban yer.
@@ -131,7 +131,7 @@ Dikkat: 4. adımda `TaskGroup` bloğu **içinde** görev listesini oluşturursun
 **Mekatronik bağlantısı:** Bu dayanıklı tarayıcı, bir **SCADA/telemetri toplayıcının** ta kendisidir. URL listesi yerine sahadaki 500 uzak birimi (RTU, IoT sensör düğümü, HTTP/CoAP konuşan denetleyici) düşün; hepsini periyodik olarak yoklayıp durumlarını topluyorsun. `Semaphore`, saha ağını (dar bantlı kablosuz mesh ya da paylaşımlı bir hat) **boğmadan** aynı anda kaç birimi yoklayacağını sınırlar — sınırsız salınan yoklama, ağı tıkayıp gerçek kontrol trafiğini geciktirir. **Retry + backoff** kablosuz sahada kaçınılmaz olan geçici kopmaları yutar; bir düğüm kalıcı arızalıysa hemen vazgeçer. **TaskGroup** hiçbir yoklamayı yarıda bırakmaz, `getir`'in `(url, None, 0)` sözleşmesi ise bir birim çökse bile turun **tamamlanmasını** sağlar — 500 sensörden 3'ü yanıt vermese de kalan 497'nin verisini alır, arızalıları raporlarsın. `async with` ile istemcinin sızıntısız kapanması, günlerce çalışan bir gateway'de soket tükenmesini önler.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Dayanıklı tarayıcı = **tek paylaşılan client** + **`Semaphore`** + **retry/backoff** + **`TaskGroup`** + güvenli kapatma.
 - `Semaphore` hem rate limit hem **backpressure** sağlar; sunucuyu boğmadan yüzlerce adresi çekersin.
 - Geçici hatada artan beklemeyle tekrar dene, kalıcı (4xx) hatada vazgeç.

@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 FastAPI'nin isteklerini nasıl çalıştırdığını öğreneceksin: **event loop** (olay döngüsü — tek iş parçacığında sırayla işleri çeviren motor), **async def** ve normal **def** endpoint farkı, ve production'da en sık çökme sebebi olan **blocking çağrı** (bekleten/tıkayan çağrı) tuzağı. Sonunda `run_in_executor` ile bu tuzaktan nasıl kaçılacağını göreceksin.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Tek garsonlu restoran:** Salonda tek bir garson var (event loop). Garson çok hızlıdır: bir masaya siparişi sorar, mutfağa iletir ve **mutfak yemeği pişirirken** hemen başka masaya koşar. Böylece tek garson onlarca masaya yetişir. Ama bir gün garson kendi mutfağa girip 10 dakika yemek pişirmeye kalkarsa (blocking çağrı), o 10 dakika boyunca **bütün salon** öylece bekler — kimse sipariş veremez. `async def` + `await`, garsonun "bekleme anlarında başka işe koşması"dır. Blocking bir çağrı ise garsonu mutfağa kilitler.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 FastAPI iki tür endpoint çalıştırır:
 
 | Yazım | Nerede çalışır | Ne zaman kullan |
@@ -37,7 +37,7 @@ Kritik kural: **`async def` bir endpoint'in içinde asla blocking çağrı yapma
 
 **Kritik bir kenar durum:** `async def` yazıp içinde `await` *hiç* kullanmazsan, kodun teknik olarak async'tir ama fiilen bloklayıcıdır — süsleme sizi yanıltmasın. Ayrıca `run_in_executor` bloklamayı *yok etmez*, sadece **taşır**: iş hâlâ bir thread'i meşgul eder; havuz (varsayılan ~40 thread) dolarsa yeni işler yine kuyruklanır.
 
-## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+## Örnek (statik kod — tarayıcıda çalışmaz)
 
 Aşağıdaki kod gerçek bir web sunucusu ister, tarayıcıda çalışmaz:
 
@@ -87,7 +87,7 @@ uv pip install fastapi uvicorn httpx
 `uvicorn app:app --reload` ile başlat. İki terminalden aynı anda `/yanlis` ucuna istek at — ikincinin de beklediğini görürsün (loop kilitli). Aynısını `/dogru-def` ile dene; ikisi de ~3 sn'de paralel biter. Network IO için `requests` yerine **`httpx.AsyncClient`** kullan ve `await client.get(...)` yaz.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 1. FastAPI bir istek alır, endpoint'in `async def` mi yoksa `def` mi olduğuna bakar.
 2. `def` ise → onu **threadpool**'a gönderir; event loop boşta kalır, başka isteklere bakar.
 3. `async def` ise → **event loop** üzerinde çalıştırır. Sen `await` dedikçe loop o anı başka isteğe ayırır.
@@ -111,7 +111,7 @@ print("async (dogru)   :", async_toplam, "ms")
 print("blocking (yanlis):", blocking_toplam, "ms")
 print("kac kat yavas    :", round(blocking_toplam / async_toplam, 1))`} />
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **`async def` içinde senkron kütüphane çağırmak:** `requests.get(...)`, `time.sleep(...)`, `psycopg2` (sync DB), ağır `for` döngüleri — hepsi event loop'u kilitler. "async yazdım, demek ki hızlı" yanılgısı tam tersini yapar: tek blocking çağrı **tüm sunucuyu** yavaşlatır. Async kütüphane yoksa endpoint'i düz `def` yaz.
@@ -121,7 +121,7 @@ print("kac kat yavas    :", round(blocking_toplam / async_toplam, 1))`} />
 **Ağır CPU işini thread'e atıp rahatlamak:** `run_in_executor` thread havuzu IO için harikadır ama **CPU-yoğun** iş (büyük hesap, resim işleme) için thread, Python'un GIL'i (Global Interpreter Lock) yüzünden yeterince paralelleşmez. Ağır CPU işini ayrı **process** havuzuna (`ProcessPoolExecutor`) ya da ayrı bir worker servise (Celery vb.) gönder.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="36-fastapi/async-blocking/ex1"
@@ -136,7 +136,7 @@ print("kac kat yavas    :", round(blocking_toplam / async_toplam, 1))`} />
 **Mekatronik bağlantısı:** Event loop'u bloklamak, gerçek-zamanlı bir **kontrol döngüsünü** (control loop) uzun bir kesme servisi (ISR) ile tıkamaya birebir benzer. Bir mikrodenetleyicide ana döngü her 1 ms'de bir enkoderi okuyup PID çıktısını motora yazmalıdır — deterministik *timing* güvenliğin temelidir. İçine yanlışlıkla bloklayan bir çağrı koyarsan (yavaş bir I2C sensörünü senkron okumak, `delay(50)` beklemek) tüm döngü kilitlenir, motor komutu gecikir ve sistem **jitter** (zamanlama sapması) yüzünden kararsızlaşır — tıpkı `async def` içindeki `time.sleep`'in tüm sunucuyu dondurması gibi. Çözüm de aynı felsefeye dayanır: yavaş/bloklayan işi ana döngüden ayır. Gömülüde bunu DMA, ayrı bir zamanlayıcı kesmesi veya ikinci bir çekirdeğe (ör. ESP32'de Core 0'a WiFi, Core 1'e kontrol) bırakarak yaparsın; FastAPI'de ise `run_in_executor` ile ayrı thread'e ya da ağır CPU işini (SLAM, görüntü işleme) ayrı bir `ProcessPoolExecutor`/worker'a taşıyarak. Ortak ders: **gerçek-zamanlı hattı asla bekletme.**
 </Callout>
 
-## 📝 Özet
+## Özet
 - FastAPI tek bir **event loop** üzerinde çalışır; `await` anlarında başka isteklere koşar
 - **`async def`** → event loop'ta çalışır; içinde **mutlaka** `await` edilebilen async IO olmalı
 - **`def`** → otomatik **threadpool**'da çalışır; blocking (sync) iş için doğru seçim

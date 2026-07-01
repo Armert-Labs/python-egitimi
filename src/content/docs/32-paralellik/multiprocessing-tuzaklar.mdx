@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 `multiprocessing`'in sessizce hata yapmaya en açık yanlarını öğreneceksin: süreç **başlatma yöntemleri** (`spawn`/`fork`/`forkserver`), bir işçiye gönderilecek verinin **pickle'lanabilir** olması zorunluluğu, `if __name__ == "__main__":` korumasının *neden* hayati olduğu ve `fork` ile NumPy/BLAS karışınca oluşan **sessiz deadlock**.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Yeni işçiyi nasıl hazırlarsın?** İki yol var. **fork** = mevcut işçinin *anlık fotokopisini* çekersin; her şeyi (hafızası, yarım işleri) hazır gelir ama yarım kalmış işler bazen bozuk kopyalanır. **spawn** = sıfırdan yeni bir işçi yetiştirirsin; temizdir ama ona her şeyi (fonksiyonları, veriyi) **paket halinde yollaman** gerekir. İşte o paket "pickle"dır. Paketlenemeyen şeyi (örneğin bir lambda) yeni işçiye gönderemezsin.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Yeni süreç oluşturmanın üç yöntemi vardır:
 
 - **`fork`** → Linux varsayılanı. Ana süreci kopyalar; hızlıdır ama **thread + kilit tutan kütüphaneler** (NumPy'nin BLAS'ı gibi) yarım durumda kopyalanınca **deadlock** olabilir.
@@ -32,7 +32,7 @@ Yeni süreç oluşturmanın üç yöntemi vardır:
 **`__main__` koruması neden şart?** `spawn`'da her yeni süreç senin dosyanı baştan **import eder**. Eğer süreç başlatan kod modülün en üst seviyesindeyse, her yeni süreç yine süreç başlatır → **sonsuz süreç patlaması**. `if __name__ == "__main__":` bloğu bunu durdurur: o blok yalnızca asıl çalıştırılan dosyada işler, import edilince atlanır.
 </Callout>
 
-## 📄 Örnek
+## Örnek
 
 <Callout type="ipucu">
 **Pro Mod / yerel çalıştır:** Gerçek süreç oluşturan bu kodlar tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. Başlatma yöntemini **dosya başında bir kez** ayarla.
@@ -97,7 +97,7 @@ kontrol("sayi", 42)          # EVET (basit veri)
 kontrol("liste", [1, 2, 3])  # EVET
 print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. `mp.set_start_method("spawn")` → süreçleri temiz başlatır; davranış Windows/macOS/Linux'ta **aynı** olur (taşınabilirlik).
 2. `spawn` dosyayı import ettiği için, süreç başlatan kod **mutlaka** `if __name__ == "__main__":` içinde olmalı; yoksa sonsuz süreç üretir.
 3. İşçiye giden fonksiyon **modül seviyesinde** tanımlı olmalı. `lambda`/iç fonksiyon pickle'lanamaz → `partial` veya normal `def` kullan.
@@ -108,7 +108,7 @@ print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
 8. **Import zamanı yan etkisi tuzağı:** `spawn` dosyayı baştan import ettiği için, modülün en üst seviyesinde çalışan pahalı kodlar (dev bir dosya okuma, model yükleme) **her işçide tekrar** çalışır. Böyle kurulumları ya `if __name__ == "__main__":` içine ya da bir fonksiyona taşı.
 9. **Neden "sessiz"?** `fork` deadlock'u istisna atmaz, çökme üretmez; süreç sadece bir kilidin başında sonsuza dek bekler. Belirti: program CPU %0'da asılı kalır, çıktı gelmez. Teşhis zor olduğu için baştan `spawn` seçmek en ucuz sigortadır.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 - **`__main__` korumasını unutmak:** `spawn`'da kodun en üst seviyede süreç başlatması **sonsuz süreç patlamasına** yol açar. Süreç başlatan her şeyi `if __name__ == "__main__":` içine al.
@@ -118,7 +118,7 @@ print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
 - **Açık dosya/bağlantı nesnesi göndermek:** Dosya tanıtıcıları, soketler, DB bağlantıları pickle'lanamaz. İşçinin içinde **yeniden aç**, dışarıdan gönderme.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="32-paralellik/multiprocessing-tuzaklar/ex1"
@@ -133,7 +133,7 @@ print("Kural: spawn ile işçiye giden her şey pickle'lanabilmeli.")`} />
 **Mekatronik bağlantısı:** Bir robot yazılımında görüntü işlemeyi (OpenCV/NumPy, içinde BLAS thread'leri) `multiprocessing` ile paralelleştirmek istersin. Kodu masaüstünde (Linux, varsayılan `fork`) yazarsın, sorunsuz çalışır. Aynı kodu robotun üstündeki karta ya da bir CI'ya taşıdığında — veya ağır bir sürüş sırasında BLAS tam kilit tutarken bir işçi fork edildiğinde — süreç **sessizce donar**: hata yok, çıktı yok, robot yanıt vermez. Gömülü sistemde bu, kaçırılan bir kontrol döngüsü demektir; kelimenin tam anlamıyla tehlikeli. Doğru refleks: iç thread'li kütüphanelerle (NumPy/OpenCV/TensorFlow, seri-port veya kamera sürücü havuzları) çalışan her yerde başlangıçta `mp.set_start_method("spawn")` de. Ek bir gömülü ders: işçiye **açık bir kamera/seri-port nesnesi gönderme** — bunlar pickle'lanamaz ve zaten donanım tanıtıcıları süreçler arası taşınamaz; her işçi portu/aygıtı **kendi içinde yeniden açsın**.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Üç başlatma yöntemi: **`fork`** (hızlı, Linux, ama thread'li kütüphanelerle riskli), **`spawn`** (temiz, taşınabilir, pickle + import gerektirir), **`forkserver`** (ikisinin dengesi).
 - `spawn` dosyayı yeniden import ettiği için süreç başlatan kod **`if __name__ == "__main__":` içinde olmalı**; yoksa sonsuz süreç patlaması olur.
 - İşçiye giden fonksiyon ve veri **pickle'lanabilmeli**: `lambda`, yerel fonksiyon, açık dosya/soket gönderilemez → modül seviyesinde `def` kullan.

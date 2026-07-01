@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 **Dağıtık işlemleri** (distributed transaction) ve onları yönetmenin pratik yolu **saga pattern**'i öğreneceksin: birden çok servise yayılan bir iş akışında "ya hepsi olsun ya hiçbiri" garantisini, klasik **2PC** (two-phase commit) yerine **telafi (compensation)** ile nasıl sağlarsın. En kritik beceri: **transaction sınırını** (consistency boundary) doğru çizmek — "bu işlem nerede başlar, nerede biter?"
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Tatil rezervasyonu:** Tatil için uçak + otel + araç kiralama ayrı ayrı yerlerden alınır. Tek bir "iptal et hepsini" düğmesi yoktur. Uçağı aldın, oteli aldın, ama araç kiralama "yok" dedi. Şimdi geri sarman lazım: oteli iptal et, uçağı iptal et. İşte **saga** budur: her adımı tek tek yap, bir adım patlarsa **yapılanları ters sırayla geri al** (telafi et). Her servisin kendi "iptal" işlemi vardır; saga bunları orkestra eder.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Tek bir veritabanında "ya hepsi ya hiçbiri" kolaydır: `BEGIN ... COMMIT/ROLLBACK`. Ama iş **birden çok servise/veritabanına** yayılınca tek transaction kuramazsın. İki yaklaşım var.
 
 ### 2PC (two-phase commit) ve neden kaçınılır
@@ -49,7 +49,7 @@ Saga adımları eşit değildir; üçe ayrılır ve **sırası** buna göre kuru
 
 **Sık karışan nokta — saga'da izolasyon (I) yoktur:** ACID'in atomikliğini (telafi ile) taklit edersin ama **izolasyonunu edemezsin**. Saga ortasında, henüz tamamlanmamış (belki telafi edilecek) veriyi başka bir işlem **okuyabilir** (dirty read) veya üstüne yazabilir. Örneğin stok düşmüş ama saga henüz bitmemişken başka sipariş o "ayrılmış" stoğu görür. Çözüm: **semantic lock** (kaydı `PENDING` işaretle, tamamlanınca `CONFIRMED` yap) ve durumu açıkça modelle — "yarım" durumu görünür kıl.
 
-## 📄 Canlı Örnek (telafili saga)
+## Canlı Örnek (telafili saga)
 
 Adımları sırayla çalıştır; biri patlarsa tamamlananları **ters sırada** geri al.
 
@@ -76,7 +76,7 @@ print("Sonuc:", saga_calistir(adimlar))`} />
 
 `kargo_olustur` patladığı için saga, `stok_dus` ve `odeme_al`'ı **ters sırada** telafi etti.
 
-## 🔬 Adım adım
+## Adım adım
 1. **Sınırı çiz:** Hangi veri tek transaction'da tutarlı olmalı (aggregate)? Onun **dışı** saga'ya devredilir.
 2. **Adımlara böl:** Her servis çağrısını kendi yerel transaction'ı olan bir saga adımı yap.
 3. **Her adıma telafi yaz:** "odeme_al" → "odeme_iade"; her ileri adımın bir geri-alma işlemi olmalı.
@@ -89,7 +89,7 @@ print("Sonuc:", saga_calistir(adimlar))`} />
 **Pro Mod:** Orkestrasyon için Temporal veya Camunda gibi **workflow engine**'ler kullanılır: adımları, retry'ları, telafileri ve uzun süren durumu (saatlerce/günlerce) dayanıklı biçimde yönetir. Saga adımları ve telafileri **idempotent** olmalı; telafi de tekrar çağrılabilir (örn. iki kez "iade" tek iade etmeli).
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Dağıtık işlemi 2PC ile zorlamak:** Mikroservislere global two-phase commit kurmak, tek katılımcı çökünce tüm sistemi kilitler ve erişilebilirliği yok eder. Servisler arası "ya hepsi ya hiçbiri" için saga (telafi) tasarla; 2PC'yi tek veritabanı sınırında bırak.
@@ -103,7 +103,7 @@ print("Sonuc:", saga_calistir(adimlar))`} />
 **Transaction sınırını yanlış çizmek:** Çok geniş tutmak (her şeyi tek aggregate yapmak) ölçeği öldürür; çok dar tutmak basit bir işi bile saga'ya çevirip karmaşıklaştırır. Sınırı **birlikte tutarlı kalması zorunlu** en küçük veri kümesine göre çiz.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="47-system-design/saga-ve-dagitik-islemler/ex1"
@@ -118,7 +118,7 @@ print("Sonuc:", saga_calistir(adimlar))`} />
 **Mekatronik bağlantısı:** Çok adımlı bir **robotik montaj hücresi** birebir bir saga'dır: `parça_al` → `yerine_yerleştir` → `vidala` → `kaynak_yap`. Diyelim kaynak adımı arızalandı (elektrot bozuk). Şimdi tamamlanan adımları **ters sırada telafi** etmelisin: vidayı sök, parçayı kaldır, gripper'a geri koy. Her aktüatör adımının bir **"undo"su** olmalı — tıpkı `stok_dus → stok_geri_ekle` gibi. Kritik tasarım burada **adım türlerini** doğru sıralamaktır: geri alınabilir hareketler (yerleştir, vidala) **başta**; **pivot** ise **kaynak** gibi geri **alınamaz** (kaynağı sökemezsin) bir adımdır — bu yüzden pivot mümkün olduğunca **sona** ve ancak öncekiler kesin başarılıysa yapılır. Geri alınamaz bir işlemi (kaynak, kesme, yapıştırma) saga'nın ortasına koyup sonra bir adımın patlaması, **kalıcı hurda parça** demektir. **İzolasyon eksikliği** de fiziksel: bir parça "montajda/PENDING" iken başka bir robot onu "boşta" sanıp almasın — semantic lock (fiziksel/mantıksal rezervasyon) şart.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Dağıtık işlem:** birden çok servise yayılan iş; tek `COMMIT/ROLLBACK` kurulamaz
 - **2PC:** koordinatörlü prepare+commit; bloklayıcı ve erişilebilirliği düşük → mikroserviste kaçınılır
 - **Saga:** işi yerel transaction adımlarına böl; hata olunca tamamlananları **ters sırada telafi et**

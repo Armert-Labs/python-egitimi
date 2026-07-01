@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Dağıtık bir sistemde **bir servisin çökmesinin tüm sistemi sürüklememesi** için dayanıklılık desenlerini öğreneceksin: **circuit breaker** (sigorta — bozuk bağımlılığa çağrıyı kesip hızlı başarısız olma), **bulkhead** (bölmeleme — bir bağımlılığın tüm kaynakları yutmasını engelleme), **timeout budget** (süre bütçesi), **retry storm/thundering herd** (eşzamanlı tekrar fırtınası) ve **backpressure/load shedding** (geri-basınç ve yük atma). Sadece retry/backoff yetmez; **cascading failure**'ın (zincirleme çöküş) ana sebebi bu desenlerin eksikliğidir.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Evdeki elektrik sigortası ve geminin bölmeleri:** Bir cihaz kısa devre yapınca **sigorta atar** — tüm evi yakmaktansa o hattı keser; bir süre sonra "düzeldi mi?" diye tek seferlik denersin. **Circuit breaker** budur: bozuk servise sürekli çağrı atıp beklemektense, çağrıyı **anında reddedersin** (fail fast), ara ara tek bir deneme yaparsın. **Bulkhead** geminin su geçirmez **bölmeleridir**: bir bölme su alınca gemi batmaz, çünkü diğer bölmeler ayrıdır — yavaş bir bağımlılığa ayrılan worker havuzu sınırlıdır, tüm sunucuyu kilitleyemez. **Backpressure** ise lokantanın "şu an doluyuz, 503" demesidir: kuyruğu sonsuz büyütüp herkesi bekletmektense, fazlasını kibarca geri çevirirsin.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Circuit breaker (devre kesici).** Üç durumu vardır: **CLOSED** (kapalı — çağrılar geçer), **OPEN** (açık — çağrı yapılmaz, anında hata döner), **HALF-OPEN** (yarı-açık — bir deneme hakkı). Ardışık hata eşiği aşılınca devre **açılır**; böylece çöken servise yüklenmeyi durdurur ve hem kendini hem onu korur. Bir bekleme süresi sonra yarı-açık olup tek bir çağrı dener: başarılıysa kapanır, değilse yine açılır. Retry'den farkı: retry **denemeye devam eder**, breaker **denemeyi durdurur**.
 
 **Timeout budget (süre bütçesi).** Her dış çağrının bir timeout'u olmalı — sonsuz bekleme tüm worker'ları kilitler. Üstte: bir isteğin toplam bütçesi, alt çağrılara **bölünmelidir**. Üst istek 3 sn'lik bütçeyse ve içinde 2 sn timeout'lu bir çağrı 5 kez retry edilirse, bütçe katlanır (10 sn) ve istemci çoktan vazgeçmiştir. Alt timeout × deneme sayısı, üst bütçeyi aşmamalı.
@@ -32,7 +32,7 @@ Dağıtık bir sistemde **bir servisin çökmesinin tüm sistemi sürüklememesi
 
 **"Fail fast" neden "fail slow"dan iyidir?** Çöken bir servise 30 sn timeout'la çağrı atıp beklemek, hem kullanıcıyı hem worker'ı 30 sn tutar. Circuit breaker açıkken çağrı **hiç yapılmaz**, anında hata döner (milisaniyeler). Böylece hem çöken servise nefes aldırırsın (yük gitmiyor), hem kendi worker'larını serbest bırakırsın, hem de kullanıcıya hızlı bir "şu an olmuyor" dersin — belirsiz bir bekleyişten iyidir. Bir kenar durum: breaker'ın **yarı-açık** durumu tek bir deneme gönderir; bu deneme başarılıysa kapanır, ama trafiği aniden %100 açmak yerine kademeli açmak (ramp) toparlanan servisi yeniden yıkmayı önler.
 
-## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
+## Örnek (statik kod — tarayıcıda çalışmaz)
 
 Bulkhead — bağımlılığa ayrı, sınırlı havuz (semaphore):
 
@@ -78,7 +78,7 @@ uv pip install fastapi httpx purgatory-circuitbreaker
 Üretimde devre kesiciyi sıfırdan yazmak yerine olgun bir kütüphane kullan (`purgatory`, `pybreaker`). Timeout'u **her** dış çağrıya koy (`httpx.Timeout`), bağımlılık başına bir `asyncio.Semaphore` ile bulkhead kur, retry'lere jitter ekle. Bu desenleri service mesh (Istio/Linkerd) katmanında da uygulayabilirsin — uygulama kodundan bağımsız.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 1. **Her** dış çağrıya **timeout** koy — sonsuz bekleme yok.
 2. **Timeout budget**'i böl: alt timeout × deneme sayısı, üst isteğin bütçesini aşmasın.
 3. **Circuit breaker** ekle: ardışık hata eşiğinde aç (fail fast), bir süre sonra yarı-açık dene.
@@ -133,7 +133,7 @@ for i in range(10):
 
 İlk hatalarda devre **açılır**, sonraki çağrılar servise hiç gitmeden anında reddedilir (fail fast), bekleme bitince **yarı-açık** tek deneme yapar; servis düzeldiyse **kapanır**. Çöken servise yüklenmeyi böyle durdurur.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **"Sadece retry koyayım" yanılgısı:** Timeout'suz ve circuit breaker'sız retry, sistemi **daha hızlı** batırır. Çöken servise herkes durmadan tekrar çağrı atınca yük artar, toparlanması imkânsızlaşır (retry storm). Retry'i her zaman **jitter + sınır + circuit breaker** ile birlikte kullan; devre açıkken hiç deneme yapma.
@@ -143,7 +143,7 @@ for i in range(10):
 **Bulkhead ve timeout'suz tek havuz:** Tüm dış çağrılar tek, sınırsız bir havuzu paylaşıyorsa, **tek bir yavaş bağımlılık** tüm worker'ları bekletip sağlıklı uçları da kilitler (cascading failure). Her bağımlılığa **ayrı, sınırlı** bir havuz (bulkhead) ve **timeout** ver; kuyruk dolunca **load shedding** yap — sonsuz kuyruk belleği şişirir ve gecikmeyi patlatır.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="36-fastapi/resilience-patterns/ex1"
@@ -158,7 +158,7 @@ for i in range(10):
 **Mekatronik bağlantısı:** Dayanıklılık desenlerinin hepsinin doğrudan bir donanım karşılığı vardır — çünkü fiziksel sistemler bu dersleri yüzyıl önce öğrendi. **Circuit breaker**, adını zaten elektrik **sigortasından/termik kesiciden** alır: bir motor sürücüsü aşırı akım çekince termik koruma devreyi *açar*, motoru ve sürücüyü yakmadan durdurur, sonra soğuyunca (yarı-açık) tekrar denenir. **Bulkhead**, geminin su geçirmez bölmeleri kadar somuttur ve robotikte **ayrı güç rayları/besleme** olarak yaşar: bir aktüatör takılıp (stall) yüksek akım çekince, ayrı bir rayda beslenen MCU ve sensörler **brown-out** (gerilim çökmesi) yaşamaz, sistem hayatta kalır. **Timeout budget**, gömülü haberleşmedeki (UART/CAN) *response timeout*'tur: bir cevap gelmezse sonsuza kadar beklemek yerine hattı serbest bırakırsın. **Backpressure/load shedding** ise gerçek-zamanlı veri hattında **bayat çerçeveyi düşürmektir**: kontrol döngüsü yeni sensör verisine yetişemiyorsa, kuyrukta biriken eski değerleri işlemek zaten yanlıştır — en tazesini al, gerisini at. Ortak felsefe: **başarısızlığı yerelleştir, hızlı ve öngörülebilir kıl** — bir bileşenin arızası tüm makineyi (ya da tüm servisi) sürüklemesin.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Circuit breaker:** CLOSED → (eşik aşılır) OPEN (fail fast, çağrı yok) → HALF-OPEN (tek deneme) → CLOSED; çöken servise yüklenmeyi durdurur
 - **Sadece retry/backoff yetmez:** timeout + jitter + sınır + breaker olmadan retry, sistemi **retry storm** ile batırır
 - **Timeout budget:** alt timeout × deneme sayısı, üst isteğin bütçesini aşmamalı

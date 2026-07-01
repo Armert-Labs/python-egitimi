@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 ORM'in **altındaki** katmanı öğreneceksin: **DB-API 2.0** (Python'ın standart veritabanı arayüzü — `sqlite3`, `psycopg` hepsi bunu uygular). **Connection** (bağlantı) ve **cursor** (imleç) yaşam döngüsünü, **parametre binding** (değeri `?` yer tutucu ile güvenli yerleştirme) ile **SQL injection** (kötü niyetli SQL eklenmesi) önlemeyi ve `executemany` ile toplu yazmayı göreceksin.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Bankoda fiş doldurmak:** Veritabanına "şu adı bul" demek, bankoya bir fiş uzatmak gibidir. Fişte **iki ayrı kutu** var: bir kutu "ne yapılacak" (sorgu metni), bir kutu da "hangi değerle" (kullanıcının yazdığı ad). Güvenli yöntem bu iki kutuyu **ayrı** tutar — değer kutusuna ne yazılırsa yazılsın, görevli onu hep "sadece bir değer" sayar. Tehlikeli yöntem ise değeri doğrudan sorgu cümlesinin **içine yapıştırır**; o zaman kurnaz biri değer kutusuna gizli komut sızdırabilir. **Parametre binding** = iki kutuyu ayrı tutmak.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **DB-API 2.0** Python'da tüm veritabanı sürücülerinin uyduğu ortak sözleşmedir. Üç temel parça:
 
 - **Connection** (bağlantı): veritabanına açılan oturum. `sqlite3.connect(...)` ile açılır, `commit()` ile kalıcı kaydeder, `close()` ile kapanır.
@@ -33,7 +33,7 @@ ORM'in **altındaki** katmanı öğreneceksin: **DB-API 2.0** (Python'ın standa
 - **Tek değerde demet tuzağı:** `(deger)` bir demet değildir (sadece parantezli ifade); `(deger,)` demettir. Sondaki virgülü unutmak sık bir hatadır.
 - **Farklı lehçe, farklı yer tutucu:** `sqlite3` → `?` (qmark), `psycopg` → `%s`, bazıları `:isim` (adlandırılmış). DB-API bu stili `paramstyle` ile bildirir; sürücü değişince binding sözdizimi de değişir ama mantık aynıdır.
 
-## 📄 Canlı Örnek — güvenli vs tehlikeli
+## Canlı Örnek — güvenli vs tehlikeli
 Aşağıda `sqlite3` (Python yerleşiği) ile bellekteki (`:memory:`) geçici bir veritabanı kurup parametre binding'in saldırıyı nasıl etkisizleştirdiğini görüyoruz:
 
 <PyCell code={`import sqlite3
@@ -82,7 +82,7 @@ uv pip install "psycopg[binary]"
 `psycopg`'de yer tutucu `?` değil `%s`'tir: `cur.execute("... WHERE ad = %s", (ad,))`. **Asla** `%` ile string biçimleme (`"... = '%s'" % ad`) kullanma — bu yine injection açar. Yer tutucuyu hep sürücüye bırak.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 1. **connect:** `sqlite3.connect(":memory:")` bir Connection açar.
 2. **cursor:** `conn.cursor()` sorguları çalıştıracak imleci verir.
 3. **execute:** sorgu metni + değer demeti ayrı verilir (`execute(sql, (deger,))`). Tek değerde bile demet: `(deger,)` (sondaki virgül şart).
@@ -98,7 +98,7 @@ uv pip install "psycopg[binary]"
 **`?` kaç tane, değer kaç tane?** Yer tutucu sayısı ile verilen değer sayısı **eşit** olmalı; yoksa sürücü hata verir. Bu kasıtlı bir korumadır: değerleri sayıyla bağlar, metne yapıştırmaz.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **String biçimleme ile sorgu kurmak:** `f"SELECT * FROM t WHERE ad='{ad}'"` ya da `"... = '" + ad + "'"` **SQL injection** açar. Kullanıcı `ad` yerine `' OR '1'='1` yazınca tüm tablo dökülür. Değeri **her zaman** `?`/`%s` ile parametre olarak ver.
@@ -108,7 +108,7 @@ uv pip install "psycopg[binary]"
 **commit'i unutmak / bağlantıyı sızdırmak:** `commit()` çağırmazsan yazdıkların kaybolur. `close()` çağırmazsan bağlantı havuzda **sızar** (leak) ve zamanla "too many connections" hatası gelir. İş bitince mutlaka kapat (ya da `with` kullan).
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/db-api-ham/ex1"
@@ -123,7 +123,7 @@ uv pip install "psycopg[binary]"
 **Mekatronik bağlantısı:** Bir test tezgâhında (HIL / dyno) yüzlerce sensör 1 kHz örnekliyor ve bir kenar (edge) toplayıcı bunları SQLite'a yazıyor. Döngüde tek tek `INSERT` atarsan disk I/O darboğaz olur; bir saniyelik tamponu biriktirip `executemany("INSERT INTO olcum (kanal, t, deger) VALUES (?,?,?)", tampon)` ile **tek transaction'da** yazmak throughput'u kat kat artırır — tıpkı bu derste gördüğün gibi. Parametre binding burada da hayati: kanal adı ya da cihaz kimliği ağ üzerinden (MQTT/Modbus gateway) geliyorsa, onu string birleştirmeyle sorguya gömmek bir saldırı yüzeyi açar; `?` ile bağla ki gelen "isim" asla SQL diline ayrışmasın. `commit`'i her tampondan sonra çağır ki güç kesilse bile önceki saniyelerin ölçümleri kalıcı kalsın (durability).
 </Callout>
 
-## 📝 Özet
+## Özet
 - **DB-API 2.0:** Python'da tüm sürücülerin ortak arayüzü (`sqlite3`, `psycopg`)
 - **Connection** açar/`commit`/`close`; **cursor** sorgu çalıştırıp satırda gezer
 - **Parametre binding** (`?` / `%s`) değeri ayrı verir → **SQL injection**'ı önler

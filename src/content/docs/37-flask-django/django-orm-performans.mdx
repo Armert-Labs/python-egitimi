@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 ORM'i "kolay" diye yüzeysel kullanmanın yol açtığı performans tuzaklarını öğreneceksin: QuerySet'in **tembel** (lazy) çalışması, sessizce ortaya çıkan **N+1 sorgu** problemi, `select_related` ile `prefetch_related` farkı, `count()` vs `len()` ve `annotate`/`aggregate` ile veritabanında toplama.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Markete her ürün için ayrı sefer:** Diyelim 10 yemek pişireceksin. Akıllı yol: bir kez markete gidip tüm malzemeyi alırsın (2 sefer: liste + alışveriş). Tuzak ise her malzeme aklına geldikçe markete tekrar gitmektir — un için bir sefer, yumurta için bir sefer, süt için bir sefer... 10 ürün = 11 sefer. Kod aynı görünür ama biri 2 sefer, diğeri 11 sefer yapar. İşte **N+1 problemi** budur: 1 ana sorgu + her satır için 1 ekstra sorgu. `select_related`/`prefetch_related` "hepsini tek seferde al" demektir.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 - **Lazy (tembel) QuerySet:** `Gonderi.objects.filter(...)` çağrısı **hemen** veritabanına gitmez. Sorgu, ancak sonucu gerçekten kullanınca (döngü, `list()`, dilimleme) çalışır. Bu güçlüdür ama "ne zaman SQL çalışıyor" bilmezsen sürpriz olur.
 - **N+1 problemi:** Bir döngüde her nesnenin **ilişkili** verisine eriştiğinde her erişim ayrı bir sorgu yapar. 1 ana sorgu + N ek sorgu = N+1. En yaygın sessiz performans katilidir.
 - **`select_related`:** **ForeignKey/OneToOne** ilişkilerini tek bir SQL JOIN ile çeker. Tek sorguda biter.
@@ -31,7 +31,7 @@ ORM'i "kolay" diye yüzeysel kullanmanın yol açtığı performans tuzakların�
 
 **Tembelliğin ikinci yüzü:** QuerySet tembel olduğu için aynı sorguyu iki kez *değerlendirmek* iki kez SQL çalıştırır. `qs = Gonderi.objects.filter(...)` sonra hem `if qs:` hem `for g in qs:` yazmak, veritabanına iki kere gidebilir. Sonucu bir kez kullanacaksan sorun yok; birden çok kez lazımsa `liste = list(qs)` ile bir defa çekip belleğe al.
 
-## 📄 Örnek (statik kod — çalıştırılamaz)
+## Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek veritabanı ister.
 
@@ -75,7 +75,7 @@ Gonderi.objects.bulk_create([
 **Pro Mod (ölçme):** Gerçek projede hangi sorgunun çalıştığını görmek için `django-debug-toolbar` veya `django.db.connection.queries` kullanılır. Geliştirme sırasında `len(connection.queries)` ile sorgu sayısını sayabilirsin.
 </Callout>
 
-## 🔬 Adım adım
+## Adım adım
 1. **Sorgu ne zaman çalışır?** QuerySet tembeldir; sonucu kullandığın an SQL gider. Aynı QuerySet'i iki kez kullanırsan iki kez sorgu olabilir (`list()` ile bir kez çekip sakla).
 2. **N+1'i fark et:** Döngü içinde `nesne.iliski.alan` görüyorsan alarm çal. Muhtemelen N+1 var.
 3. **Doğru aracı seç:** ForeignKey/OneToOne → `select_related`. ManyToMany/ters → `prefetch_related`.
@@ -112,7 +112,7 @@ def prefetch():
 print("naif (N+1):", naif(), "sorgu")
 print("prefetch:  ", prefetch(), "sorgu")`} />
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **select_related'in sessizce N+1'e düşmesi:** `select_related("yazar")` yazıp döngüde **başka** bir ilişkiye (`g.etiketler.all()`) erişirsen o ilişki için yine N+1 başlar. `select_related` yalnızca **adını verdiğin** ilişkileri çeker; erişeceğin her ilişkiyi listelemen gerekir.
@@ -126,7 +126,7 @@ print("prefetch:  ", prefetch(), "sorgu")`} />
 **Aynı QuerySet'i tekrar tekrar değerlendirmek:** Şablonda veya döngüde aynı QuerySet'i defalarca kullanmak her seferinde sorguyu tekrar çalıştırabilir. Sonucu bir kez `list(qs)` ile çekip değişkende sakla.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="37-flask-django/django-orm-performans/ex1"
@@ -144,7 +144,7 @@ assert naif_sorgu(100) == 101`}
 **Mekatronik bağlantısı:** Bir robot filosunun telemetri panosunu düşün: 50 robot, her birinde 10 sensör. Panoyu çizerken `for robot in robotlar: for s in robot.sensorler.all()` yazarsan, işte klasik **N+1**: 1 sorgu robotları, sonra her robot için 1 sorgu daha sensörleri çeker = 51 gidiş-dönüş. Bu, tam olarak yavaş bir **seri veri yoluna** (I2C/Modbus bus) her sensör için ayrı ayrı poll atmaya benzer — her sorgu küçük ama gecikme (latency) toplanır ve pano donar. `prefetch_related("sensorler")` ise "tüm sensörleri tek sorguda çek, eşleştirmeyi bellekte yap" der — donanımdaki karşılığı, bus üzerinden **tek bir toplu (burst) okuma** yapıp gelen paketi yazılımda ayrıştırmaktır. Aynı mantık `aggregate` için de geçerli: "tüm robotların ortalama batarya voltajı" hesabını 50.000 satırı Python'a çekip toplamak yerine veritabanına (`Avg`) yaptırmak, bir mikrodenetleyicide ham örnekleri host'a gönderip orada ortalama almak yerine **donanım/DSP tarafında** ortalamayı hesaplayıp tek sonucu göndermeye benzer: veri yolunu boşa yorma, işi kaynağa en yakın yerde bitir. ORM kodu tarayıcıda değil, sunucuda (Pro Mod) çalışır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Lazy QuerySet:** sorgu kullanılana kadar çalışmaz; sonucu `list()` ile bir kez çek
 - **N+1:** döngüde ilişkiye erişmek = 1 + N sorgu; en yaygın sessiz performans tuzağı
 - **`select_related`:** ForeignKey/OneToOne → tek JOIN; **`prefetch_related`:** M2M/ters → 2 sorgu

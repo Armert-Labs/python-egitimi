@@ -8,10 +8,10 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Veritabanı şemasını (tablo yapısını) **sistem çalışırken**, kimseyi kesintiye uğratmadan ve geri alınabilir şekilde değiştirmeyi öğreneceksin. Şema değişikliği bir deploy'un **en riskli** adımıdır: yanlış yapılırsa eski kod yeni tabloya çarpar, uygulama çöker. Çözüm: **expand-contract** (genişlet-daralt) deseni, **Alembic** ile sürümlü migration ve **build/release/run** ayrımı.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Köprüyü trafiği kesmeden yenilemek:** Çok kullanılan bir köprünün şeritlerini yenilemen gerekiyor ama trafiği durduramazsın. Ne yaparsın? Önce **yeni şeritleri eskinin yanına** eklersin (genişletme), araçları yavaşça yeni şeritlere alırsın, herkes geçtikten sonra **eski şeritleri sökersin** (daraltma). Hiçbir an köprü kapanmaz.
@@ -19,7 +19,7 @@ Veritabanı şemasını (tablo yapısını) **sistem çalışırken**, kimseyi k
 Veritabanı şeması değişikliği de böyledir. Eski sütunu **birden silmezsin** (eski kod ona çarpardı). Önce yeni sütunu **eklersin**, kod ikisini de tanır hale gelir, sonra eski sütunu **güvenle sökersin**. Adımları ayırarak hiçbir an sistemi kapatmazsın.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Migration** (göç), veritabanı şemasının versiyonlu bir değişikliğidir — örneğin yeni sütun ekleme, sütun adı değiştirme. **Zero-downtime** (sıfır kesinti), bunu sistem ayaktayken yapmaktır.
 
 ### Neden tehlikeli?
@@ -68,7 +68,7 @@ Zero-downtime'ı bozan görünmez düşman **kilittir (lock)**. Bazı şema işl
 ### Neden `NOT NULL` ve varsayılan değer tuzaktır
 Yeni bir sütunu doğrudan "boş olamaz" (`NOT NULL`) olarak eklemek çift risklidir: hem mevcut satırlar için bir değer gerekir (eski satırlar ne olacak?), hem de bu işlem tabloyu kilitleyebilir. Güvenli desen üç adımdır: (1) sütunu **nullable** (boş olabilir) ekle, (2) mevcut satırları backfill ile doldur, (3) hepsi dolduğunda `NOT NULL` kısıtını ayrı bir adımda ekle. Kısıtlamayı en sona bırakmak, expand-contract'ın küçük bir yansımasıdır: önce genişlet, sonra sıkılaştır.
 
-## 🔬 Adım adım (CI/CD'ye bağlama)
+## Adım adım (CI/CD'ye bağlama)
 1. **Migration yaz:** Alembic ile `upgrade`/`downgrade` içeren sürüm dosyası oluştur. Yalnızca **geriye uyumlu** (expand) adım.
 2. **Release'te uygula:** Pipeline, yeni kodu çalıştırmadan **önce** `alembic upgrade head` koşar.
 3. **Yeni kodu deploy et:** Kod artık hem eski hem yeni sütunu tanır (çift yazma).
@@ -93,7 +93,7 @@ for islem in ["add_column", "add_index", "drop_column", "rename_column"]:
 
 `add_column`/`add_index` gibi ekleyen işlemler güvenli; `drop_column`/`rename_column` gibi yıkıcı olanlar expand-contract'a bölünmeden uygulanmamalı.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Sütunu tek adımda silmek/yeniden adlandırmak:** `rename_column` ya da `drop_column`'u doğrudan yapmak, deploy sırasında çalışan **eski kodu** anında bozar. Yeniden adlandırma aslında "yeni ekle + kopyala + eskiyi sil" zincirinin kısaltmasıdır; onu **expand-contract** olarak böl, asla tek hamlede yapma.
@@ -117,7 +117,7 @@ alembic downgrade -1                         # bir adim geri
 Önce `sqlite` ile prova et, sonra staging'de Postgres'e uygula. `alembic history` ile sürüm geçmişini görürsün.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="45-cicd/zero-downtime-migration/ex1"
@@ -132,7 +132,7 @@ alembic downgrade -1                         # bir adim geri
 **Mekatronik bağlantısı:** Bir robot filosunun sürekli akan sensör verisini saklayan **zaman-serisi telemetri tablosunu** düşün — 200 robot saniyede bir IMU, enkoder ve akım okuması yazıyor. Bu tabloya, şemayı değiştirmek için akışı bir an bile duramazsın; durursan o saniyelerin sensör verisi sonsuza dek kaybolur ve kontrol/analiz kör kalır. Diyelim ölçüm hassasiyetini artırmak için `ivme` (float) alanını daha geniş bir `ivme_hassas` (double) alanına taşıyacaksın. Bunu **expand-contract** ile yaparsın: önce `ivme_hassas` sütununu **nullable** ekle (robotlar kesintisiz yazmaya devam eder), yeni firmware/servi hem eskiye hem yeniye **çift yazsın**, arka planda eski değerleri **batch batch** (kilitlemeden, küçük parçalarla) yeni sütuna kopyala, okumayı yeni sütuna çevir, ve ancak günlerce stabil kaldıktan sonra *ayrı* bir migration'la eski `ivme` sütununu sil. Büyük telemetri tablosunda kilit tuzağı özellikle ölümcüldür: milyonlarca satıra tek hamlede `NOT NULL` eklemek tabloyu kilitler ve o sırada gelen tüm sensör paketleri düşer. Fiziksel bir sistemde "veri akışını kesme" bir tercih değil, kontrol döngüsünün canlılık şartıdır — bu yüzden expand-contract ve kilitsiz backfill gömülü/robotik veri hattında standarttır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Zero-downtime migration:** şemayı sistem çalışırken, kesintisiz ve geri alınabilir değiştirmek
 - Tehlike: deploy sırasında **eski ve yeni kod** aynı anda çalışır; ikisini de bozmamak gerekir
 - **Expand-contract:** önce ekle (expand) → backfill → okumayı çevir → en son eskiyi sil (contract); her adım geriye uyumlu

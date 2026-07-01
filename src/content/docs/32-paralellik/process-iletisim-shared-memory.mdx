@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Ayrı süreçlerin (process) **kendi belleği** olduğunu, bu yüzden veri paylaşmanın bedava olmadığını anlayacaksın. Süreçler arası iletişimin (IPC = Inter-Process Communication) yollarını öğreneceksin: **`Queue`/`Pipe`** ile mesaj (pickle kopyası), **`Value`/`Array`** ile küçük ortak değerler ve büyük NumPy dizileri için **kopyasız** paylaşım sağlayan **`shared_memory`**.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Posta ile paket vs. ortak depo rafı:** İki süreç farklı şehirlerdeki iki ofis gibidir; ortak hafızaları yoktur. Veri göndermenin iki yolu var. **Queue/Pipe** = veriyi *kutuya koyup posta ile yollarsın* (kopyalanır, paketlenir = pickle). Büyük veri için bu pahalıdır. **shared_memory** = ikisinin de erişebildiği *ortak bir depo rafıdır*; veriyi oraya koyarsın, ikisi de aynı rafa bakar, **hiç kopya yok**. Büyük NumPy dizilerinde tek mantıklı yol budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 Her sürecin kendi belleği vardır; birindeki global değişkeni değiştirmek diğerini **etkilemez**. Veri taşımak için:
 
 - **`Queue`** → thread'lerdeki gibi ama süreçler arası. Konan her nesne **pickle'lanıp kopyalanır**, diğer süreçte geri açılır. Üretici-tüketici için pratik.
@@ -31,7 +31,7 @@ Neden bu ayrım bu kadar önemli? İki yaklaşım iki farklı zihinsel modeldir.
 **Asıl maliyet kopyalamadır.** `Queue`/`Pipe`/argüman ile gönderilen her şey **pickle → kopya → unpickle** döngüsünden geçer. 100 MB'lık bir diziyi 4 işçiye argümanla yollarsan ~400 MB kopyalama olur; bu, hesabın kendisinden uzun sürebilir ve `multiprocessing`'den **hiç hızlanma görmemenin** bir numaralı nedenidir.
 </Callout>
 
-## 📄 Örnek
+## Örnek
 
 <Callout type="ipucu">
 **Pro Mod / yerel çalıştır:** Gerçek süreç ve `shared_memory` tarayıcıda çalışmaz. Kendi bilgisayarında `uv run python dosya.py` ile dene. Tüm süreç başlatan kodu `if __name__ == "__main__":` içinde tut.
@@ -94,7 +94,7 @@ print()
 print("shared_memory ile: 0 kopya. İşçiye sadece blok ADI gider (birkaç bayt).")
 print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybolur.")`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. Süreçler belleği paylaşmaz; veri taşımak için açık bir kanal gerekir (`Queue`, `Pipe`, `Value/Array` veya `shared_memory`).
 2. `Queue.put(x)` → `x` pickle'lanır, baytlar diğer sürece geçer, orada unpickle olur. Küçük/orta veri için pratik, büyük veri için pahalı.
 3. `shared_memory.SharedMemory(create=True, size=...)` → işletim sisteminden ham bir blok ister. Birden çok süreç bu bloğu **aynı anda** görebilir.
@@ -107,7 +107,7 @@ print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybo
 10. **`Value/Array` da kilitsiz bozulur:** `Value('i', 0)` üzerindeki `val.value += 1` yine OKU+1+YAZ'dır; süreçler arası da yarışa açıktır. `with val.get_lock():` ile koru — thread derslerindeki mantığın birebir aynısı.
 11. **`resource_tracker` uyarısı (kenar durum):** Python, sızıntıyı önlemek için ortak blokları izler; düzgün `unlink` etmezsen program çıkışında "leaked shared_memory" uyarısı görürsün. Bu, yaşam döngüsünü ihmal ettiğinin işaretidir.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 - **Büyük diziyi argümanla yollamak:** `Pool.map(fn, [dev_dizi, ...])` her elemanı her işçiye pickle'layıp kopyalar; hesaptan uzun sürer. Büyük veride `shared_memory` kullan.
@@ -117,7 +117,7 @@ print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybo
 - **Süreç bittikten sonra bloğa erişmek:** `close`/`unlink` sonrası diziye dokunmak çöker. Yaşam döngüsünü dikkatli yönet.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="32-paralellik/process-iletisim-shared-memory/ex1"
@@ -132,7 +132,7 @@ print("Sonuç: büyük dizilerde shared_memory zorunludur; yoksa hızlanma kaybo
 **Mekatronik bağlantısı:** Bir görü sisteminde bir süreç kameradan sürekli kare yakalıyor (her kare, örneğin 1920×1080×3 ≈ 6 MB'lık bir NumPy dizisi), başka süreçler bu kareler üzerinde nesne tespiti / SLAM çalıştırıyor. Her kareyi `Queue` ile göndermeye kalkarsan saniyede onlarca kez 6 MB pickle'lanıp kopyalanır — IPC bant genişliğini boğar, gecikme birikir, gerçek-zaman kare hızın çöker. Doğru mimari: kareyi bir **`shared_memory`** halka tamponuna (ring buffer) yaz, tüketici süreçlere yalnızca "şu isimdeki blokta, şu index'te yeni kare var" diye küçük bir bildirim gönder (`Queue` ile birkaç bayt). Kareye **kopyasız** erişilir, hesap gücü kopyalamaya değil algoritmaya gider. İki gömülü uyarı: (1) Üretici bir tamponu **yazarken** tüketici *okumasın* — indeksleri `Value`/`Lock` ile senkronize et ya da çift/üçlü tampon kullan; (2) Program kapanışında ve çökme durumlarında blokları **`unlink`** et, yoksa sınırlı belleğe sahip gömülü kartta blok sistemde birikir ve bir süre sonra kaynak tükenir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - Her sürecin **kendi belleği** vardır; veri paylaşmak açık bir kanal gerektirir.
 - **`Queue`/`Pipe`** mesaj taşır ama her nesneyi **pickle ile kopyalar**; küçük/orta veride pratik, büyük veride pahalı.
 - **`Value`/`Array`** küçük ortak durum içindir (kilitle); **`shared_memory`** büyük NumPy dizilerini **sıfır kopya** paylaşır.

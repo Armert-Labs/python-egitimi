@@ -8,10 +8,10 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Ölçek araçlarını **tanımaktan**, onları **hızlı kullanmaya** geçeceksin. Senior bir veri mühendisini ayıran şey performans sezgisidir: **columnar** (sütunlu) formatlar (Parquet/Arrow), **predicate pushdown** (filtreyi veriye itme), **lazy evaluation** (tembel değerlendirme), **shuffle** (karıştırma) maliyeti, **broadcast join** (yayın birleştirme) ve **partition** (bölüm) boyutu sezgisi (~128 MB).
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kütüphanede kitap dizmek:**
@@ -22,7 +22,7 @@ import Callout from '../../../components/Callout.astro';
 Parquet böyle çalışır: sütunları ayrı tutar, sadece istediğin sütunu okur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 
 ### Columnar: Parquet ve Arrow
 - **Parquet**: Diskte **sütunlu** depolama. Bir analiz sorgusu 50 sütundan sadece 3'ünü kullanıyorsa, Parquet sadece o 3 sütunu okur (**column pruning** — sütun budama). Ayrıca her sütun kendi içinde iyi **sıkışır** (aynı tipte değerler yan yana).
@@ -50,7 +50,7 @@ Spark veriyi **partition**'lara böler; her partition bir görev (task). İdeal 
 - **Çok büyük** partition (GB'larca) → tek görev belleği taşırır, paralellik kaybolur.
 - **Çok küçük** partition (KB'larca, "small files problem") → görev başlatma yükü işin kendisinden fazla olur.
 
-## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
+## Statik Kod Örneği (çalıştırılamaz, sadece okuma)
 
 PySpark tarayıcıda çalışmaz (JVM ister); tipik optimize kod:
 
@@ -83,7 +83,7 @@ uv pip install pyspark pyarrow duckdb
 PySpark ayrıca **Java** ister. Tek makinede Parquet/predicate pushdown denemek için en kolayı **DuckDB**'dir: `duckdb.sql("SELECT sehir, SUM(tutar) FROM 'satis.parquet' WHERE tutar > 0 GROUP BY sehir")` — Parquet'i doğrudan, sadece gereken sütunları okuyarak sorgular.
 </Callout>
 
-## 🔬 Adım adım: columnar okuma ve broadcast join (çalışır)
+## Adım adım: columnar okuma ve broadcast join (çalışır)
 Gerçek Parquet/Spark tarayıcıda yok, ama **column pruning** ve **broadcast join** sezgisini saf Python'la canlandıralım. Önce sütunlu depolamanın neden az okuduğunu görelim:
 
 <PyCell code={`# Columnar depolama: her sutun AYRI dizi
@@ -120,7 +120,7 @@ print("1 GB veri ->", partition_sayisi(1024), "partition")   # ~8
 print("50 MB veri ->", partition_sayisi(50), "partition")    # 1 (boluneme)
 print("10 GB veri ->", partition_sayisi(10240), "partition") # ~80`} />
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Gereksiz shuffle üretmek:** Büyük iki tabloyu doğrudan join etmek veya peş peşe `groupBy` zincirlemek, her seferinde tüm veriyi ağdan karıştırır (shuffle) ve işi yavaşlatır. Bir tablo küçükse **broadcast** et; mümkünse filtreyi (predicate) join'den **önce** uygula ki shuffle'a giren veri azalsın.
@@ -130,7 +130,7 @@ print("10 GB veri ->", partition_sayisi(10240), "partition") # ~80`} />
 **"Small files problem" — binlerce küçük partition:** Veriyi her biri birkaç KB olan on binlerce dosyaya bölersen, Spark'ın her dosya için görev başlatma yükü işin kendisini geçer. Çıktıyı yazmadan önce `repartition`/`coalesce` ile partition boyutunu **~128 MB**'a yaklaştır.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="40-veri-muhendisligi/columnar-spark-derin/ex1"
@@ -145,7 +145,7 @@ print("10 GB veri ->", partition_sayisi(10240), "partition") # ~80`} />
 **Mekatronik bağlantısı:** Bir dayanıklılık testinde robot kolu 4 saat boyunca 20 kanalı (enkoder açısı, IMU ivme x/y/z, 3 motor akımı, sıcaklık, gerilim...) 1 kHz'de kaydediyor — saatlerce süren dev bir telemetri log'u. Bunu **Parquet** (columnar) yazarsan, "tüm koşu boyunca sadece 2. motorun akımını incele" dediğinde motor akımı kanalı diskte bitişik durduğu için diğer 19 kanala hiç dokunmadan okursun (**column pruning**) — analiz saniyeler sürer. "Akım 5 A'i aştığı anlar" filtresi ise **predicate pushdown** ile dosya bloklarında zaten min/max tutulduğundan, eşiği aşmayan blokları hiç okumaz. Telemetri (büyük **fact**) ile eksen kalibrasyon tablosunu (küçük **dimension**: eksen → offset/ölçek) birleştirirken kalibrasyon tablosu birkaç KB olduğu için **broadcast join** kullanırsın: her worker'a kopyalanır, shuffle olmadan yerel eşleşir. 4 saatlik log'u tek dev dosya yerine ~128 MB **partition**'lara bölmek de paralel analizi mümkün kılar; ama her saniyeyi ayrı dosyaya yazmak "small files" tuzağıdır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Columnar (Parquet/Arrow)** = sütunları ayrı tutar; sadece gereken sütunu okur (column pruning), iyi sıkışır
 - **Predicate pushdown** = filtreyi okuma anında uygula; alakasız blokları hiç okuma
 - **Lazy evaluation** = Spark plan biriktirir, action (`show`/`count`/`collect`) ile tetiklenir ve optimize edilir

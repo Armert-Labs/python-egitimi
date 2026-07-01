@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 SQL'in en sinsi iki sessiz bug'ını öğreneceksin: **NULL üç-değerli mantık** (`= NULL` neden hiç satır döndürmez, `NOT IN` + `NULL` neden her şeyi siler) ve **JOIN fan-out** (çoklu join'in `SUM`/`COUNT` sonucunu sessizce şişirmesi). Bunlar hata vermez — sadece **yanlış sayı** üretir.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kapalı kutu:** `NULL` "boş" demek değil, **"bilinmiyor"** demektir. Elinde kapalı iki kutu var; "bu iki kutunun içi aynı mı?" diye sorarsan doğru cevap "evet" ya da "hayır" değil, **"bilmiyorum"**dur. SQL de aynen böyle düşünür: `NULL = NULL` sonucu `TRUE` değil, `UNKNOWN`'dır. `WHERE` ise sadece `TRUE` olan satırları geçirir — `UNKNOWN` satırlar elenir. İşte `= NULL`'ın hiçbir şey döndürmemesinin sebebi budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 SQL mantığı **üç değerlidir**: `TRUE`, `FALSE`, `UNKNOWN`. `NULL` içeren her karşılaştırma `UNKNOWN` üretir:
 
 - `mudur_id = NULL` → `UNKNOWN` → satır gelmez. Doğrusu: `mudur_id IS NULL`.
@@ -33,7 +33,7 @@ SQL mantığı **üç değerlidir**: `TRUE`, `FALSE`, `UNKNOWN`. `NULL` içeren 
 - **`NULL` grupları:** `GROUP BY` tüm `NULL`'ları **tek bir grup** sayar (karşılaştırmada eşit değiller ama gruplamada bir arada).
 - **`UNIQUE` ve `NULL`:** çoğu veritabanında bir `UNIQUE` sütuna **birden çok** `NULL` girilebilir (çünkü `NULL = NULL` değil `UNKNOWN`) — "benzersiz olmalı" sandığın sütun `NULL`'larla dolabilir.
 
-## 📄 Canlı Örnek — NULL tuzakları
+## Canlı Örnek — NULL tuzakları
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
 cur = conn.cursor()
@@ -57,7 +57,7 @@ cur.execute("""SELECT ad FROM calisan
 print("NOT IN (NULL elendi):", cur.fetchall())   # [('Ayse',), ('Mehmet',)]
 cur.close(); conn.close()`} />
 
-## 🔬 Adım adım — JOIN fan-out'u görmek
+## Adım adım — JOIN fan-out'u görmek
 Bir siparişin tutarı tek; ama 3 kalemi varsa join 3 satıra yelpazelenir ve `SUM(tutar)` üçe katlanır:
 
 <PyCell code={`import sqlite3
@@ -89,7 +89,7 @@ Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değer
 - **`COUNT(DISTINCT ...)`:** Fan-out'ta tekrarları elemek için sayımı `DISTINCT`'le (`COUNT(DISTINCT kalem.id)`), ama bu `SUM`'ı düzeltmez — `SUM(DISTINCT tutar)` de yanlıştır (aynı tutarlı iki farklı sipariş varsa birini yer).
 - **`LATERAL` / skaler alt sorgu:** Her ana satır için ilişkili özeti "yanında" hesapla.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **`= NULL` / `<> NULL` yazmak:** Hiç satır döndürmez (ya da beklenmedik biçimde eler). `NULL` kontrolü **her zaman** `IS NULL` / `IS NOT NULL` ile yapılır. `NOT IN` kullanırken alt sorgunun `NULL` döndürmediğinden emin ol, yoksa sonuç sessizce tamamen boşalır.
@@ -99,7 +99,7 @@ Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değer
 **Tek sorguda çoklu `JOIN` + `SUM`:** İki ayrı çocuk tabloyu (örn. `kalem` ve `odeme`) aynı sorguda join edip ana tutarı toplamak, satırları çarpıp `SUM`'ı şişirir. Çözüm: her agregayı ayrı hesapla (alt sorgu / `LATERAL` / ayrı sorgu) ve `COUNT(DISTINCT ...)` ile tekrarları say.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/null-mantik-join-fanout/ex1"
@@ -114,7 +114,7 @@ Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değer
 **Mekatronik bağlantısı:** Sensör verisinde `NULL`, "sensör o an okuma gönderemedi" (dropout, arıza, iletişim kaybı) anlamına gelir — ve tam da "bilinmiyor"un fiziksel karşılığıdır. Bir titreşim eşiği raporunda `WHERE ivme = NULL` yazarsan **hiçbir** dropout satırını bulamazsın; doğrusu `WHERE ivme IS NULL` ile arızalı örnekleri ayıklamaktır. Ortalama titreşim hesaplarken `AVG(ivme)` `NULL` örnekleri **paydadan düşer** — yani "sensör susmuş anlar" ortalamaya girmez; bunu bilmeden "ortalama düştü, sistem iyileşiyor" diye yanlış yorumlayabilirsin. Fan-out ise şöyle vurur: bir robotu hem `konum_logu` hem `hata_logu` ile aynı sorguda join edip `SUM(kat_edilen_mesafe)` alırsan, her hata kaydı mesafe satırlarını çarpar ve robot 10 km gitmişken rapor 40 km gösterir — bakım kararların yanlış veriye dayanır. Kural aynı: her metriği (mesafe, hata sayısı) **kendi** sorgusunda topla, sonra birleştir. Bu bug'lar alarm üretmez; sadece **yanlış sayı** verir, ki güvenlik-kritik bir sistemde yanlış sayı sessiz felakettir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - `NULL` = "bilinmiyor"; her karşılaştırması `UNKNOWN` üretir, `WHERE` onu eler
 - `= NULL` yerine **`IS NULL`** / `IS NOT NULL`
 - `NOT IN` + alt sorguda `NULL` → sonuç **tamamen boşalır**; `NULL`'ları ele veya `NOT EXISTS` kullan

@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Dağıtık sistemlerin bir numaralı veri-bütünlüğü tuzaklarını çözmeyi öğreneceksin: **idempotency** (aynı isteği iki kez işleyince **çift** etki olmaması) — `UNIQUE constraint` + **upsert** ile veritabanı seviyesinde zorlamak; ve **dual-write problemi** ile çözümü **transactional outbox** (mesajı, veriyle **aynı** transaction'da yazıp sonra ayrı gönderici ile yollamak).
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Konser bileti gişesi:** İnternet koptu, ödeme tuşuna iki kez bastın. İyi tasarlanmış gişe seni **iki kez** ücretlendirmemeli. Her isteğe bir **bilet numarası** (idempotency key) verilir; gişe "bu numarayı daha önce gördüm mü?" diye **tek bir deftere** (UNIQUE constraint) bakar. Görmüşse "zaten yaptım, işte aynı sonuç" der; görmemişse işler ve deftere yazar. Defteri tutan **veritabanının kendisidir** — uygulamanın "acaba yaptım mı?" diye tahmin etmesine güvenmeyiz, çünkü iki kopya aynı anda çalışıyor olabilir.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Idempotency'yi DB'ye zorlamak:** İstemci her isteğe benzersiz bir **idempotency key** üretir. Sunucu bunu `UNIQUE` bir sütuna yazmaya çalışır:
 - **INSERT OR IGNORE / ON CONFLICT DO NOTHING:** ikinci kez gelen aynı anahtar sessizce atlanır → çift işlem yok.
 - **Upsert (`INSERT ... ON CONFLICT DO UPDATE`):** "varsa güncelle, yoksa ekle" — tek atomik ifade.
@@ -37,7 +37,7 @@ Neden uygulama mantığıyla (`if SELECT bulduysa atla`) değil de **constraint*
 
 **Dual-write'ta sıra neden kurtarmıyor?** "Önce commit, sonra mesaj" da, "önce mesaj, sonra commit" de kırılır: ilk sırada commit olur ama süreç mesajdan önce çökerse olay hiç gitmez; ikinci sırada mesaj gider ama commit'ten önce çökerse abartılı/hayalet olay yayılır (aslında sipariş yok). İki **ayrı** sistem (DB + kuyruk) tek atomik adımda güncellenemez. Outbox bu düğümü çözer: mesajı da **veriyle aynı veritabanına, aynı transaction'da** yazarsın — artık tek sistem, tek atomiklik — gönderimi ise ayrı, tekrar denenebilir bir adıma bırakırsın.
 
-## 📄 Canlı Örnek — UNIQUE ile çift işlemi engellemek
+## Canlı Örnek — UNIQUE ile çift işlemi engellemek
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
 cur = conn.cursor()
@@ -63,7 +63,7 @@ cur.execute("SELECT idem_key, tutar FROM odeme ORDER BY id")
 print("Tablo (cift degil):", cur.fetchall())        # iki kayit
 cur.close(); conn.close()`} />
 
-## 🔬 Adım adım — outbox akışı (canlı emülasyon)
+## Adım adım — outbox akışı (canlı emülasyon)
 Veriyi ve mesajı **aynı** transaction'da yazıp, gönderiyi ayrı bir adımda yapan outbox'ı canlandıralım:
 
 <PyCell code={`import sqlite3
@@ -103,7 +103,7 @@ Bu akışın kritik ayrıntısı `siparis_olustur` içindeki **iki `INSERT` + te
 
 **Bir incelik — `INSERT OR IGNORE` ile `rowcount`.** İlk örnekte idempotency'yi anlamanın anahtarı `cur.rowcount`'tur: `UNIQUE` çakışırsa satır **eklenmez** ve `rowcount = 0` döner; eklenirse `1` döner. Yani "işledim mi yoksa zaten var mıydı?" ayrımını uygulama mantığından değil, **veritabanının verdiği karardan** okursun. PostgreSQL'de bunun karşılığı `INSERT ... ON CONFLICT DO NOTHING`'tir; "varsa güncelle" istiyorsan `ON CONFLICT DO UPDATE` (upsert).
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Idempotency'yi `SELECT sonra INSERT` ile yapmak:** "Önce var mı diye bak, yoksa ekle" iki eşzamanlı istekte **ikisi de** "yok" görüp **ikisi de** ekler (yarış → çift kayıt/çift çekim). Kararı veritabanına bırak: `UNIQUE constraint` + `ON CONFLICT`. Anahtarı **istemci** üretmeli ve retry'larda **aynı** kalmalı.
@@ -113,7 +113,7 @@ Bu akışın kritik ayrıntısı `siparis_olustur` içindeki **iki `INSERT` + te
 **Dual-write: önce commit, sonra mesaj göndermek:** `db.commit()` başarılı olup hemen ardından `kuyruga_gonder()` çökerse, sipariş var ama "sipariş oluştu" olayı **hiç gitmez** → downstream tutarsız. Çözüm: olayı veriyle aynı transaction'da `outbox`'a yaz; gönderimi ayrı, tekrar denenebilir bir relay yapsın. Tüketiciyi de idempotent tut.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/idempotency-db/ex1"
@@ -128,7 +128,7 @@ Bu akışın kritik ayrıntısı `siparis_olustur` içindeki **iki `INSERT` + te
 **Mekatronik bağlantısı:** Bir robota "X noktasına git" komutu gönderiyorsun ama kablosuz ağ paketi düşürdü ve istemci komutu **tekrar** yolladı (retry). İdempotency yoksa robot komutu **iki kez** işleyip iki kez hareket eder — güvenlik-kritik bir sistemde çift hareket çarpışma demektir. Çözüm birebir bu ders: her komuta istemci bir `komut_id` (idempotency key) üretir; robotun komut tablosunda `komut_id UNIQUE`'tir, `INSERT OR IGNORE` ile ikinci kopya sessizce elenir (`rowcount = 0`) ve robot "bu komutu zaten aldım" der. Retry'da anahtar **aynı** kalmalı, yoksa idempotency çalışmaz. Outbox ise robot durum yayınında parlar: "görev tamamlandı" olayını, görev kaydıyla **aynı** transaction'da `outbox`'a yazarsın; ayrı bir relay bunu MES/SCADA kuyruğuna basar. Robotun kenar (edge) bilgisayarı olayı yayınlamadan önce yeniden başlasa bile olay `outbox`'ta durur, tekrar denenir — üretim izlenebilirliğinde (traceability) hiçbir "iş bitti" sinyali kaybolmaz. Tüketici (MES) de idempotent olmalı, çünkü teslim "en az bir kez"dir.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Idempotency:** aynı isteği iki kez işleyince çift etki olmaması
 - DB'ye zorla: **idempotency key** + `UNIQUE constraint` + `INSERT OR IGNORE`/`ON CONFLICT`
 - `SELECT sonra INSERT` yarışa açık — kararı **veritabanına** bırak

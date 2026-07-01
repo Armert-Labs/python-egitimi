@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 SQLAlchemy'yi yüzeysel değil **doğru** kullanmayı öğreneceksin: **Core vs ORM** ne zaman hangisi (hibrit kullanım), **Session** yaşam döngüsü ve **identity map** (aynı satır = aynı nesne), **Unit of Work** (değişiklikleri biriktirip topluca yazma), **flush vs commit** farkı, ve yükleme stratejileri (**lazy / selectin / joined loading**).
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Alışveriş sepeti:** Session bir **sepet** gibidir. Markette her ürünü tek tek kasaya götürmezsin; sepete atar (`add`), gezersin, en son **bir kez** kasaya gidersin (`commit`). Session de değişiklikleri biriktirir (**Unit of Work**) ve commit anında **tek seferde** veritabanına yazar. Ayrıca sepete aynı ürünü iki kez "aynı kimlikle" koyarsan, akıllı sepet "bu zaten var" der ve **tek nesne** tutar (**identity map**) — böylece aynı satırı iki ayrı Python nesnesi olarak görüp birbirini ezmezsin.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 SQLAlchemy iki katmandır:
 - **Core:** SQL'e yakın, ifade tabanlı (`select(...)`, `Table`, `text`). Toplu işler ve ağır raporlar için hızlı ve şeffaf.
 - **ORM:** nesne tabanlı (`Session`, modeller, ilişkiler). CRUD ve iş mantığı için rahat.
@@ -39,7 +39,7 @@ SQLAlchemy iki katmandır:
 
 **Yükleme stratejisi seçim sezgisi:** "**Çok** çocuk satırı olan ilişki" → `selectinload` (ayrı `IN` sorgusu, fan-out yok). "**Birebir / az** çocuk, hep birlikte lazım" → `joinedload` (tek JOIN'de gelir). "İlişkiye **nadiren** erişiyorum" → `lazy` bilinçli tercih olabilir. Kural: N+1'i gördüğünde önce `selectinload`'u dene.
 
-## 📄 Örnek — hibrit ve yükleme (statik kod)
+## Örnek — hibrit ve yükleme (statik kod)
 ```python
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session, selectinload
@@ -78,7 +78,7 @@ uv pip install sqlalchemy
 `Session`'ı uygulamada **kısa ömürlü** kullan (web'de istek başına bir session: `with Session(engine) as s:`). `expire_on_commit=False` ile commit sonrası nesneleri kullanmaya devam edebilirsin (aksi hâlde erişimde yeni sorgu/`DetachedInstanceError`). N+1'i `echo=True` ile yakala.
 </Callout>
 
-## 🔬 Adım adım — canlı emülasyon (identity map + flush/commit)
+## Adım adım — canlı emülasyon (identity map + flush/commit)
 SQLAlchemy tarayıcıda yok; ama Session'ın iki temel davranışını **saf Python**'la canlandıralım:
 
 <PyCell code={`class Session:
@@ -120,7 +120,7 @@ Emülasyonda dikkat çeken üç davranış, gerçek SQLAlchemy'nin tam kalbi: **
 
 **Bir adım ileri — `expire_on_commit`:** Gerçek SQLAlchemy'de `commit` sonrası nesnelerin öznitelikleri varsayılan olarak "süresi dolmuş" (expired) işaretlenir; bir sonraki erişimde taze değer için **yeni sorgu** çalışır. Session kapandıktan sonra erişirsen `DetachedInstanceError` alırsın. Web'de commit sonrası nesneyi kullanmaya devam edeceksen `expire_on_commit=False` ver — aksi hâlde "commit ettim, nesneyi döndürdüm, patladı" sürprizini yaşarsın.
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Session'ı global/uzun ömürlü tutmak:** Tek bir Session'ı uygulama boyunca açık tutmak ya da thread'ler arasında paylaşmak; **stale data** (bayat veri), bellek şişmesi ve `Session is already flushing` türü hatalar üretir. Her iş birimi (web isteği) için **yeni, kısa ömürlü** session aç, işin bitince kapat.
@@ -130,7 +130,7 @@ Emülasyonda dikkat çeken üç davranış, gerçek SQLAlchemy'nin tam kalbi: **
 **flush'ı commit sanmak:** `flush()` veriyi gönderir ama transaction açıktır — süreç çökerse veya `rollback` gelirse **kaybolur**. Kalıcılık için `commit()` şarttır. Tersine, her satırda gereksiz `commit` atmak da çok transaction açıp performansı düşürür — iş birimini topla, sonunda bir kez commit et.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="38-orm/sqlalchemy-derin/ex1"
@@ -145,7 +145,7 @@ Emülasyonda dikkat çeken üç davranış, gerçek SQLAlchemy'nin tam kalbi: **
 **Mekatronik bağlantısı:** Bir robot filosu telemetri boru hattında hibritin tam yeri belli olur. **CRUD** işleri — robot konfigürasyonunu güncelle, bir bakım kaydı ekle — **ORM** ile rahat; `session.add`, `flush` ile yeni kaydın `id`'sini al, bir alt kayda foreign key yaz, sonra `commit`. Ama saatlik **sensör analitiği** — "her robotun son 24 saatteki ortalama titreşimi" gibi milyonlarca satırı tarayan sorgu — **Core** ile yazılır: ORM nesnesi kurma maliyeti olmadan ham satır demetleri işlenir. Kritik tuzak N+1: robot listesini çekip döngüde her robotun `robot.sensor_loglari`'na erişirsen ORM her tur ayrı `SELECT` atar; 500 robotluk filoda bu 500+ sorgu demektir. `selectinload(Robot.sensor_loglari)` ile ilişkiyi **toplu** yükleyip tek `IN` sorgusuna indirirsin — gömülü/kenar toplayıcıda bu fark saniyeler ile milisaniyeler arasındaki farktır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Core** (SQL'e yakın, ağır rapor) + **ORM** (nesne, CRUD) → **hibrit** kullan
 - **Identity map:** bir session'da aynı pk = aynı nesne
 - **Unit of Work:** değişiklikler biriktirilir, `commit`'te topluca yazılır

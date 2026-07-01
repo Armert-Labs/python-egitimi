@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 **Dağıtık rate limiting**'i (çok sunuculu hız sınırlama) öğreneceksin: tek makinede kolayca çalışan **token bucket**/**sliding window** algoritmalarının, birden çok uygulama kopyası (instance) varken neden bozulduğunu ve bunu **Redis + atomic (Lua)** ile yarış-durumsuz (race-free) nasıl uygulayacağını. Ayrıca **distributed lock** (Redlock) tuzaklarını göreceksin.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Ortak jeton kutusu:** Bir lunaparkta kullanıcı dakikada en fazla 10 binişe izinli. Tek gişe varsa gişe görevlisi sayar, sorun yok. Ama 5 ayrı gişe (5 uygulama kopyası) açtın ve her gişe **kendi defterini** tutuyorsa, kullanıcı 5 gişeye gidip 50 biniş yapar — sınır çöker. Çözüm: tek bir **ortak jeton kutusu** (Redis) koymak ve jeton alma işini **bölünemez** (atomik) yapmak: iki gişe aynı anda son jetonu alamasın. İşte dağıtık rate limiting budur.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Rate limiting**, bir kullanıcının/IP'nin belirli sürede kaç istek yapabileceğini sınırlar (kötüye kullanımı, DDoS'u, maliyeti engeller). İki yaygın algoritma:
 
 - **Token bucket (jeton kovası):** Kovada `kapasite` kadar jeton var; her istek bir jeton harcar. Kova sabit hızla dolar. Boşsa istek reddedilir. Ani **patlamalara** (burst) izin verir.
@@ -40,7 +40,7 @@ Bazen "aynı anda tek bir işlem" gerekir; bunun için **distributed lock** (da�
 
 **Sık karışan nokta — hangi saat?** Dağıtık rate limit'te "şimdi" tehlikeli bir kelimedir: her uygulama kopyasının saati birbirinden **kayabilir** (clock skew). Pencere sınırını her kopyanın kendi `time.time()`'ına göre hesaplarsan, sınırlar tutmaz. Çözüm: zamanı da **Redis'ten** al (`TIME` komutu) ya da pencereyi Lua script içinde tek bir yerde belirle — böylece tüm kopyalar **aynı saati** kullanır. Ayrıca `INCR` + ayrı `EXPIRE` iki komutsa, ilk `INCR`'den sonra süreç ölürse anahtar **TTL'siz** kalıp sonsuza sayabilir; bu yüzden ikisini tek atomik Lua adımında yap.
 
-## 📄 Canlı Örnek (token bucket — tek süreç sezgisi)
+## Canlı Örnek (token bucket — tek süreç sezgisi)
 
 Token bucket mantığını saf Python ile görelim (gerçek Redis yok; algoritmanın sezgisi). Zaman dışarıdan veriliyor.
 
@@ -68,7 +68,7 @@ for t in zamanlar:
 
 İlk 5 istek jetonu tüketir, 6.'sı reddedilir; zaman ilerleyince kova dolar ve tekrar kabul başlar.
 
-## 🔬 Adım adım
+## Adım adım
 1. **Algoritma seç:** Burst'e izin → token bucket; düzgün/adil sınır → sliding window.
 2. **Durumu paylaş:** Sayaç uygulama belleğinde değil, tüm kopyaların eriştiği **Redis**'te olmalı.
 3. **Atomik yap:** "oku-kontrol-yaz"ı tek adıma indir: `INCR`+TTL veya **Lua script** ile bölünmez işlem.
@@ -81,7 +81,7 @@ for t in zamanlar:
 **Pro Mod:** Üretimde `uv pip install redis` ile bağlanıp sliding-window'u tek atomik Lua script'le uygularsın: script `redis.call('INCR', key)` yapar, ilk kez ise `EXPIRE` koyar, sayaç limiti aşarsa 0 döner. Tek round-trip + tam atomiklik. Gateway seviyesinde (nginx `limit_req`, Envoy ratelimit servisi) de yapılabilir; uygulama içi ile birlikte katmanlı savunma kurulur.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **Sayaç'ı uygulama belleğinde tutmak:** Bellekteki dict ile rate limit tek kopyada çalışır ama ölçeklenince her kopya kendi sayacını tutar ve gerçek sınır **kopya sayısı kadar** katlanır. Dağıtık ortamda sayaç **paylaşılan** (Redis) olmalı.
@@ -95,7 +95,7 @@ for t in zamanlar:
 **Redlock'a körü körüne güvenmek:** GC duraklaması veya saat kayması kilidi tutan süreci "ölü" sanıp kilidi başkasına verebilir; iki süreç aynı anda "kilit bende" sanır. Kritik kaynakta **fence token** kullan veya mümkünse kilit yerine atomik koşullu yazma (DB unique / compare-and-set) tercih et.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="47-system-design/dagitik-rate-limiting/ex1"
@@ -110,7 +110,7 @@ for t in zamanlar:
 **Mekatronik bağlantısı:** Bir **CAN bus** üzerinde birden çok kontrolcünün (ECU) ortak bir motor sürücüye setpoint komutu gönderdiğini düşün. Bus'ın bir **bant genişliği tavanı** vardır; herkes istediği hızda komut basarsa bus doyar (saturation), kritik mesajlar (fren, acil dur) gecikir. İşte burada **token bucket** birebir uygulanır: her düğüme "saniyede en fazla N komut" jetonu ver — patlamalara (burst) izin ver ama ortalama hızı bus'ın kaldıracağı seviyede tut. Tek düğümde bu kolaydır (yerel sayaç), ama **birden çok düğüm ortak bir aktüatörü** paylaşıyorsa, "sayaç nerede tutulacak?" sorusu aynen çıkar — paylaşılan durum ya bir master düğümde ya da paylaşılan bellekte **atomik** güncellenmeli; iki ECU aynı anda "son jetonu" alırsa aktüatöre çelişen komut gider. Zaman kaynağı sorunu da gerçektir: düğümlerin saatleri kayarsa (senkronize edilmemiş osilatörler), pencere hesabı tutmaz — bu yüzden gömülü ağlarda ortak bir zaman referansı (örn. CAN üzerinden senkronizasyon) kullanılır.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Rate limiting:** kullanıcı/IP başına süre içinde istek sınırı; kötüye kullanım, DDoS, maliyet kontrolü
 - **Token bucket** (burst'e izin) vs **sliding window** (düzgün, adil)
 - Tek makinede bellek sayacı çalışır; **çok kopyada** her kopya kendi sayacını tutar → sınır katlanır

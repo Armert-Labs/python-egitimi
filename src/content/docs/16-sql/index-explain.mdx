@@ -8,16 +8,16 @@ import PyCell from '../../../components/PyCell.astro';
 import Exercise from '../../../components/Exercise.astro';
 import Callout from '../../../components/Callout.astro';
 
-## 🎯 Hedef
+## Hedef
 Yavaş bir sorguyu neyin yavaşlattığını anlamayı, doğru **index** (dizin) koyarak hızlandırmayı, ve `EXPLAIN` ile veritabanının sorguyu **nasıl çalıştırdığını** okumayı öğreneceksin. "Her şeye index" ve `WHERE`'de fonksiyon/`LIKE '%x'` gibi index'i işe yaramaz hale getiren anti-pattern'leri tanıyacaksın.
 
-## 🧠 Sezgi / Benzetme
+## Sezgi / Benzetme
 
 <Callout type="benzetme">
 **Kitabın dizini:** 500 sayfalık bir kitapta "fotosentez" kelimesini aramak için iki yol var. Birincisi: sayfa sayfa baştan sona okumak (full table scan — tam tablo taraması). İkincisi: kitabın sonundaki **dizine** bakıp "fotosentez → sayfa 213" deyip direkt gitmek. **Index** tam o dizindir: veritabanı her satırı taramak yerine, sıralı bir yapıdan aradığı değere saniyeler içinde ulaşır. Ama dizin de yer kaplar ve kitaba her yeni sayfa eklendiğinde dizini de güncellemek gerekir.
 </Callout>
 
-## 📖 Kavram
+## Kavram
 **Index** bir sütunun (ya da sütunların) değerlerini **sıralı** tutan ek bir yapıdır; çoğu veritabanı bunu **B-tree** (dengeli ağaç) olarak saklar. Sıralı olduğu için "şuna eşit", "şundan büyük", "şununla başlayan" aramaları taramadan, dalları inerek bulur.
 
 ```
@@ -38,7 +38,7 @@ CREATE INDEX idx_musteri_sehir ON musteriler(sehir);
 - **Birleşik (composite) index'te sütun sırası:** `(a, b)` index'i bir telefon rehberi gibidir — önce `a`'ya (soyad), sonra `b`'ye (ad) göre sıralı. Bu yüzden `WHERE a=...` ve `WHERE a=... AND b=...` hızlanır, ama tek başına `WHERE b=...` bu index'ten yararlanamaz (soyadı bilmeden adla arama gibi). En seçici / en sık filtrelenen sütunu **başa** koy.
 - **Kapsayan (covering) index:** Sorgunun ihtiyaç duyduğu tüm sütunlar index'te varsa, veritabanı asıl tabloya hiç gitmeden yanıtı index'ten okur — en hızlı senaryo.
 
-## ▶️ Canlı Örnek — EXPLAIN ile Plan Farkı
+## Canlı Örnek — EXPLAIN ile Plan Farkı
 
 <PyCell code={`import sqlite3
 
@@ -64,7 +64,7 @@ plani_yazdir("Index VAR -> index kullanımı:", "SELECT * FROM musteriler WHERE 
 plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
     "SELECT * FROM musteriler WHERE LOWER(sehir)='ankara'")`} />
 
-## 🔬 Adım adım
+## Adım adım
 1. **Index yokken:** Plan `SCAN musteriler` der → 1000 satırın **hepsini** tek tek kontrol eder (full table scan).
 2. **Index ekledikten sonra:** Plan `SEARCH musteriler USING INDEX idx_sehir` der → sıralı index'ten 'Ankara' satırlarına doğrudan gider, gerisini taramaz.
 3. **Anti-pattern (`LOWER(sehir)`):** Sütunu bir fonksiyona soktuğun an, index'teki sıralı **ham** değerler işe yaramaz hale gelir → tekrar `SCAN`. İndex `sehir`'in kendisi üzerinedir, `LOWER(sehir)` üzerinde değil.
@@ -75,7 +75,7 @@ plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
 `EXPLAIN QUERY PLAN`'da görmek istediğin kelime **`SEARCH ... USING INDEX`**'tir (index çalışıyor). **`SCAN`** görüyorsan ve tablo büyükse, ya index yok ya da bir anti-pattern index'i devre dışı bırakmış demektir.
 </Callout>
 
-## ⚠️ Sık Hatalar
+## Sık Hatalar
 
 <Callout type="uyari">
 **`WHERE`'de sütunu fonksiyona/işleme sokmak:** `WHERE LOWER(ad)='ali'`, `WHERE fiyat*1.2 > 100`, `WHERE date(olusturma) = '2024-01-01'` → index kullanılamaz. Sütunu olduğu gibi bırak, sabit tarafı işle: `WHERE olusturma >= '2024-01-01' AND olusturma < '2024-01-02'`.
@@ -87,7 +87,7 @@ plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
 **`OR` ve birleşik index sırası:** Çok sütunlu index `(a, b)` sırayla çalışır: `WHERE a=...` ya da `WHERE a=... AND b=...` hızlanır ama tek başına `WHERE b=...` bu index'ten yararlanamaz. Sütun sırası önemlidir.
 </Callout>
 
-## ✏️ Alıştırma
+## Alıştırma
 
 <Exercise
   id="16-sql/index-explain/ex1"
@@ -103,7 +103,7 @@ plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
 **Mekatronik bağlantısı:** Bir robot yüksek frekanslı telemetriyi (`olcumler(zaman, sensor_id, deger)`) günde milyonlarca satır olarak biriktirir. Saha sonrası analizde neredeyse her sorgu bir **zaman penceresi** ister: "14:00-14:05 arası motor sıcaklığı". `zaman` sütununda index yoksa veritabanı her seferinde milyonlarca satırı baştan tarar (`SCAN`) — analiz dakikalarca sürer. `CREATE INDEX idx_zaman ON olcumler(zaman)` ya da daha iyisi birleşik `(sensor_id, zaman)` index'i ile sorgu ilgili aralığa doğrudan atlar (`SEARCH ... USING INDEX`). Birleşik index'te sırayı doğru seç: önce hangi sensör (`sensor_id`), sonra zaman aralığı — telefon rehberi mantığı. Ama index bedava değil: yüksek hızlı **yazım** sırasında her `INSERT` index'i de günceller, bu da gömülü sistemde CPU/flash maliyetidir. Bu yüzden kaydederken minimum index tut, ağır sorgulama offline aşamada yapılırsa index'i o zaman ekle — "önce ölç (EXPLAIN), sonra index" kuralı zaman serisinde de geçerli.
 </Callout>
 
-## 📝 Özet
+## Özet
 - **Index** sütunu sıralı tutan (genelde B-tree) ek yapıdır; aramayı tam tablo taramasından arama-ağacına indirir.
 - `EXPLAIN QUERY PLAN` planı gösterir: `SEARCH ... USING INDEX` iyi, büyük tabloda `SCAN` kötüdür.
 - Index bedava değildir: yazmayı yavaşlatır, yer kaplar — sık `WHERE`/`JOIN`/`ORDER BY` sütunlarına, ölçerek koy.

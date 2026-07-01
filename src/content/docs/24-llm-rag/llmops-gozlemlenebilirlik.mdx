@@ -27,6 +27,18 @@ import Callout from '../../../components/Callout.astro';
 
 **Prompt versiyonlama:** Prompt'lar kodun parçasıdır. "v1 promptu vs v2 promptu hangisi daha iyi/ucuz?" sorusunu cevaplamak için her prompt sürümünü **etiketleyip metriklerini ayrı izlersin**. Prompt'u rastgele değiştirip "sanırım iyileşti" demek LLMOps değildir.
 
+### Neden klasik izleme yetmez?
+
+Klasik bir web servisinde her çağrı aşağı yukarı aynı maliyet ve sürede biter; izlersen bile "istek sayısı" ve "hata oranı" çoğu zaman yeter. LLM sisteminde ise her çağrının maliyeti ve süresi **girdiye göre değişir** — 100 token'lık soru ile 4000 token'lık RAG bağlamı arasında 40 kat fark olabilir. Bu yüzden LLM'e özgü sinyalleri (token, cost, latency, quality) ayrıca izlemezsen, sistem "çalışıyor" görünürken fatura ve gecikme sessizce şişer. Klasik MLOps panosu bu taksimetreyi göstermez.
+
+Üç ince nokta:
+
+- **Ortalama yalan söyler, kuyruk (tail) gerçeği söyler:** Latency'de ortalama 600 ms iyi görünür ama çağrıların %5'i 4 saniye sürüyorsa o kullanıcılar sistemi "bozuk" sanır. Gerçek-zaman deneyimini **p95/p99** (en kötü %5/%1) belirler; ortalama, kötü kuyruğu gizler.
+- **Girdi ve çıktı token'ı ayrı fiyatlanır:** Çıktı token'ı genelde daha pahalıdır. Maliyeti tek sayıyla değil, girdi/çıktı ayrımıyla izlersen "uzun bağlam mı, uzun cevap mı pahalı?" sorusunu yanıtlayabilirsin.
+- **Kalite ile maliyet birlikte okunmalı:** Daha ucuz bir prompt kaliteyi düşürüyorsa gerçekten "iyileşme" değildir. Bir sürümü diğerine tercih ederken **maliyet ve kaliteyi aynı tabloda** karşılaştır — biri diğerini gizlemesin.
+
+Sık karışan nokta: "sistem hata vermiyor" ile "sistem iyi çalışıyor" aynı şey değildir. LLM nadiren çöker; bunun yerine **sessizce pahalılaşır veya kalitesizleşir**. Gözlemlenebilirlik, bu sessiz bozulmayı görünür kılmaktır.
+
 <Callout type="ipucu">
 **Senior bakışı:** LLM sistemi "çalışıyor" demek yetmez. Kaç token harcıyor, çağrı başına kaç kuruş, p95 latency kaç saniye, kalite trendi yukarı mı aşağı mı — bunları **gösteren bir pano** kuran kişi senior'dur. Gözlemlenebilirlik olmadan sistem bir kara kutudur.
 </Callout>
@@ -90,6 +102,8 @@ print(ozet)`} />
 5. **Kaliteyi** ölç (faithsfulness, kullanıcı geri bildirimi) ve maliyetle birlikte değerlendir.
 6. Bir **pano/uyarı** kur: maliyet veya latency eşiği aşınca haber alasın.
 
+Uyarı (alert) kısmı gözden kaçar ama en kritik olanıdır: pano güzeldir ama kimse sürekli bakmaz. Asıl koruma, bir eşik aşılınca **otomatik haber veren** uyarıdır — "günlük maliyet X'i geçti" veya "p95 latency Y ms'yi aştı". Böylece sürpriz faturayı ay sonunda değil, olduğu gün görürsün. Loglamayı (1. adım) baştan koy: sonradan eklenen izleme, geçmiş veriyi geri getiremez; ölçmediğin ilk haftaların körlüğü telafi edilemez.
+
 ## ⚙️ Gerçek LLMOps araçları (Pro Mod)
 
 Üretimde çağrı izleme/trace için özel araçlar kullanılır. Bu kod tarayıcıda **çalışmaz**:
@@ -136,6 +150,10 @@ Bu araçlar her çağrının token/cost/latency'sini otomatik toplar, prompt sü
   hintOnFail={`c = (cikti_token / 1000) * cikti_fiyat_1k; return g + c`}
   solution={`def cagri_maliyeti(girdi_token, cikti_token, girdi_fiyat_1k, cikti_fiyat_1k):\n    g = (girdi_token / 1000) * girdi_fiyat_1k\n    c = (cikti_token / 1000) * cikti_fiyat_1k\n    return g + c\n\nm = cagri_maliyeti(1000, 1000, 0.0005, 0.0015)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** LLMOps'un dört sinyali, bir gömülü/robotik sistemin **telemetri panosuyla** birebir eşleşir. **Token** ≈ işlem yükü/döngü sayısı, **maliyet** ≈ akım/enerji tüketimi (mAh), **latency** ≈ kontrol döngüsü süresi, **kalite** ≈ takip hatası/başarı oranı. Ve en öğretici köprü latency'de: gerçek-zaman sistemlerinde **asla ortalama döngü süresine bakmazsın** — WCET'e (Worst-Case Execution Time, en kötü durum yürütme süresi) bakarsın. Neden? Çünkü bir motor kontrol döngüsü 1000 çevrimin 999'unda 0.8 ms sürüp bir kez 5 ms sürerse, o **tek gecikme** deadline'ı kaçırır ve sistem titrer/kararsızlaşır. Ortalama (0.8 ms) mükemmel görünür ama gerçeği gizler — tıpkı LLM'de ortalama latency'nin p99'daki 4 saniyelik kuyruğu gizlemesi gibi. Bu yüzden ders "ortalama değil p95/p99 izle" diyor: kullanıcı da, kontrol döngüsü de **en kötü durumu** yaşar, ortalamayı değil. **Prompt versiyonlama** ise **firmware versiyonlamanın** aynısıdır: hangi sürümün hangi metrikleri (akım, jitter, hata) verdiğini etiketleyip karşılaştırmadan "yeni firmware daha iyi" diyemezsin — "sanırım iyileşti" ne yazılımda ne donanımda mühendisliktir.
+</Callout>
 
 ## 📝 Özet
 - **LLMOps** = LLM sistemini üretimde izlenebilir/ölçülebilir kılmak; klasik MLOps bunu **kapsamaz**

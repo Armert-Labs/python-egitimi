@@ -30,6 +30,12 @@ Modeli tahmin almak için kullanmanın (inference, çıkarım) iki temel mimaris
 
 **Karar ekseni:** Sonuç anında mı lazım? → online. Önceden hesaplanabilir mi ve hacim büyük mü? → batch. İkisinin karışımı da yaygındır (örn. ağır feature'ı batch hesapla, hafif tahmini online yap).
 
+**Gecikmenin iki farklı yüzü — throughput vs latency.** Batch, **throughput** (verim, birim zamanda işlenen kayıt sayısı) için optimize edilir: 10 milyon kaydı en ucuza işlemek istersin, tek bir kaydın 2 saniye sürmesi umurunda değildir. Online ise **latency** (tek isteğin cevap süresi) için optimize edilir: tek bir kullanıcı 50 ms'de cevap beklerken, sistemin saatte kaç milyon istek kaldırabildiği o an ikinci plandadır. Bu ikisi çoğu zaman **çatışır** — batch'i hızlandıran toplu işlem (vektörleştirme, büyük GPU dolumu), tek isteği hızlandırmaz. Bir senior "hızlı mı istiyorsun?" diye sormaz; "**neyin** hızlı olmasını istiyorsun: tek cevap mı, toplam iş mi?" diye sorar.
+
+**Sık karışan nokta — "online" gerçek zaman değildir.** Online inference "her istekte o an hesaplar" demektir; ama bu, sabit ve garantili bir süre (hard real-time) demek değildir. Ağ gecikmesi, kuyruk, GC duraklaması cevabı geciktirebilir. Katı zaman garantisi gereken yerlerde (bir kontrol döngüsü gibi) modelin **cihazın üzerinde**, ağsız ve öngörülebilir sürede koşması gerekir — buna genelde "edge/on-device inference" denir ve online'ın en katı biçimidir.
+
+**Kenar durum — batch'in gizli maliyeti: bayatlık penceresi.** Batch'i "gece 03:00'te hesapla" dersen, sabah 09:00'da kullanılan tahmin 6 saat eskidir. Bu **bayatlık penceresi** bazı alanlarda zararsız (yarınki film önerisi), bazılarında ölümcüldür (anlık stok/fiyat). Batch seçerken sorulacak soru "ne kadar sık hesaplıyorum?" değil, "**en kötü ihtimalle** kullanılan tahmin kaç dakika eski olabilir ve bu tolere edilebilir mi?"dir.
+
 ## ▶️ Canlı Örnek — İki Mimariyi Karşılaştırmak
 
 Aynı modelle batch (hepsini tek seferde) ve online (tek tek istek) tahmini taklit edip "ne zaman hangisi" sezgisini görelim.
@@ -67,6 +73,8 @@ Sonuçlar **aynı** çıkar (model aynı) ama batch toplu işlemde belirgin daha
 4. **Maliyet:** Sürekli ayakta servis pahalıdır; gece çalışan batch işi ucuzdur.
 5. **Hibrit düşün:** Ağır feature'ları batch'te önceden hesapla, hafif son tahmini online yap — iki dünyanın en iyisi.
 
+**Neden hibrit bu kadar yaygın?** Çünkü bir tahminin maliyetinin çoğu genelde **feature hesaplamada** saklıdır, modelin kendisinde değil. "Kullanıcının son 30 gündeki ortalaması" gibi ağır bir feature'ı her istekte yeniden hesaplarsan online sistem boğulur. Çözüm: bu ağır feature'ı batch işiyle gece hazırlayıp hızlı bir depoya (online feature store) koyarsın; istek gelince model sadece hazır feature'ı okuyup **hafif** son tahmini online yapar. Böylece "tazelik gereken kısım online, ağır kısım batch" ayrımıyla iki dünyanın da avantajını alırsın — bu ayrım, ilerideki feature store dersinin temelidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -89,6 +97,10 @@ Sonuçlar **aynı** çıkar (model aynı) ama batch toplu işlemde belirgin daha
   hintOnFail={`batch_sonuc = model.predict(gelen); online_sonuc = np.array([model.predict(s.reshape(1, -1))[0] for s in gelen]); ayni = bool(np.array_equal(batch_sonuc, online_sonuc))`}
   solution={`import numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=30, random_state=0, n_jobs=1).fit(X, y)\ngelen = X[:50]\n\nbatch_sonuc = model.predict(gelen)\nonline_sonuc = np.array([model.predict(s.reshape(1, -1))[0] for s in gelen])\nayni = bool(np.array_equal(batch_sonuc, online_sonuc))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir servo motorun anomali tespitinde iki mimari yan yana yaşar. **Online (hatta edge) inference**, kontrol döngüsünün içinde her çevrimde çalışır: enkoder + akım okuması gelir, model o çevrimin zaman bütçesinde (örn. 1 kHz döngüde &lt;1 ms) "normal mi, sıkışma mı?" der ve gerekirse motoru anında durdurur — burada gecikme bütçesi katıdır, ağa çıkmaya lüks yoktur, model mikrodenetleyici/edge üzerinde koşar. **Batch inference** ise gece çalışır: gün boyu loglanan titreşim/akım kayıtlarını toplu işleyip "rulman ömrü tahmini" gibi ağır analizleri ucuza üretir; bunun 6 saat bayatlaması sorun değildir çünkü rulman aşınması saatler-günler ölçeğinde ilerler. Kural nettir: **milisaniyelik güvenlik kararı** online/edge, **saatlik/günlük kestirimci bakım** batch. Bir kontrol mühendisi de "acil durum freni" ile "periyodik bakım raporu"nu asla aynı zaman bütçesine koymaz.
+</Callout>
 
 ## 📝 Özet
 - **Batch inference:** tahminleri toplu/önceden hesapla → ucuz, verimli, ama **bayat** olabilir

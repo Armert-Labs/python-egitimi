@@ -26,6 +26,10 @@ Ham veriden modele **anlam taşıyan özellikler** üretmeyi öğreneceksin: tar
 - **Polynomial / interaction**: Var olan özelliklerin çarpımı/karesi (`oda_sayisi * alan`). İki özelliğin **birlikte** etkisini yakalar.
 - **High cardinality** (yüksek kardinalite): Bir kategorik sütunda çok fazla farklı değer (ör. 10.000 ürün kodu). One-hot yapmak yüzlerce sütun yaratır → bellek/overfit sorunu. Çözüm: nadirleri "diğer"e topla, frekans encoding, ya da dikkatli target encoding.
 
+Cyclical encoding'in **neden iki** sütun (sin **ve** cos) gerektirdiğini anlamak öğretici: tek başına `sin` kullansaydın, bir çember üzerinde iki farklı açı aynı sin değerini verirdi (örneğin sin 30° = sin 150°), yani bilgi belirsizleşirdi. `sin` ve `cos` birlikte, açının çember üzerindeki **tam konumunu** benzersiz kodlar — ikisi bir (x, y) koordinatı gibi çalışır. Böylece "23 ile 0 komşudur" ilişkisi mesafe olarak doğru korunur.
+
+Binning'in de ince bir dengesi var: sürekli bir değeri gruplara bölmek, doğrusal olmayan ilişkiyi yakalayabilir ve aykırıları yumuşatabilir, ama aynı zamanda **bilgi kaybettirir** (24 ile 39 yaş "orta" grubunda aynılaşır) ve sınır etkileri yaratır (39 ile 40 yaş bir anda farklı gruba düşer). Ağaç tabanlı modeller zaten kendi eşiklerini bulduğu için binning'e nadiren ihtiyaç duyarlar; binning daha çok doğrusal modellerde ve yorumlanabilirlik istendiğinde işe yarar.
+
 <Callout type="ipucu">
 Target encoding'i "out-of-fold" hesaplamak ne demek? Her satırın kategori ortalamasını, **o satırı dışarıda bırakarak** (diğer fold'lardan) hesaplarsın. Böylece satırın kendi hedefi, kendi özelliğine sızmaz. `category_encoders` kütüphanesi bunu otomatik yapar.
 </Callout>
@@ -76,6 +80,8 @@ print("Ozellik adlari:", poly.get_feature_names_out(["yas", "gelir"]))`} />
 5. **Target encoding'i fold içinde:** Tüm veriden ortalama alma; out-of-fold hesapla veya pipeline + `category_encoders` kullan.
 6. **Yüksek kardinaliteyi sadeleştir:** Nadir kategorileri "diğer"e topla, frekans/target encoding düşün.
 
+Bu adımların altında yatan tek felsefe var: modeli değiştirmeden önce **veriyi modelin doğru anlayacağı dile çevir**. Bir özellik doğru kodlanmadıysa (saat düz sayı, döngüsel değil), en güçlü model bile o bilgiyi çıkaramaz — çünkü bilgi orada ama **yanlış temsil edilmiş** haldedir. İyi feature engineering çoğu zaman model seçiminden daha çok skor kazandırır; "modeli model değil, iyi özellik kazandırır" sözü tam da budur. Ama her türetilmiş özellik aynı zamanda bir **sızıntı ve overfit** riskidir: özellikle target encoding gibi hedefe dokunanları asla tüm veriden hesaplama.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -98,6 +104,10 @@ print("Ozellik adlari:", poly.get_feature_names_out(["yas", "gelir"]))`} />
   hintOnFail={`df["ay_sin"] = np.sin(2*np.pi*df["ay"]/12); df["ay_cos"] = np.cos(2*np.pi*df["ay"]/12)`}
   solution={`import numpy as np\nimport pandas as pd\n\ndf = pd.DataFrame({"ay": [1, 4, 7, 12]})\ndf["ay_sin"] = np.sin(2*np.pi*df["ay"]/12)\ndf["ay_cos"] = np.cos(2*np.pi*df["ay"]/12)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Cyclical (sin/cos) kodlama, mekatronikte doğrudan **açısal** büyüklüklerin doğasıyla örtüşür. Bir enkoderden veya IMU'dan gelen **açı/heading** değeri (0–360°) döngüseldir: 359° ile 1° fiziksel olarak sadece 2° aralıktadır, ama modele düz sayı verirsen 358° fark varmış sanır. `sin(2π·açı/360)` ve `cos(...)` ile açıyı birim çember üzerine yayarsın — bu, tam da bir servo pozisyonunu veya motor faz açısını (elektriksel açı) temsil etmenin doğru yoludur ve alan-eksen (dq) dönüşümündeki sin/cos ayrışımıyla aynı sezgiye dayanır. Aynı fikir zamanın döngüselliğine de uzanır: bir üretim hattının **saat/gün/vardiya** ritmi. Target encoding'i ise dikkatli kullan: "makine kimliği başına ortalama arıza oranı" güçlü bir özelliktir ama tüm veriden hesaplarsan hedef sızar; out-of-fold hesaplaman gerekir — bu da bir tür temporal disiplindir.
+</Callout>
 
 ## 📝 Özet
 - **Feature engineering**: ham veriden modele anlam taşıyan sütunlar üretmek

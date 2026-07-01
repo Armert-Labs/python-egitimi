@@ -20,9 +20,11 @@ Bir modelin verdiği olasılığın (`predict_proba`) **ne kadar güvenilir** ol
 ## 📖 Kavram
 **Kalibrasyon:** Bir model "%80 olasılıkla pozitif" dediğinde, gerçekten bu tür durumların **%80'i** pozitif çıkıyorsa model **kalibredir**. Birçok model (özellikle SVM, ağaç toplulukları) iyi sıralar ama olasılıkları **çarpıktır** — çok emin veya çok temkinli konuşurlar.
 
+**Kalibrasyon ile ayrım gücü (discrimination) iki ayrı şeydir.** Bir model örnekleri mükemmel **sıralayabilir** (yüksek ROC-AUC) ama olasılıkları yine de **çarpık** olabilir — örneğin hep 0.4-0.6 aralığında konuşup asla "%95 eminim" demeyebilir. Kalibrasyon sıralamayı **değiştirmez** (monotonik bir dönüşümdür), sadece olasılık sayılarını gerçek sıklığa oturtur. Bu yüzden kalibrasyon accuracy'yi/AUC'yi genelde bozmaz; düzelttiği şey olasılığın **anlamıdır**.
+
 İki düzeltme yöntemi:
-- **Platt scaling (sigmoid):** Olasılıkları bir sigmoid eğrisiyle yeniden ölçekler. Az veride ve S-şekilli bozulmada iyi.
-- **Isotonic regression:** Daha esnek, basamaklı (monotonik) bir düzeltme. Çok veride güçlü ama az veride aşırı öğrenebilir.
+- **Platt scaling (sigmoid):** Olasılıkları bir sigmoid eğrisiyle yeniden ölçekler. Az veride ve S-şekilli bozulmada iyi. Sadece iki parametre öğrendiği için **az veriyle** güvenlidir ama bozulma sigmoid'e uymuyorsa yetersiz kalır.
+- **Isotonic regression:** Daha esnek, basamaklı (monotonik) bir düzeltme. Herhangi bir monotonik bozulmayı düzeltebilir ama serbestlik derecesi yüksek olduğundan **az veride aşırı öğrenir**. Kaba kural: birkaç yüz örnek altında sigmoid, binlerce örnekte isotonic.
 
 **Reliability diagram** (güvenilirlik grafiği): X ekseni "modelin dediği olasılık", Y ekseni "gerçekte gözlenen sıklık". Mükemmel kalibre model **köşegen** (45°) üzerindedir. Köşegenden sapma = kalibrasyon bozukluğu.
 
@@ -31,6 +33,8 @@ Bir modelin verdiği olasılığın (`predict_proba`) **ne kadar güvenilir** ol
 - Yanlış alarm (FP) çok pahalıysa → eşiği **yükselt** (örn. 0.8), daha temkinli ol.
 
 Eşik = `predict_proba` + **iş kuralı**. Bunu ayarlamak, kursların atladığı kritik bir beceridir.
+
+Kalibrasyon ile eşiğin ilişkisini karıştırma: **eşik nereye konacağına**, **kalibrasyon o olasılığın gerçeği yansıtıp yansıtmadığına** bakar. İkisi de gerekir çünkü optimal eşik ancak olasılık **kalibreyse** doğrudan maliyetten hesaplanabilir. Karar teorisinden gelen zarif sonuç şudur: FN'in maliyeti `C_FN`, FP'nin maliyeti `C_FP` ise, beklenen maliyeti en aza indiren eşik `C_FP / (C_FP + C_FN)`'dir. Örneğin bir kaçırmanın maliyeti bir yanlış alarmın 9 katıysa (`C_FN = 9·C_FP`), optimal eşik `1/(1+9) = 0.1`'dir — yani modeli %10 olasılıkta bile "pozitif" saymaya iter. Ama bu formül **yalnızca kalibre olasılıkta** geçerlidir; kalibre değilse önce olasılığı düzeltmen gerekir. Kalibre değilse eşiği doğrudan bir doğrulama setinde precision-recall dengesine bakarak da seçebilirsin.
 
 ## ▶️ Canlı Örnek — eşiği değiştirince recall/precision değişir
 
@@ -84,7 +88,9 @@ print(f"Kalibre SVM Brier: {b_kalibre:.4f}  <- daha dusuk = daha iyi kalibre")`}
 2. `(olasilik >= esik)` → **kendi eşiğinle** karar ver, `predict`'in 0.5'ine mahkûm değilsin.
 3. Eşik ↓ → recall ↑, precision ↓ (daha çok yakala, daha çok yanlış alarm).
 4. `CalibratedClassifierCV(..., method="sigmoid")` → Platt; `method="isotonic"` → isotonic.
-5. `brier_score_loss` → kalibrasyon kalitesi; **düşük = iyi**.
+5. `brier_score_loss` → kalibrasyon kalitesi; **düşük = iyi**. (Brier hem kalibrasyonu hem ayrım gücünü birlikte cezalandırır; saf kalibrasyonu görmek için `reliability diagram`'a da bak.)
+6. **Eşiği doğrulama setinde seç:** olası eşikler için precision/recall (veya toplam maliyet) hesapla, işe uygun olanı seç; sonra **ayrı** test setinde raporla.
+7. **Maliyetten eşik:** olasılık kalibreyse eşiği `C_FP/(C_FP+C_FN)` ile doğrudan hesapla; değilse önce `CalibratedClassifierCV` ile kalibre et.
 
 ## ⚠️ Sık Hatalar
 
@@ -108,6 +114,10 @@ print(f"Kalibre SVM Brier: {b_kalibre:.4f}  <- daha dusuk = daha iyi kalibre")`}
   hintOnFail={`tahmin = (olasilik >= 0.3).astype(int); recall_03 = recall_score(yte, tahmin)`}
   solution={`import numpy as np\nfrom sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\n\nX, y = make_classification(n_samples=2000, weights=[0.85, 0.15], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]\ntahmin = (olasilik >= 0.3).astype(int)\nrecall_03 = recall_score(yte, tahmin)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun önündeki engel-tespit sınıflandırıcısını düşün: model "önümde engel var" olasılığı üretir ve robot bu olasılığa göre **durur mu, yavaşlar mı, devam mı eder** diye karar verir. Burada iki hata çok farklı maliyetlidir: **FN** (gerçek engeli kaçırmak) çarpma demektir — donanım hasarı, güvenlik ihlali; **FP** (boş yere durmak) sadece görev süresini uzatır. Karar teorisi der ki eşik `C_FP/(C_FP+C_FN)` olmalı — çarpma maliyeti çok yüksek olduğundan eşik 0.5'in **çok altına** iner, robot en ufak şüphede fren yapar. Ama bu formülün geçerli olması için modelin olasılığının **kalibre** olması şarttır; SVM/ağaç tabanlı algılayıcılar genelde kalibre değildir, "0.9" dediğinde gerçek engel oranı %60 olabilir. Kalibre etmeden bu ham olasılığı bir **Bayes sensör füzyonu** (LIDAR + kamera + ultrasonik birleştirme) katmanına beslersen tüm füzyon çıkışı bozulur — çünkü Bayes güncellemesi girdi olasılıklarının dürüst olduğunu varsayar. O yüzden gömülü karar döngüsünde: önce kalibre et, sonra maliyetten eşik hesapla.
+</Callout>
 
 ## 📝 Özet
 - **Kalibrasyon:** model "%80" dediğinde gerçekten %80 pozitif çıkmalı

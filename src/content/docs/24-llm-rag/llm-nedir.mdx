@@ -28,6 +28,18 @@ import Callout from '../../../components/Callout.astro';
 
 LLM **bilgi tabanı değildir**: her şeyi doğru hatırlamaz, bazen güvenle yanlış söyler (buna **halüsinasyon** denir). Bir sonraki kelimeyi tahmin ettiğini hiç unutma.
 
+### Neden "sadece tahmin" bu kadar iş görüyor?
+
+Sezgiye ters gelir: "bir sonraki kelimeyi tahmin etmek" nasıl kod yazmayı, çeviri yapmayı, mantık yürütmeyi öğretir? Cevap ölçekte gizli. Model milyarlarca örnekte "doğru devamı" bulmak için ister istemez dilin **altındaki örüntüleri** de öğrenmek zorunda kalır: dilbilgisi, olgular arası ilişkiler, kod sözdizimi. Yani doğruyu tahmin etmenin **en ucuz yolu**, bir miktar "dünya modeli" kurmaktır. Ama bu model eksiktir ve garantisi yoktur — bu yüzden bazen parlak, bazen saçmadır.
+
+Token konusunda üç ince nokta:
+
+- **Tokenizer dile göre değişir:** Çoğu model İngilizce metne göre optimize edilmiştir. Türkçe (ekler yüzünden) ve özellikle emoji/nadir karakterler **daha fazla token**'a bölünür. Aynı anlam Türkçede daha çok token = daha çok maliyet ve daha çok bağlam tüketimi demektir.
+- **Token ≠ kelime ≠ karakter:** Kaba bir kural, İngilizcede ~4 karakter = 1 token; ama bu sadece tahmindir. "Kaç kelime?" değil, "kaç token?" diye düşün — fatura ve pencere token üzerinden işler.
+- **Bağlam penceresi "hafıza" değildir:** Model pencere dışındaki hiçbir şeyi hatırlamaz; sohbet uzayınca en eski mesajlar sessizce düşer. Bu bir "unutkanlık" değil, mimari bir sınırdır — pencereye sığmayan bilgi modele **hiç ulaşmaz**.
+
+Sık karışan nokta: "Bağlam penceresi büyükse model daha akıllı olur" yanlıştır. Büyük pencere daha **çok metin görebilir**, ama uzun bağlamda model ortadaki bilgiyi kaçırabilir ("lost in the middle") ve her token ekstra maliyet/gecikme getirir.
+
 ## ▶️ Canlı Örnek
 
 Gerçek bir LLM tarayıcıda çalışmaz (çok büyüktür). Ama "token sayma" ve "bağlam penceresi dolunca eskiyi atma" fikrini saf Python ile canlandırabiliriz. Aşağıdaki hücre kaba bir token sayacı ve küçük bir bağlam penceresi taklidi yapar:
@@ -75,6 +87,8 @@ print("Unutulanlar:", konusma[:-4])`} />
 3. Görünen tokenlara bakıp **bir sonraki token** tahmin edilir.
 4. Tahmin edilen token girişe eklenir, 2. adıma dönülür. Böylece kelime kelime metin üretilir.
 
+Bu döngünün iki önemli sonucu var. Birincisi: üretim **ardışıktır** — model 100. token'ı üretmeden 101.'yi üretemez, bu yüzden uzun cevaplar doğrusal olarak daha yavaştır (gerçek zamanlı sistemde bu bir gecikme kaynağıdır). İkincisi: her adımda tek bir token seçilirken bir miktar **rastgelelik** (sıcaklık/`temperature`) devreye girebilir; bu yüzden aynı soru iki kez sorulunca cevap birebir aynı olmayabilir. Deterministik davranış isteyen bir sistemde bu ayarı bilmek şarttır.
+
 ## ⚙️ Gerçek API çağrısı nasıl görünür (Pro Mod)
 
 Gerçek bir LLM'i koddan kullanmak için bir sağlayıcının API'sini çağırırsın. Bu kod tarayıcıda **çalışmaz** (internet ve gizli anahtar ister), sadece nasıl göründüğünü gör:
@@ -113,6 +127,10 @@ Sonra sağlayıcının sitesinden aldığın API anahtarını ortam değişkenin
 
 <Callout type="uyari">
 **Bağlam penceresi sınırlıdır.** Çok uzun bir metni tek seferde verirsen baş tarafı pencereden taşar ve model onu "görmez". Uzun belgelerde özetleme ya da (sonraki derste göreceğin) **RAG** gerekir.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir servis robotunun arıza kayıtlarını (log) doğal dille sorgulayan bir asistan düşün: "son 10 dakikada sürücü kartı neden hata verdi?" Burada LLM'in **bağlam penceresi**, mikrodenetleyiciden gelen dairesel log buffer'ına (ring buffer) birebir benzer — ikisi de **sabit boyutludur** ve dolunca en eski kayıt sessizce düşer. Robotun UART üzerinden saniyede yüzlerce satır log ürettiğini varsay: bunların hepsini tek prompt'a koyamazsın, çünkü pencereye sığmayan satır modele **hiç ulaşmaz** (tıpkı buffer'dan taşan verinin kaybolması gibi). Ayrıca token üretimi **ardışık ve rastgeleliğe açık** olduğu için, bir LLM'i doğrudan bir PID kontrol döngüsünün içine koyamazsın: 1 kHz'lik bir döngü 1 ms bütçeyle çalışır, LLM ise yüzlerce ms sürer ve deterministik değildir. LLM'in yeri **kontrol döngüsünün içi değil, üstüdür** — operatöre özet çıkarmak, log yorumlamak, bakım önerisi gibi gerçek-zaman kısıtı olmayan katmanda.
 </Callout>
 
 ## 📝 Özet

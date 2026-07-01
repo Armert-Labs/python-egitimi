@@ -26,6 +26,14 @@ import Callout from '../../../components/Callout.astro';
 - **`nn.Module`**: Bir sinir ağını tanımladığın "kalıp". İçine katmanları koyar, `forward` metodunda verinin nasıl aktığını yazarsın.
 - **Autograd** (otomatik türev): PyTorch, ağın hatasını ağırlıklara göre türetip "hangi ağırlığı ne yönde değiştirmeliyim?" sorusunu otomatik yanıtlar. Öğrenmenin motoru budur.
 
+**Autograd nasıl "hatırlıyor"?** Her tensor işlemi (`+`, `@`, `relu`...) bir **hesap grafiği** (computation graph) düğümü olarak kaydedilir. İleri beslemede PyTorch bu grafiği inşa eder; `loss.backward()` dediğinde grafiği tersten gezip zincir kuralıyla (chain rule) her ağırlığın türevini hesaplar. Sen sadece ileri yönü yazarsın, geri yön otomatik gelir — bu, elle türev almanın imkânsız olduğu milyonlarca parametreli ağlarda hayat kurtarır.
+
+**`requires_grad` neden önemli?** Bir tensor'ün `requires_grad=True` ise PyTorch onun türevini takip eder (öğrenilecek ağırlıklar böyledir); `False` ise takip etmez (girdi verisi, sabitler). `nn.Linear` içindeki ağırlıklar otomatik `requires_grad=True` gelir. Transfer learning'de bir katmanı "dondurmak" tam olarak bunu `False` yapmaktır.
+
+**Tensor mu, numpy mı?** İkisi de çok boyutlu dizi tutar ve birbirine köprülenir (`torch.from_numpy`, `.numpy()`). Fark: tensor GPU'ya taşınabilir (`.to("cuda")`) ve türev grafiği tutar. Pratik kural — veriyi `numpy` ile hazırla, modele girmeden tensor'e çevir, hesapları tensor üzerinde yap.
+
+**Kenar durum — `float` vs `long`.** Sinir ağı ağırlıkları ve girdiler genelde `float32`'dir; sınıf etiketleri ise tam sayı (`long`). Yanlış tip (`double` girdi, `float` etiket) en sık görülen "dtype mismatch" hatasını verir. `torch.tensor([...], dtype=torch.float32)` ile tipi açıkça belirtmek çoğu baş ağrısını önler.
+
 Aşağıdaki kod, girdiyi alıp tek gizli katmandan geçiren küçük bir ağ tanımlar. Bu kod **tarayıcıda çalışmaz** (PyTorch tarayıcı ortamında yüklenemez); fikri görmek için okumalık:
 
 ```python
@@ -90,6 +98,12 @@ PyTorch'ta yazdığın `nn.Linear(3, 2)` tam olarak bunu yapar — sadece `W` ve
 4. `model(girdi)` → PyTorch otomatik olarak `forward`'ı çağırır ve ileri beslemeyi yapar.
 5. Eğitim aşamasında (bu derste yok) autograd, çıktının hatasını ağırlıklara göre türetip ağı iyileştirir.
 
+**`__init__` ile `forward` neden ayrı?** `__init__` ağın **parçalarını bir kez** kurar (katmanları, ağırlıkları oluşturur — bunlar öğrenilecek durum). `forward` ise her çağrıda **verinin bu parçalardan nasıl aktığını** tarif eder. Katmanları `forward` içinde oluşturmak (`nn.Linear(...)` her seferinde) klasik bir hatadır: her ileri beslemede ağırlıklar sıfırdan yaratılır, hiçbir şey öğrenilmez. Kural — katmanlar `__init__`'te, akış `forward`'ta.
+
+**`model(girdi)` neden `model.forward(girdi)` değil?** `nn.Module`, `__call__` metodunu tanımlar; `model(girdi)` yazınca içeride `forward` çağrılır ama öncesinde/sonrasında PyTorch'un kancaları (hooks), autograd kaydı gibi işler de yapılır. Bu yüzden **her zaman `model(girdi)`** yaz, `model.forward(girdi)` değil — ikincisi bu kancaları atlar ve sinsi hatalara yol açar.
+
+Bu örnekte `nn.Linear(3, 4)` içeride `4×3` ağırlık ve `4` bias tutar; `girdi` `3` sayı → ilk katman `4` sayı üretir → ReLU şekli değiştirmez → ikinci katman `4` sayıyı `1`'e indirir. Boyut zinciri `3 → 4 → 1` olarak akar; ortadaki `4`'ler birbirini tutmalıdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -98,6 +112,10 @@ PyTorch'ta yazdığın `nn.Linear(3, 2)` tam olarak bunu yapar — sadece `W` ve
 
 <Callout type="uyari">
 **Katman boyutları zincir gibi uymalı.** Bir katmanın çıktısı `4` ise, sonraki katmanın girdisi de `4` olmalı: `nn.Linear(3, 4)` ardından `nn.Linear(4, 1)`. Ortadaki sayıyı tutturamazsan PyTorch boyut hatası verir.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** PyTorch'un tensor'ü, robotik/gömülü dünyadaki **çok kanallı sensör verisini** taşımak için doğal bir kaptır. Bir IMU'dan saniyede 200 kez `[ax, ay, az, gx, gy, gz]` gelir; bunu `(N, 6)` boyutlu bir tensor olarak biriktirir, bir `nn.Linear(6, ...)` katmanına verirsin. Tensor'ün "her işlemi hatırlayıp türev tutması" özelliği, klasik kontrolcünün elle yazdığın kazanç (gain) tablolarını, veriden **öğrenilen** ağırlıklara çevirmenin yoludur: örneğin bir servo için PID kazançlarını elle akort etmek yerine, ağın ağırlıklarını gerçek yörünge hatasından öğrenmesi. `.to(device)` ile hesabı GPU'ya (masaüstü/Jetson) taşımak da, gerçek zamanlı görü işleyen bir robotta çıkarım (inference) hızını CPU'ya göre kat kat artırır. Dikkat: gömülü sistemde model **eğitilmez**, sadece çıkarım yapar (`model.eval()` + `torch.no_grad()`); eğitim güçlü bir makinede yapılıp ağırlıklar karta yüklenir.
 </Callout>
 
 ## 📝 Özet

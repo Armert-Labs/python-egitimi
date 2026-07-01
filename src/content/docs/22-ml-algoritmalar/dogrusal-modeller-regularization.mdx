@@ -30,6 +30,13 @@ Düzenlileştirme, modele şunu der: "Sadece hatayı değil, **katsayıların b�
 
 **Neden L1 sıfırlar da L2 sıfırlamaz?** L1 cezasının "köşeli" (elmas şekilli) bir geometrisi vardır; çözüm bu köşelere değer, köşelerde bazı katsayılar tam 0'dır. L2'nin geometrisi yuvarlaktır (daire), köşesi yoktur, bu yüzden katsayılar küçülür ama 0'a oturmaz.
 
+Bunu türev sezgisiyle de görebilirsin: L2 cezasının türevi katsayıyla **orantılıdır** (`2·w`), yani katsayı sıfıra yaklaştıkça itme kuvveti de zayıflar — bu yüzden asla tam sıfıra varmaz, sonsuza dek yaklaşır. L1 cezasının türevi ise katsayının **işaretidir** (`+1` ya da `-1`), büyüklüğünden bağımsız **sabit** bir itme uygular; bu sabit kuvvet küçük katsayıları sıfırın üstünden geçirip **tam sıfıra oturtur**. İşte "seyreklik" (sparsity) bu sabit itmeden doğar.
+
+Kenar durumları ve karışan noktalar:
+- **İlişkili özellikler:** İki özellik birbirinin neredeyse kopyasıysa, Lasso genelde **birini seçip diğerini sıfırlar** (hangisini, gürültüye bağlı — kararsız olabilir). Ridge ise ikisine de **eşit pay** dağıtır. İkisini birlikte tutmak istersen **ElasticNet** (`l1_ratio`) tam bu problem için vardır.
+- **`alpha=0` özel durumu:** Ridge/Lasso'da `alpha=0` sıradan `LinearRegression`'a döner (ceza yok). Ama `Lasso(alpha=0)` sayısal uyarı verir; düzenlileştirme istemiyorsan doğrudan `LinearRegression` kullan.
+- **Katsayı büyüklüğü ≠ özellik önemi:** Ölçeklenmemiş veride büyük katsayı, özelliğin biriminin küçük olmasından geliyor olabilir. Katsayıları önem gibi okumak istiyorsan önce **ölçekle**.
+
 ## ▶️ Canlı Örnek — Ridge vs Lasso katsayıları
 
 <PyCell packages={['scikit-learn', 'numpy']} code={`import numpy as np
@@ -75,6 +82,9 @@ for alpha in [0.1, 1, 10, 100, 1000]:
 3. `Lasso(alpha=1.0)` → L1 cezası; gereksiz katsayıları **tam sıfır** yapar (özellik seçimi).
 4. `m.coef_` → öğrenilen katsayılar; `< 1e-6` ile sıfıra çok yakın olanları sayarız.
 5. `alpha`'yı büyüt → ceza artar → katsayılar daha çok frenlenir → model basitleşir.
+6. **`alpha`'yı gözle değil CV ile seç:** `RidgeCV`/`LassoCV` bir `alpha` listesi alıp çapraz doğrulamayla en iyisini otomatik bulur — "elle 10 denedim, iyi göründü" yaklaşımından her zaman güvenlidir.
+7. **Ölçeklemeyi pipeline'a koy:** `make_pipeline(StandardScaler(), Lasso(...))` ile ölçekleyici her CV katlamasında yalnız eğitim parçasına uyar; tüm veriyi baştan ölçeklersen test istatistiği eğitime sızar.
+8. **Seyrekliği doğrula:** `np.sum(model.coef_ != 0)` ile kaç özelliğin hayatta kaldığını say; Lasso'yu bir **otomatik özellik seçici** olarak kullanıyorsan asıl çıktın budur.
 
 ## ⚠️ Sık Hatalar
 
@@ -98,6 +108,10 @@ Düzenlileştirme **ölçeğe duyarlıdır.** Özellikler farklı birimlerdeyse 
   hintOnFail={`model = Lasso(alpha=1.0).fit(X, y); elenen = int(np.sum(np.abs(model.coef_) < 1e-6))`}
   solution={`import numpy as np\nfrom sklearn.linear_model import Lasso\nfrom sklearn.datasets import make_regression\n\nX, y = make_regression(n_samples=100, n_features=20, n_informative=5, noise=10, random_state=0)\nmodel = Lasso(alpha=1.0).fit(X, y)\nelenen = int(np.sum(np.abs(model.coef_) < 1e-6))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir NTC termistör ya da strain-gauge sensörünün ham ADC okumasını gerçek fiziksel birime (°C, N) çeviren bir kalibrasyon eğrisi kurduğunu düşün. Doğrusal olmayan davranışı yakalamak için modele bir sürü aday terim atarsın: sıcaklığın karesi, küpü, ortam nemi, besleme gerilimi, çapraz çarpımlar... çoğu gereksizdir ve az sayıda kalibrasyon ölçümüyle bu şişkin model kolayca **ezber** yapar (overfit), sahada sapan bir sensör verir. **Lasso** burada bir otomatik özellik seçicidir: gereksiz terimleri **tam sıfırlayarak** sade, birkaç katsayılı bir kalibrasyon polinomu bırakır — ki bu sadelik mikrodenetleyicide **daha az çarpma-toplama, daha az bellek** demektir, gerçek-zaman döngüsü için ideal. Bir uyarı da fiziğe özgü: ADC counts (0-4095) ile gerilim (0-3.3 V) çok farklı birimlerde olduğundan, düzenlileştirme öncesi `StandardScaler` **şart**; yoksa ceza büyük birimli terime haksızca yüklenir ve kalibrasyon bozulur.
+</Callout>
 
 ## 📝 Özet
 - **Düzenlileştirme** = `hata + katsayı cezası` → overfitting'i frenler

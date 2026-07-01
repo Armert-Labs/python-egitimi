@@ -28,6 +28,12 @@ import Callout from '../../../components/Callout.astro';
 
 **Çözüm:** Dönüşüm + model'i tek bir **Pipeline** nesnesinde birleştir. Pipeline, eğitimde öğrendiği tüm dönüşüm parametrelerini içinde taşır. Bu tek nesneyi kaydedip servise gönderirsen, dönüşüm ile model **ayrılamaz** — skew imkânsızlaşır.
 
+**Kalbindeki ayrım: `fit` vs `transform`.** Bir dönüştürücünün iki farklı işi vardır. `fit` **öğrenir** — `StandardScaler` için ortalama ve standart sapmayı veriden hesaplayıp içinde saklar. `transform` ise **uygular** — o saklanmış parametrelerle veriyi ölçekler. Skew'in tamamı bu iki fiili karıştırmaktan doğar: eğitimde `fit` edip parametreleri öğrenirsin, ama serviste yanlışlıkla tekrar `fit` edersen **yeni ve farklı** parametreler hesaplanır. Altın kural: `fit` **yalnızca eğitimde, yalnızca bir kez**; serviste **sadece** `transform` (öğrenilmiş parametrelerle).
+
+**Neden servis verisinden asla öğrenilmez?** Servis verisinden istatistik hesaplamak iki ayrı hata doğurur. Birincisi skew: her istekte gelen küçük örneklem farklı ortalama verir, ölçü kayar. İkincisi **veri sızıntısı** mantığının kardeşidir: model, tahmin anındaki veriye "uyum sağlar" ki bu eğitimde görmediği bir davranıştır. Servis verisi bir **öğrenci** değil, bir **sınav sorusudur** — sadece cevaplanır (transform + predict), asla ondan ders çıkarılmaz (fit).
+
+**Kenar durum — tek örnekle gelen istek.** Serviste çoğu zaman tek bir örnek gelir. Tek örnekten `StandardScaler().fit` edersen standart sapma sıfıra yakın/tanımsız çıkar ve sonuç anlamsızlaşır. Pipeline bu tuzağı kökten kaldırır: tek örnek gelse bile Pipeline `fit` etmez, sadece eğitimde öğrendiği ortalama/std ile `transform` uygular — örneklem boyutu servis davranışını hiç etkilemez.
+
 ## ▶️ Canlı Örnek — Skew'i Üretmek ve Önlemek
 
 Önce **yanlış** yolu görelim: serviste ölçekleyiciyi yeni veriden yeniden fit edersek tahminler kayar.
@@ -85,6 +91,8 @@ print("Ham veriyle dogrudan predict cagirilir; ayri olcekleme YOK -> skew imkans
 4. **Tek nesneyi kaydet:** Servise gönderdiğin tek şey bu Pipeline'dır. Dönüşüm ile model **birlikte** taşınır.
 5. **Sonuç:** Eğitim ile servis arasında dönüşüm farkı oluşması **yapısal olarak imkânsız** hâle gelir.
 
+**Pipeline neden "disiplin"den daha güçlü?** Skew'i "serviste dikkatli olurum, aynı ölçeklemeyi elle uygularım" diyerek de önleyebilirsin — ama bu insana bağlıdır, ve insan unutur. Pipeline çözümü farklıdır: dönüşümü ve modeli **fiziksel olarak tek nesneye** kaynak yapar, öyle ki servise gönderdiğin şey ikisini ayrı taşıyamaz. Artık "aynı ölçeklemeyi uygulamayı hatırlamak" diye bir görev yoktur; ölçekleme modelin ayrılmaz bir parçasıdır. İyi mimari, doğru olanı **yapılabilir** değil, yanlış olanı **imkânsız** kılar — Pipeline bunun ders kitabı örneğidir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -107,6 +115,10 @@ print("Ham veriyle dogrudan predict cagirilir; ayri olcekleme YOK -> skew imkans
   hintOnFail={`hat = Pipeline([("olcek", StandardScaler()), ("model", LogisticRegression(max_iter=2000))]); hat.fit(egitim, y[:400]); tahmin = hat.predict(servis)`}
   solution={`import numpy as np\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_breast_cancer\n\nX, y = load_breast_cancer(return_X_y=True)\negitim, servis = X[:400], X[400:430]\n\nhat = Pipeline([\n    ("olcek", StandardScaler()),\n    ("model", LogisticRegression(max_iter=2000)),\n])\nhat.fit(egitim, y[:400])\ntahmin = hat.predict(servis)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU'dan gelen ivme/açısal-hız verisiyle "hareket türü" sınıflandıran bir modeli düşün. Eğitimde bu ham sensör değerlerini normalize edersin — kalibrasyon anında ölçülen ortalama ve ölçek (bias/scale) ile. Skew, tam olarak burada saklanır: eğer gömülü cihazdaki C kodu, eğitimde kullanılan **kalibrasyon sabitlerinden farklı** değerlerle normalize ederse, model aynı model olmasına rağmen saçma tahminler verir — tıpkı bir sensörü yanlış ofset/kazanç ile okumak gibi. Doğru yaklaşım, tıpkı Pipeline mantığı gibi, **kalibrasyon sabitlerini (bias, scale, filtre katsayıları) modelin/firmware'in ayrılmaz parçası olarak birlikte paketlemektir**: eğitimde öğrenilen normalizasyon parametreleri sahaya modelle birlikte gider, cihaz onları **yeniden hesaplamaz**, sadece uygular. Bir sinyal işleme zincirinde filtre katsayılarının her iki uçta bit-bit aynı olması gerektiği gibi — dönüşüm ile model asla ayrı yollara sapmamalı.
+</Callout>
 
 ## 📝 Özet
 - **Training-serving skew:** eğitimdeki feature dönüşümünün serviste birebir yapılmaması

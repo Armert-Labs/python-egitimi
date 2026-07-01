@@ -21,9 +21,11 @@ import Callout from '../../../components/Callout.astro';
 **Sınıflandırma**, girdiye bakıp onu **önceden tanımlı gruplardan** birine atamaktır: spam mı değil mi, hasta mı sağlam mı, kedi mi köpek mi. Çıktı `y` artık bir sayı değil, bir **sınıf etiketi**dir (0, 1, 2 gibi).
 
 Üç yaygın model — hepsi aynı `fit`/`predict` kalıbını kullanır, sadece içlerindeki mantık farklı:
-- **LogisticRegression** (lojistik regresyon): İsminde "regresyon" geçse de bir **sınıflandırma** modelidir. Sınıflar arasına bir sınır çizer, "bu hangi tarafta?" der.
-- **DecisionTree** (karar ağacı): Art arda evet/hayır soruları sorar ("yaprak uzunluğu > 2 mi?") ve dallanarak karar verir.
-- **KNN** (K-Nearest Neighbors — K en yakın komşu): Yeni örneğe **en yakın K komşusuna** bakar, çoğunluk hangi sınıftaysa onu söyler.
+- **LogisticRegression** (lojistik regresyon): İsminde "regresyon" geçse de bir **sınıflandırma** modelidir. Sınıflar arasına **düz bir sınır** çizer, "bu hangi tarafta?" der. Aslında girdileri katsayılarla toplar, sonucu 0-1 arası bir olasılığa (sigmoid) sıkıştırır ve 0.5'i eşik alır. Sınırı doğrusal olduğu için hızlı, kararlı ve yorumlanabilir; ama iç içe geçmiş, kavisli sınır isteyen veride zorlanır.
+- **DecisionTree** (karar ağacı): Art arda evet/hayır soruları sorar ("yaprak uzunluğu > 2 mi?") ve dallanarak karar verir. Eksen-hizalı dik kesikler atar; ölçeklemeye kayıtsızdır ama sınırsız derinlikte **kolayca ezberler** (overfit).
+- **KNN** (K-Nearest Neighbors — K en yakın komşu): Yeni örneğe **en yakın K komşusuna** bakar, çoğunluk hangi sınıftaysa onu söyler. "Öğrenme" yapmaz, tüm veriyi ezberler ve tahmin anında mesafe hesaplar (tembel öğrenici). Mesafeye dayandığı için **ölçeklemeye çok duyarlıdır** ve çok boyutlu veride zayıflar.
+
+Bu üç modelin **tümevarım önyargısı** (inductive bias) farklıdır — yani "veriyi nasıl genellerim" varsayımları farklı. Bu yüzden hangisinin kazanacağı veriye bağlıdır; ortak `fit`/`predict` arayüzü sayesinde üçünü de tek satır değişiklikle deneyip kıyaslarsın.
 
 **Doğruluk** (accuracy): Doğru bilinen örnek sayısı / toplam örnek sayısı. `0.95` → %95'ini doğru bildi. **Büyük = iyi.**
 
@@ -80,6 +82,8 @@ for ad, model in modeller.items():
 4. `model.predict(X_te)` → **hiç görmediği** test örneklerini tahmin eder.
 5. `accuracy_score(y_te, tahminler)` → kaçını doğru bildiğini oran olarak verir.
 6. Üç model de aynı arayüzü (`fit`/`predict`) paylaşır → modeli değiştirmek tek satır.
+7. `random_state=0` sadece `train_test_split`'i değil, `DecisionTree` gibi rastgelelik içeren modelleri de sabitler → sonuç **tekrarlanabilir** olur.
+8. Tek bir `train_test_split` skoruna güvenme; bölme şansa bağlıdır. Sonraki derste `cross_val_score` ile bunu birden çok bölmeye yayacağız — asıl güvenilir kıyas odur.
 
 ## ⚠️ Sık Hatalar
 
@@ -103,6 +107,10 @@ for ad, model in modeller.items():
   hintOnFail={`X_eg, X_te, y_eg, y_te = train_test_split(X, y, test_size=0.3, random_state=0); model = KNeighborsClassifier(n_neighbors=5); model.fit(X_eg, y_eg); skor = accuracy_score(y_te, model.predict(X_te))`}
   solution={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_eg, X_te, y_eg, y_te = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = KNeighborsClassifier(n_neighbors=5)\nmodel.fit(X_eg, y_eg)\nskor = accuracy_score(y_te, model.predict(X_te))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir makinenin anlık durumunu — **normal / uyarı / arıza** — sensör özelliklerinden (titreşim RMS, akım, sıcaklık) sınıflandırmak, tam bir çok sınıflı sınıflandırma problemidir; regresyondan farkı, çıktının bir **sayı** değil bir **durum etiketi** olmasıdır. Burada `train_test_split`'in `random_state`'i tekrarlanabilirlik için önemlidir ama asıl mekatronik incelik **verinin nasıl bölündüğüdür**: aynı makinenin ardışık ölçümleri birbirine çok benzediğinden, rastgele bölme aynı çalışma anına ait pencereleri hem eğitime hem teste serper ve doğruluğu yalancı biçimde şişirir — sahadaki **yeni** bir makinede model çuvallar. Ayrıca model seçimi donanıma bağlıdır: **KNN** tüm eğitim verisini bellekte tutup tahmin anında mesafe hesapladığından sınırlı RAM'li bir mikrodenetleyicide pahalıdır; buna karşılık eğitilmiş bir **LogisticRegression** yalnızca birkaç katsayı sakladığı ve tahmin anında tek bir çarpım-toplam yaptığı için gömülü hedefte çok daha ucuzdur. Sınıflandırıcı seçerken sadece doğruluğa değil, **çıkarım (inference) maliyetine** de bak.
+</Callout>
 
 ## 📝 Özet
 - **Sınıflandırma** = bir **etiket/kategori** tahmin etmek (sayı değil)

@@ -37,6 +37,16 @@ Bir RAG sistemi cevap üretti — peki **iyi mi**? İki temel ölçüt:
 
 İkisi farklı şeydir: Cevap kaynağa sadık olabilir (faithful) ama soruyla ilgisiz olabilir; ya da soruyla ilgili görünüp kaynakta olmayan şey uydurabilir. İyi bir RAG cevabı **hem sadık hem ilgili** olmalıdır.
 
+### İyi prompt neden "belirsizliği azaltmaktır"?
+
+İyi promptun altındaki tek ilke şudur: **modelin tahmin etmek zorunda kaldığı her şey, hata riskidir.** Uzunluğu söylemezsen model tahmin eder; biçimi söylemezsen tahmin eder; kapsamı söylemezsen tahmin eder — ve tahminleri senin istediğinle örtüşmeyebilir. Yukarıdaki altı ipucu (net ol, rol ver, örnek, biçim, sınır, adım adım) aslında tek bir amaca hizmet eder: **modelin serbest bıraktığın karar sayısını azaltmak.** Ne kadar az şey tahmine kalırsa, çıktı o kadar öngörülebilir olur.
+
+Bu iki metriğe dair üç ince nokta:
+
+- **İkisi bağımsız eksendir:** Bir cevap yüksek faithfulness + düşük relevance olabilir (doğru kaynaktan ama yanlış soruya cevap — yanlış paragraf getirilmiş). Ya da tam tersi. İki eksen ayrı ayrı ölçülmeli; tek bir "iyi mi?" skoru ikisini gizler.
+- **Kelime örtüşmesi sadece bir vekildir (proxy):** Bu derste kullandığımız kelime sayma, gerçek faithfulness değildir. "Kediler uçamaz" ile "Kediler uçar" neredeyse aynı kelimeleri taşır ama **zıt** anlamdadır — kelime örtüşmesi bunu ayırt edemez. Gerçek ölçüm anlam düzeyinde (LLM-yargıç) yapılır; kelime saymak sadece sezgi verir.
+- **Ölçüm olmadan iyileştirme yoktur:** "Promptu değiştirdim, sanırım daha iyi" bir iddiadır, kanıt değil. Sabit bir soru/cevap setinde önce/sonra ölçmeden hangi promptun daha iyi olduğunu **bilemezsin**.
+
 ## ▶️ Canlı Örnek — Basit Bir Değerlendirme Sezgisi
 
 Gerçek değerlendirme genelde başka bir LLM'e "bu cevap bağlama sadık mı?" diye sordurarak yapılır (Pro Mod). Ama **çok kaba** bir sezgiyi saf Python ile gösterebiliriz: cevaptaki kelimelerin ne kadarı bağlamda **geçiyor**? (kelime örtüşmesi → kaba bir faithfulness işareti).
@@ -85,6 +95,7 @@ print("Ilgisiz cevap:", round(kaba_ilgililik(soru, ilgisiz), 2))`} />
 1. **Faithfulness:** cevaptaki iddiaları al, her birinin **bağlamda** desteklenip desteklenmediğine bak. (Kaba taklit: kelime örtüşmesi.)
 2. **İlgililik:** cevabın/bağlamın **soruyla** alakasına bak. (Kaba taklit: soru–cevap kelime örtüşmesi.)
 3. Gerçekte bu iki ölçütü bir **LLM-yargıç** (LLM-as-a-judge) anlam düzeyinde puanlar; kelime saymak sadece sezgi içindir.
+4. İki metriği **birlikte** oku ve bir eşiğin altına düşeni işaretle: düşük faithfulness → grounding/prompt sorunu (uydurma), düşük relevance → getirme sorunu (yanlış belge). Hangi metriğin düştüğü, **nereyi tamir edeceğini** söyler.
 
 ## ⚙️ Gerçek değerlendirme (Pro Mod)
 
@@ -136,6 +147,10 @@ uv pip install ragas datasets
   hintOnFail={`return len(c & b) / len(c) if c else 0.0`}
   solution={`def kaba_faithfulness(cevap, baglam):\n    c = set(cevap.lower().split())\n    b = set(baglam.lower().split())\n    return len(c & b) / len(c) if c else 0.0\n\nskor = kaba_faithfulness("kedi gorur", "kedi gece gorur")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** İyi bir prompt, bir kontrolcüye verilen **iyi tanımlanmış bir hareket komutu/spec** gibidir. "Kolu biraz sağa götür" belirsiz bir komuttur — "biraz" kaç derece, hangi hızla, hangi referans çerçevesinde? Belirsiz spec, tanımsız (ve tehlikeli) davranış üretir; tıpkı muğlak promptun dağınık cevap üretmesi gibi. İyi komut ise ölçülüdür: "eklem 2'yi +15°, 200°/s hızla, taban çerçevesine göre hareket ettir" — hiçbir şeyi tahmine bırakmaz. Prompt ipuçlarının (biçim belirt, sınır koy, birim ver) donanım karşılığı budur. RAG değerlendirmesinin **iki bağımsız metriği** de kontrol mühendisliğinde tanıdıktır: bir aktüatör komutunu iki ayrı ölçütle doğrularsın — **hedefe uygun mu** (relevance ≈ setpoint takibi: doğru şeyi mi yapıyor?) ve **güvenli/tutarlı mı** (faithfulness ≈ fiziksel limitlere ve referansa sadık mı?). Biri geçip diğeri kalabilir: komut hedefe götürür ama limiti aşar, ya da güvenli kalır ama yanlış hedefe gider. Tıpkı sadık ama ilgisiz bir cevap gibi — iki ekseni ayrı ölçmezsen sistemin gerçek sağlığını göremezsin.
+</Callout>
 
 ## 📝 Özet
 - **Prompt mühendisliği:** net ol, rol ver, örnek göster, biçim belirt, sınır koy, adım adım iste

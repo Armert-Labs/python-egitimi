@@ -26,6 +26,12 @@ Klasik yazılımda CI/CD: kod değişince testler otomatik koşar, geçerse otom
 
 ML CI/CD akışı: kod değişir → kod testleri koşar → veri şeması doğrulanır → model eğitilir → model kalite eşiği kontrol edilir → hepsi yeşilse otomatik deploy. Tek bir aşama kırmızıysa **dur**.
 
+**ML CI, klasik CI'dan neden zordur?** Klasik yazılımda `2 + 2` her zaman `4`'tür; test deterministiktir. ML'de eğitim **rastgeleliğe** dayanır: aynı kod, tohum sabitlenmezse her koşuda biraz farklı model üretir. Bu yüzden model testleri kolayca "kararsız" (flaky) olur — bazen eşiği geçer, bazen geçmez. Çözüm: CI içinde de `random_state`'i sabitlemek ve eşiği, doğal dalgalanmayı yutacak kadar **güvenli bir marjla** koymak (örn. gerçek hedef %88 ise kapıyı %85'e koy, tam %88'e değil).
+
+**Sık karışan nokta — CI hangi veriyle eğitir?** Testler ancak girdileri sabitse anlamlıdır. Eğer CI her koşuda "canlı veritabanından" çekerse, model kalitesi verinin o günkü haline göre değişir ve testin neyi doğruladığı belirsizleşir. Bu yüzden CI, **sürümlenmiş/sabitlenmiş** bir veri parçasıyla (bir DVC sürümü veya küçük bir referans örneklem) çalışır; böylece "bu commit bu veriyle bu metriği verdi" cümlesi kesin olur.
+
+**Kenar durum — "yeşil kod, kırmızı veri".** En sinsi hata: tüm birim testler geçer (kod kusursuz) ama gelen verinin bir sütunu `int` yerine `string` gelmeye başlamıştır. Kod testi bunu görmez çünkü kod doğrudur; sorun **veridedir**. İşte bu yüzden veri/şema doğrulama ayrı ve zorunlu bir katmandır — kodun doğruluğu, verinin doğruluğunu garanti etmez.
+
 ## ▶️ Canlı Örnek — Veri Şeması ve Model Eşiği Kontrolü
 
 `great_expectations` offline yok; mantığını saf Python'la yazalım. Önce veriyi doğrula, sonra modeli eğitip kalite eşiğini "test" et.
@@ -65,6 +71,8 @@ print(f"Dogruluk: {dogruluk:.3f} | esik: {ESIK} | deploy: {deploy_edilebilir}")`
 3. **Modeli eğit:** Veri geçtiyse hat modeli yeniden eğitir.
 4. **Kalite eşiği (gate):** Yeni model bir minimum metriği geçmek zorundadır; geçmezse deploy **bloklanır**.
 5. **Otomatik deploy:** Tüm kapılar yeşilse model paketlenip servise gider — kademeli çıkış (canary) ile birleştirilebilir.
+
+**Kapı (gate) mantığı nasıl "hattı durdurur"?** Sır, her adımın **çıkış kodudur** (exit code). `pytest` bir test kalırsa sıfırdan farklı bir kod döndürür; `kalite_kapisi.py` eşiği geçmeyince `sys.exit(1)` yapar. CI aracı, bir adım sıfırdan farklı kod döndürdüğü an sonraki adımları **çalıştırmaz** ve hattı kırmızıya boyar. Yani "durmak" ekstra bir mekanizma değildir; her aşamanın başarı/başarısızlık sinyalini dürüstçe raporlamasının doğal sonucudur. Bu yüzden kalite kapısını yazarken en kritik satır, eşik geçilmediğinde programın **hata koduyla** çıkmasıdır — yoksa kötü model sessizce deploy'a akar.
 
 ## 📄 Statik Kod — Bir CI Hattı Tanımı (çalıştırılamaz, sadece okuma)
 
@@ -116,6 +124,10 @@ uv pip install great_expectations pytest
   hintOnFail={`def veriyi_dogrula(df): return bool(df.notna().all().all() and (df >= 0).all().all())\ndeploy_edilebilir = dogruluk >= ESIK`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({"a": [1, 2, 3], "b": [0.1, 0.2, 0.3]})\ndogruluk = 0.90\nESIK = 0.85\n\ndef veriyi_dogrula(df):\n    return bool(df.notna().all().all() and (df >= 0).all().all())\n\ndeploy_edilebilir = dogruluk >= ESIK`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir gömülü kontrolcü modelini (örn. akım imzasından motor arızası kestiren bir sınıflandırıcı) sahaya flash'lamadan önce, tıpkı yazılım CI'ı gibi bir **firmware CI** hattından geçirirsin. Kod testleri filtre/DSP fonksiyonlarını doğrular; **veri/şema doğrulaması** kaydedilmiş sensör akışını kontrol eder — ADC değerleri beklenen aralıkta mı (örn. 0-3.3 V), örnekleme frekansı doğru mu, `NaN` var mı? Sonra model bir **hardware-in-the-loop (HIL)** düzeneğinde koşturulur ve minimum doğruluk eşiğini geçmezse **kapı kapanır**, ikili (binary) MCU'ya hiç yazılmaz. Endüstride kimse "elle baktım, sensör iyi görünüyor" demez; her build aynı otomatik kontrol listesinden geçer — çünkü sahadaki bir yanlış eşik, gerçek motorda gerçek hasar demektir.
+</Callout>
 
 ## 📝 Özet
 - **CI/CD:** her değişiklikte otomatik test + dağıtım; manuel deploy senior işi değildir

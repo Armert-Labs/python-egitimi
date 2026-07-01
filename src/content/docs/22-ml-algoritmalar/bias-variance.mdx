@@ -20,6 +20,13 @@ Modelin iki temel hata kaynağını, **bias** (yanlılık — fazla basit olmakt
 ## 📖 Kavram
 Toplam hata kabaca üç parçadır: **bias² + variance + giderilemez gürültü**. Modeli karmaşıklaştırdıkça bias düşer ama variance yükselir — bu **bias-variance ödünleşmesidir** (tradeoff). Sweet spot ikisinin toplamının en düşük olduğu yerdir.
 
+Bu üç parçayı ayrı ayrı düşünmek şarttır:
+- **Bias²** modelin **yapısal kısıtından** gelir: düz çizgiyle kavisli bir gerçeği açıklamaya kalkarsan, ne kadar veri toplarsan topla hata kalır. Bias'ı **model gücü** düşürür (daha esnek aile, daha çok özellik, daha düşük `alpha`).
+- **Variance** modelin **eğitim örneğine aşırı bağlanmasından** gelir: veriyi bir tık değiştir, model tamamen başka bir şey öğrenir. Variance'ı **veri miktarı ve düzenlileştirme** düşürür.
+- **Giderilemez gürültü** (irreducible error) ölçüm gürültüsü, eksik özellik, etiket hatası gibi **veriye kazınmış** hatadır. Hiçbir model bunun altına inemez — o yüzden "%100 doğruluk" hedefi çoğu zaman fiziksel olarak imkânsızdır. Doğrulama skoru bir tavana dayanıp duruyorsa, muhtemelen o tavan giderilemez gürültüdür.
+
+Kritik sezgi: **bias azaltmakla variance azaltmak birbirine zıt hamlelerdir.** Modeli güçlendirmek bias'ı düşürür ama variance'ı kışkırtır; frenlemek variance'ı düşürür ama bias'ı büyütür. Bu yüzden "önce teşhis, sonra tek yöne çek" disiplini olmadan, bir hatayı düzeltirken diğerini büyütürsün.
+
 İki teşhis grafiği:
 
 **Learning curve (öğrenme eğrisi):** X ekseni eğitim verisi miktarı, Y ekseni skor. İki çizgi: eğitim skoru ve doğrulama skoru.
@@ -33,6 +40,12 @@ Toplam hata kabaca üç parçadır: **bias² + variance + giderilemez gürültü
 | --- | --- | --- |
 | Underfit (yüksek bias) | Eğitim+doğrulama ikisi düşük | Daha güçlü model, daha çok özellik, `alpha`↓ |
 | Overfit (yüksek variance) | Eğitim yüksek, doğrulama düşük (boşluk büyük) | Daha çok veri, düzenlileştirme↑, model basitleştir |
+
+**Sık karışan noktalar (edge case):**
+- **"Boşluk yok ama skor düşük"** ≠ iyi model. İki çizgi yapışıksa model **kararlı** demektir, ama ikisi de düşükse kararlı biçimde **kötüdür** (underfit). Kararlılık iyilik değildir.
+- **Learning curve'de eğitim skoru düşüyorsa** panik yapma: veri arttıkça eğitim skorunun **hafif düşmesi normaldir** (az örneği ezberlemek kolay, çok örneği açıklamak zor). Önemli olan doğrulama skorunun **yükselip** eğitim skoruna yaklaşmasıdır.
+- **Boşluk büyük ama doğrulama skoru zaten yeterince yüksekse**, overfit'i kovalamak boşa emek olabilir; hedef metrik iş için yeterliyse dur. Overfit "günah" değil, **bir teşhistir** — tedavi maliyeti getirisinden büyükse tedaviyi erteleyebilirsin.
+- **Gürültü tavanına dikkat:** doğrulama skoru bir platoda takılıysa ve boşluk küçükse, ne model güçlendirmek ne veri eklemek işe yarar — sınır giderilemez gürültüdür. Çözüm yeni/daha temiz **özellik**tir.
 
 ## ▶️ Canlı Örnek — validation curve ile overfit noktasını bul
 
@@ -82,6 +95,8 @@ Doğrulama skoru veri arttıkça yükselip eğitim skoruna yaklaşıyorsa, **dah
 3. `learning_curve(..., train_sizes=...)` → veri miktarına karşı skorlar.
 4. İki çizgi yakın+düşük → **underfit** (veri yardım etmez); büyük boşluk → **overfit** (veri/düzenlileştirme yardım eder).
 5. Teşhise göre pusulayı uygula: underfit'te güçlendir, overfit'te frenle.
+6. **Tek eğri yeterli değil:** her iki eğriyi de `cv` ile (birden çok katlama) çiz; tek bölmede boşluk şansa bağlı olabilir. `validation_curve`/`learning_curve` zaten katlama başına skor döndürür — ortalamaya bak ama **sapmaya** (bantların genişliğine) da bak. Geniş bant = model kararsız = variance işareti.
+7. **Yönü doğrula:** bir hamle yaptıktan sonra (örn. `alpha`↑) eğriyi yeniden çiz; boşluk daraldı mı, doğrulama skoru yükseldi mi? Teşhis-tedavi-yeniden ölç döngüsü, gözle tahminden her zaman güvenlidir.
 
 ## ⚠️ Sık Hatalar
 
@@ -105,6 +120,10 @@ Doğrulama skoru veri arttıkça yükselip eğitim skoruna yaklaşıyorsa, **dah
   hintOnFail={`egitim, dogrulama = validation_curve(DecisionTreeClassifier(random_state=0), X, y, param_name="max_depth", param_range=derinlikler, cv=5, n_jobs=1); bosluk20 = egitim.mean(axis=1)[-1] - dogrulama.mean(axis=1)[-1]`}
   solution={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.model_selection import validation_curve\n\nX, y = load_breast_cancer(return_X_y=True)\nderinlikler = [1, 3, 20]\negitim, dogrulama = validation_curve(DecisionTreeClassifier(random_state=0), X, y, param_name="max_depth", param_range=derinlikler, cv=5, n_jobs=1)\nbosluk20 = egitim.mean(axis=1)[-1] - dogrulama.mean(axis=1)[-1]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir servo motorun sıcaklığını, anlık akım ve yük telemetrisinden tahmin eden bir "soft sensor" (yazılımsal sensör) eğittiğini düşün — fiziksel sıcaklık sensörü koymadan sürücü kartında sıcaklığı kestirmek için. **Underfit** burada düz bir doğrusal modeldir: sürtünme ve `I²R` ısınması doğrusal olmadığından model gerçeği yakalayamaz, hem eğitim hem doğrulama hatası yüksek kalır — daha çok telemetri toplamak **işe yaramaz**, daha güçlü model gerekir. **Overfit** ise derin bir ağacın enkoder titreşimini ve ADC gürültüsünü ezberlemesidir: laboratuvarda mükemmel, sahadaki başka bir motorda çuvallar. `learning_curve`'ü farklı motor ünitelerinden loglanmış telemetriyle çizersen, "yeni birim verisi eklemek genellemeyi düzeltir mi, yoksa sınır giderilemez ölçüm gürültüsü mü?" sorusunu **gömülü bellek/zaman bütçesini** boşa harcamadan yanıtlarsın.
+</Callout>
 
 ## 📝 Özet
 - **Bias** = fazla basit olmaktan gelen sistematik hata (underfit)

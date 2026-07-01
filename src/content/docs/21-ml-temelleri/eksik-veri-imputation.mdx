@@ -26,9 +26,13 @@ Gerçek veride hücreler hep boş olur. **Eksik verinin** neden boş olduğunu (
 
 **Imputation** (doldurma) yöntemleri:
 
-- **SimpleImputer**: Sütunun ortalaması / medyanı / en sık değeri ile doldurur. Hızlı, sağlam.
-- **KNNImputer**: En **benzer** k komşu satırın değerlerinin ortalamasıyla doldurur.
-- **IterativeImputer**: Her eksik sütunu, diğer sütunlardan bir modelle tahmin ederek doldurur (en güçlü, en yavaş).
+- **SimpleImputer**: Sütunun ortalaması / medyanı / en sık değeri ile doldurur. Hızlı, sağlam. Sayısal sütunda çarpık dağılım/aykırı varsa **medyan**, simetrikse ortalama; kategorik sütunda **en sık değer** (`most_frequent`) kullanılır.
+- **KNNImputer**: En **benzer** k komşu satırın değerlerinin ortalamasıyla doldurur. Satırlar arası benzerlik anlamlıysa daha isabetli, ama tüm veriye mesafe hesapladığı için yavaş ve ölçeklemeye duyarlıdır.
+- **IterativeImputer**: Her eksik sütunu, diğer sütunlardan bir modelle tahmin ederek doldurur (en güçlü, en yavaş). Sütunlar birbirini gerçekten açıklıyorsa (MAR) parlar.
+
+Bu üç yöntemin ortak bir kör noktası var: hepsi tek bir "en olası" değer koyarak eksikliğin getirdiği **belirsizliği yok sayar** — yani modele, bu hücreyi gerçekten ölçmüşüz gibi aşırı güven aşılar. İleri düzeyde bu, "çoklu doldurma" (multiple imputation) ile çözülür; başlangıç için bilinmesi gereken şey, doldurmanın veriyi **uydurmak** olduğu ve az eksik → güvenli, çok eksik → şüpheli olduğudur. Pratik bir eşik sezgisi: bir sütunun %50'den fazlası boşsa, doldurmak yerine o sütunu atmayı ya da sadece "eksik/dolu" bayrağına indirgemeyi düşün.
+
+Küçük bir ayrım: sabit bir değerle doldurma (`SimpleImputer(strategy="constant")`) bazen meşrudur — ama ancak o sabit **anlamlıysa** (örneğin "ölçüm yok" için ayrı bir kategori). Sayısal bir sütunda gelişigüzel `0` yazmak neredeyse her zaman hatadır, çünkü `0` gerçek bir değer gibi davranır ve dağılımı bozar.
 
 <Callout type="ipucu">
 Altın kural: Doldurma istatistiği (ortalama, komşular) **sadece eğitim fold'undan** öğrenilmeli. `SimpleImputer().fit_transform(X)`'i tüm veriye uygularsan, test verisinin ortalaması eğitime sızar → train-test contamination. Çözüm: imputer'ı **pipeline'ın bir adımı** yap.
@@ -87,6 +91,8 @@ print("Sizintisiz CV skoru:", round(skor, 3))`} />
 4. **Pipeline'a koy:** Imputer'ı pipeline'ın **ilk adımı** yap; böylece her fold doldurmayı kendi eğitiminden öğrenir.
 5. **Doğrula:** `cross_val_score` ile değerlendir; tüm veriye `fit_transform` yapma.
 
+Adım 2'yi neden bu kadar önemsiyoruz? Çünkü doğru yöntem, **nedene** bağlıdır ve teknik seçim ancak neden anlaşıldıktan sonra doğru olur. MCAR'da hemen her yöntem işe yarar. MAR'da diğer sütunları kullanan `IterativeImputer`/`KNNImputer` üstünlük sağlar. MNAR'da ise hiçbir doldurma tek başına yeterli değildir — çünkü eksikliğin kendisi bilgi taşır; burada `add_indicator=True` ile "bu hücre eksikti" bayrağını modele ayrı bir özellik olarak vermek şarttır. Yani sıralama şu: önce neden, sonra yöntem, en sonda pipeline'a yerleştirme.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -109,6 +115,10 @@ print("Sizintisiz CV skoru:", round(skor, 3))`} />
   hintOnFail={`imp = SimpleImputer(strategy="median"); X_dolu = imp.fit_transform(X)`}
   solution={`from sklearn.impute import SimpleImputer\nimport numpy as np\n\nX = np.array([\n    [1.0, 10.0],\n    [np.nan, 20.0],\n    [3.0, np.nan],\n    [5.0, 40.0],\n])\nimp = SimpleImputer(strategy="median")\nX_dolu = imp.fit_transform(X)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek sensör akışlarında `NaN` sürekli olur: bir I2C/UART hattında paket kaybı, bir sensörün geçici arızası, ya da ADC doygunluğu. Buradaki püf nokta MCAR/MAR/MNAR ayrımını **fiziksel nedene** oturtmaktır. Rastgele hat gürültüsünden düşen bir okuma **MCAR**'dır — medyanla doldurmak güvenli. Sıcaklık sensörü belirli bir eşiğin üstünde okuma yapamıyorsa, boşluk "sıcaklık"a değil "başka bir çalışma koşuluna" bağlı olabilir: **MAR**. En sinsisi **MNAR**'dır: sensör tam da **aşırı yüksek** değerlerde doyuma ulaşıp `NaN` veriyorsa, boş olması "değer çok yüksekti" demektir — bunu medyanla doldurmak arıza sinyalini siler! İşte bu yüzden gömülü telemetride `add_indicator=True` (yani "bu örnekte sensör düştü" bayrağı) hayat kurtarır: eksikliğin kendisi, kontrol ve teşhis için değerli bir sinyaldir. Ve doldurma istatistiğini her fold'un kendi eğitiminden öğrenmek, kalibrasyonun sadece kontrollü referans verisinden yapılmasıyla aynı disiplindir.
+</Callout>
 
 ## 📝 Özet
 - Önce **neden boş** sor: **MCAR** (rastgele), **MAR** (başka sütuna bağlı), **MNAR** (değerin kendine bağlı)

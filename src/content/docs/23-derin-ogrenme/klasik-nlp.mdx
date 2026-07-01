@@ -27,6 +27,14 @@ Bilgisayar `"film güzeldi"` yazısını doğrudan anlayamaz; ona sayı vermemiz
 
 Sonuçta her iki yöntem de metni bir **sayı matrisine** çevirir: satırlar = cümleler, sütunlar = kelimeler.
 
+**TF-IDF'i biraz açalım — iki parçadan oluşur.** **TF** (Term Frequency): bir kelime bu cümlede kaç kez geçti (sık geçen kelime bu cümle için önemli). **IDF** (Inverse Document Frequency): bu kelime **kaç cümlede** geçti; her cümlede geçen "ve", "bir" gibi kelimelerin IDF'i düşüktür, sadece birkaç cümlede geçen ayırt edici kelimelerin IDF'i yüksektir. İkisi çarpılır: `TF × IDF`. Sonuç, "bu cümlede sık ama genelde nadir" olan kelimelere yüksek ağırlık verir — yani cümleyi **ayırt eden** kelimeleri öne çıkarır.
+
+**Neden sadece saymak (bag-of-words) yetmiyor?** Ham sayımda "ve" kelimesi her cümlede 3-4 kez geçtiği için en büyük değere sahip olur ve modeli yanıltır — oysa "ve" hiçbir şeyi ayırt etmez. TF-IDF bu sıradan kelimelerin gürültüsünü bastırır. Pratikte metin sınıflandırmada TF-IDF, ham sayımdan neredeyse her zaman daha iyi çalışır.
+
+**Sözlük neden alfabetik ve sabit?** `fit` aşamasında tüm kelimeler toplanıp **sabit bir sözlük** kurulur; her kelime bir sütun indeksine kilitlenir. Bu yüzden test verisini `transform` ederken **aynı** sözlük kullanılır — eğitimde görülmeyen yeni kelimeler sessizce atlanır (o sütun yoktur). Bu, "eğitimde fit, testte sadece transform" kuralının neden zorunlu olduğunun teknik sebebidir.
+
+**Seyrek (sparse) matris — bellek meselesi.** Sözlükte 50.000 kelime varsa her cümle 50.000 sütunlu bir satır olur ama çoğu 0'dır (bir cümlede birkaç kelime geçer). `scikit-learn` bunu **seyrek matris** olarak tutar: sadece sıfır olmayan değerleri saklar, belleği yüzlerce kat küçültür. `toarray()` ile yoğun (dense) hâle çevirmek büyük veride belleği patlatabilir — sadece küçük örneklerde göster amaçlı kullan.
+
 ## ▶️ Canlı Örnek — Bag-of-words
 Üç küçük cümleyi `CountVectorizer` ile sayı matrisine çevirelim.
 
@@ -53,6 +61,8 @@ Her satır bir cümle, her sütun bir kelimedir. Sayılar o kelimenin cümlede k
 3. `fit_transform(cumleler)` → iki iş birden yapar: **fit** (tüm kelimelerden sözlük çıkarır) + **transform** (her cümleyi sayı satırına çevirir).
 4. `get_feature_names_out()` → sözlükteki kelimeleri alfabetik sırayla verir; bunlar matrisin sütunlarıdır.
 5. `X.toarray()` → sonucu okunabilir bir tabloya çevirir (bellekten tasarruf için içeride seyrek matris tutulur).
+
+Çıktıyı oku: `get_feature_names_out()` sütunların hangi kelime olduğunu **alfabetik** verir; matrisin her satırı bir cümle, her hücre o kelimenin o cümlede kaç kez geçtiğidir. "guzeldi cok guzeldi" cümlesinin satırında "guzeldi" sütununda 2 görürsün — sıra kaybolur ama frekans korunur. TF-IDF çıktısında ise aynı hücrelerde ham sayım yerine 0–1 arası **ağırlıklar** olur; "berbat" gibi tek cümlede geçen kelime yüksek, "film" gibi iki cümlede geçen kelime daha düşük değer alır.
 
 Şimdi aynı cümleleri **TF-IDF** ile vektörleştirelim; sayıların artık ham sayım değil, "önem" ağırlığı olduğuna dikkat et:
 
@@ -98,6 +108,10 @@ Bir kelime **tek bir cümlede** geçiyorsa ayırt edicidir ve TF-IDF ona yüksek
   hintOnFail={`vectorizer = CountVectorizer(); X = vectorizer.fit_transform(metinler); matris = X.toarray()`}
   solution={`from sklearn.feature_extraction.text import CountVectorizer\n\nmetinler = ["kedi kosar", "kopek kosar", "kedi uyur"]\nvectorizer = CountVectorizer()\nX = vectorizer.fit_transform(metinler)\nmatris = X.toarray()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** "Kategorik/metinsel veriyi sabit uzunlukta sayı vektörüne çevirme" fikri, gömülü sistemlerde **log/komut sınıflandırması** için doğrudan kullanılır. Bir robotun UART/seri portundan gelen metin tabanlı hata mesajlarını ("MOTOR_OVERHEAT", "ENCODER_FAULT", "LOW_BATTERY") otomatik kategorilere ayırmak istersen, her mesajı bag-of-words/TF-IDF ile bir sayı vektörüne çevirip küçük bir sınıflandırıcıya verirsin — tam bu dersteki `CountVectorizer` akışı. Bu yaklaşım özellikle değerlidir çünkü **hafiftir**: derin bir dil modeli gerektirmez, birkaç kilobaytlık bir sözlük + lineer model bir mikrodenetleyicide bile çalışabilir. Aynı mantık sensör olay dizilerini (durum kodlarını) "torba" olarak sayıp arıza örüntüsü tanımaya da uzanır. Sınırını da bil: bag-of-words sırayı yok saydığı için "durdur sonra başlat" ile "başlat sonra durdur" ayrımını yapamaz — zaman sıralı komut dizilerinde bu klasik yöntem yetmez, sıralı modeller gerekir.
+</Callout>
 
 ## 📝 Özet
 - **NLP**'nin ilk adımı: metni **sayıya** çevirmek (vektörleştirme).

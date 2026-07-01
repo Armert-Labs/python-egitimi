@@ -26,8 +26,14 @@ Metin kategorileri sayıya çeviririz. İki yaygın yol:
 - **Label Encoding** (`LabelEncoder`): Her kategoriye bir tamsayı verir. `kirmizi→0, yesil→1, mavi→2`. **Dikkat:** bu sıra **bir büyüklük ima eder** (2 > 1 > 0). Sıralı kategoriler (düşük/orta/yüksek) ve genelde **etiket** (y) için uygundur.
 - **One-Hot Encoding** (`OneHotEncoder`): Her kategori için ayrı bir 0/1 sütunu açar. `kirmizi→[1,0,0]`, `yesil→[0,1,0]`. Sahte büyüklük ilişkisi **yaratmaz**; sırasız özellikler (X) için doğru seçimdir.
 
+Küçük bir kenar durum: One-Hot bir kategorik sütunu N farklı değeri için N sütuna açar. Değer sayısı çok fazlaysa (yüzlerce şehir kodu) bu, yüzlerce seyrek sütun demektir — bellek ve overfit sorunu (ileride "yüksek kardinalite" olarak göreceğiz). Ayrıca gerçek sistemlerde testte **eğitimde hiç görülmemiş** bir kategori çıkabilir; `OneHotEncoder(handle_unknown="ignore")` bu durumda çökmek yerine o satırı tüm-sıfır olarak kodlar — üretim kodunda bu ayar neredeyse her zaman açık olmalıdır.
+
 ### 2) Scaling — sayıları ortak ölçeğe getirme
 - **StandardScaler**: Her özelliği ortalaması 0, standart sapması 1 olacak şekilde dönüştürür: `(deger - ortalama) / std`. Böylece büyük rakamlı sütunlar küçükleri ezmez. Mesafeye dayalı modeller (KNN, SVM) ve gradyan inişi için neredeyse zorunludur.
+- **MinMaxScaler**: Değerleri sabit bir aralığa (varsayılan 0–1) sıkıştırır: `(x - min) / (max - min)`. Sınırlı, bilinen aralıklı sinyallerde (örneğin 0–1023 arası bir ADC okuması) sezgisel ama **aykırı değerlere çok duyarlıdır** — tek bir uçuk nokta tüm ölçeği bozar.
+- **RobustScaler**: Ortalama/std yerine **medyan ve IQR** kullanır; aykırı değerlerden etkilenmez (aykırı değer dersinde detaylanacak).
+
+Neden ölçekleme bazı modellerde zorunlu, bazılarında gereksiz? Anahtar, modelin **mesafe veya büyüklük** kullanıp kullanmadığıdır. KNN iki nokta arası **Öklid mesafesi** hesaplar; ölçeklenmemiş büyük sütun mesafeyi tek başına belirler. Lojistik regresyon ve sinir ağları **gradyan inişiyle** öğrenir; farklı ölçekli özellikler yakınsamayı yavaşlatır veya bozar. Buna karşılık **karar ağaçları** (ve ormanlar) her sütunda eşik araması yapar; ölçekten **bağımsızdır**, onlara scaler uygulamak zarar vermez ama fayda da getirmez. Yani "her zaman ölçekle" değil, "mesafe/gradyan tabanlı modelde ölçekle" doğru kuraldır.
 
 <Callout type="ipucu">
 `fit` (öğren) ile `transform` (uygula) ayrımı önemli: `fit` ortalama/std gibi **istatistikleri öğrenir**, `transform` veriyi **dönüştürür**. Bunları **sadece eğitim verisinden** öğrenip teste **uygularız** (sonraki dersin sızıntı konusu).
@@ -75,6 +81,8 @@ print(X_olcekli)`} />
 4. **Scaling uygula:** `StandardScaler` her sütundan ortalamayı çıkarıp std'ye böler. Çıktıda her sütun ~0 ortalamalı olur.
 5. Test verisine **aynı** scaler/encoder'ı (tekrar `fit` etmeden, sadece `transform`) uygula.
 
+Neden `fit` ve `transform` **ayrı** metotlar? Çünkü dönüştürücü, `fit` sırasında öğrendiği istatistiği (ortalama, std, sınıf listesi) içinde saklar; `transform` bu **kaydedilmiş** istatistiği uygular. Bu ayrım sayesinde eğitimde `fit_transform`, testte sadece `transform` diyebilir ve test verisinin istatistiğinin eğitime karışmasını (sızıntıyı) engellersin. `fit_transform` yalnızca ikisini tek adımda yapan bir kısayoldur — teste **asla** `fit_transform` deme. Bu kural o kadar kritiktir ki, sonraki derste tüm bu adımları bir `Pipeline` içine koyarak sızıntıyı yapısal olarak imkânsız hale getireceğiz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -97,6 +105,10 @@ print(X_olcekli)`} />
   hintOnFail={`scaler = StandardScaler() olustur, sonra X_olcekli = scaler.fit_transform(X) cagir.`}
   solution={`from sklearn.preprocessing import StandardScaler\n\nX = [[2, 100], [4, 200], [6, 300], [8, 400]]\nscaler = StandardScaler()\nX_olcekli = scaler.fit_transform(X)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **sensör füzyonu** modelinde girdiler tipik olarak çok farklı fiziksel birimlerdedir: sıcaklık (°C, ~20–80), ivme (m/s², ~−20…20), basınç (Pa, ~100.000), motor akımı (A, ~0–15). Bu ham değerleri KNN veya lojistik regresyona olduğu gibi verirsen, sadece **basınç** sayısal büyüklüğüyle her şeyi ezer — model sanki tek sensör varmış gibi davranır. `StandardScaler` hepsini ortak kefeye koyar. Encoding tarafında ise motorun **çalışma modu** (`idle` / `run` / `fault`) gibi kategorik durum sinyalleri gelir; bunlar sıralı bir büyüklük ifade etmediği için One-Hot ile kodlanır — aksi halde model "fault > run > idle" gibi olmayan bir sıra uydurur. Kritik incelik: scaler'ın ortalama/std'sini **kalibrasyon/eğitim verisinden** öğrenip sahadaki canlı okumalara sadece `transform` uygularsın; bu tam da gömülü sistemdeki sensör kalibrasyon katsayılarını bir kez belirleyip sonra sabit uygulamaya benzer.
+</Callout>
 
 ## 📝 Özet
 - Modeller **sadece sayı** anlar → metni **encode**, ölçekleri **scale** ederiz

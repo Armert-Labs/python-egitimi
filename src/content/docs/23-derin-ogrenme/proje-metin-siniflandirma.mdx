@@ -26,6 +26,12 @@ Bir bitirme projesini parçalara böleceğiz:
 - **Parça 4 — Modern yaklaşım**: Embedding/transformer (Hugging Face) ile aynı görevi çözmenin iskeleti (statik). Ne zaman buna geçilir, tartışırız.
 - **Parça 5 — Kontrol listesi**: Doğru disiplini izledik mi?
 
+**Baseline neden bu kadar önemli — "neye göre iyi?" sorusu.** Bir modelin %92 doğruluk vermesi tek başına anlamsızdır. Belki veri dengesizdir ve her şeye "olumlu" diyen bir model bile %90 tutturur (bu duruma **çoğunluk sınıfı baseline** denir). Baseline, "en basit makul çözüm ne kadar iyi?" sorusuna cevaptır; her karmaşık modeli **buna karşı** ölçersin. Baseline'sız bir doğruluk sayısı, karşılaştırma noktası olmayan bir sıcaklık ölçümü gibidir — "yüksek mi düşük mü?" bilinemez.
+
+**Neden TF-IDF + LogisticRegression iyi bir baseline?** Üç sebep: (1) **hızlı** — saniyeler içinde eğitilir; (2) **yorumlanabilir** — hangi kelimenin kararı hangi yöne ittiğini katsayılardan okuyabilirsin; (3) **şaşırtıcı kadar güçlü** — kısa, konu-odaklı metinlerde (yorum, ürün açıklaması, log) çoğu zaman transformer'a çok yakın doğruluk verir. Yani sadece bir "kıyas çizgisi" değil, çoğu zaman **üretime yeterli** bir çözümdür.
+
+**Ne zaman modern yönteme geçilir?** Baseline'ın yetersiz kaldığı sinyaller: uzun ve bağlam-ağırlıklı metinler, ince anlam/ironi ayrımı gereken görevler, çok dilli veri, ya da baseline doğruluğunun iş gereksiniminin altında kalması. Bu durumda embedding/transformer'ın getirdiği ek doğruluk, getirdiği ek maliyeti (gecikme, GPU, karmaşıklık) haklı çıkarıyorsa geçersin — bu bir **ölçülmüş karardır**, moda değil.
+
 ## ▶️ Parça 2+3 — Baseline'ı kur ve ölç
 TF-IDF baseline'ı gerçekten çalıştıralım. Veriyi eğitim/test'e ayır, modeli eğit, doğruluğu ölç:
 
@@ -68,6 +74,10 @@ Birkaç satırda çalışan bir sınıflandırıcı kurduk ve doğruluğunu öl�
 3. `make_pipeline(TfidfVectorizer(), LogisticRegression())` → vektörleştirme + sınıflandırmayı tek boru hattında birleştir.
 4. `fit(X_tr, y_tr)` → baseline'ı **eğit**.
 5. `accuracy_score(y_te, tahmin)` → test verisinde **doğruluğu** ölç → **kıyas çizgisi** hazır.
+
+**`make_pipeline` neden leakage'ı önler?** Pipeline, `fit` çağrıldığında `TfidfVectorizer`'ı **sadece eğitim verisinde** öğrenir, sonra sınıflandırıcıyı besler. `predict` sırasında test verisini aynı öğrenilmiş sözlükle dönüştürür — test hiçbir aşamada `fit`'e karışmaz. Vektörleştiriciyi elle tüm veride `fit` etseydin test kelimeleri sözlüğe sızar ve doğruluk yapay şişerdi. Pipeline bu doğru sırayı yapısal olarak zorlar; leakage'a karşı en güvenli kalıptır.
+
+**Küçük veride doğruluk sayısına dikkat.** Bu örnekte test seti çok küçük (birkaç örnek), dolayısıyla doğruluk `0.0`, `0.5`, `1.0` gibi kaba basamaklarda zıplar — tek bir örnek bile skoru büyük değiştirir. Gerçek projede güvenilir bir tahmin için yeterince büyük test seti veya **çapraz doğrulama (cross-validation)** kullanılır. Buradaki amaç, sayının kesinliği değil, **akışı** (ayır → eğit → görülmemişte ölç) doğru kurmaktır.
 
 ## 🧩 Parça 4 — Modern yaklaşım (statik)
 Aynı görevi Hugging Face ile çözmenin iskeleti. Tarayıcıda çalışmaz, okumalık:
@@ -126,6 +136,10 @@ Kararını **kıyasla** ver: Hugging Face modelinin doğruluğu baseline'dan **a
   hintOnFail={`baseline = make_pipeline(TfidfVectorizer(), LogisticRegression()); baseline.fit(X_tr, y_tr); dogruluk = accuracy_score(y_te, baseline.predict(X_te))`}
   solution={`from sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.metrics import accuracy_score\n\nX_tr = ["harika film", "berbat film", "guzel ve keyifli", "kotu ve sikici"]\ny_tr = [1, 0, 1, 0]\nX_te = ["harika ve keyifli", "berbat ve sikici"]\ny_te = [1, 0]\nbaseline = make_pipeline(TfidfVectorizer(), LogisticRegression())\nbaseline.fit(X_tr, y_tr)\ndogruluk = accuracy_score(y_te, baseline.predict(X_te))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu projenin asıl dersi — "önce ucuz baseline kur, karmaşık çözümü ona karşı ölç" — bir mekatronik mühendisinin **kontrolcü seçimi** disiplinidir. Bir eksen konumlandırma problemine hemen model-öngörülü kontrol (MPC) veya sinir ağı tabanlı kontrolcü ile başlamak, bu projede baseline'sız transformer'a koşmakla aynı hatadır. Doğru yol: önce basit bir **PID** (buradaki TF-IDF baseline'ın karşılığı) kur, performansını **ölç** (aşım, oturma süresi, kararlı hal hatası — accuracy'nin karşılığı), sonra ancak PID yetersiz kalırsa (ölü zaman büyük, sistem güçlü doğrusal-olmayansa) daha karmaşık kontrolcüye geç. Aynı disiplin bir metin/log sınıflandırıcıyı **gömülü tanı sistemine** gömerken de geçerlidir: bir mikrodenetleyicide TF-IDF + lineer model kilobaytlarla çalışır ve gerçek-zaman bütçesine sığar; transformer ise buluta veya güçlü bir kenar (edge) cihaza ihtiyaç duyar. "Daha güçlü her zaman daha doğru değildir" ilkesi hem kontrolcü hem model seçiminde aynıdır: ek karmaşıklık, ölçülmüş bir kazanç getirmiyorsa gereksiz risktir.
+</Callout>
 
 ## 📝 Özet
 - Bir metin sınıflandırma projesini uçtan uca kurduk: veri → baseline → değerlendirme → modern kıyas.

@@ -27,6 +27,12 @@ Veri büyüdükçe araç değişir:
 
 **Karar kuralı:** Bellekteki pandas yetiyorsa **kullan**. Yetmiyorsa önce Polars/Dask (tek makine, out-of-core) dene. Bunlar da yetmezse, o zaman gerçekten dağıtık (Spark). Dağıtık erken seçilirse karmaşıklık faydadan büyük olur.
 
+**Neden "önce daha büyük makine"?** Ölçekleme iki yönde olur: **dikey** (aynı makineyi büyütmek — daha çok RAM/çekirdek) ve **yatay** (işi birçok makineye yaymak). Yatay ölçekleme kulağa güçlü gelir ama beraberinde ağ, koordinasyon ve hata ayıklama zorluğu getirir. Bugün 256 GB RAM'li bir makine kiralamak kolaydır; çoğu "büyük veri" aslında tek büyük makineye sığar. Kural: dağıtığa geçmeden önce **dikey** büyümenin bittiğinden emin ol — bir küme kurmak yerine bir makineyi büyütmek çoğu zaman hem ucuz hem basittir.
+
+**Tembel (lazy) değerlendirme neden önemli?** pandas **hevesli**dir (eager): her satırı yazdığın an çalıştırır, ara sonuçları belleğe alır. Polars/Dask **tembel** olabilir: önce tüm sorguyu bir **plan** olarak toplar, sonra optimize edip (gereksiz sütunları hiç okumama, filtreleri erkene çekme) tek seferde çalıştırır. Bu, belleğe sığmayan veride kritiktir — plan sayesinde sistem "hangi veriyi ne zaman okuyup ne zaman atacağını" bilerek çalışır, her şeyi aynı anda bellekte tutmaz.
+
+**Sık karışan nokta — dağıtığın gizli maliyeti: shuffle.** Dağıtık bir işte veriyi makineler arasında yeniden dağıtmak (shuffle — örn. bir `groupby` için aynı anahtarları aynı makinede toplamak) **ağ üzerinden** olur ve çok pahalıdır. Tek makinede bir `groupby` bellek hızındayken, kümede aynı işlem gigabaytlarca veriyi ağda gezdirebilir. Bu yüzden "dağıtık her zaman daha hızlı" yanlıştır: koordinasyon ve shuffle maliyeti, veri gerçekten devasa olmadıkça faydayı yer.
+
 ## ▶️ Canlı Örnek — Out-of-Core'un Mantığı: Parça Parça İşleme
 
 Dask offline yok; out-of-core fikrini saf Python'la taklit edelim. Tüm veriyi belleğe almadan, **parça parça** okuyup toplam hesaplayalım.
@@ -56,6 +62,8 @@ print("Iki sonuc ayni; ama ikincisi asla 100 satirdan fazlasini bellekte tutmadi
 3. **Belleğe hiç sığmıyorsa:** **Dask** veya Polars-streaming ile **out-of-core** işle (parça parça, diskten).
 4. **Tek makine yetmiyorsa:** Terabayt seviyesi ve gerçekten paralel küme gerekiyorsa **Spark/MLlib**.
 5. **Maliyeti tart:** Dağıtık = kurulum + koordinasyon + hata ayıklama zorluğu. Faydası bu maliyeti **gerçekten** aşıyor mu?
+
+**Out-of-core'un tek koşulu: işlemin "parçalanabilir" olması.** `chunksize` ile toplam almak kolaydır çünkü toplam **birleştirilebilir** bir işlemdir: her parçanın toplamını ayrı hesaplayıp sonra ekleyebilirsin. Ortalama da öyle (toplam ve adet ayrı tutulur). Ama medyan veya "tüm veriyi sıralama" gibi işlemler kolayca parçalanamaz — tek bir parçaya bakarak genel medyanı bilemezsin. Out-of-core düşünürken sorulacak soru şudur: "Bu işlemi parçalara bölüp sonra birleştirebilir miyim?" Cevap evetse `chunksize`/streaming işini görür; değilse ya akıllı yaklaşık algoritmalar ya da gerçek dağıtık araçlar gerekir.
 
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):** Polars ve Dask'ı denemek için:
@@ -89,6 +97,10 @@ Polars'ta `pl.scan_csv("dev.csv").filter(...).collect(streaming=True)` ile belle
   hintOnFail={`toplam = 0\nfor parca in pd.read_csv(io.StringIO(ham), chunksize=50):\n    toplam += int(parca["deger"].sum())`}
   solution={`import pandas as pd, io\n\nham = "deger\\n" + "\\n".join(str(i) for i in range(1, 501))\n\ntoplam = 0\nfor parca in pd.read_csv(io.StringIO(ham), chunksize=50):\n    toplam += int(parca["deger"].sum())`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu ya da bir test standı, saatte gigabaytlarca **telemetri** üretir: CAN bus mesajları, kHz mertebesinde örneklenen enkoder/IMU/akım logları, kamera zaman damgaları. Bir aylık log tek bir makinenin RAM'ine sığmaz — ama toplamı, ortalamayı ya da "eşik aşımı sayısı"nı hesaplamak için hepsini belleğe almana **gerek yoktur**. Tam da bu derste gördüğün gibi, log dosyasını `chunksize`/streaming ile **parça parça** okuyup her parçadan istatistiği toplarsın; makine asla birkaç saniyelik pencereden fazlasını bellekte tutmaz. Bu, gömülü tarafta zaten tanıdık bir düşüncedir: sınırlı bellekli bir mikrodenetleyici de tüm sinyal geçmişini saklamaz, kayan bir pencereyle akan veriyi işler. Filodan gelen devasa logu "önce her şeyi belleğe al" refleksiyle açmaya çalışmak makineyi kilitler; out-of-core, gömülü dünyanın "akan veriyi parça parça işle" prensibinin masaüstü ölçeğindeki karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - Araç verinin boyutuna göre değişir: **pandas** (belleğe sığar) → **Polars/Dask** (out-of-core, tek makine) → **Spark/MLlib** (dağıtık, çok makine)

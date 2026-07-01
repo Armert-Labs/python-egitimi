@@ -32,6 +32,16 @@ Görüntü görevleri haritası:
 - **Tespit** (detection): "Nesne nerede?" → kutu + etiket (şurada bir kedi).
 - **Segmentasyon** (segmentation): "Hangi pikseller nesneye ait?" → piksel piksel maske.
 
+**Konvolüsyon aslında "kayan nokta çarpımı".** Filtre, görüntünün üzerinde durduğu her küçük pencerede o bölgeyle eleman-eleman çarpılıp toplanır — yani önceki derslerdeki `np.dot`'un yerel bir versiyonu. Filtre "aradığı deseni" temsil eder: pencere o desene benziyorsa toplam büyük (güçlü tepki), benzemiyorsa küçük çıkar. Feature map, "bu desen görüntünün neresinde var?" haritasıdır.
+
+**Neden az parametre? — parametre paylaşımının somut hesabı.** 100×100 görüntüyü düz bir katmana bağlasan, sadece ilk katman için 100×100 girdi × (diyelim) 1000 nöron = 10 milyon ağırlık gerekir. Aynı işi 3×3'lük bir filtre yapar: sadece **9 ağırlık**, tüm görüntüde tekrar kullanılır. Bu hem bellek/hesap tasarrufu hem de "kedi nerede olursa olsun aynı filtreyle bulunur" konum bağımsızlığı demektir.
+
+**Stride ve padding — pencere nasıl kayar?** İki gizli ayar konvolüsyonun çıktı boyutunu belirler: **stride** (adım) filtrenin her seferinde kaç piksel kaydığıdır (stride 2 → çıktı yarıya iner); **padding** (dolgu) kenarlara sıfır ekleyip çıktının küçülmesini engeller. Bunları ayarlamak, katmanların boyut zincirini tutturmanın anahtarıdır — boyut hatalarının çoğu buradan çıkar.
+
+**Kanal derinliği katmanla artar.** İlk konvolüsyon 1 kanaldan (gri) örneğin 16 feature map üretir; sonraki katman bu 16'yı girdi alıp 32 üretir. Yani görüntü "yüksekliği/genişliği küçülürken (pooling) derinliği (kanal sayısı) artar". Sezgi: erken katmanlar az sayıda basit desen (kenar), geç katmanlar çok sayıda karmaşık desen (nesne parçası) tutar.
+
+**ResNet'in çözdüğü gerçek sorun.** Ağ çok derinleşince gradyan geriye giderken sönümlenir (vanishing gradient) ve alt katmanlar öğrenemez hâle gelir. **Skip connection** (`çıktı = katman(x) + x`) gradyana bir "kısayol otoyol" açar: türev, katmanları atlayarak doğrudan geriye akabilir. Bu basit toplama, yüzlerce katmanlı ağları eğitilebilir kıldı ve modern görü mimarilerinin standardı oldu.
+
 ## ▶️ Canlı Örnek — Konvolüsyonu elle yap
 PyTorch tarayıcıda çalışmaz; ama konvolüsyonun kalbi basit. 3×3 bir **kenar filtresini** küçük bir görüntü üzerinde kaydırıp feature map üretelim:
 
@@ -74,6 +84,10 @@ print(cikti.astype(int))`} />
 3. İç içe döngü → filtreyi her konuma **kaydırır** (konvolüsyon).
 4. `np.sum(bolge * filtre)` → o bölgenin filtreyle çarpım-toplamı = o noktadaki **kenar tepkisi**.
 5. Sonuç **feature map**: kenarın olduğu yerde yüksek, düz yerde 0. **Pooling** bunu küçültüp en güçlü tepkileri tutar.
+
+Çıktıyı oku: filtre solu negatif (`-1`), sağı pozitif (`+1`) ağırlıklı olduğu için, koyu-açık **geçişinin** (kenarın) olduğu sütunda büyük değer, tamamen düz (hep 0 ya da hep 9) bölgede 0 üretir. Yani bu filtre bir **dikey kenar dedektörüdür** ve tek bir 3×3 pencereyle tüm görüntüyü tarayarak kenarı her yerde yakaladı. Filtrenin ağırlıklarını değiştirsen (ör. satırları negatif/pozitif yapsan) yatay kenar dedektörü olurdu — CNN eğitimde bu filtre ağırlıklarını **kendisi öğrenir**, biz burada elle koyduk.
+
+**Boyut nasıl küçülüyor?** 5×5 görüntüye 3×3 filtre (stride 1, padding yok) uygulanınca çıktı `(5-3+1)×(5-3+1) = 3×3` olur. Genel kural: `çıktı = girdi - filtre + 1`. Bunun üstüne 2×2 pooling gelirse boyut bir kat daha yarılanır. Katman katman bu küçülmeyi takip etmek, sondaki `nn.Linear`'ın girdi boyutunu (`32 * 5 * 5` gibi) doğru hesaplamak için şarttır.
 
 Aşağıda gerçek bir CNN iskeleti var. Tarayıcıda çalışmaz, okumalık:
 
@@ -125,6 +139,10 @@ uv pip install torch torchvision
   hintOnFail={`bolge = goruntu[0:3, 0:3]; deger = float(np.sum(bolge * filtre)). Sol sutun toplami (1+0+2)=3, sag sutun (0+3+1)=4, 3-4=-1... dikkatli topla.`}
   solution={`import numpy as np\n\ngoruntu = np.array([\n    [1, 2, 0, 1],\n    [0, 1, 3, 1],\n    [2, 0, 1, 0],\n    [1, 1, 0, 2],\n], dtype=float)\nfiltre = np.array([\n    [1, 0, -1],\n    [1, 0, -1],\n    [1, 0, -1],\n], dtype=float)\nbolge = goruntu[0:3, 0:3]\ndeger = float(np.sum(bolge * filtre))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Konvolüsyonun "kayan filtre" mantığı, sinyal işlemede kullandığın **FIR filtresinin (evrişim) tam olarak iki boyutlu hâlidir.** Bir enkoder ya da IMU'dan gelen 1B sinyale hareketli ortalama/kenar filtresi uygularken de aynı işlemi yaparsın: küçük bir çekirdek (kernel) sinyal üzerinde kayar, her noktada çarpım-toplam. CNN bunu görüntüye taşır. Robotik uygulamada bu doğrudan işe yarar: bir otonom aracın kamerasında **kenar/şerit tespiti** ilk konvolüsyon katmanlarının yaptığı iştir; bir kalite kontrol robotunda yüzey çiziği (kenar tepkisi) bu filtrelerle bulunur. **Parametre paylaşımı** gömülü tarafta ayrıca kritiktir: az sayıda ağırlık = az bellek + az MAC (çarpma-toplama) işlemi, yani bir Jetson/Coral üzerinde gerçek-zamanlı kare hızına (FPS) ulaşmayı mümkün kılar. Bu yüzden gömülü görüde düz ağ yerine CNN kullanmak sadece doğruluk değil, aynı zamanda **çıkarım hızı ve güç bütçesi** kararıdır.
+</Callout>
 
 ## 📝 Özet
 - **CNN** komşuluk ve konum bilgisini korur; düz ağ bunları düzleştirip atar.

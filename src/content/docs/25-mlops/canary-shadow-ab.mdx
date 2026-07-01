@@ -28,6 +28,12 @@ Yeni bir modeli üretime çıkarmanın **güvenli** yollarını öğreneceksin. 
 
 Özet: Shadow → "çalışıyor mu?" (risksiz prova). Canary → "küçük grupta güvenli mi?" (kademeli açılış). A/B → "yeni gerçekten daha mı iyi?" (istatistiksel kanıt).
 
+**Üçü neden bu sırayla?** Her biri bir öncekinin yakalayamadığı soruyu cevaplar. Shadow **teknik** hataları yakalar (çökme, yavaşlık, tip hatası) ama kullanıcı yeni modeli hiç görmediği için **iş metriğini** (tıklama, satış) ölçemez — çünkü kimse ona göre davranmıyor. Canary bu boşluğu kapatır: küçük bir grup gerçekten yeni modeli kullanır, artık iş metriğini de ölçebilirsin, üstelik risk küçük gruba sınırlıdır. A/B ise "iyi mi kötü mü değil, **hangisi ne kadar daha iyi**" sorusunu istatistiksel olarak yanıtlar. Risk azalan, kesinlik artan bir merdivendir.
+
+**Sık karışan nokta — canary ile A/B aynı şey değil.** İkisi de trafiği böler ama **amaçları** farklıdır. Canary bir **güvenlik manevrasıdır**: hedefi "yeni model bir şeyi bozuyor mu?" ve oranı zamanla %100'e çıkarmaktır. A/B bir **deneydir**: hedefi "B, A'dan istatistiksel olarak daha iyi mi?" ve iki kolu **eşit ve sabit** tutup yeterli veri toplamaktır. Canary'de bozulma görünce hemen büyütmeyi durdurursun; A/B'de deneyi erken kesmek sonucu geçersiz kılar.
+
+**Kenar durum — tutarlı atama (sticky assignment).** A/B veya canary'de aynı kullanıcı her istekte farklı modele düşerse deneyim tutarsız olur ve ölçüm bozulur. Bu yüzden atama rastgele ama **deterministik** yapılır: kullanıcı kimliğini hash'leyip orana göre sabit bir kola koyarsın. Böylece "kullanıcı 42" hep B kolundadır — deney boyunca kolu değişmez.
+
 ## ▶️ Canlı Örnek — Canary Trafik Bölme
 
 Bir yönlendiriciyi (router) taklit edelim: istekleri belli bir oranda yeni modele yönlendirsin ve gerçek oranın hedefe yakınlığını görelim.
@@ -58,6 +64,8 @@ Gerçek yönlenen oran hedefe çok yakındır. Canary'nin özü budur: oranı bi
 4. **A/B ile kanıtla:** Yeni modelin gerçekten daha iyi olduğunu (örn. dönüşüm oranı) **istatistiksel** olarak doğrula — şans eseri mi, gerçek iyileşme mi?
 5. **Rollback hazır olsun:** Herhangi bir adımda metrik bozulursa oranı **anında %0**'a düşür. Geri dönüş tek tuş olmalı.
 
+**Neden her adımda "dur ve izle"?** Çünkü bazı sorunlar ancak trafik veya süre arttıkça görünür. %5'te iyi görünen bir model, %50'de bellek sızıntısı veya nadir bir girdi biçiminde çökme gösterebilir. Her kademede biraz bekleyip (bir "gözlem penceresi") metrikleri sindirmezsen, %5 → %100'e koşarken sorunu geç fark edersin. Kademeli çıkışın değeri "yavaş olmak" değil, **her adımda geri dönülebilir bir noktada durmaktır** — bir sonraki kademeye ancak mevcut kademe temizse geçersin.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -80,6 +88,10 @@ Gerçek yönlenen oran hedefe çok yakındır. Canary'nin özü budur: oranı bi
   hintOnFail={`giden = yonlendir(0.10, 5000); gercek_oran = giden.mean(); makul = 0.08 <= gercek_oran <= 0.12`}
   solution={`import numpy as np\n\nrng = np.random.default_rng(0)\n\ndef yonlendir(canary_orani, istek_sayisi):\n    zar = rng.random(istek_sayisi)\n    return zar < canary_orani\n\ngiden = yonlendir(0.10, 5000)\ngercek_oran = giden.mean()\nmakul = 0.08 <= gercek_oran <= 0.12`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom mobil robot (AMR) filosuna yeni bir engel-algılama modeli veya güncellenmiş bir hareket kontrolcüsü dağıtacaksın — bir hata gerçek dünyada donanıma çarpar, insana zarar verebilir. **Shadow** ile başlarsın: yeni model canlı sensör verisini alıp komut **hesaplar** ama motorları hâlâ eski, güvenilir kontrolcü sürer; iki komutu yan yana loglayıp yeninin makul olup olmadığını risksiz kıyaslarsın. Sonra **canary**: yeni modeli filodaki **tek bir robota** yükler, o robotu gözlersin; çarpma/titreşim/aşırı akım görürsen o robotu anında eski sürüme döndürürsün (rollback). Metrikler temizse yavaşça filoya yayarsın. Bu, tam olarak endüstriyel otomasyonda yeni firmware'i tüm hatta değil önce **tek istasyonda** deneme prensibidir; "big-bang" güncelleme, tüm üretim bandını aynı anda riske atmak demektir.
+</Callout>
 
 ## 📝 Özet
 - Senior, yeni modeli **tüm trafiğe bir anda açmaz** — riski adım adım azaltır

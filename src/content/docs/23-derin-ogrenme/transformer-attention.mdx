@@ -32,6 +32,14 @@ Transformer iki ana parçadan kurulur ve modern modeller bunları farklı kullan
 - **Encoder** (kodlayıcı): Metni **anlamaya** odaklanır, her iki yönü de görür. **BERT** budur — sınıflandırma, arama, anlamsal görevler için.
 - **Decoder** (çözücü): Metni **üretmeye** odaklanır, sadece soluna bakar (sonrakini görmeden tahmin eder). **GPT** budur — metin üretimi, sohbet, kod yazma.
 
+**Q, K, V'yi somutlaştıralım.** Her kelimenin embedding'i, üç ayrı öğrenilmiş matrisle çarpılarak üç vektör üretir. Benzetme: bir kütüphane araması gibi. **Query** = senin arama sorgun ("ne arıyorum?"). **Key** = her kitabın etiketi ("ben neyim?"). **Value** = kitabın asıl içeriği ("bende ne bilgi var?"). Sorgunu tüm etiketlerle karşılaştırır (Q·K), en uyanlara yüksek ağırlık verir, sonra o ağırlıklarla içerikleri (V) toplarsın. Attention tam bu "sorgu-etiket eşleştir, içerik topla" işlemidir.
+
+**Softmax neden şart?** Ham skorlar herhangi bir sayı olabilir (negatif, çok büyük). Softmax onları **toplamı 1 olan olasılıklara** çevirir: her kelimenin diğerlerine "dikkat bütçesini" nasıl paylaştırdığını gösterir. En yüksek skor en büyük payı alır ama diğerleri de küçük paylar alır — bu yumuşaklık, modelin birden fazla kelimeden bilgi harmanlamasını sağlar.
+
+**Neden RNN yerine transformer kazandı? — iki somut sebep.** (1) **Paralellik:** RNN kelimeleri sırayla işler, `t` anını hesaplamak için `t-1`'i beklemek zorundadır; transformer tüm kelimeleri aynı anda işler, bu da GPU'da devasa hızlanma demektir (bugünkü LLM ölçeğini mümkün kılan şey budur). (2) **Uzun bağımlılık:** RNN'de 50 kelime öteki bilgi, aradaki her adımda biraz daha silinir (vanishing gradient); attention'da her kelime her kelimeye **doğrudan** bakar, uzaklık fark etmez.
+
+**Kenar durum — decoder'daki "maske".** GPT gibi üreten modeller bir kelimeyi tahmin ederken **gelecekteki** kelimeleri görmemelidir (yoksa kopya çeker). Bu, attention skorlarında sağdaki (gelecek) konumları `-∞` yapıp softmax'ta sıfırlayan bir **causal mask** ile sağlanır. Encoder (BERT) ise iki yönü de gördüğü için maske kullanmaz — BERT/GPT farkının teknik özü budur.
+
 ## ▶️ Canlı Örnek — Attention ağırlıkları
 Self-attention'ın kalbi: bir kelimenin diğerlerine ne kadar "dikkat" ettiğini, Query–Key benzerliğinden **softmax** ile hesaplamak. Toplamı 1 olan ağırlıklar çıkar:
 
@@ -65,6 +73,10 @@ kelime0 en çok kendine ve ona benzeyen kelime1'e dikkat eder, farklı olan keli
 3. **Softmax** → skorları toplamı 1 olan **dikkat ağırlıklarına** çevirir.
 4. Bu ağırlıklarla **Value**'lar toplanır → kelimenin bağlamla zenginleşmiş yeni temsili.
 5. Bu işlem tüm kelimeler için **paralel** yapılır; üst üste katmanlarla derinleşir.
+
+Canlı örnekteki sayıları izle: kelime0'ın Query'si `[1, 0]`; Key'lerle çarpınca kelime0 (kendisi) ve ona benzeyen kelime1 yüksek skor, farklı olan kelime2 düşük skor alır. Softmax bunları toplamı 1 olan ağırlıklara çevirir → kelime0 dikkatinin büyük kısmını kendine ve kelime1'e verir. Bu ağırlıklarla Value'lar toplanınca kelime0'ın **bağlamla zenginleşmiş** yeni temsili çıkar. "banka" örneğindeki gibi, bir kelimenin anlamı komşularından toplanır.
+
+**"Multi-head" neden var?** Gerçek transformer tek bir attention yerine paralel birçok "kafa" (head) çalıştırır; her kafa farklı bir ilişki türüne bakar (biri dilbilgisel özneye, biri konu bağlamına, biri eşdizime). Sonuçlar birleştirilir. Böylece model aynı cümleye **birden fazla açıdan** dikkat eder — tek bir dikkat deseniyle sınırlı kalmaz.
 
 Gerçek transformer'ı sıfırdan yazmazsın; hazır bloklarla kullanılır (sonraki ders: Hugging Face). Kavramsal iskelet, **statik**:
 
@@ -107,6 +119,10 @@ uv pip install torch
   hintOnFail={`exp = np.exp(skorlar - np.max(skorlar)); dikkat = exp / exp.sum(). En yuksek skor en yuksek agirligi alir.`}
   solution={`import numpy as np\n\nskorlar = np.array([2.0, 1.0, 0.0])\nexp = np.exp(skorlar - np.max(skorlar))\ndikkat = exp / exp.sum()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Attention'ın özü — "birçok kaynaktan gelen bilgiyi, ilgililik ağırlıklarıyla harmanlamak" — sensör füzyonunun modern bir genellemesidir. Klasik füzyonda (ör. Kalman filtresi) her sensöre **sabit** bir güven ağırlığı verirsin. Attention ise ağırlıkları **duruma göre dinamik** hesaplar: mesela bir otonom aracın algı sisteminde sisli havada kameranın "dikkat ağırlığı" düşer, LIDAR'ınki yükselir; parlak güneşte tersi olur. Query-Key-Value mantığı burada "hangi sensör şu an ne kadar güvenilir?" sorusunu bağlama bakarak yanıtlamaya karşılık gelir. Ayrıca zaman-serisi robotik veride (IMU, enkoder dizileri) transformer'ın **paralel ve uzun-bağımlılıkta güçlü** olması, RNN'e göre büyük avantajdır: 500 örnek önceki bir titreşim olayı ile şimdiki durumu doğrudan ilişkilendirebilir. Gömülü kısıt da unutulmamalı: attention `O(n²)` maliyetlidir (her kelime/örnek her diğeriyle karşılaştırılır), bu yüzden mikrodenetleyicide uzun diziler pahalıdır — gerçek zamanlı gömülü kullanımda pencere boyutunu küçük tutmak veya damıtılmış (distilled) küçük modeller kullanmak gerekir.
+</Callout>
 
 ## 📝 Özet
 - **Transformer** = tüm modern LLM'lerin temel mimarisi; kalbinde **self-attention** vardır.

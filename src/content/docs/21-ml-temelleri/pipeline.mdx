@@ -29,7 +29,11 @@ import Callout from '../../../components/Callout.astro';
 
 Sızıntı önleme **otomatik** olur: pipeline ön işlemeyi her zaman doğru sırada ve sadece eğitimden öğrenir.
 
-**ColumnTransformer**, farklı sütun gruplarına farklı işlem uygulamanı sağlar: sayısal sütunlara `StandardScaler`, kategorik sütunlara `OneHotEncoder` gibi — tek seferde.
+Neden bu iş elle yapıldığında bu kadar sık ters gider? Çünkü sızıntı **sessizdir** — hata mesajı vermez, sadece skoru şişirir. `StandardScaler().fit_transform(X)`'i bölmeden önce tüm veriye uygulamak sözdizimsel olarak tamamen geçerlidir; kod çalışır, hatta güzel bir skor üretir. Sorun ancak model sahaya çıkıp beklenenden kötü davrandığında ortaya çıkar. Pipeline'ın değeri tam burada: doğru davranışı **varsayılan** yapar, yanlış davranışı zorlaştırır. Ayrıca çapraz doğrulamada (`cross_val_score`) pipeline'ı vermek, her fold'un ön işlemeyi **kendi eğitim parçasından** yeniden öğrenmesini garanti eder — elle yapılan tek seferlik `fit_transform` bunu asla veremez.
+
+Pipeline'ın içinde neler dönüyor, kavramsal olarak: her ara adım bir **dönüştürücüdür** (transformer) ve hem `fit` hem `transform` metotlarına sahiptir; en son adım genelde bir **tahmincidir** (estimator) ve `fit`/`predict` metotlarına sahiptir. `pipe.fit` çağrısında pipeline, ara adımlarda `fit_transform`'u zincirleyerek çıktıyı bir sonrakine besler; son adımda sadece `fit` yapar. `pipe.predict`'te ise ara adımlarda yalnız `transform`, son adımda `predict` çalışır. Bu simetri, sızıntının neden yapısal olarak imkânsız olduğunu açıklar.
+
+**ColumnTransformer**, farklı sütun gruplarına farklı işlem uygulamanı sağlar: sayısal sütunlara `StandardScaler`, kategorik sütunlara `OneHotEncoder` gibi — tek seferde. Belirtmediğin sütunlar varsayılan olarak **atılır** (`remainder="drop"`); hepsini korumak istersen `remainder="passthrough"` dersin. Bu ayrım, farkında olmadan sütun kaybetmemek için önemlidir.
 
 ## ▶️ Canlı Örnek — Pipeline
 
@@ -88,6 +92,8 @@ print(sonuc)`} />
 4. **ColumnTransformer:** `(isim, dönüştürücü, sütun_indeksleri)` üçlüleriyle her sütun grubuna ayrı işlem tanımlar. Sayısal sütuna `StandardScaler`, kategorik sütuna `OneHotEncoder`.
 5. İstersen ColumnTransformer'ı da bir Pipeline'ın ilk adımı yapabilirsin → uçtan uca temiz akış.
 
+Adım isimlerinin (`"scaler"`, `"knn"`) sadece etiket olmadığını da bil: bu isimler üzerinden hiperparametreye erişir ve ayarlarsın. Örneğin `GridSearchCV`'de `"knn__n_neighbors"` yazımı (çift alt çizgi) "knn adımının n_neighbors parametresi" demektir. Yani pipeline sadece sızıntıyı önlemekle kalmaz, tüm zinciri **tek bir ayarlanabilir nesne** haline getirir — ön işleme parametrelerini bile modelle birlikte optimize edebilirsin.
+
 <Callout type="ipucu">
 Pipeline'ın en büyük faydası: ön işlemeyi ve modeli **tek nesne** gibi kullanırsın. `train_test_split` sonrası tek `pipe.fit` çağrısı yeter; teste dönüşümleri uygulamayı asla unutmazsın ve sızıntı kapısı kapalı kalır.
 </Callout>
@@ -114,6 +120,10 @@ Pipeline'ın en büyük faydası: ön işlemeyi ve modeli **tek nesne** gibi kul
   hintOnFail={`pipe = Pipeline([("scaler", StandardScaler()), ("knn", KNeighborsClassifier(n_neighbors=3, n_jobs=1))]); pipe.fit(X_train, y_train); skor = accuracy_score(y_test, pipe.predict(X_test))`}
   solution={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)\npipe = Pipeline([("scaler", StandardScaler()), ("knn", KNeighborsClassifier(n_neighbors=3, n_jobs=1))])\npipe.fit(X_train, y_train)\nskor = accuracy_score(y_test, pipe.predict(X_test))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir Pipeline'ı, gömülü sistemdeki **sinyal işleme zinciri** gibi düşün: ham ADC okuması → offset/kalibrasyon düzeltmesi → normalizasyon → sınıflandırma. Kritik nokta, kalibrasyon katsayılarının (scaler'ın ortalama/std'si) **bir kez, kontrollü kalibrasyon aşamasında** belirlenip sonra sabitlenmesidir — tıpkı `pipe.fit`'in bu istatistikleri sadece eğitimden öğrenip donmasi gibi. Sahadaki her yeni ölçüme aynı sabit dönüşümü uygularsın (`transform`/`predict`); kalibrasyonu canlı veriden yeniden hesaplamak, kontrol döngüsünde ölçüm gürültüsünün referansı sürüklemesi kadar tehlikelidir (bu, ML'deki "test verisine yeniden fit" sızıntısının birebir karşılığıdır). `ColumnTransformer` ise farklı sensör kanallarına farklı ön işleme uygulamana yarar: sıcaklık kanalına ölçekleme, ayrık bir durum bayrağına One-Hot — hepsi tek, deterministik bir işleme bloğunda.
+</Callout>
 
 ## 📝 Özet
 - **Pipeline** ön işleme + modeli **tek zincirde** birleştirir: `Pipeline([("ad", nesne), ...])`

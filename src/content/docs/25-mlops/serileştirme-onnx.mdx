@@ -26,6 +26,12 @@ Bir modeli diske kaydetmenin (serileştirme, yani modeli dosyaya çevirme) gör�
 
 - **ONNX:** Modeli kütüphaneden bağımsız, **standart bir çizelge** (hesaplama grafiği) olarak saklar. Bir kez ONNX'e çevirdin mi, onu C++, C#, Java, JavaScript veya farklı sklearn sürümünde **kod çalıştırmadan** yükleyebilirsin. Taşınabilirlik ve güvenlik kazanırsın.
 
+**ONNX neden pickle'dan güvenli — köktenci fark.** pickle bir **program**dır: yüklerken "şu nesneyi kur, şu metodu çağır" gibi talimatlar içerir ve bunları çalıştırır. Kötü niyetli biri bu talimatların arasına zararlı kod gizleyebilir. ONNX ise bir **veri açıklamasıdır**: "girdiyi al, şu matrisle çarp, şu eşiği uygula" gibi matematiksel bir grafiği **tarif eder**, ama hiçbir keyfi kod barındırmaz. Onnxruntime bu grafiği yorumlar (sayıları işler), asla dosyadaki kodu çalıştırmaz. "Kod mu, veri mi?" ayrımı güvenliğin özüdür: kod çalıştıran format tehlikeli, sadece sayısal grafik tarif eden format güvenlidir.
+
+**Sık karışan nokta — ONNX her modeli/işlemi çeviremez.** ONNX standart bir **operatör kümesi** (opset) tanımlar. Standart operatörlerle ifade edilebilen modeller (çoğu sklearn/PyTorch modeli) temiz çevrilir; ama çok özel, kendi yazdığın Python mantığı içeren bir dönüşüm ONNX'e çevrilemeyebilir. Çeviriden sonra **her zaman** doğrula: ONNX çıktısı ile orijinal modelin tahminleri aynı örneklerde eşleşiyor mu? Küçük sayısal farklar (float hassasiyeti) normaldir, ama sınıf tahminleri tutmalıdır.
+
+**Kenar durum — dtype ve quantization.** ONNX'e çevirirken girdi tipini genelde `float32` verirsin (`float64` değil); gömülü hedefler `float32` bekler ve sklearn `float64`'le eğitilmiş olsa bile küçük farklar çıkabilir. İleri adım **quantization**'dır: ağırlıkları `int8`'e indirip modeli küçültmek ve hızlandırmak — kısıtlı belleğe sahip cihazlarda kritik, ama biraz doğruluk feda edilir.
+
 ## ▶️ Canlı Örnek — Aynı Süreçte joblib ile Kaydet/Yükle
 
 Tarayıcıda gerçek dosya yok; bu yüzden `io.BytesIO` (bellekte sahte dosya) kullanıp `joblib`'in temel davranışını güvenle gösterelim.
@@ -56,6 +62,8 @@ print("Ilk 3 tahmin (yuklenen):", geri.predict(X[:3]).tolist())`} />
 3. **`joblib.load(kaynak)`:** Byte'ları geri okuyup modeli yeniden inşa eder.
 4. **Doğrula:** Yüklenen modelin tahminleri orijinalle aynı olmalı.
 5. **Sürümü not et:** Üretimde `joblib` dosyasının yanına `scikit-learn==1.x.y` sürümünü mutlaka yaz — yoksa gelecekte açılmayabilir.
+
+**Neden aynı süreçte kaydet/yükle "yanıltıcı biçimde" başarılı olur?** Bu örnekte kaydeden ve yükleyen aynı Python oturumudur; sklearn/NumPy sürümleri **birebir aynıdır**, o yüzden byte'lar sorunsuz çözülür. Tuzağın görünmez olmasının sebebi tam da budur: geliştirme makinende her şey çalışır, sürüm uyumsuzluğu ancak **başka bir zamanda/başka bir makinede** yüklerken patlar. "Bende çalışıyordu" tam olarak bu duruma verilen isimdir. Bu yüzden serileştirmenin gerçek testi, aynı süreçte geri yükleme değil, **farklı bir ortamda** geri yükleyebilmektir — ve pickle burada kırılgan, ONNX ise dayanıklıdır.
 
 ## 📄 Statik Kod — ONNX'e Çevirme (çalıştırılamaz, sadece okuma)
 
@@ -110,6 +118,10 @@ uv pip install skl2onnx onnxruntime
   hintOnFail={`tampon = io.BytesIO(); joblib.dump(model, tampon); tampon.seek(0); geri = joblib.load(tampon); tahmin = geri.predict(X[:5])`}
   solution={`import io, joblib\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.datasets import load_iris\n\nX, y = load_iris(return_X_y=True)\nmodel = LogisticRegression(max_iter=500).fit(X, y)\n\ntampon = io.BytesIO()\njoblib.dump(model, tampon)\ntampon.seek(0)\ngeri = joblib.load(tampon)\ntahmin = geri.predict(X[:5])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Modelini bir robotun **gömülü/edge kontrol yığınına** koymak istediğinde pickle'ın iki tuzağı da duvara toslar. Kontrol yazılımı çoğu zaman **C++** ile yazılıdır ve mikrodenetleyici/edge kart üzerinde **Python yorumlayıcısı yoktur** — yani bir `.joblib`/`.pkl` dosyasını orada `load` etmek imkânsızdır çünkü pickle Python'a bağımlıdır. ONNX ise tam bu boşluğu doldurur: modeli dilden bağımsız bir hesaplama grafiği olarak paketlersin, `onnxruntime`'ın C++ derlemesiyle gerçek-zaman kontrol döngüsünün içinde, öngörülebilir sürede, Python olmadan çalıştırırsın. Üstelik ONNX kod çalıştırmadığı için güvenlik açısından da gömülü sisteme daha uygundur. `float32`/quantization ayarlarıyla modeli kısıtlı belleğe sığdırırsın — tıpkı bir firmware'i flash boyutuna sığdırmak gibi. Kısaca: laboratuvarda sklearn + joblib ile geliştir, sahaya ONNX ile taşı.
+</Callout>
 
 ## 📝 Özet
 - **Serileştirme:** modeli dosyaya çevirip geri yükleyebilmek

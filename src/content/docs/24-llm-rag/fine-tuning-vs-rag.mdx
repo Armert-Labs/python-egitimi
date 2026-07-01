@@ -24,6 +24,14 @@ Bir LLM'i işine uyarlamanın üç yolunu — **prompt mühendisliği**, **RAG**
 
 **Fine-tuning:** Modeli **kendi verinle yeniden eğitip** ağırlıklarını değiştirmek. Davranışı/biçimi/tonu kalıcı öğretir (örn. "her cevabı bizim hukuk formatımızda ver"). Pahalı, yavaş, ve öğrettiğin **bilgi donar** — yarın değişen veriyi yansıtmaz.
 
+### Doğru ekseni ayırmak: "bilgi" mi, "davranış" mı?
+
+Bu üç yöntemi seçerken en sık yapılan hata, yanlış soruyu sormaktır. Doğru soru "hangisi daha güçlü?" değil, **"benim sorunum bir bilgi sorunu mu, yoksa bir davranış/biçim sorunu mu?"** dır. Model bir olguyu **bilmiyorsa** (şirket içi belge, güncel fiyat) bu bir bilgi sorunudur → RAG. Model bilgiyi biliyor ama **istediğin biçimde/tonlada** vermiyorsa (hep aynı hukuk formatı, belirli bir yazım stili) bu bir davranış sorunudur → prompt, yetmezse fine-tuning. İki ekseni karıştırmak, yanlış (ve pahalı) araca yönlendirir.
+
+Fine-tuning'in "bilgiyi dondurması" neden kritik: fine-tuning bilgiyi ağırlıklara **gömer**, bir referans gibi dışarıdan okumaz. Bilgi değişince (fiyat, prosedür, mevzuat) modeli **baştan eğitmen** gerekir — saatler ve para. RAG'de aynı değişiklik, kaynak belgeyi güncellemek kadar ucuzdur. Bu yüzden "sık değişen bilgi" fine-tuning için **en yanlış** kullanım alanıdır.
+
+Sık karışan nokta: bunlar **rakip değil, tamamlayıcıdır**. Gerçek üretim sistemlerinde sık görülen desen, **fine-tuning ile biçim/ton** (nasıl konuşacağı) + **RAG ile güncel bilgi** (ne söyleyeceği) birlikte kullanılır. "Ya o ya bu" değil, çoğu zaman "ikisi birden".
+
 Üç eksende karşılaştırma:
 
 | Eksen | Prompt | RAG | Fine-tuning |
@@ -84,6 +92,8 @@ print("Fine-tuning'de fiyat degisince: modeli yeniden egit (donuk bilgi)")`} />
 5. Hem özel bilgi hem özel biçim gerekiyorsa → **RAG + fine-tuning** birlikte.
 6. Kararı **maliyet, güncellik, kontrol** üçgeninde gerekçelendir — modaya göre değil.
 
+Bu sıralamanın mantığı "en ucuzdan pahalıya tırmanmak"tır: her adımda "bir öncekiyle çözülüyor mu?" diye sor, çözülüyorsa dur. Prompt bedava ve anlıktır, RAG orta maliyetli ama güncel, fine-tuning en pahalı ve en kalıcıdır. Alt basamağı gerçekten zorlamadan üst basamağa atlamak, çoğu zaman gereksiz para ve zaman harcamaktır. Karar gerekçesini **yazılı** tut ("neden RAG değil de fine-tuning?") — altı ay sonra koşullar değişince kararı yeniden değerlendirebilmek için.
+
 ## ⚙️ Gerçek fine-tuning (Pro Mod)
 
 Fine-tuning büyük hesaplama ve veri ister; tarayıcıda **çalışmaz**:
@@ -130,6 +140,10 @@ uv pip install peft transformers datasets
   hintOnFail={`if bilgi_degisiyor: return "RAG"; if biicim_kalici: return "Fine-tuning"; return "Prompt"`}
   solution={`def yontem_sec(bilgi_degisiyor, biicim_kalici):\n    if bilgi_degisiyor:\n        return "RAG"\n    if biicim_kalici:\n        return "Fine-tuning"\n    return "Prompt"\n\nsecim = yontem_sec(True, False)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu üç yöntem, bir gömülü sistemde bir sensörün davranışını uyarlamanın üç yoluna birebir oturur. (1) **Prompt** = çalışma anında uygulanan bir **düzeltme formülü/offset**: kod içinde `düzeltilmiş = ham * k + b` — anlık, ucuz, esnek ama her açılışta yeniden uygulanır, kalıcı değildir. (2) **RAG** = firmware'e gömülü olmayan, dışarıdan okunan bir **kalibrasyon tablosu / config dosyası**: sensör davranışı değişince kartı yeniden flash'lamazsın, sadece EEPROM'daki tabloyu/lookup değerlerini güncellersin — güncel ve izlenebilir. (3) **Fine-tuning** = kalibrasyon eğrisini doğrudan **firmware'e derleyip cihaza gömmek**: davranış kalıcı ve hızlı olur ama sensör donanımı değişince ya da eğri kayınca **yeniden derleyip yeniden flash'laman** gerekir (pahalı, yavaş, "donmuş"). İşte bu yüzden bir mühendis, sık değişen bir kalibrasyon değerini asla firmware'e gömmez (fine-tuning tuzağı) — onu güncellenebilir bir tabloya (RAG) koyar. "Her sorunu fine-tuning'le çözme" hatası, donanımda "her ayarı yeniden flash ile çözme" hatasının aynısıdır: güncel veri dışarıda, sabit davranış içeride kalmalı.
+</Callout>
 
 ## 📝 Özet
 - **Prompt:** en ucuz/hızlı, geçici davranış — **RAG:** güncel/izlenebilir bilgi — **Fine-tuning:** kalıcı biçim/ton, pahalı, bilgi donar

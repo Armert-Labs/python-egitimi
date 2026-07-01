@@ -26,6 +26,14 @@ Bir transformer'ı sıfırdan eğitmek devasa veri, GPU ve zaman ister. Gerçekt
 
 Akış hep aynıdır: **metin → tokenizer → model → çıktı**. Pipeline bu üç adımı senin yerine birleştirir.
 
+**Tokenizasyon neden kelimeden daha ince?** Modern tokenizer'lar kelimeleri değil **alt-kelime parçalarını** (subword) kullanır. "öğrenmek" → `["öğren", "##mek"]` gibi. Sebep: bir dilin tüm kelimelerini sözlüğe koymak imkânsızdır (sonsuz çekim, bileşik kelime, yazım hatası). Alt-kelimelerle sınırlı bir sözlük (ör. 30.000 parça) her kelimeyi, hatta hiç görülmemiş kelimeleri bile parçalayarak temsil edebilir. Böylece "bilinmeyen kelime" sorunu neredeyse yok olur.
+
+**Özel tokenlar.** Gerçek tokenizer cümlenin başına/sonuna görev tokenları ekler: BERT'te `[CLS]` (sınıflandırma için cümle özeti) ve `[SEP]` (cümle ayıracı) gibi. Ayrıca `attention_mask` üretir: hangi tokenlar gerçek, hangileri sadece hizalama için eklenen **dolgu (padding)**. Model, dolgu tokenlarına dikkat etmemek için bu maskeyi kullanır — batch'te farklı uzunluktaki cümleleri aynı boyuta getirmenin yolu budur.
+
+**Pipeline'ın üç gizli adımı.** `pipeline("sentiment-analysis")("...")` çağrısında arka planda üç şey olur: (1) **preprocess** — tokenizer metni id'lere çevirir; (2) **forward** — model id'leri işleyip ham skorlar (logit) üretir; (3) **postprocess** — logitler softmax'tan geçirilip etikete + güven skoruna çevrilir. Sen tek satır yazarsın, pipeline bu üçlüyü gizler; ileri seviyede her adımı elle yapıp araya müdahale edebilirsin.
+
+**Model boyutu bir karardır.** Hub'da aynı görev için minik (distilbert, birkaç yüz MB) ve dev (büyük BERT/GPT, GB'larca) modeller vardır. Küçük model daha hızlı ve ucuz çıkarım, büyük model biraz daha yüksek doğruluk verir. Üretimde bu bir mühendislik tercihidir — gecikme, bellek ve doğruluk arasında denge kurarsın.
+
 ## ▶️ Canlı Örnek — Tokenizasyon fikri
 Gerçek tokenizer tarayıcıda yok; ama mantığı basit: metni parçalara böl, her parçaya bir id ver, modele id dizisini gönder. Bunu saf Python ile gösterelim:
 
@@ -50,6 +58,8 @@ Gerçek tokenizer bundan daha akıllıdır (bilinmeyen kelimeleri parçalara bö
 3. Sözlükten id atama → her token bir **sayıya** çevrilir; model sadece sayı anlar.
 4. Bu id dizisi modele girer, model bir çıktı (etiket, olasılık, üretilen metin) verir.
 5. **Pipeline** tüm bu adımları (tokenize → model → çıktıyı çöz) senin yerine yapar.
+
+Bizim taklidimizde her kelimeyi elle bir id'ye çevirdik ve bilinen kelimeleri varsaydık. Gerçek tokenizer iki yerde daha akıllı: (1) sözlükte olmayan kelimeyi **parçalara** böler (id kaybı olmaz), (2) `[CLS]`/`[SEP]` gibi özel tokenları ve `attention_mask`'i otomatik ekler. Ama çekirdek fikir birebir aynıdır: **model metni değil sayı id dizisini görür.** Bu yüzden bir modeli yanlış tokenizer'la beslemek, İngilizce sözlükle Türkçe cümle numaralandırmak gibi anlamsız id'ler üretir.
 
 Gerçek Hugging Face kullanımı **statik** (kütüphane tarayıcıda yüklenemez), okumalık:
 
@@ -99,6 +109,10 @@ uv pip install transformers torch
   hintOnFail={`tokenler = metin.split(); idler = [sozluk[t] for t in tokenler]`}
   solution={`metin = "kedi cok tatli"\nsozluk = {"kedi": 5, "cok": 9, "tatli": 12, "kopek": 7}\ntokenler = metin.split()\nidler = [sozluk[t] for t in tokenler]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Hugging Face'in "önce hazır modeli dene, sıfırdan eğitme" felsefesi, robotik/gömülü projelerde zaman ve kaynak açısından hayati bir disiplindir. Bir insan-robot arayüzü kuruyorsan — sesli komutları metne çevirip niyet sınıflandıran bir asistan (`"kolu kaldır"`, `"acil dur"`) — sıfırdan bir dil modeli eğitmek aylar sürer; oysa hub'dan hazır bir niyet sınıflandırma / konuşma tanıma modeli alıp kendi komut setinle fine-tune etmek günler alır. **Tokenizer-model eşleşmesi** kuralı burada sinsi bir hata kaynağıdır: yanlış tokenizer, robotun komutları yanlış yorumlamasına — yani gerçek dünyada hatalı harekete — yol açar. Gömülü dağıtımda kritik bir ayrım daha var: büyük transformer'lar bir Raspberry Pi/Jetson'a sığmayabilir; bu yüzden **damıtılmış (distilled) veya nicemlenmiş (quantized)** küçük modelleri (distilbert, tiny modeller) tercih eder, ağır modeli buluta bırakırsın. "Önce hub'a bak, sonra küçült, en son sıfırdan eğit" sırası, kısıtlı donanımda çalışan mühendisin en büyük zaman kazanç kaynağıdır.
+</Callout>
 
 ## 📝 Özet
 - **Hugging Face** = hazır transformer modellerinin merkezi ekosistemi (uygulama mağazası gibi).

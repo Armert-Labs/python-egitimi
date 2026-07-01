@@ -31,6 +31,14 @@ Bir model "öğrenir" derken kastedilen, ağırlıklarını yavaş yavaş daha i
 - **SGD** (Stochastic Gradient Descent): En basit hâli — her ağırlığı gradient × learning rate kadar kaydırır.
 - **Adam**: Her ağırlık için adım boyunu otomatik ayarlayan, çoğu durumda daha hızlı ve dengeli olan modern optimizer.
 
+**Gradyan aslında bir yön vektörüdür.** Her ağırlık için gradyanın işareti "loss'u artırmak istiyorsan bu ağırlığı hangi yöne itmelisin?" der. Biz loss'u **azaltmak** istediğimiz için ters yöne (`-lr*grad`) gideriz. Büyüklüğü ise o ağırlığın loss'a ne kadar duyarlı olduğunu söyler: dik yamaçta büyük gradyan (büyük düzeltme), düz yerde küçük gradyan (küçük düzeltme). İyi haber, minimuma yaklaştıkça gradyan doğal olarak küçülür; adımlar da kendiliğinden ufalır.
+
+**SGD ile Adam farkını biraz aç.** SGD tüm ağırlıklara **aynı** learning rate uygular; dik ve düz eksenler bir arada olduğunda ya yavaş ilerler ya da zikzak çizer. Adam iki şey ekler: (1) **momentum** — geçmiş gradyanların ortalamasını tutup gürültüyü yumuşatır (yokuşta hız kazanan top gibi), (2) **adaptif adım** — her ağırlığın adımını kendi geçmiş gradyan büyüklüğüne göre ölçekler. Bu yüzden Adam çoğu problemde "elle akort gerektirmeden" iyi çalışır.
+
+**Kenar durum — loss şekli ile aktivasyon eşleşmeli.** Regresyonda `MSELoss` (kareli hata), ikili sınıflandırmada `BCEWithLogitsLoss`, çok sınıfta `CrossEntropyLoss` kullanılır. `CrossEntropyLoss` içeride softmax'ı **kendi** uygular; modelin sonuna elle softmax koyup bir de bu loss'u kullanmak çift softmax olur ve öğrenmeyi bozar. Kural — loss fonksiyonunun ham skoru (logit) mu yoksa olasılığı mı beklediğini oku.
+
+**"Epoch" ile "adım (step)" karışır.** Bir **adım** = tek bir batch üzerinde bir güncelleme. Bir **epoch** = tüm verinin bir kez gezilmesi (yani `veri_boyutu / batch_size` adım). Learning rate, epoch değil **adım** başına uygulanır; bu yüzden batch boyutunu değiştirmek dolaylı olarak etkili öğrenme hızını da değiştirir.
+
 ## ▶️ Canlı Örnek — Gradient inişini elle yap
 PyTorch tarayıcıda çalışmaz; ama öğrenmenin kalbini `numpy` ile gösterebiliriz. Tek bir `w` sayısını, `w*x` tahmini gerçek hedefe yaklaşsın diye eğiteceğiz. Loss her turda nasıl düşüyor, izle:
 
@@ -60,6 +68,10 @@ Loss her turda küçülüyor ve `w` yavaşça 4'e yaklaşıyor — model "öğre
 3. `grad = 2*(tahmin-hedef)*x` → **backward**: loss'un `w`'ye göre türevi (eğim). Elle hesapladık; PyTorch'ta `loss.backward()` bunu otomatik yapar.
 4. `w = w - lr*grad` → **optimizer.step**: ağırlığı eğimin ters yönünde `lr` kadar kaydır.
 5. Döngü tekrar başlar — her tura **epoch** veya **adım** denir.
+
+Canlı örnekteki sayıları izle: `w=0` iken `tahmin=0`, hedef `8`, hata büyük → gradyan büyük → `w` hızla artar. `w` 4'e yaklaştıkça `tahmin` 8'e yaklaşır, `(tahmin-hedef)` küçülür, gradyan küçülür, adımlar ufalır. Bu "yaklaştıkça yavaşlama" davranışı gradyan inişinin doğal frenidir; minimumun etrafında salınmadan oturmasını sağlar. `lr`'yi `0.6` yapsaydın adımlar hedefi aşıp karşı yamaca sıçrar, loss salınır veya patlardı — kendin deneyip görebilirsin.
+
+**PyTorch iskeletinde sıralama neden kritik?** `zero_grad → backward → step` sırası zorunludur: önce eski gradyanları temizle, sonra yeni gradyanı hesapla, en son adımı at. `backward`'ı `zero_grad`'dan önce çağırırsan bu turun gradyanını da silersin. `step`'i `backward`'dan önce çağırırsan henüz hesaplanmamış gradyanla güncelleme yaparsın (ya eski ya sıfır). Bu üç satırın sırası, her derin öğrenme projesinde ezberden yazılan iskeletin ta kendisidir.
 
 Aşağıda **gerçek PyTorch eğitim döngüsü** var. Tarayıcıda çalışmaz; iskeleti ezberleyene kadar oku — her derin öğrenme projesinin kalbi budur:
 
@@ -111,6 +123,10 @@ Kodu bir `.py` dosyasına koyup `python dosya.py` ile çalıştır. `Adam` denem
   hintOnFail={`tahmin = w*x; grad = 2*(tahmin-hedef)*x; yeni_w = w - lr*grad. w=1 icin tahmin=2, grad=2*(2-8)*2=-24, yeni_w = 1 - 0.1*(-24) = 3.4`}
   solution={`x = 2.0\nhedef = 8.0\nw = 1.0\nlr = 0.1\ntahmin = w * x\ngrad = 2 * (tahmin - hedef) * x\nyeni_w = w - lr * grad`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gradyan inişi döngüsü, bir kontrol mühendisinin **PID kazançlarını (Kp, Ki, Kd) otomatik akort etmesi** olarak düşünülebilir. Klasik yolda mühendis kazançları elle çevirir, sistemi çalıştırır, aşımı/salınımı gözler, tekrar çevirir — gözle yapılan bir "gradyan inişi". Burada aynısını sayıya döküyoruz: `loss` = yörünge hatasının karesi (setpoint ile gerçek konum farkı), `w` = kazanç, `grad` = "kazancı artırırsam hata artar mı azalır mı?" Learning rate ise **akort adımının büyüklüğü**: çok büyükse sistem kararsızlaşır ve salınır (aynen agresif bir Kp'nin motoru titretmesi gibi), çok küçükse akort saatler sürer. `nan`'a giden loss, gerçek donanımda motoru zorlayan diverjan bir kontrolcüye karşılık gelir — bu yüzden gerçek sistemde önce simülasyonda eğitip sonra donanıma taşırsın (sim-to-real). Modern robotikte bu fikir "learned control" ve reinforcement learning'in temelidir: kontrolcü, gerçek yörünge hatasından kendi kazançlarını öğrenir.
+</Callout>
 
 ## 📝 Özet
 - Öğrenme bir **döngüdür**: forward → loss → backward → optimizer.step → zero_grad.

@@ -24,11 +24,15 @@ Verideki **aykırı değerleri** (outlier) — yani diğerlerinden çok uzak, s�
 - **z-score**: Bir noktanın ortalamadan kaç standart sapma uzakta olduğu. `|z| > 3` genelde aykırı. Ama z-score'un kendisi ortalama/sapmayı kullandığından aykırılara duyarlıdır — normal dağılımda iyi çalışır.
 - **Isolation Forest**: Çok boyutlu, model tabanlı yöntem. Aykırı noktaları "izole etmek" (ayırmak) kolay olduğu fikrine dayanır; tek sütuna sığmayan, çok özellikli aykırılıkları yakalar.
 
+Üç yöntemin sınırlarını bilmek, doğru olanı seçmeni sağlar. **IQR** dağılım varsayımı yapmaz (dağılımdan bağımsız), bu yüzden çarpık verilerde bile güvenlidir — ama tek boyutludur, sütun sütun bakar. **z-score** verinin yaklaşık **normal** dağıldığını varsayar; ayrıca ortalama ve std'yi kendisi kullandığı için, aykırı değerler bu istatistikleri şişirir ve yöntem **kendi kendini maskeleyebilir** (birkaç uç nokta eşiği o kadar yükseltir ki hiçbiri "aykırı" görünmez). Bu yüzden çok sayıda aykırı şüphesinde IQR daha dirençlidir. **Isolation Forest** tek sütuna sığmayan, ancak **birkaç özelliğin birlikte** tuhaf olduğu (örneğin tek başına normal bir hız ve normal bir sıcaklık, ama bu ikisinin **birlikte** görülmesi imkânsız) çok boyutlu aykırıları yakalar — tek değişkenli IQR/z-score bunları asla göremez.
+
 **Ele alış** — silmek tek seçenek değil:
 - **Sil**: Sadece gerçekten hatalıysa (negatif yaş, ölçüm hatası).
-- **Kırp/sınırla** (winsorize/clip): Aşırı değeri eşiğe çek.
-- **Dönüştür**: log dönüşümü uzun kuyruğu sıkıştırır.
+- **Kırp/sınırla** (winsorize/clip): Aşırı değeri eşiğe çek. Nokta korunur ama etkisi bir üst/alt eşiğe sabitlenir — bilgi kaybı silmeye göre daha azdır.
+- **Dönüştür**: log dönüşümü uzun kuyruğu sıkıştırır (yalnız pozitif değerlerde anlamlı).
 - **Dirençli ölçekle**: **RobustScaler** ortalama/sapma yerine **medyan ve IQR** kullanır → aykırılardan etkilenmez.
+
+Hangi ele alışı seçeceğine karar verirken kritik ayrım şudur: aykırı bir **veri hatası** mı (fiziksel olarak imkânsız değer, ölçüm/kayıt hatası), yoksa **gerçek ama nadir** bir gözlem mi? Hata ise düzelt/sil. Gerçek ama modeli bozuyorsa clip/log ile evcilleştir ya da hiç dokunmadan RobustScaler ile modeli aykırıya karşı dirençli kıl. Aykırının **kendisi hedefse** (arıza, dolandırıcılık) ise silmek felakettir — o zaman aykırılık bir özellik olarak modele verilir.
 
 <Callout type="ipucu">
 Aykırı değer her zaman "çöp" değildir. Dolandırıcılık, arıza, nadir hastalık — bunlar tam da aykırı noktalardır ve bazen **asıl aradığımız şeydir**. Silmeden önce sor: bu gürültü mü, yoksa sinyal mi?
@@ -82,6 +86,8 @@ print("Robust   olcek (son nokta):", RobustScaler().fit_transform(X)[-1].round(2
 4. **Ele al:** Hata → sil/düzelt. Gerçek ama uçuk → `clip`/log. Modeli korumak istiyorsan **RobustScaler**.
 5. **Sızıntıya dikkat:** Aykırı eşiklerini ve scaler'ı **sadece eğitimden** öğren; pipeline içine koy.
 
+Adım 3'ün ("sınıflandır") neden ortada durduğuna dikkat et: tespit (adım 1-2) bir **istatistik** işidir, ele alış (adım 4) bir **karar** işidir, ama ikisini bağlayan şey **alan bilgisidir**. "Bu 200'lük değer imkânsız mı yoksa nadir bir gerçek mi?" sorusuna ne IQR ne Isolation Forest cevap verebilir — bunu ancak veriyi üreten sistemi anlayan biri bilir. Bu yüzden aykırı değer, tamamen otomatikleştirilemeyecek, insan yargısı gerektiren adımların başında gelir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -104,6 +110,10 @@ print("Robust   olcek (son nokta):", RobustScaler().fit_transform(X)[-1].round(2
   hintOnFail={`q1, q3 = np.percentile(veri, [25, 75]); iqr = q3 - q1; aykirilar = veri[(veri < q1 - 1.5*iqr) | (veri > q3 + 1.5*iqr)]`}
   solution={`import numpy as np\n\nveri = np.array([5, 6, 7, 6, 5, 7, 100, 6, 5, 7])\nq1, q3 = np.percentile(veri, [25, 75])\niqr = q3 - q1\naykirilar = veri[(veri < q1 - 1.5*iqr) | (veri > q3 + 1.5*iqr)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir ADC'den veya IMU'dan gelen ham sinyalde iki tür aykırı değer karşına çıkar ve bunları **ayırt etmek** her şeydir. Birincisi **gürültü spike'ı**: elektromanyetik girişim (EMI), gevşek bir bağlantı ya da ADC doygunluğu yüzünden tek bir örnekte fırlayan uçuk değer (örneğin 12-bit ADC'de aniden 4095). Bu ölçüm hatasıdır; medyan filtresi/clip ile temizlenir ve modeli bozmaması için `RobustScaler` kullanılır. İkincisi ise **arıza sinyali**: bir rulman bozulmaya başladığında titreşim genliğinde beliren gerçek ama nadir sıçramalar — bu aykırı değer tam da **aradığın şeydir**, silmek arızayı görünmez yapar. Ayrım için tek sütuna bakmak çoğu zaman yetmez: normal bir hız ile normal bir sıcaklığın **birlikte** imkânsız olması gibi çok değişkenli anomalileri `IsolationForest` yakalar. Ve eşikleri/scaler istatistiğini yalnızca eğitim/kalibrasyon verisinden öğrenmek, gerçek zamanlı bir filtrenin katsayılarını canlı akıştan sürekli yeniden hesaplamamak kadar önemlidir.
+</Callout>
 
 ## 📝 Özet
 - **Aykırı değer** = diğerlerinden çok uzak nokta; ortalama/sapma gibi ölçüleri bozar

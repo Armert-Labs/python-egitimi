@@ -29,6 +29,12 @@ Feature store'un getirdiği iki büyük kavram:
 - **Tutarlılık (consistency):** Eğitim ve servis aynı feature'ı görür → skew yapısal olarak engellenir.
 - **Yeniden kullanım (reuse):** Bir ekip "ortalama harcama" feature'ını hesaplar; başka ekipler tekerleği yeniden icat etmeden aynısını kullanır.
 
+**Neden "tek tanım" skew'i kökten çözer?** Skew, aynı feature'ın iki yerde **ayrı ayrı** hesaplanmasından doğar; iki kod parçası zamanla ister istemez birbirinden ayrılır. Feature store, hesaplama mantığını **tek bir yere** hapseder ve hem eğitim hem servis oradan okur. Artık iki taraf "aynı sonucu üretmeye çalışan iki kod" değil, "aynı kodu çağıran iki taraf"tır — sapma için ortam kalmaz. Fark inceliktir: tutarlılığı disiplinle değil, **mimariyle** garanti edersin.
+
+**Sık karışan nokta — point-in-time doğruluk (zaman sızıntısı).** Offline store geçmişi tutar; eğitim için "3 Mart'taki bir olayın feature'ı" istendiğinde, o feature'ı **3 Mart'ta bilinen** veriyle hesaplaman gerekir. Yanlışlıkla 3 Mart'tan sonra oluşan veriyi karıştırırsan (örn. "sonraki 30 günün ortalaması"), modele **gelecekten sızmış** bilgi verirsin; eğitimde harika görünür, serviste çöker. İyi feature store'lar bu yüzden "point-in-time join" yapar: her satır için sadece o an geçerli feature değerini verir.
+
+**Kenar durum — tazelik gecikmesi (feature freshness).** Online store'daki değer ne kadar günceldir? "Son 7 günlük ortalama" her saat mı, her gün mü yenileniyor? Servis, bir saat önceki değeri okuyorsa model bir saat eski bilgiyle karar verir. Kabul edilebilir tazelik penceresini feature bazında belirlemek gerekir — bazı feature'lar saatlik yeterken, dolandırıcılık gibi alanlarda saniyelik tazelik şarttır.
+
 ## ▶️ Canlı Örnek — Minik Bir Feature Store Taklidi
 
 Gerçek feature store (Feast gibi) offline ortamımızda yok. Mantığını basit bir sözlükle taklit edelim: feature **bir kez** hesaplanır, hem "eğitim" hem "servis" aynı kaynaktan okur.
@@ -66,6 +72,8 @@ Hem eğitim hem servis **aynı** `feature_store`'dan okuduğu için "kullanıcı
 5. **Servis et:** İstek gelince online store'dan **aynı tanımlı** feature'ı çekip modele verirsin.
 6. **Tutarlılık garantisi:** Tek tanım → eğitim ve servis aynı feature → skew yapısal olarak engellenir.
 
+**Offline ve online neden iki ayrı depo?** Çünkü iki tarafın **ihtiyacı zıttır**. Eğitim, aylarca birikmiş milyonlarca satırı **taramak** ister; buna uygun depo büyük ve toplu-okuma için optimizedir (yavaş ama geniş). Servis ise tek bir anahtar için ("kullanıcı 42'nin feature'ları") **milisaniyede** cevap ister; buna uygun depo hızlı anahtar-değer erişimlidir (dar ama çok hızlı). İki depo aynı **tanımdan** beslenir ama farklı erişim desenlerine göre şekillenir — biri kapsam, diğeri gecikme için. Feature store'un ustalığı, tek tanımı iki farklı depoya tutarlı biçimde yansıtmasıdır.
+
 <Callout type="ipucu">
 **Pro Mod (yerel kurulum):** Gerçek bir feature store denemek için Feast popülerdir:
 
@@ -99,6 +107,10 @@ Feast, feature tanımlarını bir repoda tutar; `feast apply` ile offline ve onl
   hintOnFail={`fs = feature_hesapla(olaylar); b_feature = fs.loc["b"]; c_feature = fs.loc["c"]`}
   solution={`import pandas as pd\n\nolaylar = pd.DataFrame({\n    "kullanici": ["a", "a", "b", "b", "b", "c"],\n    "harcama":   [10,  30,  5,   5,   20,  100],\n})\n\ndef feature_hesapla(df):\n    return df.groupby("kullanici")["harcama"].mean().rename("ort_harcama")\n\nfs = feature_hesapla(olaylar)\nb_feature = fs.loc["b"]\nc_feature = fs.loc["c"]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kestirimci bakım modelinin girdisi genelde ham sensör değil, ondan türetilmiş bir **DSP feature'ıdır** — örneğin "son 1 saniyedeki titreşim sinyalinin RMS'i" veya "FFT'nin belirli bir frekans bandındaki enerji". Feature store'un merkez kuralı burada hayatidir: bu RMS/FFT hesabını **eğitimde** (loglanmış titreşim verisinden, offline) ve **serviste** (robotun üzerindeki IMU'dan gelen canlı akıştan, online) **birebir aynı** pencere boyu, aynı örnekleme frekansı ve aynı filtre katsayılarıyla yapmalısın. Eğitimde 1 s pencere, gömülü tarafta 0.8 s pencere kullanırsan — model aynı model olsa bile — feature'lar kayar ve tahmin bozulur. Tıpkı bir sinyal işleme zincirinde filtre katsayılarının her iki uçta da aynı olması gerektiği gibi: feature tanımı tektir, iki taraf onu çağırır, böylece "eğitim ile saha arasında ölçü kayması" yapısal olarak imkânsızlaşır.
+</Callout>
 
 ## 📝 Özet
 - **Feature store:** hesaplanmış feature'ları merkezi tutan ML omurgası

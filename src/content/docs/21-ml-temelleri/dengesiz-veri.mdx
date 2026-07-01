@@ -24,6 +24,10 @@ Bir sınıfın diğerinden çok az olduğu **dengesiz veride** (imbalanced data)
 - **class_weight**: Modele "azınlık sınıfını yanlış bilmenin cezası daha ağır" demek. `class_weight="balanced"` çoğu sklearn modelinde tek satır. Veri büyütmez, sadece kayıp fonksiyonunu eğer.
 - **Threshold tuning** (eşik ayarı): Sınıflandırıcı bir olasılık verir; varsayılan eşik 0.5'tir. Azınlığı daha çok yakalamak için eşiği **düşürürsün** (ör. 0.3). precision-recall dengesini elle ayarlarsın.
 
+Bu üç yol farklı **katmanlarda** çalışır ve bunu görmek doğru seçimi kolaylaştırır. SMOTE **veri katmanında** oynar: eğitim setinin dağılımını yeniden dengeler. class_weight **kayıp fonksiyonu katmanında** oynar: veriyi değiştirmez, azınlık hatasının cezasını büyütür. Threshold ise **karar katmanında**, model tamamen eğitildikten **sonra** oynar: aynı olasılıkları farklı bir kesme noktasıyla etikete çevirir. Bu yüzden threshold tuning'i her zaman en sona bırakabilirsin — modeli yeniden eğitmeni gerektirmez, sadece `predict_proba` çıktısını yeniden yorumlarsın.
+
+Kritik bir kavram karışıklığını da netleştirelim: **eşiği düşürmek modeli "daha iyi" yapmaz**, sadece precision-recall dengesini kaydırır. Recall artarken precision düşer; toplam "bilgi" aynı kalır, sen sadece iş hedefine göre bu eğri üzerinde bir nokta seçersin. Doğru eşiği gözle değil, **precision-recall eğrisine** bakarak veya iş maliyetini (bir kaçırma = kaç yanlış alarm?) modelleyerek seçersin.
+
 <Callout type="ipucu">
 SMOTE'un **1 numaralı tuzağı**: tüm veriye uygularsan, sentetik azınlık örnekleri test fold'una da kaçar → sızıntı, sahte yüksek skor. SMOTE **sadece eğitim fold'una** uygulanmalı. Bunu garantilemek için `imblearn.pipeline.Pipeline` kullan — o, SMOTE'u sadece fit sırasında (eğitimde) çalıştırır, predict sırasında atlar.
 </Callout>
@@ -84,6 +88,8 @@ class_weight ve düşük eşik, azınlık recall'unu yükseltir (genelde precisi
 4. **Threshold ayarla:** `predict_proba` al, precision-recall eğrisine bak, iş hedefine göre eşik seç.
 5. **Karşılaştır:** Üçünü **aynı metrikle** (f1/recall) ve aynı CV ile kıyasla; veriye en uygun olanı seç. Tek doğru yok.
 
+Sıralamanın mantığı maliyet-öncelikli: en ucuz ve en az riskli hamle (class_weight, tek satır) önce; veri üreten SMOTE en son ve en dikkatli, çünkü sızıntı riski en yüksek olan odur. Ayrıca "dengeyi mükemmel yapmak" bir amaç değildir — azınlığı 1:1'e çıkarmak bazen çoğunluk hakkında bilgi kaybettirir veya sentetik gürültü ekler. Hedef, azınlık oranını değil, seçtiğin **iş metriğini** (recall/f1) iyileştirmektir; dengeleme sadece bir araçtır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -106,6 +112,10 @@ class_weight ve düşük eşik, azınlık recall'unu yükseltir (genelde precisi
   hintOnFail={`model = LogisticRegression(max_iter=1000, class_weight="balanced"); model.fit(X_tr, y_tr); azinlik_recall = recall_score(y_te, model.predict(X_te))`}
   solution={`from sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import recall_score\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(300, 3))\ny = (rng.random(300) < 0.12).astype(int)\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)\nmodel = LogisticRegression(max_iter=1000, class_weight="balanced")\nmodel.fit(X_tr, y_tr)\nazinlik_recall = recall_score(y_te, model.predict(X_te))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Dengesizlik, mekatronikte kuraldır çünkü **arıza ve anomali** olayları doğaları gereği nadirdir: bir motor zamanının %99.5'inde normal çalışır, çarpışma/kaçırma olayları binde birdir, dolandırıcılık gibi güvenlik olayları on binde bir. "Hep normal de" diyen model yüksek accuracy alır ama tek arızayı yakalamaz — yani asıl işi yapmaz. Buradaki üç kaldıraç iş hedefine göre seçilir: **class_weight="balanced"** ilk ve en ucuz hamledir; **threshold**'u düşürmek ise gömülü bir alarm sistemi için doğal olandır — "arızayı kaçırmaktansa birkaç yanlış alarma katlanırım" kararını `predict_proba` eşiğini indirerek verirsin, tıpkı bir koruma devresinin tetik eşiğini güvenli tarafa ayarlaman gibi. SMOTE ile sentetik titreşim örnekleri üretirken en sinsi tuzağa dikkat: SMOTE'u bölmeden önce tüm veriye uygularsan, uydurulmuş "arıza" örnekleri test setine sızar ve sahada olmayan bir başarı raporlarsın — bu yüzden SMOTE her zaman `imblearn` Pipeline içinde, yalnız eğitim fold'una uygulanır.
+</Callout>
 
 ## 📝 Özet
 - **Dengesiz veri**: bir sınıf çok nadir; accuracy yanıltır, **f1/recall**'a bak

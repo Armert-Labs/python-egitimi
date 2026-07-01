@@ -20,6 +20,8 @@ import Callout from '../../../components/Callout.astro';
 ## 📖 Kavram
 **PCA (Principal Component Analysis):** Veriyi, varyansın (bilginin) en çok olduğu yeni eksenlere (temel bileşenler) **doğrusal** olarak yansıtır. **Açıklanan varyans oranı** (explained variance ratio) her bileşenin bilginin ne kadarını taşıdığını söyler. İlk 2-3 bileşen verinin çoğunu açıklıyorsa, kalanı atıp boyutu güvenle düşürebilirsin. PCA hem görselleştirme hem **gürültü azaltma/hızlandırma** için kullanılır.
 
+PCA'nın çalışma mantığını sezmek önemlidir: birbirine **ilişkili** (korelasyonlu) özellikler aslında aynı bilgiyi tekrar tekrar söyler. PCA bu tekrarı bulur ve özellikleri, **birbirine dik** (ortogonal, yani korelasyonsuz) yeni eksenlere döndürür. Her yeni eksen (bileşen) mümkün olan en çok varyansı yakalayacak şekilde seçilir; ilk bileşen en çok yayılan yön, ikinci onun dikindeki en çok yayılan yön, ve böyle devam eder. "Bilgi = varyans" varsayımı buradaki temel bahistir: PCA, **çok yayılan yönü önemli** sayar. Bu yüzden ölçekleme kritiktir — büyük birimli bir özellik (örn. 0-100000) küçük birimli bir özelliği (0-1) sırf birimi büyük diye ezer, PCA yanlış yöne döner. Kenar durumu: hedefe (`y`) yararlı ayrım bazen **düşük varyanslı** bir yönde saklı olabilir; PCA bunu göremez çünkü denetimsizdir, etikete bakmaz. O durumda denetimli boyut indirgeme (LDA) daha iyidir.
+
 **t-SNE (t-distributed Stochastic Neighbor Embedding):** Doğrusal **değildir**. Yakın komşuları yakın tutarak veriyi 2B'ye iter. Kümeleri görsel olarak ayırmada harikadır ama:
 - Kümeler arası **mesafeler** anlamlı değildir.
 - Küme **boyutları** anlamlı değildir.
@@ -28,6 +30,8 @@ import Callout from '../../../components/Callout.astro';
 **UMAP:** t-SNE'ye benzer ama genelde **daha hızlı** ve global yapıyı biraz daha iyi korur. Ayrı kütüphane gerektirir (Pro Mod).
 
 **DBSCAN (Density-Based Spatial Clustering):** KMeans'ten farklı olarak **küme sayısını önceden istemez**. Yoğun bölgeleri küme yapar, seyrek noktaları **gürültü** (-1 etiketi) olarak işaretler. Tuhaf şekilli kümelerde ve aykırı değer tespitinde güçlüdür. **Hiyerarşik kümeleme** ise kümeleri ağaç gibi (dendrogram) iç içe kurar; istediğin seviyeden kesip küme sayısını seçersin.
+
+DBSCAN iki parametreyle çalışır: `eps` (bir noktanın "komşu" sayılacağı yarıçap) ve `min_samples` (bir bölgenin "yoğun" sayılması için gereken komşu sayısı). Bir nokta yeterince komşuya sahipse **çekirdek** (core) noktadır ve etrafındaki noktaları kümesine katar; hiçbir yoğun bölgeye giremeyen nokta **gürültü** (`-1`) olur. Buradan iki güçlü sezgi çıkar: (1) DBSCAN kümeleri **şekilden bağımsızdır** — KMeans'in aksine küre varsaymaz, yılan gibi kıvrık kümeleri de takip eder; (2) aykırı değer tespiti **bedava gelir**, çünkü gürültü zaten ayrı işaretlenir. Zayıf yanı: kümelerin yoğunlukları **çok farklıysa** tek bir `eps` hepsine uymaz — seyrek gerçek kümeyi gürültü sanabilir. `t-SNE`/`UMAP`'ten çıkan 2B gömme üzerinde DBSCAN çalıştırmak cazip görünür ama tehlikelidir: o gömme mesafeleri bozduğu için `eps`'in anlamı kayar.
 
 ## ▶️ Canlı Örnek — PCA açıklanan varyans
 
@@ -94,6 +98,9 @@ DBSCAN, ay şeklindeki iç içe iki yapıyı yoğunluğa bakarak yakalar ve ayk�
 3. Görselleştirme için `PCA(n_components=2)` (mesafe korur) veya `TSNE(n_components=2)` (küme ayırır, mesafe bozar).
 4. `DBSCAN(eps, min_samples)` → küme sayısı **istemez**, gürültüyü `-1` ile işaretler.
 5. Etiketsiz veride yapı ararken birden çok yöntemi karşılaştır.
+6. **PCA'yı bir ön işleme adımı olarak da kullan:** 100 gürültülü özelliği ilk 20 bileşene indirip sonra bir sınıflandırıcı eğitmek, hem hızlandırır hem gürültü azaltır (ama etikete yarayan yönü de atma riski taşır — CV ile doğrula).
+7. **`eps` seçimi için k-distance grafiği:** her noktanın `min_samples`. komşusuna uzaklığını sıralayıp çiz; grafikteki "dirsek" (ani yükseliş) iyi bir `eps` verir. Gözle rastgele `eps` atmak DBSCAN'in en sık başarısızlık nedenidir.
+8. **t-SNE tekrar üret:** `random_state`'i değiştirip iki kez çalıştır; kümeler kalıyor ama şekil/konum değişiyorsa, bu geometrinin **anlamsız** olduğunun kanıtıdır — sadece komşuluğa güven.
 
 ## ⚠️ Sık Hatalar
 
@@ -117,6 +124,10 @@ DBSCAN, ay şeklindeki iç içe iki yapıyı yoğunluğa bakarak yakalar ve ayk�
   hintOnFail={`pca = PCA().fit(Xs); birikimli = np.cumsum(pca.explained_variance_ratio_); n_bilesen = int(np.argmax(birikimli >= 0.90)) + 1`}
   solution={`import numpy as np\nfrom sklearn.datasets import load_digits\nfrom sklearn.preprocessing import StandardScaler\nfrom sklearn.decomposition import PCA\n\nX, _ = load_digits(return_X_y=True)\nXs = StandardScaler().fit_transform(X)\npca = PCA().fit(Xs)\nbirikimli = np.cumsum(pca.explained_variance_ratio_)\nn_bilesen = int(np.argmax(birikimli >= 0.90)) + 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir rulman/yatak arızasını titreşim sensöründen (accelerometer) yakalamak için sinyalin **FFT'sini** alırsın ve elinde 128 frekans kutucuğu (bin) olur — yani 128 boyutlu bir özellik vektörü, her ölçüm için. Bunu ham hâliyle bir mikrodenetleyicide gerçek zamanlı işlemek hem RAM hem zaman bütçesini zorlar. **PCA** bu 128 FFT bininin çoğunun ilişkili olduğunu görür ve genellikle ilk 5-10 bileşen varyansın büyük kısmını taşır; sürücü kartına sadece o birkaç bileşeni hesaplatarak arıza sınıflandırmasını **gömülü sınırlar içinde** koşturursun. **DBSCAN** ise etiketsiz titreşim penceresi akışında normal çalışma bulutundan kopan noktaları `-1` gürültü olarak işaretleyerek **anomali/aykırı arıza** tespitini bedavaya getirir. **t-SNE**'yi ise yalnızca mühendise "arıza modları görsel olarak ayrışıyor mu?" diye göstermek için kullan — o haritadaki kümeler arası mesafeyi "şu arıza şundan uzak" diye **asla** yorumlama.
+</Callout>
 
 ## 📝 Özet
 - **PCA** = doğrusal sıkıştırma; **açıklanan varyans** ile kaç bileşen yeter görürsün; mesafeleri korur

@@ -28,6 +28,12 @@ Yeniden üretilebilirlik için bir modeli üreten **her şeyi** sabitlemelisin:
 
 Kilit fikir: **hash**. Bir verinin içeriğinden hesaplanan kısa bir parmak izidir. Aynı veri → aynı hash. Veride tek bir bayt değişirse hash tamamen değişir. Böylece "bu eğitimde kullandığım veri, şu anki veriyle **aynı mı**?" sorusunu kesin cevaplarsın.
 
+**DVC ile git'in iş bölümü.** git, küçük **metin** dosyaları için tasarlanmıştır; her sürümün tam kopyasını tutar. 10 GB'lık bir CSV'yi git'e koyarsan depo şişer ve işlemler sürünür. DVC bu yüzden bir **işaretçi (pointer) sistemi** kurar: gerçek büyük veri ayrı bir depoda (S3, disk vb.) yaşar; git'e ise sadece verinin **hash'ini** içeren küçük bir `.dvc` metin dosyası konur. git commit'i "hangi hash", DVC deposu "o hash'in gerçek içeriği". İkisi birlikte: kod ve veri **eşlenik** sürümlenir ama her biri kendi doğasına uygun yerde durur.
+
+**Hash neden bu kadar güvenilir bir parmak izi?** SHA-256 gibi bir hash, içerikten **deterministik** ve **çakışmaya dirençli** bir özet üretir: aynı içerik daima aynı özeti verir, pratikte iki farklı içeriğin aynı özeti vermesi imkânsıza yakındır. Bu yüzden "verim değişti mi?" sorusunu tüm dosyayı satır satır karşılaştırmadan, sadece iki kısa hash'i kıyaslayarak cevaplarsın. Hash, verinin sıkıştırılamaz kimlik kartıdır.
+
+**Kenar durum — deterministik serileştirme şart.** Hash, verinin **bayt gösterimi** üzerinden hesaplanır; aynı "mantıksal" veri farklı biçimde yazılırsa (sütun sırası değişir, float `0.1` bir yerde `0.10` olur, satır sırası kayar) hash de değişir. Bu yüzden hash almadan önce veriyi **kanonik** (tek, sabit) bir biçime getirmelisin — örneğin sütunları sıralayıp sabit bir CSV formatıyla yazmak. Aksi halde "veri aynı ama hash farklı" gibi yanıltıcı sonuçlar alırsın.
+
 ## ▶️ Canlı Örnek — Verinin Hash'ini Hesaplamak
 
 DVC'nin kalbindeki fikri görelim: aynı veri aynı hash'i, değişmiş veri farklı hash'i verir.
@@ -57,6 +63,8 @@ Aynı içerikli iki veri **aynı** hash'i, tek değeri değişmiş veri **tamame
 4. **Tohumu sabitle:** Eğitimde `random_state` ver — aksi halde aynı girdiyle farklı model çıkar.
 5. **Ortamı kilitle:** `requirements.txt` ile kütüphane sürümlerini sabitle.
 6. **Birleştir:** Bir commit = belirli kod + belirli veri hash'i + belirli parametre. Bu üçlüyü geri yüklersen modeli **birebir** yeniden üretirsin.
+
+**Neden dördü de (kod + veri + parametre + tohum) aynı anda gerekli?** Yeniden üretilebilirlik bir **zincirdir** ve en zayıf halkasından kopar. Kodu git'ledin ama veriyi versiyonlamadıysan, aynı kodu farklı veriyle koşup farklı model alırsın — zincir kırık. Veriyi de sabitledin ama `random_state` vermediysen, aynı girdiyle bile farklı model çıkar — yine kırık. Bu yüzden "modeli birebir üret" iddiası ancak **hepsi birden** sabitlendiğinde geçerlidir: kod (commit hash) + veri (DVC hash) + parametreler (`params.yaml`) + tohum + ortam (`requirements.txt`). Bir tanesini bile serbest bırakırsan, aylar sonra "aynı her şey, farklı sonuç" kâbusu geri döner.
 
 ## 📄 Statik Kod — DVC Komutları (çalıştırılamaz, sadece okuma)
 
@@ -106,6 +114,10 @@ uv pip install dvc
   hintOnFail={`def veri_hash(df): return hashlib.sha256(df.to_csv(index=False).encode("utf-8")).hexdigest()[:12]\nayni_mi = veri_hash(df_a) == veri_hash(df_b)`}
   solution={`import hashlib\nimport pandas as pd\n\ndf_a = pd.DataFrame({"x": [1, 2, 3]})\ndf_b = pd.DataFrame({"x": [1, 2, 3]})\n\ndef veri_hash(df):\n    ham = df.to_csv(index=False).encode("utf-8")\n    return hashlib.sha256(ham).hexdigest()[:12]\n\nayni_mi = veri_hash(df_a) == veri_hash(df_b)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun algı modelini üretime aldın; altı ay sonra sahada garip bir davranış çıktı ve "bu modeli **hangi kayıtlarla ve hangi firmware ile** eğitmiştim?" diye sormak zorundasın. Mekatronikte veri, bir **rosbag** kaydı, bir CAN bus log'u veya bir kalibrasyon veri setidir — genelde gigabaytlarca ve git'e sığmaz. DVC ile bu kayıtların **hash'ini** git commit'ine bağlarsın; böylece "model v7, `#A7F3` numaralı 14 Mart kalibrasyon rosbag'i + firmware commit `9c2f` ile üretildi" cümlesini kesinleştirirsin. Aynı tarifi (kod) farklı bir sensör kalibrasyon partisiyle (veri) koşarsan farklı bir model çıkar — tıpkı aynı devre şemasının farklı toleranslı bileşenlerle farklı davranması gibi. `random_state` + kalibrasyon verisinin hash'i + firmware sürümünü birlikte kilitlemek, sahadaki bir arızayı laboratuvarda **birebir** yeniden üretip kök nedeni bulabilmenin tek yoludur.
+</Callout>
 
 ## 📝 Özet
 - **Reproducibility:** "hangi veri + kod + parametre bu modeli üretti?" sorusuna kesin cevap

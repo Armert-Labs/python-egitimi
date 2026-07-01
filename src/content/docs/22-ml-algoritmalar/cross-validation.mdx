@@ -22,6 +22,12 @@ import Callout from '../../../components/Callout.astro';
 
 **Çapraz doğrulama** (özellikle **k-fold**): Veriyi `k` eşit parçaya böler. Sırayla her parçayı **test**, geri kalanını **eğitim** yapar. Yani `k` kez eğitir-test eder, `k` skor üretir. Bu skorların **ortalaması** gerçek başarıya çok daha yakındır.
 
+Neden ortalama daha güvenilir? Çünkü her örnek **tam bir kez** test setinde yer alır — yani hiçbir örnek "şanslı biçimde kolay test setine düştü" diyemez, hepsi sırayla sınanır. `k` seçimi bir ödünleşmedir: `k` büyük (örn. 10) → her eğitim seti daha büyük olduğundan skor **daha az yanlı** ama hesap pahalı; `k` küçük (örn. 3) → hızlı ama skor daha oynak. Pratikte `k=5` iyi bir dengedir. Uç nokta `k = n` (her örnek tek başına test) **LOO-CV** (leave-one-out) olarak bilinir; çok pahalıdır ve küçük veride kullanılır.
+
+İki önemli incelik:
+- **Sınıf dengesi:** Sınıflar dengesizse sıradan k-fold bir katlamaya hiç pozitif düşürmeyebilir. `StratifiedKFold` her katlamada sınıf oranını korur — sınıflandırmada `cross_val_score` bunu zaten varsayılan yapar.
+- **Skorun oynaklığı bilgidir:** `k` skorun **sapması** (`std`) modelin kararlılığını söyler. Küçük sapma = güvenilir, tekrarlanabilir; büyük sapma = model veri bölmesine aşırı duyarlı, yani gizli bir variance sorunu.
+
 Modelin yaşadığı iki temel hastalık:
 - **Yetersiz öğrenme** (underfitting): Model **fazla basit**, örüntüyü bile yakalayamaz. Hem eğitimde hem testte kötü. (Düz çizgiyle kıvrımlı veriyi açıklamaya çalışmak gibi.)
 - **Aşırı öğrenme** (overfitting): Model **fazla karmaşık**, eğitim verisini **ezberler**, gürültüye bile uyar. Eğitimde mükemmel, **yeni veride berbat**. (Soruları değil cevap anahtarını ezberleyen öğrenci gibi.)
@@ -74,6 +80,8 @@ for derinlik in [1, 3, None]:   # None = sinirsiz derinlik (ezberlemeye musait)
 3. `skorlar.std()` → skorların ne kadar oynadığı; küçükse model **kararlı**.
 4. **Yetersiz öğrenme** işareti: eğitim **ve** test skoru ikisi de düşük.
 5. **Aşırı öğrenme** işareti: eğitim skoru çok yüksek **ama** test skoru belirgin düşük (arada büyük açıklık).
+6. **Ön işlemeyi katlama içinde yap:** ölçekleme/özellik seçimi gibi adımları tüm veriye uygulayıp sonra CV yaparsan test bilgisi eğitime **sızar** ve skor sahte yükselir. Doğrusu, bu adımları bir `Pipeline`'a koyup `cross_val_score`'a o pipeline'ı vermektir — böylece her katlamada dönüşüm yalnız o katlamanın eğitim parçasına uydurulur.
+7. **Bağımlı örneklere dikkat:** aynı makineden/aynı zaman diliminden gelen ölçümler birbirine benzer; rastgele k-fold onları eğitim ve teste dağıtır, skor iyimser çıkar. Bu durumda `GroupKFold` (grup sızmasın) veya zaman serisi için `TimeSeriesSplit` kullan.
 
 ## ⚠️ Sık Hatalar
 
@@ -97,6 +105,10 @@ Tarayıcıda **`n_jobs=-1` ya da 1'den büyük yazma!** Pyodide'de gerçek threa
   hintOnFail={`skorlar = cross_val_score(model, X, y, cv=5, n_jobs=1); ortalama = skorlar.mean()`}
   solution={`from sklearn.datasets import load_iris\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_iris(return_X_y=True)\nmodel = KNeighborsClassifier(n_neighbors=3)\nskorlar = cross_val_score(model, X, y, cv=5, n_jobs=1)\nortalama = skorlar.mean()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir titreşim sensöründen makine arızasını sınıflandıran bir model kurdun ve elinde sadece **birkaç makine ünitesinden** loglanmış sınırlı veri var — bu tam da çapraz doğrulamanın hayat kurtardığı durumdur, çünkü tek bir train/test bölmesi hangi ünitenin teste düştüğüne göre skoru tepetaklak eder. Ama kritik bir tuzak var: aynı motorun ardışık titreşim pencereleri **birbirine çok benzer**; rastgele k-fold aynı motorun pencerelerini hem eğitime hem teste serperse model "bu motoru tanıyorum" der, skor yalancı biçimde yükselir — sahada **yeni bir motora** takınca çuvallar. Doğrusu `GroupKFold` ile grubu (motor kimliğini) katlamalara sızdırmadan bölmektir: her katlamada model **hiç görmediği bir üniteyi** test eder, tıpkı sahaya çıktığında olacağı gibi. Böylece raporladığın doğruluk, gömülü sisteme gerçekten güvenilebilecek bir sayı olur.
+</Callout>
 
 ## 📝 Özet
 - **Çapraz doğrulama** = veriyi `k` kez bölüp ortalama almak → güvenilir ölçüm

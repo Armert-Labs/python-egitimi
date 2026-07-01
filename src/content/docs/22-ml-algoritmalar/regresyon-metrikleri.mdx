@@ -26,10 +26,15 @@ Her metrik, gerçek değer `y` ile tahmin `ŷ` arasındaki **hatayı** farklı �
 - **R²** (R-kare, belirleme katsayısı): Modelin, "her zaman ortalama tahmin etmeye" göre ne kadar iyi olduğunu **0-1 arası** (bazen negatif) gösterir. 1 = mükemmel, 0 = ortalamadan iyi değil, negatif = ortalamadan **kötü**.
 - **MAPE** (Mean Absolute Percentage Error — ortalama mutlak yüzde hata): Hatayı **yüzde** olarak verir. Farklı ölçekli problemleri karşılaştırmaya uygun. Ama gerçek değer **0'a yakınsa patlar** (sıfıra bölme).
 
+**MAE mi RMSE mi? Derin fark:** İkisi de "aynı birim" verir ama farklı bir soruya cevaplar. MAE her hatayı **eşit** ağırlıklandırır → optimal tahmini **medyana** çeker (aykırıdan etkilenmez). RMSE hataları kareyle ağırlıklandırır → optimal tahmini **ortalamaya** çeker ve tek bir büyük sapma metriği fırlatır. Yani "modelim tipik olarak ne kadar yanılıyor?" diye soruyorsan MAE; "ara sıra yaptığım **büyük** hatalardan korkuyorum" diyorsan RMSE. Matematiksel olarak her zaman `RMSE >= MAE`'dir; ikisi arasındaki **açıklık**, hata dağılımının ne kadar çarpık/aykırılı olduğunun bir işaretidir — açıklık büyükse birkaç örnek metriği domine ediyor demektir.
+
+**R²'nin gizli tuzağı:** R², modeli "her zaman `y`'nin ortalamasını tahmin eden aptal model" ile kıyaslar. Bu yüzden R² **veri setine görelidir** — çok değişken (yüksek varyanslı) bir hedefte yüksek R² almak kolaydır, dümdüz bir hedefte zordur. İki farklı veri setinin R²'lerini kıyaslamak bu yüzden yanıltıcıdır. Ayrıca test setinde R² **negatif** çıkabilir: bu, modelin ortalamadan bile kötü olduğu anlamına gelir (genelde ciddi overfit ya da bozuk bir pipeline işareti).
+
 **Ne zaman hangisi yanıltır?**
 - Verinde **aykırı değer** çoksa → RMSE/MSE şişer, MAE daha dürüst.
 - Birkaç **çok büyük hata** seni en çok üzüyorsa (örn. uçak yakıtı tahmini) → RMSE iste, çünkü o büyük hataları cezalandırır.
-- Gerçek değerler **sıfıra yakınsa** → MAPE güvenilmez, kullanma.
+- Gerçek değerler **sıfıra yakınsa** → MAPE güvenilmez, kullanma (bir örnek `y=0.01` iken bile yüzde hata patlar ve ortalamayı ele geçirir).
+- Model küçük değerleri fazla, büyük değerleri az cezalandırsın istiyorsan (asimetri) → **MAPE** büyük gerçek değerlerde hatayı küçük gösterir; bunu bilerek ya da bilmeyerek kullanma.
 - Modeli "ortalamadan iyi mi?" diye sormak istiyorsan → R².
 
 ## ▶️ Canlı Örnek — aynı tahmin, farklı metrikler
@@ -75,6 +80,8 @@ Tek bir büyük hata MAE'yi az, **RMSE'yi çok** yükseltti. RMSE büyük hatala
 3. RMSE = `√MSE` → birimi geri getirir, büyük hatalara hâlâ duyarlı.
 4. R² → "ortalama tahmin"e göre kıyas; 1'e yakın iyi, negatif = berbat.
 5. MAPE → yüzde hata; **gerçek değer 0'a yakınsa kullanma**.
+6. **RMSE − MAE açıklığına bak:** ikisi birbirine yakınsa hatalar homojen; RMSE, MAE'den çok büyükse birkaç aykırı hata metriği domine ediyordur — hangi örneklerin saptığını incele.
+7. **Metriği optimizasyon hedefinle eşle:** modeli MSE ile eğitip MAE ile raporlamak tutarsızdır; iş kararını hangi metrik veriyorsa, mümkünse modeli de o kayıpla (loss) eğit.
 
 ## ⚠️ Sık Hatalar
 
@@ -98,6 +105,10 @@ Tek bir büyük hata MAE'yi az, **RMSE'yi çok** yükseltti. RMSE büyük hatala
   hintOnFail={`rmse = np.sqrt(mean_squared_error(y_gercek, y_tahmin))`}
   solution={`import numpy as np\nfrom sklearn.metrics import mean_squared_error\n\ny_gercek = np.array([3.0, 5.0, 2.5, 7.0])\ny_tahmin = np.array([2.5, 5.0, 4.0, 8.0])\nrmse = np.sqrt(mean_squared_error(y_gercek, y_tahmin))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir batarya yönetim sisteminde (BMS) şarj durumunu (SoC — State of Charge) ya da bir motorun sarım sıcaklığını, doğrudan sensör koymadan diğer ölçümlerden kestiren bir **soft sensor** (durum kestirici) eğittiğini düşün. Metrik seçimi burada güvenlik kararına dönüşür: **RMSE**'yi tercih edersin çünkü kestirimlerin çoğu iyi olsa bile **tek bir büyük sapma** (örneğin sıcaklığı 90 °C iken 60 °C sanmak) termal kaçışa (thermal runaway) yol açabilir — RMSE bu nadir ama felaket hataları kareyle cezalandırıp alarma geçer, MAE ise onları ortalamada eritip gizler. Öte yandan **MAPE'den kaçın**: motor dururken hız ≈ 0, batarya boşken akım ≈ 0 olur ve MAPE sıfıra bölme yüzünden anlamsız biçimde patlar. Pratik senior refleksi: RMSE − MAE açıklığına bak; açıklık büyüdüğünde birkaç çalışma noktasında kestiricinin saptığını anlarsın ve tam da o rejimlerde (yüksek yük, düşük sıcaklık) daha çok kalibrasyon verisi toplarsın.
+</Callout>
 
 ## 📝 Özet
 - **MAE** = ortalama mutlak hata, aynı birim, **aykırılara dayanıklı**

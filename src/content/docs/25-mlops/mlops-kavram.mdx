@@ -25,6 +25,12 @@ import Callout from '../../../components/Callout.astro';
 
 Bu işleri yapan popüler bir açık kaynak araç **MLflow**'dur. Tek başına bir kütüphane olarak deneyleri loglar, modelleri saklar ve registry sunar.
 
+**Neden bu üç taş birbirine bağlı?** Üçü ayrı araç değil, tek bir soruya —"bu model nereden geldi ve neden ona güveniyorum?"— verilen cevabın üç parçasıdır. Deney takibi olmadan registry "hangi modeli koyduğumu biliyorum ama neden iyi olduğunu bilmiyorum" durumuna düşer. Registry olmadan deney takibi "en iyi ayarı buldum ama üretimdeki model o mu, emin değilim" olur. Yeniden üretilebilirlik ise ikisinin **tutkalıdır**: bir registry kaydına bakıp "bu modeli şu commit + şu veri + şu tohumla üretmiştim" diyebilmektir.
+
+**Sık karışan nokta — metrik nerede ölçülür?** `log_metric("accuracy", ...)` ile yazdığın değeri **eğitim** verisinde mi yoksa **ayrı bir doğrulama/test** verisinde mi hesapladığın kritiktir. Eğitim doğruluğunu loglarsan deneyler arası kıyas yanıltıcı olur — karmaşık model her zaman "daha iyi" görünür ama gerçekte ezberlemiştir. Registry'ye alma kararını **her zaman** görülmemiş veride ölçülen metrikle ver.
+
+**Kenar durum — yarım kalan koşu.** `start_run` bloğu bir hata fırlatıp yarıda kesilirse, o ana kadar yazılmayan parametre/metrik kaybolur ve registry'de "eğitimi tamamlanmamış" bir model kalabilir. Bu yüzden koşuyu `with mlflow.start_run():` bloğuyla açarsın: blok normal bitse de hatayla bitse de run düzgün kapanır, yarım kayıtlar üretime sızmaz.
+
 ## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — MLflow bizim offline ortamımızda yok ve genelde bir takip sunucusuna yazar. Ama deney takibinin tipik görünümü tam olarak budur:
@@ -77,6 +83,8 @@ Sonra `mlflow ui` komutuyla yerel takip arayüzünü `http://127.0.0.1:5000` adr
 5. **Registry'ye al:** En iyi koşunun modelini `register_model(...)` ile sürümlü rafa koyarsın; üretime bu sürüm gider.
 6. **Karşılaştır:** Onlarca koşuyu arayüzde yan yana görüp en iyisini seçersin — hafızana değil **kayda** güvenirsin.
 
+**Neden "kayda güven" bu kadar vurgulanıyor?** Bir hafta içinde 40 koşu yaptığında, 12. koşudaki `max_depth=7, min_samples_leaf=5` ayarının en iyi olduğunu **hatırlaman** imkânsızdır. Arayüzde koşuları metriğe göre sıralar, en iyi satırın `run_id`'sini alıp doğrudan `register_model` edersin. Karar zinciri "hafıza → tahmin" değil, "kayıt → sırala → sürüm" olur. İşin sinsi tarafı: takip olmadan bile bir modeli üretime alabilirsin — ama üç ay sonra "bunu nasıl ürettim?" sorusuna cevabın olmaz; kayıt, o günün seni gelecekteki sana karşı korumasıdır.
+
 Yeniden üretilebilirliğin neden tohuma (seed) bağlı olduğunu tarayıcıda görebiliriz — `random_state` sabitlenince **aynı** sonuç çıkar:
 
 <PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
@@ -105,6 +113,10 @@ print("seed=1        :", egit(1))`} />
 
 <Callout type="uyari">
 **Tohum (seed) sabitlememek:** `random_state` vermezsen her çalıştırmada sonuç biraz değişir; "aynı kodu çalıştırdım, farklı sonuç aldım" deyip saatlerce hata ararsın. Yeniden üretilebilirlik için tohumu, veri sürümünü ve kütüphane sürümlerini **sabitle**.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunun kavrama (grasp) politikasını eğitirken onlarca deneme yaparsın: farklı kuvvet eşikleri, farklı kuvvet-sensörü/IMU filtre pencereleri, farklı `random_state`. Deney takibi bu denemelerin **her birinin** parametrelerini ve başarı oranını (kaç kavrama tuttu) kaydeder — tıpkı bir kontrol mühendisinin farklı PID kazançlarını denerken tablo tutması gibi. En iyi politika registry'ye "v3, Production" olarak girer; robot kontrolcüsü **tam olarak o sürümü** yükler. Sahada bir kavrama başarısızlığı olduğunda, registry sürümü + kaydedilmiş sensör kalibrasyon verisi + tohum sayesinde o modeli laboratuvarda **birebir** yeniden üretip hatayı ayıklayabilirsin. Yeniden üretilebilirlik, gömülü kontrolde "aynı firmware, aynı davranış" garantisinin ML karşılığıdır.
 </Callout>
 
 ## 📝 Özet

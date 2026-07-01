@@ -28,6 +28,18 @@ Temel fikir: **Anlamı benzeyen metinlerin vektörleri birbirine yakın olur.** 
 
 Gerçek embedding'ler bir yapay zekâ modelinden çıkar (yüzlerce sayı uzunluğunda). Ama **cosine** hesabı saf matematiktir — onu burada `numpy` ile çalıştırabiliriz.
 
+### Neden açı, neden uzunluk değil?
+
+Bir metnin embedding'inin **uzunluğu** (normu) çoğu zaman metnin gerçek anlamıyla değil, uzunluğu/sıklığı gibi yan etkilerle ilgilidir. "Kedi" ile "kedi kedi kedi" farklı uzunlukta vektör üretebilir ama **aynı yönü** gösterir — anlamları aynıdır. İşte bu yüzden cosine uzunluğu yok sayıp sadece **yöne** bakar: yön = anlam, uzunluk = gürültü. Öklid mesafesi ise uzunluğa duyarlıdır, bu yüzden ham metin embedding'lerinde genelde cosine tercih edilir.
+
+Üç ince nokta:
+
+- **Boyut (dimension) sabittir, içerik değişir:** Aynı model her metni **aynı uzunlukta** vektöre çevirir (örn. hep 384 sayı). "Kısa metin = kısa vektör" değildir; uzunluk modele özgü sabittir, sadece sayıların değeri değişir.
+- **Cosine 1'e yakın ≠ "aynı":** 0.92 gibi bir skor "çok benzer" demektir, "birebir aynı" demek değil. Eşik (threshold) seçimi uygulamaya bağlıdır; mutlak sayıya değil, **sıralamaya** (hangi belge en yakın) güvenmek daha sağlamdır.
+- **Farklı modellerin vektörleri karşılaştırılamaz:** A modelinin ürettiği vektörle B modelininki **aynı uzayda değildir**; aralarında cosine hesaplamak anlamsızdır. Tüm belgeleri ve soruları **tek bir modelle** gömmelisin.
+
+Sık karışan nokta: "Embedding'in ilk sayısı büyükse metin daha önemlidir" gibi bir yorum yanlıştır — tek bir eksenin bağımsız anlamı yoktur, anlam sayıların **birlikte** oluşturduğu yöndedir.
+
 ## ▶️ Canlı Örnek
 
 Gerçek bir embedding modeli yerine, kavramı görmek için **elle uydurulmuş** küçük vektörler kullanalım. Sonra cosine benzerliğini `numpy` ile hesaplayalım:
@@ -70,6 +82,8 @@ print("Zit yon  :", round(zit_yon, 3))    # ~-1`} />
 2. `np.linalg.norm(a)` → vektörün **uzunluğu** (boyu).
 3. Nokta çarpımını iki uzunluğun çarpımına böleriz → açının kosinüsü çıkar.
 4. Sonuç `1`'e ne kadar yakınsa, iki metin o kadar **benzer** demektir.
+
+Bir hız notu: gerçekte tek tek `for` döngüsüyle değil, tüm belge vektörlerini tek bir **matris** olarak tutup soru vektörüyle bir çırpıda çarparsın (`belgeler @ soru`). Vektörler önceden normalize edilmişse bu tek matris çarpımı doğrudan tüm cosine skorlarını verir — binlerce belge için bu, döngüden kat kat hızlıdır. Cosine'ın "böl" adımını her seferinde tekrarlamamak için normalize etme numarası (bir sonraki derste) tam bu yüzden vardır.
 
 ## ⚙️ Gerçek embedding modeli (Pro Mod)
 
@@ -116,6 +130,10 @@ uv pip install sentence-transformers
   hintOnFail={`Govde: return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))`}
   solution={`import numpy as np\n\ndef cosine(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nbenzerlik = cosine([1, 2, 3], [2, 4, 6])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Embedding fikri metne özgü değil — bir **titreşim imzasını** vektöre çevirip benzerlikle karşılaştırmak, kestirimci bakımın (predictive maintenance) tam kalbidir. Bir motor rulmanına yapıştırılmış ivmeölçerden (accelerometer) gelen sinyalin FFT'sini alıp birkaç bant enerjisini bir vektöre koyarsın: `[düşük_frekans, orta, yüksek, çarpma_tepesi, ...]`. Bu, o anki makine durumunun "embedding"idir. Elinde önceden kaydedilmiş **sağlıklı** ve **arızalı rulman** imza vektörleri varsa, yeni ölçümü ikisiyle **cosine** ile karşılaştırıp hangisine daha yakın olduğuna bakarsın. Neden Öklid değil de cosine? Çünkü titreşimin **genliği** (uzunluk) yüke ve devre göre değişir, ama arızanın **spektral şekli** (yön) sabit kalır — tam da cosine'ın uzunluğu yok sayıp yöne bakması istediğin şeydir. Aynı mantık IMU jest tanımada, ses parmak izinde ve enkoder desenlerinde de çalışır; sadece "kelime" yerine "sinyal özniteliği" koyarsın.
+</Callout>
 
 ## 📝 Özet
 - **Embedding** = metni sabit uzunlukta bir **vektöre** (sayı listesi) çevirmek

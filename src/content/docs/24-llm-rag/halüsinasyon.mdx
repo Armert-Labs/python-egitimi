@@ -26,6 +26,18 @@ import Callout from '../../../components/Callout.astro';
 - **Citation** (kaynak gösterme): Modelden her iddianın **hangi kaynaktan** geldiğini belirtmesini iste. Kaynaksız iddia → şüpheli. Kullanıcı da doğrulayabilir.
 - **Guardrail** (koruyucu): Çıktıyı **kontrol eden** bir kural/katman. "Cevaptaki her cümle bağlamda destekleniyor mu? Desteklenmeyeni at / uyar." Otomatik bir bekçi.
 
+### Neden "daha iyi model" tek başına çözmez?
+
+Halüsinasyon bir "hata" değil, mimarinin **doğal sonucudur**. Model her adımda "en olası sonraki token"ı üretir; bir olgu yerine boşluk varsa, en olası devam genelde **akıcı ve makul görünen** bir uydurmadır — çünkü eğitim verisinde bu kalıp (emin bir cümle) çok geçmiştir. Model "bilmiyorum"u nadiren üretir, çünkü metinlerde insanlar da nadiren böyle yazar. Bu yüzden çözüm modeli azarlamak ("yalan söyleme") değil, **mimariyi değiştirmektir**: boşluğu bağlamla doldur (grounding), çıktıyı bağımsız kontrol et (guardrail).
+
+Katmanları bir **savunma zinciri** gibi düşün, tek çözüm değil:
+
+- **Önleme (grounding):** Boşluğu baştan doldur — bağlam verirsen model uyduracak yer bulamaz. Halüsinasyonu **kaynağında** azaltır.
+- **Tespit (guardrail):** Yine de uydurursa yakala — çıktıyı bağlama karşı doğrula, desteklenmeyeni işaretle. Kaçanı **çıkışta** yakalar.
+- **Şeffaflık (citation):** Her iddiayı kaynağa bağla — kullanıcı ve sistem doğrulayabilsin. Güveni tona değil **izlenebilirliğe** taşır.
+
+Sık karışan nokta: yüksek `temperature` (rastgelelik) halüsinasyonu artırır ama sıfırlamak da çözmez — `temperature=0` bir uydurmayı **tutarlı biçimde** tekrar üretir, yanlışı doğru yapmaz. Kök sebep bilgi boşluğudur; rastgelelik sadece onu görünür kılar.
+
 <Callout type="ipucu">
 **Senior bakışı:** LLM'i "sihirli her şeyi bilen kutu" değil, **çıktısına güvenilmesi gereken kısıtlı bir bileşen** olarak gör. Onu bir veritabanı sorgusu gibi düşün: girdiyi kısıtla, çıktıyı doğrula, kaynağı izlenebilir tut.
 </Callout>
@@ -82,6 +94,8 @@ print(grounded_prompt(baglam, "Toplanti nerede yapilacak?"))  # baglamda YOK -> 
 5. **Faithfulness** metriğiyle (önceki ders) halüsinasyon oranını **sürekli ölç**.
 6. Belirsizlikte modelin "emin değilim" diyebilmesine **izin ver** — sahte kesinliği ödüllendirme.
 
+Bu adımların **sırası** önemlidir: grounding bir **önleme** (halüsinasyonu azaltır), guardrail bir **tespit** (kaçanı yakalar), faithfulness ölçümü bir **izleme** (oranı zaman içinde takip eder) katmanıdır. Biri diğerinin yerini tutmaz; katmanlı savunma en sağlamıdır. Örneğin sadece guardrail koyup grounding yapmazsan, model sürekli uydurur ve guardrail çoğu cevabı reddeder — sistem çalışmaz. Önce boşluğu doldur, sonra kalanı kontrol et.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -102,6 +116,10 @@ print(grounded_prompt(baglam, "Toplanti nerede yapilacak?"))  # baglamda YOK -> 
   hintOnFail={`oran = len(k & b) / len(k); return oran >= esik`}
   solution={`def destekli_mi(cumle, baglam, esik=0.5):\n    k = set(cumle.lower().split())\n    b = set(baglam.lower().split())\n    if not k:\n        return False\n    oran = len(k & b) / len(k)\n    return oran >= esik\n\nsonuc = destekli_mi("kedi gorur", "kedi gece gorur")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Halüsinasyon yapan bir LLM, **arızalı ama emin görünen bir sensöre** birebir benzer — kopmuş bir termokupl bazen `0 °C` yerine gayet "makul" bir `25 °C` bildirir, hiçbir hata bayrağı kaldırmadan. Bir kontrol sistemi tasarımcısı hiçbir sensöre körü körüne güvenmez; tam da bu dersin savunmalarını donanımda uygular. **Grounding** = kararı doğrulanmış veriye dayandırmak: ham sensör okumasını değil, önce mantık kontrolünden geçmiş değeri kullan. **Guardrail** = aktüatör komutunu bir **sağlık/limit kontrolünden** geçirmek: LLM ya da bir kestirici "motoru %250 güce sür" derse, çıkış katmanı bunu fiziksel sınıra **clamp** eder veya reddeder — desteklenmeyen bir cümleyi atman gibi. **Citation/izlenebilirlik** = hangi sensöre/kaynağa dayandığını loglamak, ki arıza sonrası "neden bu komut verildi?" cevaplanabilsin. Ve **çapraz doğrulama** (sensor fusion): tek sensöre güvenmeyip ikinci bağımsız kaynakla kıyaslamak, RAG'de cevabı bağlamla karşılaştırmakla aynı fikirdir. Güvenlik-kritik bir aktüatörü asla tek, doğrulanmamış bir "emin görünen" sinyale bağlamazsın — LLM çıktısı da tam olarak öyle bir sinyaldir.
+</Callout>
 
 ## 📝 Özet
 - **Halüsinasyon** = modelin emin bir tonla uydurması; sebebi mimari (doğruluk değil, **olası kelime** üretir)

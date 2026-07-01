@@ -25,6 +25,16 @@ Derin modellerin neden kolayca **ezberlediğini** (overfitting, eğitim verisini
 - **Weight Decay** (L2 regularization): Loss'a "ağırlıklar büyürse ceza" terimi ekler. Model aşırı keskin, büyük ağırlıklardan kaçınır; daha yumuşak, genellenebilir çözümler bulur. Optimizer'da `weight_decay` parametresiyle açılır.
 - **Early Stopping**: Doğrulama hatasını izler; birkaç epoch boyunca **iyileşmiyorsa eğitimi durdurur** ve en iyi noktadaki ağırlıkları saklar.
 
+**Neden derin ağlar bu kadar kolay ezberler?** Milyonlarca parametreyle bir ağın "kapasitesi" muazzamdır — yeterince serbest bırakılırsa eğitim verisindeki her örneği (gürültü dahil) noktası noktasına ezberleyebilir. Bu, sınavda soruları anlamak yerine cevap anahtarını ezberleyen öğrenciye benzer: eğitim hatası neredeyse 0'a iner ama görülmemiş veride çuvallar. Regularization, modelin kapasitesini **veriye uygun** tutmanın yollarıdır.
+
+**Dropout'un ince mantığı.** Her turda rastgele nöron kapatmak, modeli tek bir nörona/yola bağımlı olmaktan alıkoyar; sanki her adımda biraz farklı bir "alt-ağ" eğitilir ve test zamanında bunların ortalaması alınır (bir tür ucuz topluluk/ensemble). Dropout oranı bir denge: %20–50 tipiktir; çok yüksek (%80) model yeterince öğrenemez (underfitting), çok düşük etkisiz kalır.
+
+**Batch norm neden hem hızlandırır hem düzenlileştirir?** Katman çıktılarını batch içinde normalize etmek, sonraki katmanın her seferinde çok farklı ölçekli girdilerle uğraşmasını engeller (internal covariate shift'i azaltır) → daha büyük learning rate kullanılabilir → hızlı eğitim. Ayrıca her batch'in istatistiği biraz farklı olduğundan hafif bir gürültü/düzenlileştirme etkisi de doğar.
+
+**Weight decay ile "düzgünlük".** Loss'a `λ·Σw²` ekleyince optimizer büyük ağırlıklardan kaçınır. Büyük ağırlık = keskin, aşırı kendine güvenen karar sınırı; küçük ağırlık = yumuşak, genellenebilir sınır. `λ` (weight decay katsayısı) ne kadar düzenlileştireceğini ayarlar; `1e-4` tipik başlangıçtır.
+
+**Kenar durum — bunlar birbirini etkiler.** Batch norm zaten hafif düzenlileştirdiği için üstüne yüksek dropout eklemek bazen fazla olur ve underfitting yapar. Ayrıca batch norm'dan **sonra** dropout mu önce mi tartışmalıdır; pratikte "Linear → BatchNorm → ReLU → Dropout" yaygın ve güvenli bir sıradır.
+
 ## ▶️ Canlı Örnek — Overfitting'i gör
 Overfitting'in imzasını saf Python ile çizelim: eğitim hatası düşerken doğrulama hatası bir noktadan sonra **yükselir**. O dönüş noktası, early stopping'in durmak istediği yerdir.
 
@@ -55,6 +65,10 @@ Eğitim hatası hep düşer ama doğrulama hatası en iyi noktadan sonra artar. 
 3. `argmin` ile doğrulama hatasının en düşük olduğu epoch'u buluruz → en iyi model.
 4. O noktadan sonrası işe yaramaz: model genelleme değil, gürültü öğreniyordur.
 5. **Early stopping** bu tepe noktasını otomatik yakalar ve durur.
+
+Canlı örnekte iki eğrinin **ayrıştığı** an kritiktir: eğitim hatası düşmeye devam ederken doğrulama hatası dönüp yükseliyorsa, model artık genel kuralı değil eğitim setinin gürültüsünü öğreniyordur. `argmin(dogrulama_hata)` ile bulduğumuz nokta, "genelleme" ile "ezberleme" arasındaki sınırdır. Early stopping pratikte bir **sabır (patience)** sayısıyla uygulanır: doğrulama hatası `patience` epoch boyunca iyileşmezse dur; ufak dalgalanmalarda erken pes etmemek için bu tampon gerekir.
+
+**Doğrulama seti nereden geliyor?** Eğitim verisinden ayrılan, modelin **hiç ağırlık güncellemesinde kullanılmayan** bir dilim. Overfitting'i ancak bu görülmemiş dilimde ölçebilirsin — eğitim hatasına bakarak overfitting anlaşılmaz, çünkü o zaten hep düşer. Bu ayrımı yapmamak, "modelim mükemmel" yanılgısının bir numaralı sebebidir.
 
 Aşağıda PyTorch'ta bu araçların **nasıl açıldığı** var. Tarayıcıda çalışmaz, okumalık:
 
@@ -108,6 +122,10 @@ uv pip install torch
   hintOnFail={`en dusuk degerin indeksini bul, +1 ekle (epoch 1'den basliyor): en_iyi_epoch = dogrulama_hata.index(min(dogrulama_hata)) + 1`}
   solution={`dogrulama_hata = [0.9, 0.6, 0.4, 0.35, 0.38, 0.45, 0.6]\nen_iyi_epoch = dogrulama_hata.index(min(dogrulama_hata)) + 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Overfitting, gömülü/robotik projelerde çok somut bir tuzaktır. Diyelim bir kestirimci bakım (predictive maintenance) modeli, tek bir motorun tek bir laboratuvar odasında toplanmış titreşim verisiyle eğitiliyor. Model o motorun sıcaklığını, o odanın zemin titreşimini, hatta o günkü şebeke gürültüsünü **ezberlerse** — laboratuvarda %99 doğruluk verir ama sahadaki farklı bir motorda tamamen çuvallar. Bu, "eğitim mükemmel, saha felaket" senaryosudur. Çözümler burada birebir uygulanır: **data augmentation** = sensör verisine gerçekçi gürültü/kayma ekleyip farklı çalışma koşullarını taklit etmek; **dropout/weight decay** = modelin tek bir sensör kanalına veya tek bir frekans tepesine bağımlı kalmasını engellemek; **early stopping** = birden fazla motordan toplanan doğrulama setinde hata artmaya başlayınca durmak. Gömülü tarafta bir ek fayda daha var: `model.eval()` + küçük ağırlıklar (weight decay sayesinde) hem daha kararlı çıkarım hem de nicemleme (quantization) sonrası daha az doğruluk kaybı demektir — mikrodenetleyiciye sığdırırken kritik.
+</Callout>
 
 ## 📝 Özet
 - **Overfitting** = eğitim hatası düşerken **doğrulama hatası artar**; model ezberliyordur.

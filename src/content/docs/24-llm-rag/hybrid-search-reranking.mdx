@@ -27,6 +27,17 @@ Getirmenin iki büyük yöntemi vardır:
 
 **Reranking** (yeniden sıralama): Önce ucuz yöntemlerle (dense+sparse) çok aday (örn. top-50) getir; sonra **pahalı ama isabetli** bir model (cross-encoder) soru ile her adayı **birlikte** okuyup yeniden puanlar, en iyi 3-5'i seçer. İlk getirme "geniş ağ atar", reranker "ağdakini eler".
 
+### Bi-encoder vs cross-encoder: neden iki aşama?
+
+İlk getirme neden ucuz, reranking neden pahalı? Cevap mimaride. İlk getirme bir **bi-encoder** kullanır: soruyu ve her belgeyi **ayrı ayrı** vektöre çevirir, sonra cosine ile karşılaştırır. Belge vektörleri önceden hesaplanabildiği için sorgu anında sadece soruyu gömüp milyonlarca vektörle çarpmak yeterlidir — çok hızlı. Ama soru ve belge birbirini hiç "görmez", sadece nihai vektörleri kıyaslanır; ince alaka kaçabilir. **Cross-encoder** ise soru ile belgeyi **birlikte** modele verir, kelime kelime etkileşimlerini okur — çok daha isabetli ama her (soru, belge) çifti için ayrı bir model çalıştırması gerekir, bu yüzden milyon belgeye uygulanamaz. Doğal çözüm iki aşamadır: **ucuz bi-encoder ile eleme → pahalı cross-encoder ile ince ayar**.
+
+Skor birleştirmede iki ince nokta:
+
+- **Farklı ölçekler karşılaştırılamaz:** Dense cosine [-1, 1] arası, sparse/BM25 skoru [0, ∞) olabilir. İkisini ham hâlde toplarsan biri diğerini ezer. Üretimde skorlar birleştirmeden önce **normalize** edilir (örn. min-max) ya da sıra tabanlı birleştirme (**RRF**, Reciprocal Rank Fusion) kullanılır.
+- **`alpha` bir hiperparametredir:** 0.5 varsayılan değil, **başlangıç noktasıdır**. Nadir kod/isim arayan bir sistemde sparse'a (`alpha` düşük), parafraz-yoğun bir sistemde dense'e (`alpha` yüksek) ağırlık verirsin. Doğru değer **eval ile** bulunur, tahminle değil.
+
+Sık karışan nokta: reranking "daha çok belge getirmek" değildir — tam tersine, getirileni **azaltır** (top-50 → top-5). Değeri, listeyi uzatmakta değil, en isabetli birkaçını üste çıkarmaktadır.
+
 <Callout type="ipucu">
 **Neden bu kadar değerli?** RAG'de gerçek darboğaz **getirmedir** — yanlış parça gelirse en iyi LLM bile kötü cevap verir. Reranking, getirme kalitesini en az kodla en çok artıran adımdır; bu yüzden en aranan ve en yüksek **ROI**'li (yatırım getirisi) becerilerden biridir.
 </Callout>
@@ -91,6 +102,8 @@ for metin, d, s in siralanmis[:2]:
 5. **Rerank:** her adayı soruyla yeniden puanla (üretimde cross-encoder), en iyi 3-5'i seç.
 6. Sadece bu elenmiş, isabetli parçaları LLM'e bağlam ver.
 
+Aşamaların **maliyet profiline** dikkat: 1-4. adımlar (bi-encoder + BM25) tüm veritabanı üzerinde ama ucuzdur; 5. adım (cross-encoder) pahalıdır ama sadece **N aday** üzerinde çalışır. Bu yüzden aday sayısı N bir bütçe düğmesidir: N büyürse recall artar (doğru belgeyi kaçırma şansı düşer) ama reranking süresi/maliyeti doğrusal büyür. N'i "yeterince büyük ama abartısız" seçmek pratik bir denge işidir.
+
 ## ⚙️ Gerçek reranker (Pro Mod)
 
 Gerçek reranking bir **cross-encoder** modeliyle yapılır; soru ile belgeyi birlikte okuyup tek bir alaka skoru verir. Bu kod tarayıcıda **çalışmaz**:
@@ -138,6 +151,10 @@ uv pip install sentence-transformers rank-bm25
   hintOnFail={`return alpha*dense + (1-alpha)*sparse; siralanmis = sorted(adaylar, key=lambda a: hibrit_skor(a[1], a[2]), reverse=True); kazanan = siralanmis[0][0]`}
   solution={`def hibrit_skor(dense, sparse, alpha=0.5):\n    return alpha * dense + (1 - alpha) * sparse\n\nadaylar = [\n    ("A", 0.2, 0.9),\n    ("B", 0.8, 0.1),\n]\nsiralanmis = sorted(adaylar, key=lambda a: hibrit_skor(a[1], a[2]), reverse=True)\nkazanan = siralanmis[0][0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Hibrit aramanın `alpha * dense + (1-alpha) * sparse` formülü, mekatronikteki **tümleyici filtrenin** (complementary filter) tam ikizidir. Bir IMU'da açıyı iki farklı sensörden kestirirsin: **ivmeölçer** uzun vadede doğrudur ama titreşimde gürültülüdür; **jiroskop** kısa vadede pürüzsüzdür ama zamanla kayar (drift). Tek başına ikisi de yetersizdir — tıpkı tek başına dense'in nadir kodu, tek başına sparse'ın eş anlamlıyı kaçırması gibi. Çözüm ikisini **ağırlıklı birleştirmektir**: `açı = alpha * jiro + (1-alpha) * ivme`, ki bu senin hibrit skor denklemin ile birebir aynı yapıdadır. Ve `alpha` seçimi burada da bir mühendislik kararıdır: hızlı titreşimli bir dronda jiroya (yüksek `alpha`), yavaş ve statik bir platformda ivmeölçere ağırlık verirsin — tıpkı nadir-terim ağırlıklı bir aramada sparse'a yaslanman gibi. Reranking'in "önce ucuz geniş tara, sonra pahalı doğrula" mantığı da kontrol sistemlerinde tanıdıktır: ucuz bir ön-kestirim (tahmin adımı) sonra pahalı bir düzeltme (Kalman güncelleme adımı) — iki aşamalı, ilki hızlı ilki geniş, ikincisi isabetli.
+</Callout>
 
 ## 📝 Özet
 - **Dense** anlam yakalar (eş anlamlı), **sparse/BM25** kelime keskinliği verir (nadir terim) — **hibrit** ikisini birleştirir

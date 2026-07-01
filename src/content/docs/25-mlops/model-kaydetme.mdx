@@ -28,6 +28,12 @@ scikit-learn modelleri için standart araç **joblib**'tir:
 
 `joblib`, içeride büyük **NumPy** dizilerini (modellerin ağırlıkları) verimli sakladığı için saf `pickle`'a tercih edilir. (`pickle`, Python'un genel nesne kaydetme kütüphanesidir; joblib onun üzerine kuruludur.)
 
+**Neden "nesne kaybolur" derken tam olarak ne olur?** Program çalışırken model, RAM'de yaşayan bir Python nesnesidir — öğrenilmiş ağırlıklar, ağaç yapısı, ölçekleme parametreleri hepsi bellekte tutulur. Program bitince işletim sistemi o belleği geri alır; nesne **buharlaşır**. Serileştirme, bu uçucu belleği kalıcı bir bayt dizisine "dondurup" diske yazmaktır. Yükleme, dondurulmuş baytları tekrar canlı bir nesneye çözmektir.
+
+**Sık karışan nokta — neyi kaydediyorsun?** `joblib.dump(model, ...)` modelin **öğrenilmiş halini** kaydeder, eğitim verisini veya eğitim kodunu değil. Yüklediğin dosya "eğitilmiş" bir modeldir; onunla `predict` yapabilirsin ama `fit` etmene gerek yoktur (zaten yapılmış). Bu yüzden dosya, ham veriden çok daha küçüktür ve saniyeler içinde yüklenir.
+
+**Kenar durum — özel dönüşümler ve fonksiyonlar.** Modelin içinde kendi yazdığın bir fonksiyon (örn. bir `FunctionTransformer`) varsa, `joblib` fonksiyonun **kendisini değil, nereden import edileceğini** kaydeder. Yükleme yapan tarafta o modül/sınıf tanımı yoksa `load` hata verir. Kural: modeli yükleyen ortamda, eğittiğin koddaki tüm özel sınıf/fonksiyonların **aynı yol** ile erişilebilir olması gerekir.
+
 <Callout type="uyari">
 **Güvenlik:** `joblib`/`pickle` dosyaları yüklenirken **kod çalıştırabilir**. Tanımadığın, internetten indirdiğin `.joblib`/`.pkl` dosyalarını asla `load` etme — içine zararlı kod gizlenmiş olabilir. Sadece kendi ürettiğin veya güvendiğin kaynaktan gelen dosyaları yükle.
 </Callout>
@@ -58,6 +64,8 @@ print("Kaydedilen boyut (bayt):", len(tampon.getvalue()))`} />
 3. `io.BytesIO()` → diske yazmak yerine kullandığımız bir **bellek tamponu** (dosya gibi davranır).
 4. `joblib.dump(model, tampon)` → modeli serileştirip tampona yazar. Gerçek bilgisayarda burada `"model.joblib"` yazardın.
 5. `tampon.getvalue()` → kaydedilmiş ham baytlar. Bunu geri yükleyeceğiz.
+
+**Diskte gerçekte neden `io.BytesIO` kullanıyoruz?** Tarayıcıdaki Pyodide ortamında kalıcı bir dosya sistemi yok; `io.BytesIO` "bellekte davranan sahte bir dosya"dır. `joblib.dump`/`load` bir dosya nesnesi ister, `BytesIO` de tam olarak öyle davranır — böylece gerçek diskteki `"model.joblib"` yazma/okuma mantığını **birebir** aynı API ile öğrenirsin. Gerçek bilgisayarda tek fark, `BytesIO` yerine dosya yolu string'i vermendir; kalan her şey aynıdır.
 
 Şimdi aynı modeli geri yükleyip, yeni eğitmeden tahmin yaptıralım:
 
@@ -117,6 +125,10 @@ model.predict(yeni_veri)
   hintOnFail={`joblib.dump(clf, tampon) ile kaydet; tampon.seek(0) yap; geri = joblib.load(tampon); tahmin = geri.predict([X[0]]).`}
   solution={`import io\nimport joblib\nfrom sklearn.datasets import load_iris\nfrom sklearn.tree import DecisionTreeClassifier\n\nX, y = load_iris(return_X_y=True)\nclf = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X, y)\n\ntampon = io.BytesIO()\njoblib.dump(clf, tampon)\ntampon.seek(0)\ngeri = joblib.load(tampon)\ntahmin = geri.predict([X[0]])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir titreşim/akım sinyalinden arıza sınıflandıran modeli güçlü bir PC'de eğitirsin (bu ağır iş), sonra `joblib` ile kaydedip robotun içindeki **edge cihaza** (örn. Raspberry Pi veya endüstriyel gateway) kopyalarsın. Cihaz açılışta modeli **bir kez** `load` edip belleğe alır ve saha boyunca hiç yeniden eğitmeden `predict` çalıştırır — tıpkı bir mikrodenetleyicinin EEPROM'da sakladığı kalibrasyon sabitlerini açılışta okuyup çalışma boyunca kullanması gibi. Model dosyası, "eğitilmiş bilgi"nin taşınabilir paketidir: eğitim emeği laboratuvarda bir kez harcanır, sahada defalarca ücretsiz kullanılır. Kritik nokta, kaydettiğin `scikit-learn`/`numpy` sürümlerini cihazda da eşlemektir — yoksa aynı EEPROM'u farklı formatta okumaya çalışmak gibi uyumsuzluk çıkar.
+</Callout>
 
 ## 📝 Özet
 - Modeli bir kez eğit, **kaydet**, defalarca **yükle** — emeği boşa harcama

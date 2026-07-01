@@ -30,6 +30,12 @@ Akış şöyledir:
 
 Python'da bunu yapmanın popüler yolu **FastAPI**'dır: hızlı, az kodla API yazdıran modern bir web çerçevesi. Sunucuyu çalıştırmak için **uvicorn** kullanılır.
 
+**Neden model "sunucu başlarken bir kez" yüklenir?** Bir web servisi ayakta durup **binlerce** isteği sırayla karşılar. Model yükleme (diskten okuma + nesneyi kurma) pahalı bir işlemdir; bunu her istekte yaparsan her cevap yüzlerce milisaniye gecikir. Bunun yerine model, servis açılırken **bir kez** belleğe alınır ve tüm istekler aynı bellekteki nesneyi paylaşır. Buna "warmup" (ısınma) da denir: servis ilk isteği almadan önce hazır olmalıdır. `predict` sadece okuma yaptığı için bu paylaşım güvenlidir — istekler modeli değiştirmez, yalnızca sorgular.
+
+**Sık karışan nokta — servis "durum tutmaz" (stateless).** İyi bir tahmin ucu, her isteği **bağımsız** işler: gelen veriye bakar, tahmini döndürür, arkasında iz bırakmaz. Bu sayede aynı servisin 10 kopyasını çalıştırıp yükü paylaştırabilirsin (yatay ölçekleme) — hangi kopyaya düşerse düşsün cevap aynıdır. Durum (state) tutmaya başlarsan bu güzellik bozulur.
+
+**Kenar durum — sözleşme (contract) değişince.** `/predict` ucu bir **sözleşmedir**: "bana 4 sayı gönder, sana bir sınıf döndüreyim." Modeli değiştirip 4 yerine 5 özellik beklemeye başlarsan, eski istemciler sessizce kırılır. Bu yüzden girdi/çıktı biçimi bir API sürümüyle (örn. `/v1/predict`) yönetilir; biçim değişince yeni sürüm açılır, eski bir süre yaşamaya devam eder.
+
 ## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — bir web sunucusu başlatmak gerçek bir işletim sistemi ortamı ister. Ama deployment'ın iskeleti tam olarak budur:
@@ -87,6 +93,8 @@ Sonra `app.py` dosyasını oluştur, modelini `model.joblib` olarak kaydet (önc
 4. **Tahmin:** Fonksiyon `model.predict(...)` çağırır, sonucu **JSON** (sözlük) olarak döndürür.
 5. **Çalıştır:** `uvicorn` sunucuyu ayağa kaldırır; artık herhangi bir istemci (tarayıcı, mobil uygulama, başka bir servis) bu uca istek atabilir.
 
+**`pydantic`'in `BaseModel`'i tam olarak neyi kurtarıyor?** Dış dünyadan gelen JSON güvenilmezdir: alan eksik olabilir, sayı yerine metin gelebilir, fazladan alan gelebilir. `BaseModel`, gelen veriyi **kapıda** senin tanımladığın şekle (4 float) göre doğrular; uymuyorsa model hiç çağrılmadan, okunabilir bir 422 hatası döner. Bu "erken ve net başarısızlık" ilkesidir: bozuk girdi modele ulaşıp anlaşılmaz bir çökmeye yol açmadan, tam sınırda yakalanır. Böylece modelin içindeki kod, girdinin **her zaman doğru biçimde** geldiğini varsayabilir — savunmacı kontrol yükü kapıya taşınmış olur.
+
 Tarayıcı ortamımızda gerçek sunucu yok, ama bir uç fonksiyonunun **iç mantığını** (girdi al → tahmin et → JSON döndür) saf Python'la canlandırabiliriz:
 
 <PyCell packages={['scikit-learn']} code={`from sklearn.datasets import load_iris
@@ -115,6 +123,10 @@ print("Yanit:", yanit)`} />
 
 <Callout type="uyari">
 **Girdiyi doğrulamamak:** Dışarıdan gelen veriye güvenme. Yanlış sayıda özellik, eksik alan veya yanlış tip gelirse model çöker. `pydantic` modeli (`BaseModel`) tam da bu yüzden vardır: gelen veriyi otomatik kontrol eder, hatalıysa düzgün bir hata mesajı döndürür.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** ROS (Robot Operating System) dünyasında bir modeli "deploy etmek", onu bir **ROS düğümü** (node) içine yerleştirmektir. Düğüm başlarken modeli `joblib.load` ile **bir kez** yükler — tıpkı bir donanım sürücüsünü başlangıçta bir kez init etmek gibi. Sonra bir sensör topic'ine abone olur (örn. `/imu/data` veya `/joint_states`); her gelen mesaj, senin `/predict` ucundaki bir **istek** gibidir. Düğüm mesajı alır, modele verir, sonucu bir çıktı topic'ine (örn. `/fault_flag`) **yayınlar** (publish). "İstek → yanıt" döngüsünün ROS karşılığı "abone ol → hesapla → yayınla"dır. Mesajın şeklini doğrulamak da `pydantic` yerine ROS mesaj tipiyle (`.msg` tanımı) yapılır — dış veriye güvenmeme prensibi aynen geçerlidir: yanlış boyutlu bir sensör mesajı, kontrolcüyü çökertmeden düğümün sınırında elenmelidir.
 </Callout>
 
 ## 📝 Özet

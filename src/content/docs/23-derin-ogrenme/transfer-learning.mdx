@@ -32,6 +32,14 @@ Bir görüntü modeli iki parçaya ayrılır:
 
 **Data augmentation**: Eldeki görüntüleri çevirerek, döndürerek, kırparak **yapay olarak çoğaltırsın**. Aynı kedinin aynalanmışı da kedidir — model böylece az veriden daha çok şey öğrenir ve ezberlemez.
 
+**Neden transfer learning işe yarıyor? — özelliklerin genelliği.** ImageNet'te eğitilmiş bir modelin alt katmanları kenar, köşe, doku, renk geçişi gibi **her görüntüde ortak** olan desenleri öğrenir. Bu desenler kedi-köpek ayırırken de, üretim hattında kusur bulurken de aynıdır. Yani "görmeyi öğrenmiş" bir modelin bu genel bilgisi, tamamen farklı bir göreve **taşınabilir**. Sıfırdan başlarsan bu kenar/doku dedektörlerini yeniden, milyonlarca örnekle öğrenmek zorunda kalırsın.
+
+**İki strateji arasındaki seçim bir spektrumdur.** Uçlar net: çok az veri + göreve çok benzer bir kaynak → **feature extraction** (sadece başı eğit). Çok veri + farklı bir alan → **full fine-tune**. Aradaki yaygın bir taktik: önce başı eğit (gövde donuk), sonra üst birkaç katmanı **kademeli çöz** (gradual unfreezing) ve çok küçük bir learning rate ile ince ayar yap. Böylece pretrained bilgiyi bozmadan kendi verine uyum sağlarsın.
+
+**Full fine-tune'da learning rate neden çok küçük?** Gövde zaten iyi ağırlıklara sahip; büyük bir lr ile onları güncellemek bu değerli bilgiyi "silip süpürür" (catastrophic forgetting). Bu yüzden fine-tune'da tipik olarak sıfırdan eğitimin `1/10`–`1/100`'ü kadar lr (`1e-4`, `1e-5`) kullanılır — mevcut bilgiyi nazikçe biler, yıkmaz.
+
+**Data augmentation sadece eğitimde.** Test/doğrulama görüntülerine rastgele çevirme/döndürme uygulanmaz — orada modeli gerçek, dokunulmamış veriyle ölçmek istersin. Ayrıca augmentation **anlamı bozmamalı**: bir rakam tanıma görevinde yatay aynalama "6"yı bozar, trafik levhası tanımada sağ-sol ok anlamını ters çevirir. Augmentation'ı göreve göre seçmek gerekir.
+
 ## ▶️ Canlı Örnek — İki stratejinin maliyeti
 Feature extraction'da neden çok daha az parametre eğittiğini sayıyla görelim. Gövde dondurulduğunda sadece baş eğitilir:
 
@@ -60,6 +68,10 @@ Feature extraction binlerce parametre eğitirken full fine-tune milyonlarcasın�
 3. **Baş**ı kendi sınıf sayına göre **değiştirirsin** (ör. 1000 sınıf → 2 sınıf).
 4. **Feature extraction**: gövdeyi dondur, sadece yeni başı eğit (az veri, hızlı).
 5. **Full fine-tune**: yeterli verin varsa gövdeyi de küçük lr ile birlikte ayarla.
+
+Canlı örnekteki sayı çarpıcı: feature extraction'da sadece ~20 bin parametre eğitilirken, full fine-tune'da ~23 milyon eğitilir — yaklaşık **1000 kat** fark. Az verin varken 23 milyon parametreyi birkaç yüz örnekle eğitmek, öğrenciye tek bir sınav sorusuyla tüm dersi ezberletmeye çalışmak gibidir: model ezberler (overfitting). Dondurulmuş gövde + küçük baş ise hem çok daha hızlı eğitilir hem de az veriyle ezberlemeye çok daha dirençlidir. "Kaç parametre eğitiyorum?" sorusu, strateji seçiminin en somut ölçütüdür.
+
+**`requires_grad=False` ne yapıyor?** Bir katmanın parametrelerinde bunu ayarlamak, autograd'a "bu ağırlıkların türevini hesaplama, güncelleme" der. Gövdeyi dondurmak tam olarak budur; ileri besleme yine olur (özellikler çıkarılır) ama geri yayılım o katmanlarda durur. Baş katmanı ise `requires_grad=True` kalır ve tek eğitilen kısım olur.
 
 Aşağıda PyTorch'ta transfer learning iskeleti var. Tarayıcıda çalışmaz, okumalık:
 
@@ -117,6 +129,10 @@ uv pip install torch torchvision
   hintOnFail={`egitilen = bas_param (govde dondu). toplam = govde_param + bas_param; kat = round(toplam / egitilen).`}
   solution={`govde_param = 11_000_000\nbas_param = 5_130\negitilen = bas_param\ntoplam = govde_param + bas_param\nkat = round(toplam / egitilen)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Transfer learning, robotik/endüstriyel görü projelerinin **veri kıtlığı** gerçeğine birebir cevaptır. Bir fabrikada yeni bir parçanın kusur tespitini otomatikleştireceksin ama elinde sadece birkaç yüz etiketli "kusurlu/sağlam" fotoğraf var — sıfırdan bir CNN eğitmek için gereken milyonlarca örnek yok. ImageNet'te eğitilmiş bir ResNet'in gövdesini (kenar/doku/şekil bilgisi) dondurup sadece son katmanı kendi iki sınıfınla (`kusurlu`/`sağlam`) eğitirsin: birkaç saatte, tek bir GPU ile üretim modeli çıkar. **Data augmentation** burada özellikle değerli: parçayı döndürerek/aynalayarak/parlaklığını değiştirerek az sayıda fotoğraftan farklı bant konumlarını ve aydınlatma koşullarını taklit edersin (ama parçanın yönü anlamlıysa, ör. asimetrik bir montaj, aynalamayı kapatırsın). Gömülü dağıtımda ek bir kazanç: dondurulmuş gövde sabit kaldığı için modeli **nicemleyip (quantize)** bir Jetson veya endüstriyel kameraya yüklemek kolaylaşır ve çıkarım gerçek-zamanlı hat hızına yetişir.
+</Callout>
 
 ## 📝 Özet
 - **Transfer learning** = başkasının dev veride eğittiği bilgiyi devralmak; sıfırdan eğitmeye gerek kalmaz.

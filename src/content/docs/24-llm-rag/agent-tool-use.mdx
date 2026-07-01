@@ -29,6 +29,18 @@ import Callout from '../../../components/Callout.astro';
 
 Bu döngüye genelde **ReAct** (Reason + Act, "akıl yürüt + eyleme geç") denir.
 
+### Tek çağrı ile agent döngüsü arasındaki uçurum
+
+Düz tool-use (tek çağrı) ile agent (döngü) arasındaki fark, riskin de kaynağıdır. Tek çağrıda model bir araç önerir, sen çalıştırır sonucu dönersin — **kontrol sende** kalır, her adımı görürsün. Agent'ta model **kendi sonucuna bakıp** bir sonraki adıma karar verir; kontrolü kısmen ona devredersin. Bu güçlüdür (çok adımlı görevi kendi çözer) ama tehlikelidir: yanlış bir gözlem yanlış bir sonraki karara, o da bir sonrakine zincirleme yayılır. Bir adımdaki küçük hata, döngü boyunca **birikir**.
+
+Üç ince nokta:
+
+- **Model aracı çalıştırmaz, sadece "çağır" der:** Function calling'de model yapılandırılmış bir istek (`{"arac": "hava", "arg": "istanbul"}`) döndürür; asıl kodu **senin sistemin** çalıştırır. Bu ayrım güvenliğin temelidir — araya doğrulama/onay koyabileceğin yer burasıdır.
+- **Durum (state) döngüde taşınır:** Agent önceki gözlemleri hatırlamalı ki tekrar aynı aracı boşuna çağırmasın. Bu "hafıza" bağlam penceresine yazılır; uzun görevlerde pencere dolabilir (önceki derslerdeki sınır burada da geçerli).
+- **Döngü kendiliğinden durmaz:** Model "bitti" demezse ya da hedefe varamazsa sonsuza dek araç çağırabilir. Durma koşulu (hedef sağlandı / max adım / zaman aşımı) **senin** koyduğun bir frendir, modelin garantisi değil.
+
+Sık karışan nokta: agent "daha akıllı model" demek değildir; aynı model bir **döngüye + araçlara** konmuş hâlidir. Zekâ değişmez, ona verdiğin **yetki ve otonomi** değişir — ve yetki arttıkça fren ihtiyacı da artar.
+
 <Callout type="ipucu">
 **Neden temel beceri?** 2026'da LLM uygulamalarının çoğu artık tek seferlik metin üretmiyor; **araç kullanan, çok adımlı agentic** sistemler. Tool-use mantığını ve risklerini sezmek, bu yüzden çekirdek bir beklenti haline geldi.
 </Callout>
@@ -98,6 +110,8 @@ for satir in agent_dongusu(plan):
 5. **Frenler koy:** maksimum adım sayısı, zaman aşımı, tehlikeli araçlara onay.
 6. Her adımı **logla** — agent'ın neden o kararı verdiğini sonradan izleyebilmen şart.
 
+Frenleri (5. adım) "sonra eklenecek özellik" değil, **ilk gün konan temel** olarak düşün. Frensiz bir agent'ı üretime çıkarmak, geri vitesi ve freni olmayan bir aracı yola çıkarmak gibidir. En az üç fren birlikte olmalı: **max adım** (sonsuz döngüyü keser), **zaman aşımı** (takılmayı keser) ve **kritik eylemde onay** (geri alınamaz işi durdurur). Loglama (6. adım) da lüks değil zorunluluktur: agent yanlış yaptığında "hangi gözlemle bu karara vardı?" sorusunu ancak adım adım log ile cevaplayabilirsin.
+
 ## ⚙️ Gerçek tool-use (Pro Mod)
 
 Gerçek function calling'de araç şeması modele JSON olarak bildirilir. Bu kod tarayıcıda **çalışmaz**:
@@ -158,6 +172,10 @@ Bu çatılar döngüyü, araç şemalarını ve durumu senin yerine yönetir. Am
   hintOnFail={`Dongu i > max_adim olunca break; her gecerli adimda calisan += 1`}
   solution={`def guvenli_dongu(plan, max_adim):\n    calisan = 0\n    for i, adim in enumerate(plan, 1):\n        if i > max_adim:\n            break\n        calisan += 1\n    return calisan\n\nn = guvenli_dongu([("a", 1), ("b", 2), ("c", 3)], 2)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** ReAct döngüsü (**düşün → eyle → gözlemle → tekrar**), robotikteki klasik **Algıla-Planla-Uygula** (Sense-Plan-Act) çevriminin birebir aynısıdır. Bir depo robotunun "şu rafa git, kutuyu al, paketleme istasyonuna bırak" görevini düşün: agent = üst seviye görev planlayıcı, **araçlar** = alt sistemler (`git(konum)`, `tut()`, `kamera_oku()`, `mesafe_sensoru()`). Model uydurmaz — "şimdi hangi alt sistemi çağırayım?" diye karar verir, sonucu (gözlem: "kutu tutuldu mu?") alır ve bir sonraki adıma geçer. Ama buradaki frenler artık soyut değil, **fiziksel güvenlik** demektir: `max_adim` bir **watchdog timer**'dır (takılan döngüyü keser), zaman aşımı bir **güvenlik kilidi**dir, ve "geri alınamaz eyleme insan onayı" kuralı — dosya silmek yerine burada **robot kolunu hareket ettirmek, motoru sürmek** olur. Frensiz bir yazılım agent'ı para/zaman kaybettirir; frensiz bir **fiziksel** agent insana zarar verebilir, bu yüzden bir **E-stop** (acil durdurma) ve limit anahtarları döngünün dışında, agent'ın asla atlayamayacağı bir katmanda durmalıdır. "İnsan döngüde" (human-in-the-loop) ilkesi, güvenlik-kritik robotikte bir tercih değil, bir tasarım zorunluluğudur.
+</Callout>
 
 ## 📝 Özet
 - **Tool-use:** modele araç listesi verirsin, model uydurmak yerine "şu aracı çağır" der; kodun çalıştırıp sonucu geri verir

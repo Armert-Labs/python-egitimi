@@ -27,6 +27,17 @@ Düz LLM çıktısı **serbest metindir** — insana güzel, programa zordur. Ç
 
 **Pydantic** (Python doğrulama kütüphanesi): Beklenen yapıyı bir sınıf olarak tanımlarsın; gelen veriyi bu sınıfa sokunca alan/tip kontrolü **otomatik** yapılır, hatalıysa anlamlı hata verir.
 
+### "İstemek" ile "zorlamak" arasındaki fark
+
+Prompta "JSON ver" yazmak bir **ricadır** — model çoğu zaman uyar ama garanti yoktur; başına "Tabii, işte:" ekleyebilir, bir alanı unutabilir, tipi karıştırabilir. Modelin **native structured-output** özelliği ise bir **zorlamadır**: üretim sırasında token seçimini şemaya uymayacak şekilde **kısıtlar**, böylece çıktı yapısal olarak geçerli çıkmak *zorundadır*. İkisi arasındaki fark, "lütfen formu doğru doldur" demek ile "form dışına yazmayı fiziksel olarak imkânsız kılan bir kağıt vermek" arasındaki farktır. Üretimde mümkünse ikincisini kullan.
+
+Ama zorlama bile **anlamsal doğruluğu** garanti etmez, bu iki savunmayı ayır:
+
+- **Yapısal geçerlilik:** JSON ayrıştırılabiliyor mu, alanlar var mı, tipler doğru mu? (Şema + Pydantic bunu çözer.)
+- **Anlamsal geçerlilik:** `yas: -5` tip olarak `int`'tir ve şemadan geçer, ama **anlamsızdır**. İş kuralları (aralık, izinli değerler) ayrı bir doğrulama katmanı ister — Pydantic'te bu validator'larla yapılır.
+
+Sık karışan nokta: "Model JSON döndürdüyse doğrudur" yanlıştır. Geçerli JSON, **doğru veri** demek değildir; yapı doğru olabilir ama içerik uydurma/hatalı olabilir. Yapı doğrulaması ilk kapıdır, tek kapı değil.
+
 <Callout type="ipucu">
 **Neden zorunlu?** LLM çıktısı bir bileşene (DB, API, başka fonksiyon) bağlanacaksa, "modelin bugün nasıl yazdığına" güvenemezsin. **Şema + doğrulama**, LLM'in olasılıksal çıktısı ile sistemin katı beklentisi arasındaki **güvenlik kapısıdır**. Bu olmadan üretim sistemi kırılgan olur.
 </Callout>
@@ -92,6 +103,8 @@ Model bazen JSON'un başına "Tabii! İşte..." gibi laf ekler ve ayrıştırma 
 5. Geçmezse: ya **yeniden iste** (modele hatayı söyleyip düzelttir) ya **reddet** — asla körlemesine kullanma.
 6. Doğrulanmış veriyi ancak bundan sonra DB/API/fonksiyona **güvenle bağla**.
 
+5. adımdaki "yeniden iste" stratejisi güçlüdür ama **frenli** olmalı: modele hatayı geri verip düzeltmesini istemek genelde işe yarar, ancak sonsuz döngüye girmemek için deneme sayısını sınırla (örn. en fazla 2-3 deneme), sonra kesin reddet. Ayrıca doğrulama katmanı **sınırda** (boundary) durmalı: çıktı sisteme girmeden hemen orada doğrula; içeri aldıktan sonra "nasılsa doğrudur" varsaymak, hatanın sistemin derinine sızmasına yol açar.
+
 ## ⚙️ Gerçek şema zorlama (Pro Mod)
 
 Üretimde Pydantic + modelin native structured-output özelliği kullanılır. Bu kod tarayıcıda **çalışmaz** (`pydantic`/API gerekir):
@@ -146,6 +159,10 @@ uv pip install pydantic openai
   hintOnFail={`Dongu icinde: if not isinstance(veri[alan], tip): return False`}
   solution={`def dogrula(veri, sema):\n    for alan, tip in sema.items():\n        if alan not in veri:\n            return False\n        if not isinstance(veri[alan], tip):\n            return False\n    return True\n\nok = dogrula({"ad": "Ada", "yas": 30}, {"ad": str, "yas": int})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Şema zorlama ve doğrulama, **seri protokol tasarımının** (UART/CAN) tam ruhudur. İki mikrodenetleyici arasında haberleşirken serbest, biçimsiz bir bayt akışı gönderemezsin — alıcı onu güvenle ayrıştıramaz. Bunun yerine katı bir **çerçeve** (frame) tanımlarsın: `[başlangıç baytı][uzunluk][komut][veri...][checksum]`. Alıcı her paketi bu şemaya göre doğrular: başlangıç baytı doğru mu, uzunluk tutuyor mu, **checksum** geçiyor mu? Geçmezse paketi **atar** — tıpkı şemadan geçmeyen JSON'u içeri almaman gibi. Bir LLM'in serbest metin çıktısı, işte bu çerçevesiz bayt akışıdır; onu bir aktüatör komutuna çevirmeden önce mutlaka bir şemaya oturtup doğrulaman gerekir. Ve "yapısal geçerli ≠ anlamsal geçerli" ayrımı burada hayatidir: bir komut paketi checksum'dan geçebilir ama `motor_hız: 5000 rpm` fiziksel sınırın üstündeyse yine reddedilmeli/clamp'lenmelidir. Native structured-output'un "token'ı şemaya zorlaması", donanımdaki "yalnızca geçerli çerçeveleri kabul eden durum makinesi" (parser state machine) ile aynı mühendislik refleksidir: kaynağa güvenme, girişi kapıda doğrula.
+</Callout>
 
 ## 📝 Özet
 - LLM çıktısını sisteme bağlamak için **serbest metin değil, yapılandırılmış** (JSON/şema) çıktı gerekir

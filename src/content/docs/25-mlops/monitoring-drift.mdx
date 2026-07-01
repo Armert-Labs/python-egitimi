@@ -33,6 +33,12 @@ Model üretimde çalışırken iki şeyi izleriz:
   - 0.1 ≤ PSI &lt; 0.2 → **hafif** kayma (izle)
   - PSI ≥ 0.2 → **belirgin** kayma (modeli gözden geçir)
 
+**İki farklı kayma türü — veri kayması vs kavram kayması.** *Data drift* (veri/kovaryat kayması), **girdinin** dağılımı değişince olur: müşteri profili değişti, yeni bir sensör takıldı. *Concept drift* (kavram kayması) ise girdi ile çıktı arasındaki **ilişki** değişince olur: aynı girdi artık farklı sonuç veriyor (örn. bir dolandırıcılık deseni evrimleşti). PSI/KS **girdi** dağılımındaki kaymayı ölçer; bu ucuzdur çünkü gerçek etiketi beklemez. Ama tek başına yeterli değildir: bazen girdi hiç kaymadan ilişki bozulabilir — o zaman ancak gerçek sonuçlar gelince performans düşüşünden anlarsın.
+
+**Neden drift "sessiz" bir tehlikedir?** Model, kaymış veriye de bir tahmin döndürür — hata fırlatmaz, çökmez. Ekran yeşil kalır, ama tahminler yavaşça yanlışlaşır. Klasik yazılımda bir hata görünür bir istisna verir; ML'de bozulma **çıktının kalitesinde** saklıdır. Bu yüzden drift'i ancak **ölçerek** görebilirsin; "servis ayakta, demek ki iyi" yanılgısı buradan doğar.
+
+**Kenar durum — her kayma zararlı değildir.** Bir feature kayabilir ama model o feature'a pek dayanmıyorsa performans hiç düşmeyebilir. Tersine, mevsimsel/beklenen bir kayma (yaz-kış geçişi) alarm gibi görünüp aslında normaldir. Bu yüzden ham drift skorunu, mümkünse **gerçek performans** düşüşüyle birlikte yorumlarsın: drift bir **erken uyarıdır**, kesin hüküm değil. Referans penceresini de akıllıca seç — çok kısa referans gürültüyü, çok uzun referans mevsimselliği drift sanır.
+
 ## ▶️ Canlı Örnek — KS Testi ile Kayma
 
 İki örneklem üretelim: biri "eğitim zamanı" (referans), diğeri "üretim" (yeni gelen veri). Üretim verisini bilerek kaydırıp KS'in bunu yakalayıp yakalamadığına bakalım.
@@ -65,6 +71,8 @@ KS istatistiği kaymış veride çok daha büyük, p-değeri ise çok küçük (
 3. `uretim_kaymis` → ortalaması 60'a kaymış; üretimde dünyanın değiştiği durum.
 4. `ks_2samp(a, b)` → iki örneklemi karşılaştırır; **istatistik** (fark büyüklüğü) ve **p-değeri** döndürür.
 5. Küçük p-değeri (örn. &lt; 0.05) → "dağılımlar aynı değil" → **drift var** demektir.
+
+**KS ile PSI ne zaman hangisi?** KS testi bir **hipotez testidir**: p-değeri verir, "iki dağılım aynı" varsayımını çürütüp çürütmediğini söyler. Çok örnekle KS aşırı hassaslaşır — anlamsız küçük farkları bile "istatistiksel olarak anlamlı" bulur, sürekli alarm verir. PSI ise bir **etki büyüklüğüdür**: p-değeri değil, kaymanın **ne kadar büyük** olduğunu tek sayıyla söyler ve pratik eşiklerle (0.1 / 0.2) yorumlanır. Bu yüzden üretim panolarında genelde PSI tercih edilir: "anlamlı mı" değil, "**ne kadar** ve **eyleme geçmeli miyim**" sorusuna daha doğrudan cevap verir.
 
 Şimdi PSI'yı elle hesaplayalım — kovalara bölüp oran değişimlerini toplama mantığını görmek için:
 
@@ -116,6 +124,10 @@ print("PSI (kaymis):", round(psi(referans, kaymis), 4))`} />
   hintOnFail={`ks_ist, p_deger = ks_2samp(referans, uretim); kayma_var = p_deger < 0.05`}
   solution={`import numpy as np\nfrom scipy.stats import ks_2samp\n\nrng = np.random.default_rng(1)\nreferans = rng.normal(0, 1, 300)\nuretim   = rng.normal(2, 1, 300)\n\nks_ist, p_deger = ks_2samp(referans, uretim)\nkayma_var = p_deger < 0.05`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Drift'in en somut mekatronik karşılığı **sensör kayması ve mekanik aşınmadır**. Bir termokupl veya IMU zamanla ofset biriktirir; bir rulman aşındıkça ürettiği titreşim spektrumu değişir. Kalibrasyon anında kaydettiğin sensör dağılımını **referans** alıp, sahadaki canlı ölçümlerin dağılımını PSI/KS ile ona karşı izlersin: PSI sessizce 0.2'yi aşıyorsa bu ya sensörün yeniden kalibrasyon istediğinin ya da rulmanın bozulmaya başladığının **erken habercisidir** — arıza tam oturmadan haber verir. Tıpkı modelin sessizce yanlışlaşması gibi, kaymış bir sensör de hata bayrağı kaldırmaz; makul ama **yanlış** değerler üretmeye devam eder. Bu yüzden kestirimci bakımda "sensör dağılımı referanstan uzaklaştı mı?" sorusu, model izlemedeki drift ölçümüyle birebir aynı matematiktir.
+</Callout>
 
 ## 📝 Özet
 - Model üretime çıkınca iş bitmez: **izleme** (monitoring) şarttır

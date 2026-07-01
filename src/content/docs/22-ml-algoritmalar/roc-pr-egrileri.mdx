@@ -30,6 +30,10 @@ Dengesiz veride (bir sınıf çok az) neden **accuracy'nin** (doğruluk) yanılt
 - **ROC eğrisi** (Receiver Operating Characteristic): TPR (doğru yakalama oranı) ile FPR (yanlış alarm oranı) arasındaki dengeyi çizer. **ROC-AUC** = bu eğrinin altındaki alan; 1 mükemmel, 0.5 rastgele.
 - **PR eğrisi** (Precision-Recall): Precision (yakaladıklarımın ne kadarı gerçek?) ile Recall (gerçeklerin ne kadarını yakaladım?) dengesi. **PR-AUC** = altındaki alan.
 
+Neden ikisi ayrışır? İki eğri **farklı ekseni** izler. ROC'un yatay ekseni FPR = FP/(FP+TN)'dir; paydasında **TN vardır**. Dengesiz veride negatifler devasa olduğundan (`TN` çok büyük) birkaç yüz yanlış alarm bile FPR'yi neredeyse hiç kıpırdatmaz — yani ROC eğrisi çok sayıda FP'yi **görmezden gelir** ve iyimser görünür. PR eğrisinin ekseni ise precision = TP/(TP+FP)'dir; paydasında **TN yoktur**, sadece pozitif tahminler var. Bu yüzden PR-AUC, yanlış alarmların bedelini doğrudan hisseder ve nadir pozitif problemde gerçeği söyler.
+
+Bir de **taban çizgisi** farkı vardır: rastgele bir sınıflandırıcının ROC-AUC'si her zaman 0.5'tir (sabit), ama rastgele bir modelin PR-AUC'si **pozitif sınıf oranına eşittir** (örn. %5 pozitifte 0.05). Yani PR-AUC = 0.30 kulağa düşük gelir ama taban 0.05 ise aslında 6 kat iyidir — PR-AUC'yi her zaman pozitif oranıyla kıyaslayarak oku.
+
 **Ne zaman hangisi?**
 - Sınıflar dengeliyse → **ROC-AUC** iyi bir genel ölçüdür.
 - Pozitif sınıf **çok az** ve **önemliyse** (dolandırıcılık, hastalık) → **PR-AUC** daha dürüsttür. Çünkü ROC-AUC, çok sayıda TN yüzünden dengesiz veride **iyimser** görünebilir.
@@ -90,6 +94,8 @@ Aynı confusion matrix, farklı maliyetlerle **farklı kararlar** doğurur. Seni
 3. `predict_proba(...)[:, 1]` → pozitif sınıf olasılıkları (AUC bunları ister, sınıf değil).
 4. `roc_auc_score` vs `average_precision_score` (PR-AUC) → dengesizde **PR-AUC** daha dürüst.
 5. `confusion_matrix(...).ravel()` → `tn, fp, fn, tp`; her hataya **TL** ata, toplamı minimize et.
+6. **PR-AUC'yi tabana göre oku:** rastgele modelin PR-AUC'si = pozitif oranı; 0.30 mutlak düşük ama taban 0.05 ise 6 kat iyidir.
+7. **AUC eşikten bağımsızdır:** ROC/PR-AUC tüm eşiklerin ortalama kalitesidir; üretimde tek bir eşik seçersin, o yüzden AUC yüksek olsa bile **maliyet-optimal eşiği** ayrıca hesapla.
 
 ## ⚠️ Sık Hatalar
 
@@ -113,6 +119,10 @@ Aynı confusion matrix, farklı maliyetlerle **farklı kararlar** doğurur. Seni
   hintOnFail={`olasilik = model.predict_proba(Xte)[:, 1]; auc = roc_auc_score(yte, olasilik)`}
   solution={`from sklearn.datasets import make_classification\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.metrics import roc_auc_score\n\nX, y = make_classification(n_samples=2000, weights=[0.9, 0.1], n_informative=5, random_state=0)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = LogisticRegression(max_iter=500).fit(Xtr, ytr)\nolasilik = model.predict_proba(Xte)[:, 1]\nauc = roc_auc_score(yte, olasilik)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Kestirimci bakımda rulman arızası **son derece nadirdir** — binlerce sağlıklı çalışma penceresine karşılık belki birkaç arıza imzası. Bu tam bir accuracy paradoksu zeminidir: "hep sağlam" diyen model %99.5 accuracy alır ama tek bir arızayı yakalamaz, plansız duruş kaçınılmaz olur. Burada **ROC-AUC bile aldatıcı** olabilir çünkü devasa TN (sağlıklı pencere) sayısı FPR'yi bastırır ve model iyi görünür; oysa asıl önemli olan **PR-AUC**'dir — nadir arızayı yakalarken ne kadar yanlış alarm ürettiğini dürüstçe söyler. Son adım ise metriği **paraya çevirmektir**: bir FN (kaçan arıza) = plansız duruş + hasar, örneğin 50.000 TL; bir FP (boş alarm) = planlı bakım kontrolü, örneğin 500 TL. Bu maliyet matrisiyle karar eşiğini toplam beklenen maliyeti en aza indirecek şekilde ayarlarsın — mühendislik kararını "doğruluk" değil, hattın **TL cinsinden** çalışma sürekliliği yönetir.
+</Callout>
 
 ## 📝 Özet
 - **Accuracy paradoksu:** dengesiz veride yüksek accuracy yanıltır

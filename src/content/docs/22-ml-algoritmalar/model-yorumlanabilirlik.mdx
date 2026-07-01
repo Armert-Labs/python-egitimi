@@ -22,6 +22,10 @@ Karmaşık modeller (Random Forest, boosting) **kara kutudur**: doğru tahmin ed
 
 **Permutation importance:** Bir özelliğin değerlerini **rastgele karıştırırsın** (sütunu shuffle). Eğer model skoru **çok düşerse** o özellik önemliydi; az düşerse önemsizdi. Modelden bağımsız (model-agnostik), basit ve güvenilir. **Global** bir ölçüdür: "genel olarak hangi özellik önemli?"
 
+Neden karıştırma işe yarar? Bir sütunu karıştırınca o özellik ile hedef arasındaki **bağı koparırsın** ama sütunun kendi dağılımını (değer aralığını) bozmazsın. Model o özelliğe gerçekten güveniyorduysa bağ koptuğunda tahmini çöker; güvenmiyorduysa hiçbir şey değişmez. Modeli **yeniden eğitmediğin** için hızlıdır — sadece aynı eğitilmiş modelle tahmini tekrarlarsın. `n_repeats` kaç kez karıştırılacağını belirler; ortalama önemi ve **sapmasını** verir, sapma büyükse o önem tahminine az güven.
+
+Kritik kör nokta — **ilişkili özellikler:** İki özellik birbiriyle güçlü ilişkiliyse (örn. aynı bilgiyi taşıyan iki sensör), birini karıştırsan bile model diğerinden bilgiyi bulur, dolayısıyla **ikisi de "önemsiz" görünür** — oysa bilgi ikisinde de vardır. Bu yüzden düşük permutation önemi "bu özellik gereksiz" demek **değildir**; "bu özelliği tek başına atarsam model başka yerden telafi eder" demektir.
+
 **SHAP** (SHapley Additive exPlanations): Oyun teorisinden gelen **Shapley değeri** fikrine dayanır. Bir tahmini, özelliklerin **katkılarına** adilce böler: `tahmin = taban değer + her özelliğin katkısı`. İki düzeyde çalışır:
 - **Local (yerel):** "**Bu tek** tahminde hangi özellik ne kadar itti/çekti?"
 - **Global:** Tüm yerel açıklamaları toplayıp genel önem çıkarır.
@@ -78,6 +82,8 @@ Yerleşik `feature_importances_` hızlıdır ama yanlı olabilir (çok kategoril
 3. `importances_mean` → ortalama önem; `np.argsort(...)[::-1]` ile büyükten küçüğe sırala.
 4. Yüksek değer = model o özelliğe çok güveniyor.
 5. `feature_importances_` (yerleşik) ile karşılaştır — tutarlıysa güven artar.
+6. `importances_std`'e de bak: bir özelliğin önem ortalaması yüksek ama sapması da çok büyükse, o "önem" tek bir karıştırmanın şansı olabilir — güvenmeden önce `n_repeats`'i artır.
+7. İlişkili özellik şüphesi varsa (iki sensör aynı büyüklüğü ölçüyorsa), ikisini **birlikte** karıştıran grup-permutation ya da SHAP ile çapraz kontrol et; tek tek düşük önem yanıltıcı olabilir.
 
 ## ⚠️ Sık Hatalar
 
@@ -101,6 +107,10 @@ Yerleşik `feature_importances_` hızlıdır ama yanlı olabilir (çok kategoril
   hintOnFail={`sonuc = permutation_importance(model, Xte, yte, n_repeats=10, random_state=0, n_jobs=1); en_onemli = int(np.argmax(sonuc.importances_mean))`}
   solution={`import numpy as np\nfrom sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.inspection import permutation_importance\n\nX, y = load_breast_cancer(return_X_y=True)\nXtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0).fit(Xtr, ytr)\nsonuc = permutation_importance(model, Xte, yte, n_repeats=10, random_state=0, n_jobs=1)\nen_onemli = int(np.argmax(sonuc.importances_mean))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir arıza-tespit modelinde onlarca sensör kanalın var: IMU'nun üç ivme + üç jiroskop ekseni, motor akımının farklı harmonikleri, birden çok sıcaklık noktası. **Permutation importance** sana "model gerçekte hangi kanala bakarak karar veriyor?" der ve bu doğrudan bir **donanım kararına** dönüşür: model neredeyse tamamen X ekseni ivmesine ve 2. akım harmoniğine güveniyorsa, pahalı ama az kullanılan sensörleri bir sonraki kart revizyonunda **çıkararak maliyet ve BOM'u düşürebilirsin**. Tersine, güvenlik-kritik bir kanalın önemi beklenmedik biçimde düşük çıkıyorsa, bu bir montaj/kablolama hatasının veya sensör arızasının erken uyarısı olabilir. Ama az önceki kör noktayı unutma: robotik kurulumlarda sensörler sık sık **birbiriyle ilişkilidir** (aynı titreşimi iki eksen birden görür); tek bir eksenin "önemsiz" görünmesi onu güvenle atabileceğin anlamına gelmez — çünkü model bilgiyi ilişkili komşusundan telafi ediyor olabilir. Karar vermeden önce grup-permutation ile doğrula.
+</Callout>
 
 ## 📝 Özet
 - **Yorumlanabilirlik** = kara kutuyu açıp "neden bu tahmin?" sorusuna cevap

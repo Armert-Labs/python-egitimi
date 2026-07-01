@@ -30,6 +30,10 @@ Tek bir karar ağacı (decision tree) kolayca **aşırı öğrenir** (overfittin
 - Ağaçlar **sırayla** kurulur; her yeni ağaç **öncekilerin hatasını** (residual) düzeltmeye odaklanır.
 - Amaç: **bias'ı** (sistematik hatayı) düşürmek. Genelde Random Forest'tan daha yüksek doğruluk verir ama **ayar (tuning) gerektirir** ve aşırı öğrenmeye daha yatkındır.
 
+Neden ikisi zıt hataları hedefler? Bunu bir önceki bias-variance dersiyle bağla: **bagging** birçok **derin, düşük-bias ama yüksek-variance** ağacın ortalamasını alır; ortalama, bağımsız hataları söndürdüğü için **variance** düşer, bias aynı kalır. **Boosting** ise tam tersini yapar: her biri tek başına zayıf (yüksek-bias, sığ) ağaçları üst üste koyar; her yeni ağaç kalan hatayı biraz daha kapattığı için topluluğun **bias**'ı adım adım düşer. Bu yüzden RF'e "ağaç eklemek" güvenlidir (sadece variance'ı biraz daha düşürür, doygunluğa ulaşır), ama boosting'e ağaç eklemek modeli giderek **daha karmaşık** yapar ve bir noktadan sonra gürültüyü de öğrenmeye başlar.
+
+Boosting'te `learning_rate` ile `n_estimators` **birlikte** düşünülür: `learning_rate` her ağacın katkısını küçülten bir "adım boyu"dur. Küçük adım + çok ağaç, büyük adım + az ağaçtan neredeyse her zaman daha iyi genelleşir (yavaş ama sağlam iner). Ezber kuralı: `learning_rate`'i küçült, `n_estimators`'ı **erken durdurma** ile belirlet.
+
 **Temel hiperparametreler:**
 | Parametre | Anlamı | Etkisi |
 | --- | --- | --- |
@@ -80,6 +84,9 @@ for lr in [0.01, 0.1, 0.5, 1.0]:
 3. `GradientBoostingClassifier()` → sıralı ağaçlar, her biri öncekinin hatasını düzeltir → **boosting**.
 4. `learning_rate` küçük + `n_estimators` büyük → boosting'te en kararlı reçete.
 5. Hepsini `cross_val_score(..., n_jobs=1)` ile adil kıyasla.
+6. **Özellik önemi bedava gelir:** her iki ailede de `.feature_importances_` vardır; hangi sensör/kolonun kararı sürüklediğini görebilirsin (ama ağaç tabanlı önem çok-kategorili özellikleri abartır — permutation importance ile çapraz kontrol et).
+7. **Ölçekleme gerektirmez:** ağaç tabanlı modeller eşik (`> değer`) ile böldüğü için özellik ölçeğine kayıtsızdır — SVM/lineerin aksine `StandardScaler` şart değildir. Bu, ham sensör ölçeklerini karıştıran tablosal veride büyük kolaylıktır.
+8. **Kararlılığı da izle:** `cross_val_score` çıktısının `.std()`'ine bak; boosting yüksek doğruluk ama yüksek sapma veriyorsa ayar (learning_rate↓) gerekir.
 
 ## ⚠️ Sık Hatalar
 
@@ -103,6 +110,10 @@ for lr in [0.01, 0.1, 0.5, 1.0]:
   hintOnFail={`model = RandomForestClassifier(n_estimators=100, random_state=0); dogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
   solution={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import cross_val_score\n\nX, y = load_breast_cancer(return_X_y=True)\nmodel = RandomForestClassifier(n_estimators=100, random_state=0)\ndogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Kestirimci bakımda (predictive maintenance) bir motorun arızaya gidip gitmediğini, titreşim RMS'i, akım harmonikleri, sarım sıcaklığı, çalışma saati gibi **onlarca tablosal özellikten** sınıflandırırsın — ve bu tam da ensemble ağaçların derin öğrenmeyi hâlâ yendiği alandır. **Random Forest** burada özellikle değerlidir çünkü sensör gürültüsüne ve aykırı okumalara **gürbüzdür** (birçok bağımsız ağacın oyu tek bir bozuk okumayı yutar) ve farklı birimlerdeki ham sensör değerlerini **ölçeklemeden** kabul eder. **Gradient Boosting** ise erken evre arızanın bıraktığı **ince imzayı** (örn. belirli bir harmonikte küçük artış) yakalamakta daha keskindir, ama fabrika ortamındaki gürültülü etikete kolayca ezber yapabileceğinden `learning_rate`'i düşük tutup `n_estimators`'ı erken durdurmayla sınırlaman gerekir. `feature_importances_` bonusu da bir mühendislik kararına dönüşür: model neredeyse hiç kullanmadığı bir sensörü işaret ediyorsa, o sensörü bir sonraki donanım revizyonunda **maliyet düşürmek için çıkarmayı** tartışabilirsin.
+</Callout>
 
 ## 📝 Özet
 - **Ensemble** = birçok zayıf modeli birleştir → tek modelden güçlü

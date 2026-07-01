@@ -18,7 +18,12 @@ Bir modelin **hiperparametrelerini** (eğitimden önce sen belirlersin; örn. `m
 </Callout>
 
 ## 📖 Kavram
-**Hiperparametre vs parametre:** Parametreleri model **kendi öğrenir** (katsayılar). Hiperparametreleri **sen** seçersin, eğitimden önce. Yanlış hiperparametre = zayıf model.
+**Hiperparametre vs parametre:** Parametreleri model **kendi öğrenir** (katsayılar). Hiperparametreleri **sen** seçersin, eğitimden önce. Yanlış hiperparametre = zayıf model. Kabaca: parametreler `fit` sırasında veriden çıkar; hiperparametreler `fit`'in **nasıl** çalışacağını belirleyen kadranlardır (`max_depth`, `C`, `learning_rate`, `n_neighbors`...).
+
+Arama uzayını doğru kurmak, arama yönteminden daha önemlidir:
+- **Ölçek seçimi:** `C`, `alpha`, `learning_rate` gibi parametreler doğal olarak **logaritmik** ölçekte yaşar — `[0.001, 0.01, 0.1, 1, 10]` gibi çarpımsal adımlar, `[1, 2, 3, 4]` gibi eşit adımlardan çok daha bilgilidir. RandomizedSearch'te bunun için `loguniform(1e-3, 1e3)` kullanılır.
+- **Etkileşimler:** Parametreler bağımsız değildir; boosting'te `learning_rate` ile `n_estimators` **birlikte** aranmalı (birini sabitleyip diğerini aramak yanıltır). Grid bu etkileşimi kapsar ama kombinasyon patlamasıyla, random daha az denemeyle geniş uzayı tarar.
+- **Doğru `scoring`:** Varsayılan skor (accuracy) dengesiz veride yanıltır; aramayı `scoring="roc_auc"` ya da `"f1"` gibi işe uygun metrikle yönlendir — yoksa "en iyi" parametreyi yanlış hedefe göre seçersin.
 
 Arama yöntemleri:
 - **GridSearchCV:** Verdiğin tüm değer kombinasyonlarını **kapsamlı** dener. Garantili ama kombinasyon sayısı patlar (3 parametre × 5 değer = 125 deneme).
@@ -29,6 +34,8 @@ Arama yöntemleri:
 - **Dış** döngü: gerçek başarıyı ölçer.
 - **İç** döngü: her dış kıvrımda hiperparametreyi seçer.
 Böylece "ayarı seçtiğin veri" ile "başarıyı ölçtüğün veri" **ayrı** kalır.
+
+Neden `best_score_` yalan söyler? Çünkü onlarca kombinasyon denerken, bir kısmı sırf **şansa** o veri bölmesine iyi uyar; en yükseğini seçtiğinde bu şansı da "başarı" sanırsın. Ne kadar çok kombinasyon denersen bu şişme o kadar büyür — yani daha kapsamlı arama, `best_score_`'u daha da **iyimser** yapar. Nested CV, seçimi gören iç döngüyü, ölçümü yapan dış döngüden ayırarak bu şişmeyi keser. Pratik kestirme: nested CV pahalıysa, **en baştan** ayrılmış ve arama boyunca **hiç dokunulmamış** bir test seti (holdout) tutmak da dürüst bir tahmin verir — yeter ki o sete arama sırasında bakma.
 
 ## ▶️ Canlı Örnek — GridSearchCV vs RandomizedSearchCV
 
@@ -78,6 +85,8 @@ print("Dürüst ortalama basari    :", round(dis_skorlar.mean(), 4))`} />
 3. `.best_params_` ve `.best_score_` → en iyi ayar ve iç CV skoru.
 4. **Nested CV:** `cross_val_score(GridSearchCV(...), X, y, cv=5)` → iç seçim + dış dürüst ölçüm.
 5. Tarayıcıda hepsinde `n_jobs=1` (paralellik yok).
+6. **Bütçe planla:** grid'in deneme sayısı = değerlerin çarpımı × `cv`. `{"C": 5 değer, "gamma": 4 değer}` × `cv=5` = 100 fit; nested'de bir de dış `cv` ile çarpılır. Uzay büyükse önce `RandomizedSearchCV(n_iter=...)` ile keşfet, sonra umut veren dar bölgede grid ile inceye in.
+7. **Kazananı yeniden eğit:** `GridSearchCV` varsayılan `refit=True` ile en iyi parametreyle tüm veriye tekrar oturur; nihai modelin `grid.best_estimator_`'dır, doğrudan `predict` edebilirsin.
 
 ## ⚠️ Sık Hatalar
 
@@ -101,6 +110,10 @@ print("Dürüst ortalama basari    :", round(dis_skorlar.mean(), 4))`} />
   hintOnFail={`grid = GridSearchCV(SVC(), izgara, cv=5, n_jobs=1); grid.fit(X, y)`}
   solution={`from sklearn.datasets import load_breast_cancer\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import GridSearchCV\n\nX, y = load_breast_cancer(return_X_y=True)\nizgara = {"C": [0.1, 1, 10]}\ngrid = GridSearchCV(SVC(), izgara, cv=5, n_jobs=1)\ngrid.fit(X, y)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir bileklik/IMU'dan gelen ivme ve jiroskop verisiyle hareket (jest) tanıyan bir sınıflandırıcının `C`, `gamma`, pencere boyu gibi hiperparametrelerini aradığını düşün. Buradaki asıl tehlike laboratuvarda değil, **sahaya çıkışta** belirir: birkaç yüz kombinasyon deneyip en yükseğini seçtiğinde `best_score_` çoğu zaman şişkindir — o parametre, elindeki birkaç deneğin hareket alışkanlığına şans eseri iyi uymuştur. Bunu yöneticiye "sistem %98 doğru" diye raporlarsan, gerçek kullanıcıda düşen doğruluk seni utandırır. **Nested CV** (ya da hiç dokunulmamış bir holdout denek grubu), "parametreyi seçtiğin denekler" ile "başarıyı ölçtüğün denekler"i ayırarak gömülü ürünün gerçekte teslim edeceği doğruluğu verir. Bir de fiziksel kısıt: gömülü hedefte `RandomizedSearchCV`, tüm gridi denemekten çok daha az hesapla iyi bir bölgeye ulaşır — sınırlı geliştirme kartında model turlamak pahalı olduğunda bu bütçe farkı belirleyicidir.
+</Callout>
 
 ## 📝 Özet
 - **Hiperparametre** = sen seçersin (eğitimden önce); **parametre** = model öğrenir

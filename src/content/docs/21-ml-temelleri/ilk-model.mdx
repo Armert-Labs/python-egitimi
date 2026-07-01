@@ -25,9 +25,17 @@ import Callout from '../../../components/Callout.astro';
 
 İlk modelimiz **K-En Yakın Komşu** (K-Nearest Neighbors, `KNeighborsClassifier`) olacak. Sezgisi çok basit: yeni bir örneğin etiketini, ona **en yakın komşularına** bakarak tahmin eder ("benzerleri neyse o").
 
+KNN'in çalışma biçimini biraz açalım, çünkü sezgisi diğer modelleri de anlamana yardım eder. KNN aslında eğitim aşamasında pek bir şey "öğrenmez" — `fit` sadece tüm eğitim örneklerini **hafızaya alır** (bu yüzden ona "tembel öğrenici", lazy learner denir). Asıl iş `predict` anında olur: yeni nokta gelince, ona en yakın `k` komşuyu bulur ve **çoğunluk oyuyla** (majority vote) etiketi belirler. `n_neighbors` (k) buradaki tek kritik ayardır:
+
+- **k çok küçükse** (örn. 1): model tek bir komşuya bakar, gürültüye ve aykırı noktalara aşırı duyarlı olur → **overfit** (dişli, çentikli sınırlar).
+- **k çok büyükse**: model her şeyi çoğunluk sınıfına doğru yumuşatır, ince ayrımları kaçırır → **underfit**.
+- İyi k genelde **tek sayı** seçilir (ikili sınıfta oy eşitliğini önlemek için) ve doğrulama ile ayarlanır.
+
+KNN mesafe hesapladığı için **ölçeklemeye çok duyarlıdır** (bir önceki ders); gerçek projede KNN'i neredeyse her zaman bir `StandardScaler` ile birlikte kullanırız.
+
 Veri olarak `load_iris` kullanacağız: 150 çiçek, 4 özellik (yaprak ölçüleri), 3 tür etiket. ML dünyasının "merhaba dünya"sı.
 
-**Doğruluk** (accuracy): Doğru tahmin edilen örneklerin oranı. `accuracy_score(gercek, tahmin)` ile ölçülür; 1.0 = hepsi doğru.
+**Doğruluk** (accuracy): Doğru tahmin edilen örneklerin oranı. `accuracy_score(gercek, tahmin)` ile ölçülür; 1.0 = hepsi doğru. Accuracy sezgisel ama dengesiz veride yanıltıcıdır (ileride baseline dersinde göreceğiz); iris dengeli olduğu için burada güvenle kullanıyoruz.
 
 ## ▶️ Canlı Örnek
 
@@ -62,6 +70,8 @@ print("Dogruluk :", accuracy_score(y_test, tahminler))`} />
 5. **Tahmin:** `model.predict(X_test)` → görmediği veriye tahmin verir.
 6. **Ölç:** `accuracy_score(y_test, tahminler)` → tahminleri gerçek etiketlerle kıyaslar.
 
+Bu altı adımın en güçlü yanı **taşınabilir** olmasıdır: `KNeighborsClassifier` yerine `LogisticRegression`, `DecisionTreeClassifier` veya `RandomForestClassifier` yazsan, geri kalan her satır aynı kalır. `scikit-learn` bilinçli olarak tüm modellere aynı `fit`/`predict` arayüzünü verir; bu yüzden bir modeli öğrenmek yüzlercesinin kapısını açar. Model karşılaştırması pratikte tam olarak budur: aynı bölme ve aynı metrikle sadece model satırını değiştirip skorları yan yana koymak.
+
 <Callout type="ipucu">
 `fit` her zaman **iki** argüman alır (`X` ve `y`), `predict` her zaman **tek** argüman alır (sadece `X`). Çünkü tahmin sırasında doğru cevabı bilmemen normaldir — onu model söyleyecek.
 </Callout>
@@ -88,6 +98,10 @@ print("Dogruluk :", accuracy_score(y_test, tahminler))`} />
   hintOnFail={`model = KNeighborsClassifier(n_neighbors=1, n_jobs=1); model.fit(X_train, y_train); tahmin = model.predict(X_test); skor = accuracy_score(y_test, tahmin)`}
   solution={`from sklearn.datasets import load_iris\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.metrics import accuracy_score\n\nX, y = load_iris(return_X_y=True)\nX_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=0)\nmodel = KNeighborsClassifier(n_neighbors=1, n_jobs=1)\nmodel.fit(X_train, y_train)\ntahmin = model.predict(X_test)\nskor = accuracy_score(y_test, tahmin)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** KNN'in "yeni örneği en yakın komşularına benzet" mantığı, IMU/ivmeölçer verisinden **hareket tanıma** (gesture / activity recognition) için doğrudan kullanılır. Bir bileklik veya el aletindeki ivmeölçerden gelen kısa pencereler için özellik çıkarırsın (ortalama, tepe, frekans); `fit` ile etiketli hareket örneklerini ("yürüme", "sallama", "durağan") hafızaya alırsın; canlı okumada gelen yeni pencereyi `predict` ile en yakın komşularına bakarak sınıflarsın. Buradaki iş bölümü mekatronik için tipiktir: **ağır `fit` masaüstünde/offline** yapılır, hafif ve deterministik `predict` gömülü tarafta çalışır. KNN'in tüm eğitim verisini hafızada tutması gömülü RAM için maliyetlidir — bu yüzden gerçek cihazda çoğu zaman KNN yerine bir kez eğitilip küçük bir katsayı tablosuna sığan lojistik regresyon/karar ağacı tercih edilir. `n_jobs=1` uyarısı da mekatronik zihniyetiyle örtüşür: kısıtlı, tek-çekirdekli hedeflerde paralellik varsaymamak gerekir.
+</Callout>
 
 ## 📝 Özet
 - `scikit-learn` modellerinin ortak arayüzü: **`fit(X, y)`** eğitir, **`predict(X)`** tahmin eder

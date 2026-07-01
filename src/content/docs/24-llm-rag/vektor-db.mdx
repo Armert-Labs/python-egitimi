@@ -34,6 +34,18 @@ import Callout from '../../../components/Callout.astro';
 - **ANN** (Approximate Nearest Neighbor, "yaklaşık en yakın komşu"): kesin değil ama **çok hızlı**; "neredeyse en yakını" bulur. Milyonlarca vektörde tek pratik yol.
 - **HNSW** (Hierarchical Navigable Small World): en popüler ANN indeksi. Vektörleri katmanlı bir **kısayol grafiği**ne yerleştirir; üstten girip aşağı inerek birkaç adımda hedefe varır.
 
+### ANN'in gizli takası: recall vs hız
+
+ANN "yaklaşık" derken bedava değildir; bir **takas** yaparsın. Her indeksin bir ayar düğmesi vardır (HNSW'de `ef_search`): yüksek tutarsan daha çok komşuyu gezer → **recall** (gerçek en yakını bulma oranı) artar ama **yavaşlar**; düşük tutarsan hızlanır ama bazen gerçek en yakını kaçırır. Bu yüzden bir vektör DB'yi değerlendirirken tek bir "hızlı mı?" sorusu yetmez — **"%95 recall'da kaç ms?"** diye sorarsın. İkisini birlikte ölçmeyen kıyas yanıltıcıdır.
+
+Üç ince nokta:
+
+- **İndeks kurmak da maliyetlidir:** HNSW grafiğini inşa etmek zaman ve bellek ister; milyonlarca vektörde indeks RAM'e sığmayabilir. "Sorgu hızlı" ama "indeks kurulumu saatler + gigabaytlarca RAM" olabilir — ölçek kararında ikisini de hesaba kat.
+- **Metrik indekse gömülür:** DB'ye "cosine mı, L2 mi?" diye kurulurken söylersin; sonradan değiştirmek genelde indeksi **yeniden kurmayı** gerektirir. Yanlış metrikle kurulan indeks sessizce kötü sonuç verir.
+- **Güncelleme ANN'de zordur:** Klasik bir tabloya satır eklemek ucuzdur; HNSW grafiğine sürekli ekleme/silme grafiğin kalitesini bozabilir, bazen periyodik **yeniden indeksleme** gerekir. Sık değişen veri kümesinde bunu planla.
+
+Sık karışan nokta: "Vektör DB = daha doğru sonuç" değildir. Brute-force **her zaman daha doğrudur** (kesin en yakını verir); vektör DB doğruluktan biraz feragat edip **hız** kazandırır. DB'ye geçiş bir doğruluk değil, **ölçek/hız** kararıdır.
+
 ## ▶️ Canlı Örnek — Üç Metrik Aynı Sorguda
 
 <PyCell packages={['numpy']} code={`import numpy as np
@@ -90,6 +102,8 @@ print("dot (normli):", round(nokta, 4))   # ayni cikar`} />
 4. Veri büyüdükçe (yüz binler+) tarama yavaşlar → bir **vektör DB** ve **ANN/HNSW** indeksine geç.
 5. İndeks "kesin en yakın"ı değil, **yeterince yakın**ı çok hızlı verir; bu takas çoğu uygulamada kabul edilir.
 
+Karar sırasını tersinden okumak faydalı: önce **doğru metriği** seç (metin için cosine/normalize+dot), sonra **brute-force ile başla** (basit, kesin, hata ayıklaması kolay), sadece ölçüm bir darboğaz gösterince ANN/HNSW'ye geç ve orada `ef_search` gibi düğmelerle recall/hız dengesini **veriye göre** ayarla. Bu sıra, gereksiz karmaşıklığı en sona bırakır.
+
 ## ⚙️ Gerçek vektör DB (Pro Mod)
 
 Üretimde Chroma, pgvector (PostgreSQL eklentisi) veya benzeri kullanılır. Bu kod tarayıcıda **çalışmaz**:
@@ -139,6 +153,10 @@ uv pip install chromadb        # tek basina, dosya tabanli
   hintOnFail={`return float(np.linalg.norm(a - b))`}
   solution={`import numpy as np\n\ndef euclidean(a, b):\n    a = np.array(a, dtype=float)\n    b = np.array(b, dtype=float)\n    return float(np.linalg.norm(a - b))\n\nmesafe = euclidean([0, 0], [3, 4])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** ANN'in en klasik robotik uygulaması **SLAM'de döngü kapatmadır** (loop closure). Gezen bir robot her karede kameradan bir görsel **tanımlayıcı vektör** (descriptor) üretir ve "bu yeri daha önce görmüş müyüm?" diye sorar. Robot saatlerce gezdiyse elde yüz binlerce geçmiş kare vektörü birikir; her yeni karede hepsini brute-force taramak gerçek-zaman bütçesini (örn. 30 FPS'de ~33 ms) aşar. Çözüm tam da bu ders: descriptor'ları bir **ANN indeksine** koyup "en benzer geçmiş kare" sorusunu milisaniyede yanıtlamak — DBoW ve benzeri yer tanıma sistemleri bunu yapar. Buradaki takas mekatronikte hayati: `ef_search`'ü düşük tutarsan hızlısın ama gerçek bir döngüyü kaçırıp haritayı bozarsın (recall düşük); yüksek tutarsan güvenilirsin ama kare bütçesini aşarsın. "Yeterince yakın'ı yeterince hızlı" dengesi, burada soyut bir optimizasyon değil, robotun kendini haritada **kaybetmeme** koşuludur. Aynı mantık bir robot filosunun titreşim imzalarını gerçek zamanda "en benzer bilinen arıza"yla eşleştirmede de birebir geçerlidir.
+</Callout>
 
 ## 📝 Özet
 - **Vektör DB** = milyonlarca embedding'i saklayıp "en yakın N" sorusunu hızlı yanıtlayan sistem

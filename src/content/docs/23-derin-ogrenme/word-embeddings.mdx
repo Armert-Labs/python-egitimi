@@ -26,6 +26,14 @@ Klasik NLP dersinde gördüğümüz bag-of-words/TF-IDF kelimeleri **sayar** ama
 
 Sonuç: **anlamsal yakınlık**. İki kelimenin yakınlığını vektörleri arasındaki açıyla ölçeriz — **cosine similarity**: 1'e yakınsa çok benzer, 0 ise ilgisiz. Bu sayede "anlamca benzer" hesaplanabilir bir şeye dönüşür. LLM'ler ve **RAG** (Retrieval-Augmented Generation, belge getirip yanıtı zenginleştirme) tam da bu vektör yakınlığı üzerine kuruludur.
 
+**"Yoğun" (dense) vektör ne demek?** Bag-of-words vektörü **seyrektir**: 50.000 sütunun çoğu 0, her kelime kendi tek sütununda 1. Embedding ise **yoğundur**: 50–300 sayının hepsi doludur ve her boyut bir "gizli anlam ekseni" gibidir (biri belki "canlılık", biri "cinsiyet", biri "büyüklük"). Bu yüzden embedding'de "kral" ile "kraliçe" birçok boyutta benzer değer alır — anlam, sütunlara değil, sayı **desenine** kodlanmıştır.
+
+**Anlam nasıl "öğreniliyor"? — dağılımsal hipotez.** Word2Vec/GloVe'un temeli tek bir cümlede özetlenir: "Bir kelimenin anlamı, birlikte göründüğü kelimelerden bellidir." "kral" ve "kraliçe" hep benzer komşularla (taht, saray, hükümdar) geçtiği için model onlara benzer vektörler atamayı öğrenir. Kimse elle "bunlar benzer" demez; milyonlarca cümledeki **birliktelik örüntüsü** vektörleri otomatik hizalar.
+
+**Vektör aritmetiği neden çalışıyor?** Ünlü `kral - erkek + kadın ≈ kraliçe` örneği, embedding uzayında **yönlerin anlam taşıması** demektir: "erkek→kadın" farkı ile "kral→kraliçe" farkı yaklaşık aynı yön/uzunluktadır. Bu, anlamın geometriye gömüldüğünün en çarpıcı kanıtıdır — ilişkiler, vektörler arası farklar olarak yaşar.
+
+**Cosine neden nokta çarpım değil?** İki vektörün nokta çarpımı büyüklüklerinden etkilenir; sık geçen bir kelimenin vektörü büyük olabilir ve yakınlığı yapay şişirir. Cosine, nokta çarpımı iki uzunluğa **bölerek** sadece **açıyı** (yönü) bırakır. Anlam vektörün yönünde saklı olduğu için, karşılaştırmada büyüklüğü dışlamak istersin — bu yüzden standart ölçü cosine'dir.
+
 ## ▶️ Canlı Örnek — Anlamsal yakınlığı ölç
 Elle koyduğumuz minik embedding'lerle iki kelimenin yakınlığını **cosine similarity** ile hesaplayalım. "kral" ile "kraliçe" yakın, "muz" uzak çıkmalı:
 
@@ -52,6 +60,10 @@ print("kral - muz     :", round(cosine(embedding["kral"], embedding["muz"]), 3))
 3. `np.linalg.norm(a)` → vektörün uzunluğu (büyüklüğü).
 4. `dot / (norm_a * norm_b)` → **cosine similarity**: aradaki açının kosinüsü, büyüklükten bağımsız.
 5. Sonuç 1'e yakınsa **anlamca yakın**, 0'a yakınsa ilgisiz. Yakınlık artık bir sayı.
+
+Örnekteki sayıları oku: "kral" `[0.9, 0.8, 0.1]` ile "kralice" `[0.8, 0.9, 0.15]` neredeyse aynı yöne bakar → cosine ~1'e yakın çıkar. "muz" `[0.1, 0.2, 0.95]` ise üçüncü boyutta güçlü, ilk ikisinde zayıf — tamamen farklı bir yön → cosine düşük. Vektörleri elle koyduk ama gerçek embedding'ler milyonlarca cümleden **tam bu ilişkiyi** öğrenir: mantık birebir aynı, tek fark sayıların öğrenilmiş olması.
+
+**cosine'in aralığı.** Teorik olarak cosine `-1` ile `+1` arasındadır: `+1` aynı yön (eşanlamlı), `0` dik/ilgisiz, `-1` zıt yön. Pratikte çoğu embedding pozitif bölgede yaşadığı için değerler genelde `0` ile `1` arasında görünür. Bir arama/RAG sisteminde "en benzer belgeyi bul" demek, sorgu vektörüne **cosine'i en yüksek** vektörü bulmaktır — vektör veritabanlarının (FAISS, pgvector) yaptığı iş tam budur.
 
 Gerçek embedding'leri sıfırdan eğitmek yerine genelde hazır kütüphaneyle yüklenir. Aşağısı **statik** (paket tarayıcıda yok), okumalık:
 
@@ -96,6 +108,10 @@ uv pip install gensim
   hintOnFail={`benzerlik = np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)). b, a'nin 2 kati oldugu icin ayni yone bakarlar -> sonuc 1.0.`}
   solution={`import numpy as np\n\na = np.array([1.0, 2.0, 2.0])\nb = np.array([2.0, 4.0, 4.0])\nbenzerlik = np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** "Bir nesneyi anlamını taşıyan bir vektöre gömüp, cosine ile yakınlık ölçme" fikri robotikte metnin çok ötesine geçer. Bir arıza teşhis sisteminde her sensör durumunu (titreşim spektrumu, sıcaklık profili, akım imzası) bir **özellik vektörüne** gömer, sonra gelen yeni durumu bilinen arıza "imzalarına" cosine benzerliğiyle karşılaştırırsın: en yakın imza muhtemel arıza tipini verir — bu, embedding + en-yakın-komşu mantığının ta kendisidir. Aynı fikir **yer tanıma/loop closure** (SLAM) için de kullanılır: robot bir yeri kameradan bir vektöre gömer, daha önce gördüğü yerlerin vektörleriyle karşılaştırarak "buraya daha önce gelmiş miydim?" sorusunu cosine yakınlığıyla yanıtlar. Cosine'in **büyüklükten bağımsız** olması burada kritik: aynı yerin farklı aydınlatmada çekilmiş görüntüsü vektörü büyütüp küçültebilir ama **yönü** (anlamı) korunur, bu yüzden Öklid yerine cosine tercih edilir. Vektör benzerliği, sensör dünyasında "anlamca benzer durumları" hesaplanabilir kılan evrensel bir araçtır.
+</Callout>
 
 ## 📝 Özet
 - **Word embedding** = kelimeyi anlamını taşıyan yoğun bir sayı vektörüne çevirmek.

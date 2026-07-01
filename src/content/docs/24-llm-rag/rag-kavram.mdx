@@ -30,6 +30,18 @@ Neden işe yarar?
 
 Bu derste **getirme** adımını çalıştırılabilir yapacağız. Çünkü o adım saf cosine matematiğidir — `numpy` ile tarayıcıda döner. Gerçek "üretme" (LLM çağrısı) ve gerçek vektör veritabanı Pro Mod'dur.
 
+### RAG'in sessiz gerçeği: her şey getirmeye bağlı
+
+RAG'i ilk öğrenirken herkes "üretme" (LLM'in cevabı) kısmına odaklanır. Oysa bir RAG sisteminin kalitesini belirleyen asıl adım **getirmedir**. Mantık basit: LLM ne kadar güçlü olursa olsun, ona **yanlış belgeyi** verirsen doğru cevap üretemez — "çöp girer, çöp çıkar". Tersine, doğru belgeyi getirebilirsen orta seviye bir model bile isabetli cevap verir. Bu yüzden sonraki dersler (chunking, hibrit arama, reranking) hep **getirmeyi iyileştirmeye** odaklanır; üretmeyi değil.
+
+Üç ince nokta:
+
+- **Soru ile belge farklı biçimdedir:** Kullanıcı "kediler karanlıkta görür mü?" diye sorar, ama belgede "kedilerin gözleri ışığa duyarlıdır" yazar. Anahtar kelime eşleşmesi bunu kaçırır; embedding **anlamı** yakaladığı için yakalar. RAG'in "getir" adımının anahtar kelime aramasından farkı budur.
+- **Getirme başarısızsa üretme kurtaramaz:** Doğru belge ilk k içinde hiç gelmediyse, LLM'e "sadece bağlamı kullan" desen bile cevap üretemez ("kaynakta yok" der) ya da ezberinden uydurur. Bu yüzden getirme kalitesi **ölçülmesi gereken** birinci metriktir.
+- **Bağlam bütçesi sınırlıdır:** Getirilen her belge modelin bağlam penceresinden yer yer. Çok belge = çok token = çok maliyet + "lost in the middle" riski. Amaç "çok getirmek" değil, **az ve isabetli** getirmektir.
+
+Sık karışan nokta: RAG modelin ağırlıklarını **değiştirmez** — model hiçbir şey "öğrenmez". Sadece her çağrıda ona geçici olarak doğru sayfayı gösterirsin. Bilgi güncellenince modeli değil, **kaynağı** değiştirirsin.
+
 ## ▶️ Canlı Örnek — Getirme Adımı
 
 Diyelim küçük bir "bilgi tabanımız" var (her belge elle uydurulmuş bir vektörle temsil ediliyor). Soru gelince, **en yakın belgeyi** cosine ile buluyoruz:
@@ -91,6 +103,8 @@ for metin, skor in skorlar[:k]:
 3. Soruyla her belge arasında **cosine benzerliği** hesaplanır.
 4. En yüksek skorlu (en yakın) belge(ler) **getirilir** → `max` ya da sıralayıp `top-k`.
 5. Getirilen metin, soruyla birlikte LLM'e **bağlam** olarak verilir (üretme adımı — aşağıda Pro Mod).
+
+İki pratik ayrıntı: (a) Belge embedding'leri **bir kez** hesaplanıp saklanır (offline); her soruda yeniden hesaplanmaz, sadece soru anlık gömülür ve mevcut vektörlerle karşılaştırılır. (b) `top-k`'yı seçerken skorlara da bakılabilir: bir eşik altında kalan "en yakın" belge aslında **alakasız** olabilir — bu durumda hiç belge getirmemek, kötü belge getirmekten iyidir ("bu bilgi kaynakta yok" cevabı).
 
 ## ⚙️ Gerçek üretme + vektör DB (Pro Mod)
 
@@ -156,6 +170,10 @@ uv pip install chromadb openai
   hintOnFail={`skorlar = [(m, cosine(soru_vec, v)) for m, v in belgeler]; getirilen = max(skorlar, key=lambda p: p[1])[0]`}
   solution={`import numpy as np\n\ndef cosine(a, b):\n    a, b = np.array(a, float), np.array(b, float)\n    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))\n\nbelgeler = [\n    ("elma tatlidir", [1.0, 0.0]),\n    ("araba hizlidir", [0.0, 1.0]),\n]\nsoru_vec = [0.9, 0.1]\nskorlar = [(m, cosine(soru_vec, v)) for m, v in belgeler]\ngetirilen = max(skorlar, key=lambda p: p[1])[0]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sahadaki teknisyen, arızalı bir PLC'den CAN bus üzerinden bir **hata kodu** (örn. `F-0x21: sürücü aşırı sıcaklık`) okuyor ve tabletindeki asistana "bu ne demek, ne yapmalıyım?" diye soruyor. Naif çözüm, LLM'in ezberinden cevaplamasıdır — ama modelin senin özel makinenin servis kılavuzunu bilmesi imkânsız, uydurma prosedür anlatır. RAG bunu çözer: hata kodu bir soru vektörüne çevrilir, **o makinenin kılavuzundaki** binlerce prosedür parçası arasından cosine ile en yakınları getirilir ve LLM cevabı **yalnızca o gerçek prosedüre dayandırarak** üretir. Kritik fark: makine yazılımı güncellenip yeni hata kodları eklendiğinde modeli yeniden eğitmezsin — sadece **kılavuz veritabanını** günceller, cevap anında tazelenir. Ayrıca "bunu nereden buldun?" sorusunun cevabı bellidir (hangi kılavuz sayfası), ki güvenlik-kritik bir bakımda uydurma prosedür kabul edilemez. Getirme burada sadece "kolaylık" değil, **güvenlik gereğidir**.
+</Callout>
 
 ## 📝 Özet
 - **RAG** = önce **getir** (ilgili belgeyi bul), sonra **üret** (LLM'e bağlam ver)

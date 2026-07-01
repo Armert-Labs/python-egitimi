@@ -21,11 +21,15 @@ import Callout from '../../../components/Callout.astro';
 
 **SVM:** İki sınıfı ayıran **en geniş boşluklu** çizgiyi (veya yüzeyi) arar. Bu boşluğa **margin** denir; margin'i belirleyen sınıra en yakın noktalara **destek vektörleri** denir. Geniş margin = daha güvenli, daha genellenebilir model.
 
-Peki sınıflar düz çizgiyle ayrılamıyorsa? İşte **kernel trick** devreye girer: veriyi daha yüksek boyutlu bir uzaya **taşıyormuş gibi** davranır (gerçekte taşımadan, matematiksel kısayolla). En yaygın iki kernel:
+Peki sınıflar düz çizgiyle ayrılamıyorsa? İşte **kernel trick** devreye girer: veriyi daha yüksek boyutlu bir uzaya **taşıyormuş gibi** davranır (gerçekte taşımadan, matematiksel kısayolla). Sezgi şu: iki boyutta iç içe geçmiş iki halka düz çizgiyle ayrılamaz, ama noktaları üçüncü bir boyuta (örn. merkeze uzaklığın karesi) kaldırırsan, bir halka yukarı bir halka aşağı çıkar ve artık düz bir **düzlem** onları ayırır. Kernel trick bu kaldırmayı gerçekten hesaplamadan, sadece nokta çiftleri arasındaki benzerlik üzerinden yapar — o yüzden "trick" (hile). En yaygın iki kernel:
 - **linear** (doğrusal): düz çizgi/düzlem ile ayırır; veri zaten doğrusal ayrılabiliyorsa hızlı ve yeterli.
 - **RBF** (Radial Basis Function): kıvrımlı, eğri sınırlar çizebilir; iç içe geçmiş verilerde güçlü.
 
+İki kritik hiperparametre RBF'in davranışını yönetir: **C** (ceza) marjı ne kadar sert koruyacağını belirler — büyük `C` her eğitim noktasını doğru sınıflamaya çalışır (dar marj, overfit riski), küçük `C` bazı hataları göze alıp daha geniş, daha genellenebilir marj bırakır. **gamma** ise tek bir noktanın etkisinin ne kadar uzağa yayıldığıdır — büyük `gamma` her nokta etrafında dar kabarcıklar (kıvrık, ezbere yatkın sınır), küçük `gamma` yumuşak, geniş sınır. `C` ve `gamma` birlikte ayarlanır (grid search), çünkü etkileri iç içedir.
+
 **Naive Bayes:** Olasılık temelli (Bayes teoremi) bir sınıflandırıcıdır. "Naive" (saf) denmesinin nedeni şu **bağımsızlık varsayımıdır**: tüm özelliklerin birbirinden **bağımsız** olduğunu kabul eder. Gerçekte özellikler genelde ilişkilidir (örn. boy ile kilo), yani varsayım çoğu zaman yanlıştır — ama yine de, özellikle **metin sınıflandırmada** (spam tespiti gibi) çok hızlı ve etkilidir.
+
+Bağımsızlık varsayımı neden hem yanlış hem faydalı? Bayes teoremi, "bu özellikler verildiğinde sınıfın olasılığı" hesabı için normalde tüm özelliklerin **birlikte** dağılımını ister — ki bu, çok özellikte hesaplanamaz derecede pahalıdır. Naive Bayes "özellikler bağımsız" diyerek bu dev hesabı, her özelliğin olasılığını **ayrı ayrı çarpmaya** indirger; işte hızının ve az veriyle çalışabilmesinin sırrı budur. Şaşırtıcı olan şu: sınıflandırmada **doğru olasılık** değil, **doğru sıralama** yeterlidir — varsayım olasılıkları çarpıtsa bile en olası sınıfı çoğu zaman yine doğru seçer. Bu yüzden Naive Bayes kalibrasyonu genelde kötüdür (olasılıkları 0 veya 1'e yapışır) ama sınıf kararı iyidir. Türleri veriye göre seçilir: sürekli sayılar için `GaussianNB`, kelime sayımları için `MultinomialNB`, ikili özellikler için `BernoulliNB`.
 
 **Güçlü/zayıf yanlar:**
 | Algoritma | Güçlü | Zayıf |
@@ -68,6 +72,9 @@ print("(Hicbir hiperparametre ayari olmadan, aninda calisir)")`} />
 3. `SVC(kernel="rbf")` → kernel trick ile eğri sınır çizer, ay verisinde başarılı.
 4. `GaussianNB()` → sürekli sayılar için Naive Bayes; her özelliği bağımsız ve normal dağılımlı varsayar.
 5. `cross_val_score(..., n_jobs=1)` → tarayıcıda paralellik yok, **mutlaka 1**.
+6. RBF için `C` ve `gamma`'yı **birlikte** grid search ile ayarla; ikisinin etkisi iç içedir, birini sabitleyip diğerini aramak yanıltır.
+7. SVM'i **her zaman** `make_pipeline(StandardScaler(), SVC(...))` ile sar; ölçekleme SVM'de öneri değil, gerekliliktir.
+8. Naive Bayes türünü veriye göre seç: sürekli sayı → `GaussianNB`, kelime sayımı → `MultinomialNB`, ikili → `BernoulliNB`.
 
 ## ⚠️ Sık Hatalar
 
@@ -91,6 +98,10 @@ print("(Hicbir hiperparametre ayari olmadan, aninda calisir)")`} />
   hintOnFail={`model = SVC(kernel="rbf", random_state=0); dogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
   solution={`from sklearn.datasets import make_moons\nfrom sklearn.svm import SVC\nfrom sklearn.model_selection import cross_val_score\n\nX, y = make_moons(n_samples=200, noise=0.2, random_state=0)\nmodel = SVC(kernel="rbf", random_state=0)\ndogruluk = cross_val_score(model, X, y, cv=5, n_jobs=1).mean()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir protez el ya da insan-robot arayüzünde, kastan alınan EMG ile IMU'nun ivme/jiroskop verisini birleştirip **el hareketini/jesti** tanımak klasik bir RBF-SVM işidir — çünkü sinyaller iç içe geçmiş, **doğrusal ayrılamayan** kümeler oluşturur ve kernel trick bu kavisli sınırları çizebilir. Ayrıca SVM'in geniş-margin mantığı, az sayıda temiz kalibrasyon hareketiyle bile **genellenebilir** bir sınır bulur ki bu, her kullanıcı için uzun eğitim yapamayacağın gömülü bir üründe değerlidir. Kritik fiziksel uyarı: EMG (mikrovolt), ivme (m/s²) ve açısal hız (°/s) tamamen farklı birim ve büyüklüklerdedir; SVM mesafe temelli olduğu için `StandardScaler` **olmadan** RBF kernel neredeyse tamamen en büyük ölçekli kanala göre karar verir ve tanıma çöker — o yüzden SVM'i her zaman bir `Pipeline` içinde ölçekleyiciyle kullan. Naive Bayes ise burada daha çok bir **hızlı temel çizgi**dir: hesabı ucuz olduğundan düşük güçlü bir mikrodenetleyicide ilk çalışan model olabilir, ama kanallar güçlü ilişkiliyse (aynı kası iki elektrot birden görür) bağımsızlık varsayımı zayıflar.
+</Callout>
 
 ## 📝 Özet
 - **SVM** = sınıfları **en geniş margin** ile ayırır; sınıra en yakın noktalar **destek vektörleri**

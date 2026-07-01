@@ -26,6 +26,8 @@ Sistemi 4 parçaya bölüyoruz; her parçayı önce ayrı, sonra birlikte koştu
 4. **Reranking:** Adayları yeniden puanla, en iyi K'yı seç.
 5. **Eval:** Üretilen cevabın bağlama **faithfulness**'ını ölç.
 
+Bu beş parçanın **sıralı bir zincir** olduğunu fark et: her parçanın çıktısı bir sonrakinin girdisidir. Chunking kötüyse indeks kötü, indeks kötüyse getirme kötü, getirme kötüyse cevap kötü olur — hata **aşağı akar** (cascade). Bu yüzden bir parçayı tek başına "çalıştı" görmek yanıltıcıdır; sistemin sağlığı ancak uçtan uca, **eval ile birlikte** görülür. Ve eval'i en sona bırakmak en yaygın hatadır: eval'i **en baştan** akışa koyarsan, her ayarın (chunk boyu, `alpha`, `k`) etkisini anında sayıyla görürsün. Ölçüm olmadan iyileştirme, kapalı gözle nişan almaktır.
+
 <Callout type="ipucu">
 **Gerçeğiyle eşleme:** Bu projede embedding'leri elle yazıyoruz ve "cevabı" basitçe getirilen parçalardan kuruyoruz. Üretimde embedding bir modelden, getirme bir vektör DB'den, cevap bir LLM'den gelir — ama **akış ve ölçüm mantığı birebir aynıdır**.
 </Callout>
@@ -144,6 +146,8 @@ Sadık cevap yüksek skor alır; uydurma cevap düşük → sistem **halüsinasy
 6. **Ölç:** `faithfulness` ile cevabın bağlama sadakatini puanla.
 7. **İyileştir:** skor düşükse → chunk boyu, `alpha`, K değerlerini değiştir, **tekrar ölç**.
 
+7. adım aslında bir **kapalı döngüdür** (ölç → değiştir → tekrar ölç), açık uçlu bir "düzeltme" değil. Kritik disiplin: **her seferinde tek parametreyi** değiştir. `alpha`, chunk boyu ve K'yı aynı anda oynatırsan, skor değişince hangisinin işe yaradığını bilemezsin — bu bir kontrol deneyinde tek değişkeni izole etmekle aynıdır. Ayrıca skor düşükse **hangi metriğin** düştüğüne bak: düşük recall → chunk/getirme, düşük faithfulness → cevap kurma adımı. Metrik sana nereyi ayarlayacağını söyler; rastgele parametre çevirmek zaman kaybıdır.
+
 ## ✅ Kontrol Listesi
 - [ ] Chunking **overlap** içeriyor (sınır fikirleri kaçmıyor)
 - [ ] Getirme **hem dense hem sparse** kullanıyor (sadece biri değil)
@@ -189,6 +193,10 @@ uv pip install sentence-transformers rank-bm25 chromadb ragas
 
 <Callout type="ipucu">
 **Mimari değişmez, parçalar değişir.** Bu projede kurduğun **böl → getir → rerank → ölç** akışı, milyon belgelik üretim sistemiyle aynıdır. Tek fark: her kutunun içine gerçek model/DB koyarsın. Akışı burada anladıysan, üretim sadece "parça takma" işidir.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu **böl → getir → rerank → ölç** akışı, bir **sinyal işleme/kontrol hattının** yapısıyla birebir aynıdır: sensör → filtre → öznitelik çıkarımı → karar → doğrulama. Her istasyon bir öncekinin çıktısıyla beslenir ve tek bir bozuk istasyon tüm çıktıyı çöpe çevirir — bir robot montaj hattında kötü kalibre edilmiş tek bir istasyonun tüm ürünü hurdaya çıkarması gibi. Bu yüzden mekatronikte de **uçtan uca kapalı-döngü testi** esastır: her bileşeni tezgahta ayrı ayrı test etmek (unit test) gerekli ama yeterli değildir; asıl sağlık, tüm zincir birlikte çalışırken ve çıktı **ölçülürken** görülür. Projedeki "parçaları tek tek çalıştı sanma, uçtan uca + eval ile test et" ilkesi, bir kontrol sistemini bileşen bazında değil **sistem bazında** (hardware-in-the-loop, kapalı döngü) doğrulama disiplininin ta kendisidir. Ve "eval'i en baştan koy, parametreyi tek tek değiştirip tekrar ölç" yaklaşımı, bir PID'i akort ederken tek kazancı oynatıp yanıtı ölçmekle aynı mühendislik refleksidir: ölçmeden ayar yapmak, her iki dünyada da kumardır.
 </Callout>
 
 ## 📝 Özet

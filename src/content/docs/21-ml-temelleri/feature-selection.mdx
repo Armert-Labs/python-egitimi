@@ -24,7 +24,9 @@ Elindeki onlarca özellikten **gerçekten bilgi katanları** seçmeyi öğrenece
 - **Wrapper** (sarmalayıcı): Modeli tekrar tekrar eğitip özellik ekleyip çıkararak en iyi alt kümeyi arar. **RFE** (Recursive Feature Elimination), en zayıf özelliği tek tek eler. Güçlü ama yavaş.
 - **Embedded** (gömülü): Seçim, modelin eğitimine gömülüdür. **L1 (Lasso)** bazı katsayıları sıfıra çeker → o özellikleri "kapatır". **Ağaç importance** (feature_importances_), her özelliğin ağaçta ne kadar kullanıldığını verir.
 
-**Multicollinearity** (çoklu doğrusal bağıntı): İki özellik birbirinin neredeyse aynısıysa (boy_cm ve boy_inç) model kafası karışır, katsayılar güvenilmez olur. **VIF** (Variance Inflation Factor) bunu ölçer; VIF yüksekse (>5-10) o özelliklerden biri atılmalı.
+Üç ailenin **hız-kalite dengesi** birbirinden farklıdır ve seçimini bu belirler. **Filter** modelden bağımsız olduğu için en hızlıdır — yüzlerce özelliği saniyede eler, ama özelliklerin **birlikte** etkisini göremez (tek tek bakar). **Wrapper** (RFE) modeli defalarca eğittiği için en yavaştır, ama özellik etkileşimlerini ve modele özgü faydayı yakalar. **Embedded** ikisinin ortasıdır: seçim zaten eğitimin bir yan ürünü olduğu için "bedavaya" gelir. Pratik strateji genelde katmanlıdır: önce filter ile kabaca ele (yüzlerce → onlarca), sonra kalan az sayıda aday üzerinde wrapper/embedded ile ince ayar.
+
+**Multicollinearity** (çoklu doğrusal bağıntı): İki özellik birbirinin neredeyse aynısıysa (boy_cm ve boy_inç) model kafası karışır, katsayılar güvenilmez olur. **VIF** (Variance Inflation Factor) bunu ölçer; VIF yüksekse (>5-10) o özelliklerden biri atılmalı. Kritik incelik: multicollinearity **tahmin doğruluğunu** çoğu zaman bozmaz — özellikle ağaç tabanlı modellerde. Asıl zararı **yorumlanabilirlikte** görülür: doğrusal modelde iki özdeş özelliğin katsayıları anlamsız/kararsız hale gelir (biri +100, diğeri −98 çıkabilir), yani "hangi özellik ne kadar önemli" sorusu güvenilmez olur. Yani multicollinearity, "modelim çalışıyor mu" değil, "modelimi açıklayabilir miyim" derdiyse öncelik kazanır.
 
 <Callout type="ipucu">
 Özellik seçimini de **eğitimden öğren**: hangi özelliklerin seçileceğini test verisine bakarak belirlersen sızıntı olur. Seçiciyi (`SelectKBest`, `RFE`) pipeline'ın bir adımı yap; her fold kendi seçimini yapsın.
@@ -85,6 +87,8 @@ print("CV skoru:", round(cross_val_score(pipe, X, y, cv=5).mean(), 3))`} />
 4. **Modelden öğren:** L1 (Lasso) veya ağaç **importance** ile modelin hangi özellikleri kullandığına bak.
 5. **Pipeline'a göm:** Seçiciyi pipeline adımı yap; `cross_val_score` ile değerlendir, sızıntı olmasın.
 
+Adım 5 neden pazarlık konusu değil? Çünkü "hangi özellikler seçilecek" kararının kendisi bir **öğrenme** adımıdır ve tüm veriye bakarak verilirse tam bir sızıntıdır. Test setine bakıp "şu 5 özellik en iyisi" dersen, seçici testin bilgisini emmiş olur ve CV skoru gerçekçi olmaktan çıkar; bu hata özellikle çok özellikli, az örnekli veride skoru dramatik biçimde şişirir. Doğrusu: seçiciyi pipeline'ın bir adımı yap ki **her fold kendi seçimini** eğitim parçasından yapsın. Böylece "özellik seçimi" de tıpkı scaling/imputation gibi, sızıntıya karşı yapısal olarak korunmuş olur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -107,6 +111,10 @@ print("CV skoru:", round(cross_val_score(pipe, X, y, cv=5).mean(), 3))`} />
   hintOnFail={`secici = SelectKBest(mutual_info_classif, k=2); X_secili = secici.fit_transform(X, y)`}
   solution={`from sklearn.feature_selection import SelectKBest, mutual_info_classif\nimport numpy as np\n\nrng = np.random.default_rng(0)\nX = rng.normal(size=(100, 5))\ny = (X[:, 0] + X[:, 1] > 0).astype(int)\nsecici = SelectKBest(mutual_info_classif, k=2)\nX_secili = secici.fit_transform(X, y)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok sensörlü bir sistemde (diyelim 20 kanal: birden çok titreşim ekseni, sıcaklık, akım, gerinim/strain) hepsinin arıza tahminine katkı sağladığını varsaymak pahalı bir yanılgıdır. Özellik seçimi burada hem **model kalitesi** hem **donanım maliyeti** kararıdır: gerçekten bilgi katmayan bir sensörü modelden düşürmek, sahada o sensörün BOM maliyetini, kablolamasını ve veri yolu (bus) bant genişliğini de kısabilir demektir — gömülü sistemde her ölçüm bir bütçe kalemidir. Multicollinearity ise mekatronikte fiziksel olarak sık görülür: **aynı yere yakın konumlanmış iki sıcaklık sensörü** neredeyse özdeş okur; VIF/korelasyonla birini tespit edip atmak, hem gereksiz maliyeti hem de doğrusal modelin katsayı kararsızlığını giderir. Ve seçimi her fold'un kendi eğitiminden yapması, "hangi kanalları dinleyeceğim" kararını test verisine sızdırmamak demektir.
+</Callout>
 
 ## 📝 Özet
 - **Özellik seçimi**: bilgi katan sütunları tut, gürültüyü at → daha az overfit, daha hızlı model

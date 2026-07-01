@@ -28,6 +28,14 @@ Gerçek eğitimde veri çok büyüktür; hepsini birden modele veremezsin. İki 
 
 Bir de **device** (cihaz) kavramı var: veri ve model ya **CPU**'da ya da **GPU**'da (ekran kartı) durur. Eğitimi hızlandırmak için ikisini de GPU'ya taşırsın: `.to(device)`. GPU tarayıcıda erişilemez, bu yüzden gerçek eğitim yerel/bulutta yapılır.
 
+**Neden batch? Neden hepsini birden değil?** Üç sebep: (1) **Bellek** — 50.000 görüntü GPU belleğine sığmaz; batch onları parça parça getirir. (2) **Gradyan kalitesi** — tek örnekle hesaplanan gradyan çok gürültülüdür, tüm veriyle hesaplamak ise yavaş ve belleksizdir; batch (ör. 32–256) ikisinin **dengesidir**: yeterince pürüzsüz gradyan, makul bellek. (3) **Donanım verimi** — GPU, 32 örneği aynı anda işlerken tek örnekten çok daha verimlidir (paralel çekirdekler dolu çalışır).
+
+**Batch boyutu bir hiperparametredir.** Büyük batch → daha pürüzsüz ama daha "kör" gradyan, daha çok bellek, epoch başına daha az adım. Küçük batch → gürültülü ama bazen daha iyi genelleyen gradyan, az bellek. Tipik başlangıç 32 veya 64; belleğe göre ayarlarsın.
+
+**`__getitem__` ne döndürmeli?** Genelde bir `(özellik, etiket)` ikilisi. DataLoader bunları otomatik **yığar** (collate): 32 kez `(x, y)` çağırıp bunları `(batch_x, batch_y)` tensor'lerine istifler. Bu yüzden her örneğin **aynı boyutta** dönmesi önemlidir — değişken uzunluktaki metin/ses için özel `collate_fn` ile doldurma (padding) gerekir; sık karışan bir noktadır.
+
+**`num_workers` ile darboğaz.** Eğer GPU verinin gelmesini bekliyorsa (veri hazırlama yavaşsa), `num_workers>0` ile veriyi paralel işçilerle önden hazırlarsın. Aksi hâlde pahalı GPU boşta bekler — gerçek eğitimde en sık gözden kaçan yavaşlık sebebi budur.
+
 ## ▶️ Canlı Örnek — Batch'lemeyi elle gör
 PyTorch tarayıcıda çalışmaz; ama DataLoader'ın yaptığı işi saf Python ile gösterebiliriz: veriyi karıştır, sonra `batch_size`'lık parçalara böl.
 
@@ -57,6 +65,10 @@ Son batch'in 3 yerine 1 örnek içerdiğine dikkat et — veri sayısı `batch_s
 3. `range(0, len, batch_size)` ile dilimleme → veriyi **batch**'lere böleriz.
 4. Her `batch` modele tek seferde verilir; model bir batch için forward + backward yapar.
 5. Tüm batch'ler bitince **bir epoch** tamamlanır; sonraki epoch'ta veri yeniden karıştırılıp baştan gezilir.
+
+Canlı örnekte son batch'e dikkat et: 10 örnek / 3 = 3 tam batch + 1 örneklik bir artık. Gerçek DataLoader bunu `drop_last` parametresiyle yönetir: `drop_last=True` küçük son batch'i atar (batch norm gibi tek örnekle patlayan katmanlar varsa faydalı), `False` (varsayılan) onu küçük hâliyle verir. Küçük son batch'in istatistikleri gürültülü olabileceğinden, batch norm kullanan ağlarda `drop_last=True` sık tercih edilir.
+
+**`shuffle` neden her epoch'ta yeniden?** Sıra sabit kalırsa model batch'lerin geliş **sırasını** dolaylı olarak ezberleyebilir ve gradyanlar epoch'lar arası birbirine benzer, çeşitlilik azalır. Her epoch başında yeniden karıştırmak, modelin her turda farklı komşuluklarda örnek görmesini sağlar — daha sağlam öğrenme. Bu yüzden gerçek `DataLoader`, `shuffle=True` iken karıştırmayı **her epoch'ta** otomatik tekrarlar; bizim örnekte tek seferlik yaptık.
 
 Aşağıda **gerçek PyTorch** karşılığı var. Tarayıcıda çalışmaz; iskeleti tanı:
 
@@ -118,6 +130,10 @@ GPU'n yoksa `device` otomatik `"cpu"` olur ve kod yine çalışır — küçük 
   hintOnFail={`batchler = [veri[i:i+batch_size] for i in range(0, len(veri), batch_size)]; sayi = len(batchler). 13 ornek / 4 = 4 batch (son batch 1 ornek).`}
   solution={`veri = list(range(13))\nbatch_size = 4\nbatchler = [veri[i:i + batch_size] for i in range(0, len(veri), batch_size)]\nsayi = len(batchler)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta gerçek-zamanlı sensör akışını modele beslemek tam bir Dataset/DataLoader problemidir. Diyelim bir titreşim analizi için ivmeölçerden 1 kHz veri geliyor; ham örnekleri doğrudan modele veremezsin — önce **pencereleme** (windowing) yaparsın: ardışık 256 örneği bir "batch örneği" olarak sararsın (`__getitem__` bir pencere döndürür). DataLoader'ın batch'lemesi burada donanım gerçekliğidir: bir Jetson veya Raspberry Pi'nin belleği sınırlıdır, tüm kaydı birden RAM'e alamazsın; parça parça (streaming) işlersin. `shuffle` ise **eğitimde** şart ama **canlı çıkarımda kesinlikle kapalıdır** — gerçek zamanda sensör verisi geldiği sırayla, zaman düzeni korunarak işlenmelidir (bir kontrol döngüsünde geçmiş-gelecek karışırsa her şey bozulur). `.to(device)` de gömülü tarafta anlamını korur: kamera karesi CPU belleğinde toplanır, GPU'ya taşınır, model orada çıkarım yapar; model ve tensor **aynı cihazda** olmazsa "device mismatch" hatası gerçek robotu durdurur.
+</Callout>
 
 ## 📝 Özet
 - **Dataset** = veriyi saran kalıp; `__len__` (kaç örnek) ve `__getitem__` (i. örneği ver) bilir.

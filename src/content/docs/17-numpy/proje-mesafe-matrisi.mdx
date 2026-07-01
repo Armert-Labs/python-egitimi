@@ -26,6 +26,10 @@ import Callout from '../../../components/Callout.astro';
 4. `argsort` / `argmin` ile her nokta için en yakın komşuları seç.
 5. Basit bir **k-NN sınıflandırma** çekirdeği yaz (komşuların etiketinden oy).
 
+**Broadcasting hilesinin şekil mantığı:** `A` `(m, d)`, `B` `(n, d)`. `A[:, None, :]` araya bir eksen ekleyip `(m, 1, d)` yapar; `B[None, :, :]` ise `(1, n, d)` olur. Bunları çıkarınca sağdan hizalama ile `(m, n, d)` çıkar — her `A` noktasının her `B` noktasıyla farkı, tek hamlede. Son eksende (`axis=2`, yani `d` boyut) kareleri toplayıp karekök alınca geriye `(m, n)` mesafe matrisi kalır. Tek bir `for` bile yok.
+
+**Cebirsel yöntem neden daha hızlı?** Broadcasting yöntemi `(m, n, d)` boyutunda **dev bir ara dizi** üretir; `m=n=10000` ise bu milyarlarca sayı, gigabaytlarca bellek demektir. Cebirsel açılım `||a-b||² = ||a||² + ||b||² - 2·a·b` ise ağır işi tek bir `A @ B.T` matris çarpımına (`(m,n)`) yıkar — bu işlem son derece optimize BLAS kütüphaneleriyle koşar. Yani hem bellek hem hız için cebirsel yol büyük ölçekte kazanır; bedeli, karekök öncesi küçük negatif yuvarlama hatalarını `clip` ile temizlemektir.
+
 <Callout type="ipucu">
 Karelerin toplamından karekök alırken negatif yuvarlama hatasına dikkat: cebirsel formülde küçük negatif değerler çıkabilir, `np.clip(..., 0, None)` ile sıfır altını kes, sonra `sqrt` al.
 </Callout>
@@ -127,6 +131,10 @@ print("k-NN tahminleri:", tahmin)`} />
   hintOnFail={`fark = A[:,None,:] - B[None,:,:] -> (2,2,2). D = np.sqrt((fark**2).sum(axis=2)).`}
   solution={`import numpy as np\nA = np.array([[0.0,0.0],[3.0,0.0]])\nB = np.array([[0.0,4.0],[3.0,4.0]])\nfark = A[:, None, :] - B[None, :, :]\nD = np.sqrt((fark ** 2).sum(axis=2))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir LIDAR taraması sana bir **nokta bulutu** verir — her tarama, robotun etrafındaki yüzeylerin `(N, 2)` (ya da 3B için `(N, 3)`) koordinatlarıdır. "En yakın engel ne kadar uzakta?" sorusu, robotun konumu ile tüm bulut noktaları arasındaki mesafe vektörünün `argmin`'idir; bu, çarpışma önleme (obstacle avoidance) katmanının kalbidir. Aynı mesafe matrisi **sensör füzyonunda** da çıkar: kameradan gelen tespitlerle radar/LIDAR tespitlerini eşlerken (data association), iki küme arasında `(m, n)` mesafe matrisi kurar, `argmin` ile her ölçümü en yakın izle (track) eşleştirirsin — bu bir Kalman izleyicisinin ölç-eşle adımıdır. Nokta sayısı gerçek zamanlı olarak binlerse, cebirsel `A @ B.T` yöntemi ve `argsort` ile en yakın k komşu, döngülü koda kıyasla döngü süresini kat kat kısaltır — ki bu, kontrol döngüsünün deadline'ını kaçırmamak için kritiktir.
+</Callout>
 
 ## 📝 Özet
 - **Mesafe matrisi**: `A[:,None,:] - B[None,:,:]` ile `(m,n,d)` fark, `axis=2`'de karekök → `(m,n)`.

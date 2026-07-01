@@ -25,6 +25,10 @@ Dört kaldıraç:
 - **Downcast**: `int64`/`float64` çoğu zaman israftır. `pd.to_numeric(s, downcast="integer")` veya `astype("int32")` ile değer aralığı yetiyorsa daha küçük tipe in — bellek yarıya (veya dörtte bire) düşer.
 - **`chunksize`**: Dev bir CSV'yi tek seferde belleğe sığdıramıyorsan, `pd.read_csv(..., chunksize=N)` ile **parça parça** oku, her parçayı işleyip topla — akışlı (streaming) işleme.
 
+Vektörizasyonun neden bu kadar hızlı olduğunu anlamak, ne zaman kullanacağını da öğretir. `df["a"] * 2` yazdığında pandas, işlemi tek tek Python nesneleri üzerinde değil, bellekte **bitişik duran** bir NumPy dizisi üzerinde, önceden derlenmiş C koduyla çalıştırır. Python yorumlayıcısının her eleman için tur atma maliyeti ortadan kalkar; ayrıca modern CPU'ların SIMD (tek komut-çok veri) yetenekleri devreye girer. `iterrows`/satır-`apply` ise her satır için Python'a geri döner, her satırı ayrı bir Series nesnesine sarar — hem yavaş hem bellek israfıdır.
+
+Bellek tarafında iki kaldıracın mantığı: **`category`**, tekrar eden metinleri bir kez saklayıp satırlarda yalnızca küçük tamsayı kodları tutar (sözlük sıkıştırması gibi). **Downcast** ise değer aralığın küçükse gereksiz büyük tipi küçültür — bir `int64` her değer için 8 bayt harcar; değerlerin 0–255 arasındaysa `int8` yeter ve 8 kat daha az yer kaplar. İkisi birlikte, gerçek veri setlerinde belleği çoğu zaman yarıya veya daha altına indirir.
+
 ## ▶️ Canlı Örnek — Vektörizasyon vs Döngü
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -52,6 +56,8 @@ print("Ayni sonuc, vektor cok daha hizli.")`} />
 1. `apply(lambda x: x*2)` → her satır için ayrı bir Python fonksiyon çağrısı (yavaş).
 2. `df["a"] * 2` → işlem C katmanında tüm diziye uygulanır (hızlı).
 3. Sonuç aynı; fark yalnızca hız ve bellektir. "Önce vektörel bir yolu var mı?" diye sor.
+
+Vektörel karşılığını hemen bulamadığın "koşullu" işlemler için iki güçlü araç vardır: `np.where(kosul, deger_dogru, deger_yanlis)` (tek koşul, "eğer-değilse" mantığı) ve `pd.cut`/`np.select` (çok dallı kararlar). Bunlar `apply(lambda ...)` ile satır satır if-else yazmanın vektörel, C-hızlı alternatifleridir. Kural: `apply` içinde yazacağın mantığı önce "bunu `np.where` veya maskeyle ifade edebilir miyim?" diye sorgula.
 
 ### category dtype ile bellek tasarrufu
 
@@ -119,6 +125,10 @@ Hangi sütunun belleği yediğini görmek için `df.info(memory_usage="deep")` �
   hintOnFail={`df["sehir"] = df["sehir"].astype("category")`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({"sehir": ["A", "B", "A", "B", "A"]})\ndf["sehir"] = df["sehir"].astype("category")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir kenar (edge) cihazında veya Raspberry Pi üzerinde çalışan bir veri işleyicide bellek ve CPU sıkıdır; yüzbinlerce sensör örneğini `for` döngüsüyle gezmek gerçek zamanlı bütçeyi aşar. Vektörizasyon burada tam da bir MCU'nun toplu/SIMD işlem yaklaşımının yüksek seviye karşılığıdır: `ivme_g = ham_adc * (16.0 / 32768)` gibi bir kalibrasyon tüm diziye tek hamlede uygulanır. Bellek tarafında da somut kazanç var: 12-bitlik bir ADC okuması 0–4095 aralığındadır, `int16` fazlasıyla yeter — `int64` tutmak dört kat israftır; durum kodları (`IDLE/RUN/FAULT`) ise `category` ile küçülür. Bellekten taşan uzun sürüş loglarını da `chunksize` ile parça parça okuyup her parçanın istatistiğini biriktirerek ~2 GB tavanına çarpmadan işlersin.
+</Callout>
 
 ## 📝 Özet
 - **Vektörizasyon** → döngü/`iterrows`/satır-`apply` yerine tüm sütuna işlem (C hızı)

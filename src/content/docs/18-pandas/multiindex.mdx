@@ -26,6 +26,14 @@ import Callout from '../../../components/Callout.astro';
 - **`sort_index()`**: Index'i seviyelere göre sıralar. **MultiIndex'te dilimleme yapmadan önce sıralamak şarttır** — sıralı değilse pandas performans uyarısı/hatası verebilir.
 - **`reset_index()`**: MultiIndex'i normal sütunlara geri döker (düz tabloya dönmek için).
 
+MultiIndex'i "korkulacak bir şey" olmaktan çıkaran anahtar sezgi şudur: **iç içe etiketler, bir ağaç/klasör yapısıdır.** Dış seviye ana klasör, iç seviye alt klasördür. Seçim yaparken hangi seviyeden konuştuğunu netleştirmen gerekir:
+
+- Bir **tuple** ile tam adres verirsin: `ozet.loc[("Ank", 2023)]` → tek bir hücre.
+- Sadece dış seviyeyi verirsen o dalın tamamını alırsın: `ozet.loc["Ank"]` → Ankara altındaki tüm yıllar.
+- **İç** seviyeden seçim yapmak istiyorsan (dışı atlayıp) `xs(deger, level=...)` en temiz yoldur; `loc` ile iç seviyeye ulaşmak `slice(None)` gibi çirkin yazımlar gerektirir.
+
+En sık takılınan nokta **sıralamadır**: MultiIndex sıralı değilse (`is_monotonic_increasing` False ise) kademeli dilimleme pandas'ı yavaşlatır veya `UnsortedIndexError` fırlatır. Bu yüzden pratikte kural nettir: `groupby(...).sum()` sonrası genelde sıralıdır, ama manuel oluşturdunsa **önce `sort_index()`, sonra dilimle**.
+
 ## ▶️ Canlı Örnek — groupby ile MultiIndex Oluşturmak
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -47,6 +55,8 @@ print(type(ozet.index).__name__)`} />
 1. `groupby(["sehir", "yil"])` → iki katmanlı gruplar oluşturur.
 2. `.sum()` → her (şehir, yıl) ikilisi için toplam.
 3. Sonuç Series'inin index'i iki seviyelidir; "Ank" altında 2022 ve 2023 satırları yuvalanır.
+
+Seviyelerin **isimleri** olması işini kolaylaştırır: `groupby(["sehir", "yil"])` sonucunda seviye adları `sehir` ve `yil` olur. Bu sayede `xs(2023, level="yil")` gibi seçimlerde seviyenin kaçıncı sırada olduğunu ezberlemek zorunda kalmazsın. Seviye adlarını `ozet.index.names` ile görebilir, unuttuğunda oradan bakabilirsin. `unstack("yil")` gibi işlemler de bu isimlerle çalışır ve iç seviyeyi sütuna çıkararak geniş bir tablo üretir — MultiIndex ile pivot arasındaki köprü budur.
 
 ### xs — seviyeden kesit almak
 
@@ -122,6 +132,10 @@ MultiIndex'te dilimleme/seçim yapmadan önce **`sort_index()` çağır.** Sıra
   hintOnFail={`izmir = ozet.xs("Izm", level="sehir")`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "sehir": ["Ank", "Ank", "Izm", "Izm"],\n    "yil": [2022, 2023, 2022, 2023],\n    "satis": [100, 150, 200, 250],\n})\nozet = df.groupby(["sehir", "yil"])["satis"].sum()\nizmir = ozet.xs("Izm", level="sehir")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok eksenli bir robot kolunun test logunu özetlerken doğal olarak iki katmanlı bir index oluşur: `df.groupby(["eklem_id", "eksen"])["ivme"].max()` sana `(eklem, eksen)` MultiIndex'i verir — dış seviye hangi eklem, iç seviye X/Y/Z ekseni. `xs("Z", level="eksen")` ile "tüm eklemlerin yalnızca Z-ekseni ivmesi" kesitini alıp dikey titreşimi karşılaştırırsın; `ozet.loc[3]` ile 3 numaralı eklemin tüm eksenlerini çekersin. Zaman ve sensör birlikte index olduğunda (`(sensor, zaman)`) `unstack("sensor")` ile her sensörü ayrı sütuna açıp senkron bir karşılaştırma tablosu elde edersin. Kısaca MultiIndex, çok kanallı/çok eklemli telemetriyi hiyerarşik ve adreslenebilir tutmanın yoludur.
+</Callout>
 
 ## 📝 Özet
 - **MultiIndex** = iç içe etiket katmanları; çoğunlukla `groupby(["a", "b"])` ile doğar

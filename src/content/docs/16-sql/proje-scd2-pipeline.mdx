@@ -64,6 +64,8 @@ for r in imlec.execute("SELECT sk, fiyat, gecerli_baslangic, gecerli_bitis, akti
 3. **Üçüncü yükleme yeni fiyatla (15):** Aktif versiyon (sk=1) `gecerli_bitis='2024-01'`, `aktif=0` ile **kapatılır**; yeni versiyon (sk=2, fiyat 15, aktif=1) eklenir.
 4. Sonuç: iki versiyon — 10 TL'lik kapalı dönem ve 15 TL'lik aktif dönem.
 
+**Yükleme fonksiyonunun üç dalını ayırt et:** (a) **hiç yok** → doğrudan yeni versiyon ekle (ilk yükleme); (b) **var ve aynı** → hiçbir şey yapma (idempotency dalı — pipeline'ın tekrar koşmasına karşı koruma); (c) **var ama farklı** → eskiyi kapat + yeni ekle (gerçek değişim). Bu üç dal, güvenilir bir SCD2 yükleyicisinin tüm mantığıdır. Kritik ayrıntı: "kapat" ile "ekle" adımlarının **aynı transaction** içinde olması gerekir — yoksa eskiyi kapatıp yeniyi eklemeden hata olursa, o ürünün **hiç** aktif sürümü kalmaz (tutarsız boyut). Gerçek bir pipeline'da bu iki `execute`'ı `BEGIN`/`COMMIT` ile sararsın.
+
 <Callout type="ipucu">
 İdempotency burada "fiyat değişmediyse hiçbir şey yapma" kuralıyla sağlanır. Bir veri yükleme işi yarıda kalıp tekrar koşarsa, bu kural sayesinde tabloda **kopya versiyon** oluşmaz — güvenilir pipeline'ın temel garantisidir.
 </Callout>
@@ -122,6 +124,10 @@ Anahtar fikir: fact tablosu **surrogate_id**'ye bağlanır, ürün numarasına d
   hintOnFail={`Guncel versiyon WHERE aktif=1 ile bulunur (eski versiyon aktif=0). aktif=1 olan satirin fiyati 15.`}
   solution={`imlec.execute("SELECT ad, fiyat FROM urun_dim WHERE urun_no=100 AND aktif=1")\nad, fiyat = imlec.fetchone()\nprint(f"{ad}: {fiyat}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu pipeline'ı bir **sensör kalibrasyon geçmişi mini-ambarına** çevir. `kalibrasyon_dim` (SCD2 boyut) her sensörün katsayı sürümlerini tutar; sensör her yeniden kalibre edildiğinde `scd2_yukle` eski katsayıyı kapatır (`gecerli_bitis`, `aktif=0`), yeni katsayıyı ekler. `olcum_fact` her ham okumayı o **andaki** kalibrasyon sürümünün `surrogate_id`'sine bağlar. Böylece "geçen çeyrekteki sıcaklık ölçümleri hangi katsayıyla düzeltilmeliydi?" sorusunu time-travel ile doğru yanıtlarsın — katsayıyı üzerine yazıp geçmişi bozmadan. İdempotency dalı burada altın değerindedir: saha cihazından gelen kalibrasyon logu tekrar yüklense de (bağlantı koptu, iş yeniden koştu) "katsayı değişmediyse dokunma" kuralı kopya sürüm yaratmaz. Bu yapı, otomotiv/havacılık veri kaydedicilerinde ölçüm anındaki sensör konfigürasyonunu güvenilir biçimde saklamanın standart yoludur; "kapat + ekle"yi tek transaction'da tutmak da bir sensörün asla aktif sürümsüz kalmamasını garanti eder.
+</Callout>
 
 ## 📝 Özet
 - **Star schema**: `satis_fact` (olgu) + `urun_dim` (SCD2 boyut); fact boyuta **surrogate_id** ile bağlanır.

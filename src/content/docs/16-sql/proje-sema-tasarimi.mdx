@@ -69,6 +69,8 @@ for r in imlec.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER 
 3. `UNIQUE (otel_id, oda_no)` → aynı otelde iki "101" odası olamaz; `email UNIQUE` → iki misafir aynı e-postayı paylaşamaz.
 4. `CHECK (fiyat > 0)` ve `CHECK (cikis > giris)` → mantıksız veriyi (negatif fiyat, geçmişe rezervasyon) veritabanı seviyesinde reddeder.
 
+**Constraint'ler neden "en son savunma hattı"dır?** Uygulama kodunda bir doğrulama yazsan bile, o kodun tek giriş noktası olduğunu garanti edemezsin: başka bir servis, bir migration script'i, elle bir `INSERT` ya da bir hata aynı tabloya geçersiz veri sokabilir. Constraint şemaya gömülüdür — hangi yoldan gelirse gelsin veritabanı geçersizi **reddeder**. Bu, "doğruluğu tek bir katmana emanet etme" ilkesidir. Ayrıca constraint'ler niyeti de belgeler: `CHECK (cikis > giris)` okuyan biri, iş kuralını (çıkış girişten sonra olmalı) kodda arayıp bulmak zorunda kalmadan görür. Performans için mantıksal not: `FOREIGN KEY` ve `UNIQUE` arka planda index kullanır, bu yüzden hem bütünlüğü korur hem de ilgili aramaları hızlandırır — çift kazanç.
+
 <Callout type="ipucu">
 Constraint'ler "savunma hattıdır": uygulama kodunda hata olsa bile geçersiz veri veritabanına **giremez**. Doğruluğu sadece uygulama koduna bırakmak risklidir; kritik kuralları şemaya da koy.
 </Callout>
@@ -150,6 +152,10 @@ Optimizasyon **tahminle değil ölçümle** yapılır: önce `EXPLAIN` ile gerç
   hintOnFail={`-100 ekleme CHECK(fiyat>0) ihlali -> sqlite3.IntegrityError firlatir; except ile yakalayip "RED" yazdir. Sonra 250 ekle; sadece 1 gecerli satir olur.`}
   solution={`try:\n    imlec.execute("INSERT INTO odalar (id, fiyat) VALUES (1, -100)")\nexcept sqlite3.IntegrityError:\n    print("RED")\nimlec.execute("INSERT INTO odalar (id, fiyat) VALUES (2, 250)")\nprint(imlec.execute("SELECT COUNT(*) FROM odalar").fetchone()[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Aynı tasarım disiplinini bir **robot test istasyonu rezervasyon sistemine** uygula: `istasyonlar`, `robotlar`, `muhendisler`, `test_rezervasyonlari` tabloları. Otel odası yerine paylaşılan bir donanım kaynağı (test tezgâhı, HIL simülatörü, iklim kabini) düşün — aynı anda iki testin çakışmaması, otel odası çakışmasıyla birebir aynı problemdir. `CHECK (bitis > baslangic)` geçmişe/ters rezervasyonu, `FOREIGN KEY` olmayan istasyona rezervasyonu, `UNIQUE (istasyon_id, oda_no)` benzeri kısıt tekrarı engeller. Atomik rezervasyon (müsaitlik kontrolü + ekleme tek transaction) yarış koşulunu (race condition) önler: iki mühendis aynı tezgâhı aynı slota alamaz. Yüksek frekanslı test log'u (`olcumler`) büyüdükçe `EXPLAIN` ile darboğazı bulup `(istasyon_id, zaman)` birleşik index'i eklersin. Şemayı önce doğru kurmak — kod yazmadan tabloları, anahtarları, kuralları düşünmek — sahada "test verisi bozuldu, hangi konfigürasyondu?" gibi en pahalı sürprizleri baştan önler; tıpkı bir mekanizmayı üretmeden önce montaj resmini çizmek gibi.
+</Callout>
 
 ## 📝 Özet
 - İyi şema kod yazmadan önce tasarlanır: normalize tablolar, surrogate PK, doğal anahtarlar `UNIQUE`.

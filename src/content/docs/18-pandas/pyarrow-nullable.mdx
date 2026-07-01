@@ -24,6 +24,10 @@ Modern pandas'ın (2.x / 3.0) sunduğu **nullable (boş değer taşıyabilen) ti
 - **PyArrow backend**: `dtype_backend="pyarrow"` ile sütunlar Apache Arrow bellek formatında tutulur. Avantajları: **daha az bellek** (özellikle metinde), hızlı I/O, tutarlı null yönetimi. `string[pyarrow]` Arrow destekli metin tipidir.
 - Okurken doğrudan iste: `pd.read_csv(..., dtype_backend="pyarrow")` ya da var olan tabloda `df.convert_dtypes(dtype_backend="pyarrow")`.
 
+"Neden eski `int64` eksik değer taşıyamıyor?" sorusunun cevabı tarihseldir: NumPy tamsayı dizilerinde her hücre sabit bir bayt bloğudur ve "boş" için ayrılmış özel bir bit deseni yoktur — her tamsayı geçerli bir sayıdır. Eksikliği işaretlemenin tek yolu `NaN` kullanmaktı, ama `NaN` bir **float** kavramıdır; bu yüzden pandas eksik giren tamsayı sütununu mecburen `float64`'e terfi ettirir. Nullable tipler bu sorunu, değer dizisinin **yanına ayrı bir "geçerlilik maskesi"** (her hücre için 1 bit: dolu mu boş mu) ekleyerek çözer. Böylece tamsayı tamsayı kalır, eksiklik `pd.NA` olarak temiz durur.
+
+`pd.NA`'nın `np.nan`'dan bir farkı daha var: **üç değerli mantık (three-valued logic).** `pd.NA` ile yapılan karşılaştırmalar `True`/`False` değil yine `NA` döndürür ("bilinmiyor"). Örneğin `pd.NA > 5` sonucu `NA`'dır — çünkü bilinmeyen bir değerin 5'ten büyük olup olmadığı da bilinemez. Bu, veritabanlarındaki `NULL` semantiğiyle aynıdır ve eksik veriyi daha dürüst modeller; ama alışık olmadığın filtreleme sonuçlarına yol açabileceği için `isna()` ile açık kontrol her zaman en güvenlisidir.
+
 ## ▶️ Canlı Örnek — Nullable Int Tamsayı Kalır
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -42,6 +46,8 @@ Geleneksel seri `1.0, 2.0, NaN` (float) olurken, `Int64` serisi `1, 2, <NA>` (ta
 1. `pd.Series([1, 2, None])` → None yüzünden pandas tipi `float64`'e çeker; 1 ve 2 artık 1.0 ve 2.0.
 2. `dtype="Int64"` (büyük I) → nullable tamsayı; eksik değer `pd.NA` ile temsil edilir, sayılar tamsayı kalır.
 3. Bu, "yaş", "adet" gibi doğası gereği tamsayı olan ama bazen eksik olan sütunlar için doğru tiptir.
+
+Float terfisinin neden "sadece kozmetik" olmadığını görmek önemli: `float64` yaklaşık 2^53'ten büyük tamsayıları **tam** temsil edemez, yani büyük kimlik numaraları (uzun ID'ler, zaman damgaları) float'a terfi edince sessizce yuvarlanabilir. Ayrıca `==` ile tam eşitlik karşılaştırmaları float'ta güvenilmez hale gelir. `Int64` bu sütunları hem eksik-değer-uyumlu hem de **tam** tutar — hassasiyet gerektiren alanlarda bu kritik bir farktır.
 
 ### convert_dtypes ile toplu modernizasyon
 
@@ -99,6 +105,10 @@ Tip ismindeki büyük/küçük harf önemlidir: `int64` (küçük) = eski NumPy,
   hintOnFail={`s = pd.Series([10, None, 30], dtype="Int64")`}
   solution={`import pandas as pd\n\ns = pd.Series([10, None, 30], dtype="Int64")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir ADC'den gelen ham okumalar doğası gereği **tamsayıdır** (örneğin 0–65535 arası bir 16-bit sayaç değeri); ama seri hatta arada bir örnek kaybolur. Eski `int64` ile bu sütuna tek bir kayıp örnek girer girmez pandas tümünü `float64`'e çevirir — artık `5` yerine `5.0` görürsün ve daha kötüsü, `deger == esik` gibi tam eşik karşılaştırmaların float yuvarlaması yüzünden güvenilmez olabilir. `Int64` (büyük I) nullable tip ise ham sayacı **tamsayı** tutar, kayıp örneği `pd.NA` olarak işaretler; hem eşik mantığın sağlam kalır hem de "bu örnek kayıptı" bilgisi temizce saklanır. Büyük telemetri arşivlerinde `dtype_backend="pyarrow"` ile okumak da metin/kategori sütunlarında belleği ciddi düşürür — gömülü/kenar cihazların dar bellek bütçesinde doğrudan işine yarar.
+</Callout>
 
 ## 📝 Özet
 - **Nullable dtypes** (`Int64`, `boolean`, `string`, büyük harfle) eksik değer taşır → tamsayı sütunu eksikle birlikte tamsayı kalır

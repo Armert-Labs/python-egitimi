@@ -43,6 +43,10 @@ import Callout from '../../../components/Callout.astro';
 CAP, "P olunca C mi A mı?" sorusudur — ağ her zaman bölünebileceğinden P pratikte zorunludur. RDBMS'ler genelde tutarlılık (CP) tarafına yakınken, birçok NoSQL erişilebilirlik (AP) tarafını seçer. Doğru seçim **işin doğasına** bağlıdır: para tutarlılık ister, beğeni sayısı erişilebilirlik.
 </Callout>
 
+CAP'in pratikteki uzantısı **nihai tutarlılıktır** (eventual consistency): AP tarafını seçen bir sistem, ağ bölünmesi sırasında farklı düğümlerde geçici olarak farklı değerler gösterebilir, ama bölünme bitince düğümler **birbirine yaklaşıp** aynı değere yakınsar. "Beğeni sayısı bir an 100, bir an 98" görünüp sonra oturması budur — mutlak anlık tutarlılık yerine "sonunda doğru" garantisi. Kritik para işlemleri buna tahammül etmez (CP seçer), ama sayaç/öneri/telemetri gibi işler için nihai tutarlılık gayet kabul edilebilir ve çok daha ölçeklenebilirdir.
+
+Veri **modeli** de araç seçimini yönlendirir: anahtar-değer (Redis) "bir anahtar → bir değer" gibi en basit erişimi, en yüksek hızı verir ama karmaşık sorgu yapamaz; belge (MongoDB) iç içe/esnek yapıyı taşır ama çok-tablolu tutarlı işlemlerde RDBMS kadar güçlü değildir. "Modern olduğu için NoSQL" değil, "erişim deseni neyse o araç" doğru düşünüştür.
+
 ## ▶️ Örnek — Redis/MongoDB Desenleri (Statik Kod)
 
 <Callout type="ipucu">
@@ -94,6 +98,8 @@ db.yazilar.insert_one({"baslik": "İkinci", "yazar_id": yazar_id})
 3. **MongoDB embed:** Yorumlar yazının içinde → tek okumada her şey gelir, ama yorum sayısı çok büyürse belge şişer.
 4. **MongoDB reference:** Yazar ayrı koleksiyonda, yazıda `yazar_id` → yazar bağımsız güncellenir, paylaşılır; ama yazar bilgisi için ikinci bir sorgu gerekir.
 
+**Embed vs reference kararının özü, RDBMS'teki denormalize vs normalize tartışmasının aynısıdır:** Embed = veriyi birlikte tut (tek okumada gelir, hızlı — ama tekrar/şişme riski, birlikte büyürse belge sınırına çarpar). Reference = ayrı tut, id ile bağla (normalize gibi — tekrar yok, bağımsız güncellenir, ama birleştirmek için ekstra sorgu). Karar ölçütü tanıdık: "bu veri **birlikte mi okunuyor**, ayrı ayrı mı? Sınırsız mı büyüyor, sınırlı mı? Paylaşılıyor mu, tek yere mi ait?" Redis desenlerinde de aynı disiplin var: `TTL` (yaşam süresi) koymayı unutmak, cache'i sonsuza dek şişiren ya da bayat veriyi tutan en sık hatadır — cache'in değeri "eskiyince kendiliğinden silinmesindedir".
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -117,6 +123,10 @@ db.yazilar.insert_one({"baslik": "İkinci", "yazar_id": yazar_id})
   hintOnFail={`Bir sozluk sayac tut; her u icin sayac[u] += 1; sayac[u] <= limit ise IZIN, degilse RED. a 4. kez gelince (sayac 4) RED olur.`}
   solution={`sayac = {}\nfor u in istekler:\n    sayac[u] = sayac.get(u, 0) + 1\n    print(f"{u}:" + ("IZIN" if sayac[u] <= limit else "RED"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunun gerçek-zaman telemetrisinde "her aracın **son** konumu/bataryası" en sık sorulan şeydir — ve bunu her seferinde ana veritabanından çekmek pahalıdır. Redis burada mükemmeldir: her araç için `robot:42:son_durum` anahtarını gelen MQTT paketiyle günceller, panoya milisaniyede sunarsın; kısa `TTL` ile "son 30 saniyede haber vermeyen araç çevrimdışı" mantığını bile bedavaya kurarsın. Rate-limit deseni ise bir sensörün saniyede kaç paket gönderebileceğini sınırlamak için birebir. **Zaman serisi** (uzun geçmiş telemetri) için ise özel time-series veritabanları (InfluxDB gibi) ya da SQLite/PostgreSQL uygundur — Redis ana kayıt deposu değildir. CAP teoremi de filoda somuttur: araçlar ağ bağlantısını kaybederse (tünel, kırsal) her biri **yerel** kararını (AP — çalışmaya devam et, sonra senkronla) mı yoksa merkezle tutarlılığı mı (CP — bağlantı yoksa dur) seçer? Otonom güvenlik kararları genelde yerel/AP, filo koordinasyonu/görev atama ise tutarlılık/CP gerektirir. Doğru araç = doğru erişim deseni + doğru CAP tarafı.
+</Callout>
 
 ## 📝 Özet
 - **NoSQL** ilişkisel olmayan veritabanları şemsiyesidir: anahtar-değer (Redis), belge (MongoDB), sütun, graf.

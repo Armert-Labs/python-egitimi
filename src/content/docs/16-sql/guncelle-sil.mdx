@@ -32,6 +32,13 @@ DELETE FROM tablo WHERE koşul
 
 Her ikisinde de `WHERE`, **hangi satırların** etkileneceğini belirler. `WHERE` yoksa **tüm** satırlar etkilenir.
 
+Birkaç önemli ayrıntı:
+
+- **Tek `UPDATE`'te birden çok sütun:** `SET` içinde virgülle ayır — `UPDATE ogrenciler SET sehir='İstanbul', yas=13 WHERE id=1`. Hepsi aynı satırda, aynı anda güncellenir.
+- **Değeri kendine göre değiştirme:** `SET yas = yas + 1` gibi sağ tarafta mevcut değeri kullanabilirsin (bir sonraki adımda göreceğiz). Bu, "hepsini bir artır" gibi toplu işlemler için güçlüdür.
+- **`DELETE` satır siler, sütun değil:** Bir sütunu "boşaltmak" istiyorsan silme değil, `UPDATE ... SET sutun = NULL` yaparsın.
+- **Kaç satır etkilendi?** `imlec.rowcount` sana son `UPDATE`/`DELETE`'in kaç satıra dokunduğunu söyler — `WHERE`'inin beklediğin sayıda satırı hedefleyip hedeflemediğini doğrulamanın hızlı yoludur.
+
 <Callout type="uyari">
 `WHERE`'siz `UPDATE` veya `DELETE` en sık yapılan ve en pahalı hatadır. `DELETE FROM ogrenciler` → tablodaki **her** satırı siler. Önce her zaman aynı `WHERE` ile bir `SELECT` çalıştırıp "neyi etkileyeceğimi" gör.
 </Callout>
@@ -69,6 +76,8 @@ Yukarıdaki `executemany` satırındaki `?` bir **yer tutucudur** — değeri g�
 2. `DELETE FROM ogrenciler WHERE yas < 12` → yaşı 12'den küçük tüm satırları siler. Burada sadece Zeynep (11) silinir.
 3. Son `SELECT *` → kalan satırları gösterir: Ayşe (İstanbul) ve Mehmet (İzmir).
 
+**Sıra ve etki alanı:** `UPDATE` ile `DELETE` yazdığın sırayla çalışır ve her biri **yalnızca `WHERE` koşulunu sağlayan** satırlara dokunur; gerisi olduğu gibi kalır. Bir kenar durum: `WHERE` koşulunu **hiçbir** satır sağlamıyorsa komut hata vermez, sessizce **sıfır** satır etkiler (`rowcount == 0`). Yani "çalıştı ama bir şey değişmedi" durumu tamamen normaldir — genelde `WHERE`'in beklediğinden dar olduğunun işaretidir. Bu yüzden kritik bir güncellemeden önce aynı `WHERE` ile `SELECT` çalıştırıp kaç satır geldiğini görmek altın kuraldır.
+
 <Callout type="ipucu">
 Bir sütunu başka bir sütuna/değere göre de güncelleyebilirsin: `UPDATE ogrenciler SET yas = yas + 1 WHERE sehir = 'Ankara'` → Ankaralı herkesin yaşını 1 artırır (doğum günü!).
 </Callout>
@@ -94,6 +103,10 @@ Bir sütunu başka bir sütuna/değere göre de güncelleyebilirsin: `UPDATE ogr
   hintOnFail={`Önce imlec.execute("UPDATE ogrenciler SET yas = 20 WHERE id = 2"), sonra imlec.execute("DELETE FROM ogrenciler WHERE sehir = 'İzmir'"), sonra SELECT * ile fetchall döngüsü.`}
   solution={`imlec.execute("UPDATE ogrenciler SET yas = 20 WHERE id = 2")\nimlec.execute("DELETE FROM ogrenciler WHERE sehir = 'İzmir'")\nimlec.execute("SELECT * FROM ogrenciler")\nfor satir in imlec.fetchall():\n    print(satir)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kalibrasyon parametreleri (`ayarlar(anahtar, deger)`) tabloda tutulur: motor akım limiti, PID kazançları, sensör offset'leri. Bir motorun `Kp` kazancını ayarlarken `UPDATE ayarlar SET deger=1.8 WHERE anahtar='motor1_kp'` yazarsın — ama `WHERE`'i unutup `UPDATE ayarlar SET deger=1.8` çalıştırırsan **bütün** parametreleri 1.8'e ezersin ve robot bir daha düzgün hareket etmez. Aynı şekilde bozuk/aykırı (outlier) sensör örneklerini temizlerken `DELETE FROM olcumler WHERE deger > 1000` yazarsın; `WHERE`'siz hâli tüm telemetri geçmişini siler. Gömülü sistemde bu işlemler kalıcı depoya `commit` ile yazılır — geri dönüşü yoktur, o yüzden önce hep `SELECT` ile "neyi etkiliyorum" diye bak.
+</Callout>
 
 ## 📝 Özet
 - `UPDATE tablo SET sütun = değer WHERE koşul` → mevcut satırları değiştirir.

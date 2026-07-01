@@ -32,9 +32,13 @@ Hangi işlem ne döndürür:
 | `.reshape()` (çoğunlukla) | VIEW | belleği bozmuyorsa |
 | `.copy()` | **COPY** | her zaman bağımsız |
 
+**Neden bu ayrım var?** NumPy, kopyalamanın pahalı olduğunu bilir. Milyon elemanlı bir dizinin `a[1:500000]` dilimini almak için yarım milyon sayıyı kopyalamak israf olurdu; bunun yerine NumPy aynı belleğe bakan yeni bir "pencere" (farklı `shape`/`strides`, aynı veri) döndürür — bedava ve anında. Bedeli: view'ı değiştirmek orijinali de değiştirir. Boolean/fancy indeksleme ise **hangi** elemanların seçildiği düzensiz olduğu için tek bir "pencere formülüyle" ifade edilemez; NumPy mecburen kopya çıkarır — bu yüzden bağımsızdırlar.
+
+**Zihinsel kural:** Seçtiğin şey *düzenli bir aralık/adım* ile ifade edilebiliyorsa (temel dilim, `a[::2]`) → büyük ihtimalle **view**. Bir maske ya da indeks listesiyle *keyfi* eleman seçiyorsan → **copy**.
+
 Doğrulama araçları:
 - **`a.base`** → eğer view ise, "asıl sahip" diziyi gösterir; bağımsız (copy/orijinal) ise `None` döner.
-- **`np.may_share_memory(a, b)`** → iki dizi aynı belleği paylaşıyor olabilir mi? `True`/`False`.
+- **`np.may_share_memory(a, b)`** → iki dizi aynı belleği paylaşıyor olabilir mi? `True`/`False`. Adındaki "may" önemli: temkinli davranır, "paylaşmıyor" (`False`) dediğinde kesindir, "paylaşıyor olabilir" (`True`) dediğinde neredeyse her zaman haklıdır.
 
 ## ▶️ Canlı Örnek
 
@@ -84,6 +88,8 @@ print("kopya paylaşıyor mu?:", np.may_share_memory(a, kopya)) # False`} />
 3. `orijinal[orijinal > 25]` → boolean maske, bağımsız bir **copy** verir; değiştirmek orijinali etkilemez.
 4. `orijinal[[0,2,4]]` → fancy (liste/dizi ile) indeksleme de **copy**'dir.
 5. Emin değilsen: `dilim.base is None` (None ise bağımsız) veya `np.may_share_memory(a, b)` ile kontrol et.
+6. İnce ayrım — **okumak vs. atamak**: `x = orijinal[a>5]` bir copy okur (bağımsız), ama `orijinal[a>5] = 0` maske ile **atama** yapar ve orijinali yerinde değiştirir. Yani maske sağ tarafta kopya, sol tarafta (atama hedefi) doğrudan orijinale yazar — ikisini karıştırma.
+7. Bir view'ın hangi diziye ait olduğunu `a.base` ile izleyebilirsin; view'ın view'ı alınırsa `base` en kökteki gerçek sahibi gösterir. Zincir ne kadar uzun olursa olsun, veri hep aynı bellek bloğudur.
 
 ## ⚠️ Sık Hatalar
 
@@ -105,6 +111,10 @@ print("kopya paylaşıyor mu?:", np.may_share_memory(a, kopya)) # False`} />
   hintOnFail={`Düz dilim view'dir ve kaynağı bozar. kaynak[:3].copy() ile bağımsız kopya al, SONRA guvenli[0]=0 yap.`}
   solution={`import numpy as np\nkaynak = np.array([5, 10, 15, 20, 25])\nguvenli = kaynak[:3].copy()\nguvenli[0] = 0`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek zamanlı bir sistemde sensör örneklerini büyük bir dairesel tamponda (ring buffer) tutar, en son N örneği bir filtreye `pencere = tampon[-N:]` diliyle verirsin. Bu bir **view**'dır — kopya almaz, hızlıdır; ama filtre içinde `pencere[:] = ...` ile pencereyi yerinde değiştirirsen, farkında olmadan ana tamponun ham verisini de bozarsın ve bir sonraki hesap yanlış çıkar (sessiz, bulunması zor bir bug). Kural: bir fonksiyon kendisine verilen sensör tamponunu **değiştirmemeliyse**, içeride önce `.copy()` almalı ya da yalnızca okumalı. Öte yandan **çift tamponlama (double buffering)** gibi desenlerde view aliasing bilinçli bir araçtır: DMA yarım tamponu doldururken sen diğer yarının view'ı üzerinde işlem yaparsın. Özetle view/copy ayrımını bilmek, paylaşımlı bellek üzerinde çalışan gömülü/gerçek zamanlı kodda veri bütünlüğünün anahtarıdır — burada bir hata donanımın yanlış komut almasına kadar gidebilir.
+</Callout>
 
 ## 📝 Özet
 - **Temel dilimleme** (`a[1:4]`, `a[::2]`) bir **VIEW** verir: değiştirirsen orijinal de değişir.

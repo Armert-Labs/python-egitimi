@@ -24,6 +24,14 @@ Ara değişkenler (`df1`, `df2`, `df_temp`...) yaratmadan, işlemleri tek bir **
 - **`eval("ifade")`**: Sütun aritmetiğini ifade olarak hesaplar; ara dizi oluşturmadığı için büyük veride bellek tasarrufu sağlar.
 - **`pipe(fonksiyon)`**: Kendi fonksiyonunu zincire sokar: `df.pipe(benim_temizleyicim)`. Zinciri kırmadan özel adım eklemenin yoludur.
 
+Method chaining neden sadece "şık" değil, aynı zamanda **daha güvenli**? Üç nedeni var:
+
+- **Ara değişken kirliliği yok.** `df_temp1`, `df_temp2`, `df_clean` gibi değişkenler zamanla birbirine karışır; yanlışlıkla eski bir ara sonucu kullanmak sessiz bug üretir. Zincirde ise her adım bir öncekinin çıktısını alır, kaybolacak isim yoktur.
+- **`assign(x=lambda d: ...)` içindeki `d` her zaman o adımdaki güncel tablodur.** Doğrudan `df["x"] = df["a"] * 2` yazsaydın, zincirin başındaki `df`'e bakardın — filtrelemeden önceki hâline. `lambda d:` biçimi ise "**bu ana kadar işlenmiş** tabloyu" görür, bu yüzden zincir tutarlı kalır.
+- **Değiştirme (mutation) değil, dönüşüm.** `query`, `assign`, `sort_values` hep **yeni** DataFrame döndürür; orijinali bozmazlar. Bu, CoW felsefesiyle de uyumlu, tahmin edilebilir bir akıştır.
+
+`query`/`eval`'in bir başka faydası performanstır: büyük tablolarda boolean maske her ara adımda geçici diziler oluşturur; `query`/`eval` ifadeyi tek seferde değerlendirebildiği (numexpr motoruyla) için ara dizi üretmeden, daha az bellekle çalışabilir.
+
 ## ▶️ Canlı Örnek — Zincirleme Akış
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -48,6 +56,8 @@ Tek bir akışta filtreledik, yeni sütun ekledik ve sıraladık — hiç ara de
 2. `.query("maas > 10000")` → 10000 üstü satırları süzer.
 3. `.assign(maas_bin=lambda d: d["maas"]/1000)` → akış içindeki güncel tabloya (`d`) bakarak yeni sütun ekler.
 4. `.sort_values(...)` → sonucu sıralar. `assign`'daki `lambda d:` her adımda **güncel** tabloyu gördüğü için zincir tutarlı kalır.
+
+Debug ipucu: uzun bir zincir hata verirse, adımları tek tek yorum satırına alarak (veya zinciri parçalayıp `.head()` ile ara çıktıyı basarak) nerede kırıldığını bulursun. Parantez içine alınmış, her metodu ayrı satıra yazılmış bir zincirde bu çok kolaydır — bir satırın başına `#` koyup çalıştırman yeterlidir. Bu okunabilirlik, tek satıra sıkıştırılmış zincirlere göre büyük avantajdır.
 
 ### pipe ile kendi fonksiyonunu zincire sokmak
 
@@ -106,6 +116,10 @@ Zincir içinde `df["yeni"] = ...` ile sütun ekleme; bu **akışı kırar** ve z
   hintOnFail={`sonuc = df.query("puan > 50").assign(gecti=True)`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({"ad": ["A", "B", "C"], "puan": [40, 80, 90]})\nsonuc = (\n    df\n    .query("puan > 50")\n    .assign(gecti=True)\n)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Ham bir sensör akışını analize hazır hale getirmek çok adımlı bir işlemdir: ADC ham sayılarını fiziksel birime çevir, kalibrasyon ofsetini uygula, gürültüyü filtrele, geçersiz aralıktaki örnekleri süz. Bunları `df_temp1`, `df_temp2` yığınıyla yapmak yerine tek okunur bir pipeline'da zincirlersin: `df.pipe(kalibre_et).assign(hiz=lambda d: d["ham"] * olcek).query("0 <= hiz <= hiz_max")`. `pipe(kalibre_et)` ile kendi kalibrasyon fonksiyonunu (sensöre özgü offset/scale matematiği) zinciri kırmadan araya sokarsın — tıpkı bir sinyal işleme hattındaki bir bloğu takar gibi. Sonuç: tekrar kullanılabilir, test edilebilir ve her adımı ayrı doğrulanabilen bir "veri işleme zinciri" — gömülü sistemlerdeki katmanlı sinyal-işleme mantığının pandas'taki karşılığı.
+</Callout>
 
 ## 📝 Özet
 - **Method chaining**: ara değişkensiz, okunur tek akış; her metot DataFrame döndürür

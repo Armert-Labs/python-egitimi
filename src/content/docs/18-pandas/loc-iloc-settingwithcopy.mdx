@@ -27,6 +27,10 @@ Pandas'ta satır/sütun seçmenin iki resmi yolu vardır:
 
 Çözüm tek cümle: **seçimi ve atamayı tek bir `.loc` çağrısında yap.**
 
+Neden zincirleme indeksleme belirsiz? Çünkü iki ayrı köşeli parantez, pandas'a **iki ayrı işlem** olarak ulaşır: önce `df[df["yas"] > 30]` yeni bir nesne üretir (view mı copy mi belirsiz), sonra o nesneye `["maas"] = 0` yazarsın. Pandas ikinci adımda, atamanın asıl `df`'e mi yoksa geçici bir kopyaya mı gittiğini **garanti edemez**. Tek `.loc` çağrısında ise pandas hem satırı hem sütunu **aynı anda** görür ve "kesinlikle asıl tabloya yaz" yolunu seçer — belirsizlik ortadan kalkar.
+
+Küçük ama kritik bir ayrıntı: `df.loc[maske, "sutun"]` yazımında satır seçici (maske veya etiket) ile sütun seçici **virgülle ayrılır**. `df.loc[maske]["sutun"]` (virgül yerine ikinci parantez) tekrar zincirleme indekslemedir ve aynı tuzağa düşer. "Tek parantez, virgülle ayır" kuralını kas hafızası yap.
+
 ## ▶️ Canlı Örnek — loc ve iloc Farkı
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -48,6 +52,8 @@ print(df.iloc[0:2, 0])`} />
 1. `df.loc[0:2, "isim"]` → index etiketi 0, 1, **2 dahil** üç satırın `isim` sütunu.
 2. `df.iloc[0:2, 0]` → konum 0, 1 (**2 hariç**) iki satırın 0. sütunu.
 3. Aynı `0:2` yazımı iki araçta farklı sonuç verir — `loc` kapsayıcı, `iloc` dışlayıcıdır. Bu farkı karıştırmak en sık hatadır.
+
+`loc`'un aralığı neden **kapsayıcı**? Çünkü `loc` sayı değil **etiket** görür; "0 etiketinden 2 etiketine kadar" derken 2'yi de dahil etmek daha sezgiseldir (etiketler string veya tarih de olabilir, o zaman "son hariç" anlamsızlaşır). `iloc` ise saf konum/tamsayı ile çalışır ve Python'un genel dilimleme kuralına (`liste[0:2]` → son hariç) uyar. Özetle: etiketle düşünüyorsan `loc` (son dahil), sıra numarasıyla düşünüyorsan `iloc` (son hariç).
 
 ### SettingWithCopy tuzağı — yanlış yol
 
@@ -106,6 +112,10 @@ print(df)`} />
   hintOnFail={`df.loc[df["puan"] < 50, "puan"] = 50`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "isim": ["A", "B", "C"],\n    "puan": [40, 70, 30],\n})\ndf.loc[df["puan"] < 50, "puan"] = 50`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir telemetri DataFrame'inde "akımı limiti aşan satırların `durum` alanını `ARIZA` yap" istiyorsun. `df[df["akim"] > limit]["durum"] = "ARIZA"` (zincirleme) yazarsan, atama sessizce bir kopyaya gidebilir ve asıl tablo **hiç değişmez** — yani arıza etiketlemesi kaybolur, sonraki emniyet kontrolü tehlikeyi göremez. Güvenlik-kritik bir sistemde bu tam olarak istemediğin sessiz başarısızlıktır. Doğrusu tek çağrıdır: `df.loc[df["akim"] > limit, "durum"] = "ARIZA"`. Aynı disiplin kalibrasyon düzeltmelerinde de geçerlidir: `df.loc[df["sensor"] == "imu2", "offset"] = 0.03` ile yalnızca ilgili sensörün ofsetini kesin biçimde güncellersin. Kısaca `loc` burada "veri bütünlüğü garantisi"dir.
+</Callout>
 
 ## 📝 Özet
 - `loc` = etiketle seçim, aralık **kapsayıcı** (son dahil)

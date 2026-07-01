@@ -46,6 +46,13 @@ ON CONFLICT(urun) DO UPDATE SET adet = adet + excluded.adet
 **İdempotency neden önemli?** Bir veri yükleme işi (pipeline) yarıda kalıp tekrar çalışırsa, normal `INSERT` "zaten var" diye patlar ya da kopya satır üretir. Upsert ise "ikinci kez çalışsa da sonuç aynı" garantisi verir — bu, güvenilir veri yazımının temel refleksidir.
 </Callout>
 
+Küme operatörlerinin birkaç kuralını bilmek şaşırtıcı sonuçlardan korur:
+
+- **Sütun uyumu:** Birleştirilen iki `SELECT` **aynı sayıda** sütun döndürmeli ve karşılıklı sütunların tipleri uyumlu olmalı. İlk sorgunun sütun adları nihai başlık olur.
+- **`ORDER BY` en sona bir kez:** Sıralama tüm birleşik sonuca uygulanır; her iki `SELECT`'in **en altına** tek bir `ORDER BY` yazılır, ortaya değil.
+- **`UNION` sıralar, `UNION ALL` sıralamaz:** `UNION` tekrarları eleyebilmek için sonucu sıralayıp karşılaştırır (gizli maliyet). Tekrar olmayacağını biliyorsan `UNION ALL` hem hızlıdır hem de orijinal sırayı bozmaz.
+- **Yön önemi:** `EXCEPT` **yönlüdür** — `A EXCEPT B` ile `B EXCEPT A` farklı sonuç verir. "A'da olup B'de olmayan" ile "B'de olup A'da olmayan" aynı şey değildir.
+
 ## ▶️ Canlı Örnek — Küme Operatörleri ve Upsert
 
 <PyCell code={`import sqlite3
@@ -84,6 +91,8 @@ print("Stok:", imlec.fetchall())`} />
 4. **Upsert 1. tur:** `stok` boş, çakışma yok → `('Kalem', 5)` eklenir.
 5. **Upsert 2. tur:** `Kalem` zaten var (`UNIQUE` çakışması) → `DO UPDATE` çalışır, `adet = 5 + excluded.adet (5) = 10`. Aynı komut tekrar koşunca yeni satır açılmadı, mevcut güncellendi.
 
+**`excluded` sözcüğünü doğru oku:** `ON CONFLICT`'te `excluded`, eklenmeye çalışılan ama çakışma yüzünden "dışlanan" (excluded) satırı temsil eder — yani **yeni gelen** değeri. `DO UPDATE SET adet = adet + excluded.adet` ifadesinde soldaki `adet` **mevcut** satırın değeri, `excluded.adet` ise **yeni** değerdir. Bu ayrım idempotency tasarımının kalbidir: "mevcut + yeni" (biriktir) mi yoksa "yeni ile değiştir" (`SET adet = excluded.adet`) mi istediğine göre pipeline'ın davranışı değişir. Biriktirme kullanırsan aynı yükü iki kez çalıştırmak sayıyı şişirir; "değiştir" ise gerçekten idempotenttir (kaç kez koşarsan koş sonuç aynı).
+
 <Callout type="ipucu">
 `DO NOTHING` da bir seçenektir: `ON CONFLICT(urun) DO NOTHING` çakışmada hiçbir şey yapmaz, sessizce geçer. "Varsa dokunma, yoksa ekle" (kopya yok sayma) senaryosunda kullanılır. `DO UPDATE` ise "varsa güncelle" içindir.
 </Callout>
@@ -109,6 +118,10 @@ print("Stok:", imlec.fetchall())`} />
   hintOnFail={`Yon onemli: bu_ay EXCEPT gecen_ay (bu ayda olup gecen ayda olmayan). Cikan: Canta, Kitap. ORDER BY urun ile Kitap once gelir (alfabetik).`}
   solution={`imlec.execute("SELECT urun FROM bu_ay EXCEPT SELECT urun FROM gecen_ay ORDER BY urun")\nfor r in imlec.fetchall():\n    print(r[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir üretim bandındaki iki test turunu (sabah/öğleden sonra) kıyasladığını düşün. `sabah_ariza(sensor_id)` ve `oglen_ariza(sensor_id)` tablolarında hangi sensörlerin başarısız olduğu var. `INTERSECT` sana **ikisinde de** arızalanan (kalıcı/sistematik hata — mutlaka değiştir) sensörleri verir; `oglen_ariza EXCEPT sabah_ariza` ise **yeni ortaya çıkan** arızaları (ısınmayla mı geldi?) gösterir; `UNION` toplam arızalı sensör listesidir. Bu, regresyon testinde "yeni bozulanlar" ile "hep bozuk olanları" ayırmanın SQL karşılığıdır. Upsert ise gerçek-zaman izleme tablosunda mükemmeldir: her sensörün son durumunu `sensor_durum(sensor_id UNIQUE, son_deger, son_zaman)` tablosunda tutar, gelen her telemetri paketiyle `ON CONFLICT DO UPDATE` yaparsın — kayıt varsa günceller, yoksa açar. Böylece "her sensörün en güncel değeri" tek satırda, tekrarsız ve idempotent biçimde durur.
+</Callout>
 
 ## 📝 Özet
 - Küme operatörleri iki `SELECT` sonucunu **alta** ekler: `UNION` (tekrarsız birleştir), `UNION ALL` (tekrar dahil, hızlı), `INTERSECT` (ortak), `EXCEPT` (fark).

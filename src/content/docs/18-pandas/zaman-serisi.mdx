@@ -27,6 +27,12 @@ Zaman serileriyle çalışmayı öğreneceksin: tarihi index yapmak (`DatetimeIn
 
 **resample vs rolling:** resample dönem sayısını **azaltır/değiştirir** (özet); rolling satır sayısını **korur** (her noktada geçmişin özeti).
 
+Sinyal işleme merceğiyle bakınca ikisi de tanıdık kavramlardır:
+
+- **`resample` = yeniden örnekleme (decimation/interpolation).** Downsample ederken (gün→ay) bir dönemin tüm örneklerini bir özete indirgersin; bu aslında bir **anti-aliasing + karar** adımıdır. Upsample ederken (saat→dakika) yeni zaman noktaları eklenir ve aralar `NaN` kalır — bunları `.ffill()` veya `.interpolate()` ile doldurursun.
+- **`rolling(window).mean()` = kayan ortalama, yani basit bir FIR düşük-geçiren filtredir.** Her çıktı noktası, penceredeki örneklerin ağırlıklı toplamıdır (basit ortalamada eşit ağırlık). Pencere büyüdükçe gürültü daha çok bastırılır ama gecikme (lag) ve "yumuşama" artar — klasik filtre ödünleşimi.
+- **Nedensellik (causality):** `rolling` varsayılan olarak pencereyi **geriye** kurar (`center=False`), yani çıktı yalnızca geçmiş+şimdiki örneklere bağlıdır. Bu, gerçek zamanlı bir kontrolcüde uygulanabilecek **nedensel** bir filtredir. `center=True` yaparsan pencere geleceği de kapsar; çevrimdışı analizde güzel görünür ama bir kontrol döngüsünde **fiziksel olarak imkânsızdır** (henüz gelmemiş örneği kullanamazsın).
+
 ## ▶️ Canlı Örnek — resample (günlük → aylık)
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -44,6 +50,8 @@ print(aylik)`} />
 1. `date_range(...)` → 60 günlük bir DatetimeIndex üretir.
 2. Tarih index olduğu için `resample` çalışabilir.
 3. `resample("ME").sum()` → her ayın günlük satışlarını toplar; Ocak ve Şubat için iki satır verir.
+
+Frekans kodlarını (`"D"` gün, `"h"` saat, `"W"` hafta, `"ME"` ay sonu, `"MS"` ay başı, `"YE"` yıl sonu) doğru seçmek etiketleme kaymalarını önler: `"ME"` her ayın **son** gününe, `"MS"` ilk gününe damga koyar. `resample`'ın `groupby`'dan farkı, boş dönemleri de üretmesidir: veri olmayan bir ay bile sonuçta (toplamı 0 veya `NaN` olarak) satır olarak görünür — takvimde boşluk bırakmaz, bu da zaman ekseninin sürekliliğini korur.
 
 ### rolling — 7 günlük hareketli ortalama (geçmişe bakan)
 
@@ -114,6 +122,10 @@ print("convert UTC:", utc)`} />
   hintOnFail={`df["ort2"] = df["satis"].rolling(window=2).mean()`}
   solution={`import pandas as pd\n\nidx = pd.date_range("2024-01-01", periods=4, freq="D")\ndf = pd.DataFrame({"satis": [10, 20, 30, 40]}, index=idx)\ndf["ort2"] = df["satis"].rolling(window=2).mean()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir enkoder veya IMU'dan gelen ham sinyal gürültülüdür; `rolling(window=5).mean()` uyguladığında aslında bir **kayan ortalama (moving average) düşük-geçiren filtre** kurmuş olursun — titreşimi yumuşatıp gerçek eğilimi (örneğin motor hızındaki gerçek değişimi) ortaya çıkarır. Ama bu filtreyi gerçek-zamanlı bir kontrol döngüsünde kullanacaksan **nedensel** olmak zorundadır: `center=False` (varsayılan) ile pencere yalnızca geçmişe bakar, çünkü kontrolcü henüz ölçmediği bir örneği kullanamaz. `center=True` veya `shift(-1)` ile geleceği pencereye katmak, offline analizde harika görünen ama sahaya inince **imkânsız** olan bir "veri sızıntısı"dır — tam olarak bu dersin uyardığı hata. `resample` ise 1 kHz'lik ham telemetriyi saniyelik özetlere indirerek (decimation) rapor ve depolama yükünü azaltmanın yoludur.
+</Callout>
 
 ## 📝 Özet
 - `DatetimeIndex` (tarihi index yap) tüm zaman işlemlerinin ön koşuludur

@@ -25,6 +25,14 @@ import Callout from '../../../components/Callout.astro';
 
 merge eşleştirir; concat sadece üst üste/yan yana yığar.
 
+`merge`'ün kalbini anlamak için **`how`** parametresini bilmek şarttır — hangi satırların sonuca gireceğini o belirler:
+
+- **`how="inner"` (varsayılan):** Yalnızca anahtarı **her iki tabloda da** bulunan satırlar. Eşleşmeyenler sessizce düşer — bu yüzden "birleştirdim ama satırlar azaldı" şaşkınlığının kaynağı çoğu zaman budur.
+- **`how="left"`:** Sol tablonun **tüm** satırları kalır; sağda eşleşme yoksa o alanlar `NaN` olur. "Ana listemi koru, yanına bulabildiğin bilgiyi ekle" mantığıdır.
+- **`how="outer"`:** İki tablonun **birleşimi**; hiçbir satır kaybolmaz, eşleşmeyen taraflar `NaN` ile dolar.
+
+Bir başka incelik: `concat(axis=1)` satırları **index'e göre hizalar**, sıraya göre değil. İki tablonun index'i farklıysa (örneğin biri filtrelenmişse) beklemediğin `NaN`'ler oluşur. Güvenli yan yana ekleme için önce `reset_index(drop=True)` ile ikisini aynı 0-tabanlı index'e getir.
+
 ## ▶️ Canlı Örnek — merge
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -46,6 +54,8 @@ print(birlesik)`} />
 1. İki tablonun da ortak bir `id` sütunu var — bu **anahtar**.
 2. `pd.merge(kisiler, maaslar, on="id")` → `id`'si aynı olan satırları eşleştirir.
 3. Sonuçta her kişi, kendi maaşıyla yan yana tek bir satırda görünür.
+
+Burada anahtar (`id`) her iki tabloda da benzersiz olduğu için satır sayısı korunur. Ama eğer bir tabloda anahtar tekrar ediyorsa, `merge` o satırı **her eşleşme için çoğaltır** — 3 satır bazen 3'ten fazla satıra dönüşebilir. Bu "satır patlaması" en sık yapılan sessiz hatadır; birleştirmeden önce anahtarın tekrarlı olup olmadığını `df["id"].duplicated().any()` ile kontrol etmek iyi bir alışkanlıktır.
 
 ### concat — alt alta ekleme
 
@@ -114,6 +124,10 @@ Gördüğün gibi mantık aynı; sadece `merge` yerine `join`, `pd` yerine `pl` 
   hintOnFail={`sonuc = pd.merge(ogrenciler, notlar, on="no")`}
   solution={`import pandas as pd\n\nogrenciler = pd.DataFrame({"no": [1, 2], "isim": ["Ali", "Veli"]})\nnotlar = pd.DataFrame({"no": [1, 2], "puan": [90, 75]})\nsonuc = pd.merge(ogrenciler, notlar, on="no")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotta iki ayrı sensör kendi zaman-damgalı logunu tutar: IMU 100 Hz'de ivme/açısal hız, GPS ise 10 Hz'de konum yazar. Bu ikisini **sensör füzyonu** için tek tabloda birleştirmen gerekir. Ortak `zaman` anahtarı üzerinden `pd.merge(imu, gps, on="zaman", how="left")` yaparsın: IMU'nun tüm örneklerini korur, GPS ölçümü olan anlara konumu yerleştirir, arada kalan anlar `NaN` kalır (sonra interpolasyonla doldurulur). Farklı test koşularının loglarını arka arkaya analiz etmek istersen `pd.concat([kosu1, kosu2], ignore_index=True)` ile alt alta eklersin. `how` seçimi burada mühendislik kararıdır: `inner` yalnızca iki sensörün aynı anda ölçtüğü anları tutar, `outer` hiçbir örneği kaybetmez.
+</Callout>
 
 ## 📝 Özet
 - `pd.merge(sol, sag, on="anahtar")` → ortak sütunla iki tabloyu eşleştirir (JOIN)

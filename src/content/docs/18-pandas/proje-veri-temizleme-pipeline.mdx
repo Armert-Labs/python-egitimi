@@ -24,6 +24,16 @@ Gerçek hayattaki gibi **kirli** bir veri setini (boşluklu metinler, virgüllü
 5. Tekrarları temizle.
 6. Adımları tek bir method chaining akışında birleştir.
 
+Adımların **sırası tesadüf değildir**, çünkü her adım bir sonrakinin ön koşuludur:
+
+- **Önce teşhis** (`info`, `isna().sum()`, örnek satırlar): neyi düzelteceğini görmeden düzeltmeye başlamak, körlemesine iş yapmaktır.
+- **Sonra metin normalizasyonu**, çünkü tutarsız harf/boşluk (`"ankara"` vs `" Ankara "`) düzeltilmeden yapılan gruplama veya birleştirme **yanlış** sonuç verir — aynı şehir iki ayrı grup sanılır.
+- **Sonra tip dönüşümü**, çünkü metin bir sayı sütununu (`"10,5"`) sayıya çevirmeden ne ortalama alabilir ne filtreleyebilirsin.
+- **Sonra eksik değer kararı**, çünkü tip dönüşümü sırasında `errors="coerce"` yeni `NaN`'ler üretir; bunları ancak sütunlar temiz ve doğru tipteyken doğru ele alabilirsin.
+- **En sonda tekrar temizliği**, çünkü normalize edilmemiş satırlar "tekrar" gibi görünmeyebilir (`" Can"` ile `"Can"` normalize edilmeden farklı sayılır).
+
+Bu bağımlılık zinciri, pipeline fikrinin özüdür: her istasyon bir öncekinin çıktısına güvenir.
+
 ## 🧩 Parça 1 — Kirli Veri ve Teşhis
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -151,6 +161,10 @@ Tüm temizlik tek bir `temizle` fonksiyonunda zincirlendi; `pipe` ile akışa ta
 - [ ] Eksik değeri doldurmadan önce **mekanizmayı** sorguladın mı? Eksiklik bayrağı tuttun mu?
 - [ ] `drop_duplicates` ile tekrarları temizledin mi?
 - [ ] Tüm adımları tek bir okunur pipeline'da topladın mı?
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir test tezgâhından (test bench) veya CAN veri yolundan gelen ham log tam da bu ders kadar kirlidir: `"temp= 25,3 C"` (birim eki + virgüllü ondalık), tutarsız durum metinleri (`" ON "`, `"on"`, `"ON"`), tampon flush'tan gelen tekrar satırları ve kayıp/bozuk paketlerden NaN'ler. Bu logu analiz-hazır telemetriye çevirmek için aynı pipeline'ı kurarsın: `.str` ile birim ve boşluk temizliği, `to_numeric(errors="coerce")` ile fiziksel değere çevirme (bozuk paket çökertmez, NaN olur), tekrar paketlerini `drop_duplicates(subset=["zaman"])` ile atma. Eksik ölçümü global ortalamayla değil **çalışma rejimine göre** (örneğin motor durumuna göre) doldurmak da bu dersin MAR-bilinçli yaklaşımının doğrudan uygulamasıdır. Tek bir `pipe(temizle)` fonksiyonu bu zinciri tekrar kullanılabilir ve test edilebilir kılar — her yeni test koşusunda aynı temizliği güvenle uygularsın.
+</Callout>
 
 ## 📝 Özet
 - Pipeline = ham veri → (metin temizliği → tip dönüşümü → eksik kararı → tekrar temizliği) → analiz-hazır

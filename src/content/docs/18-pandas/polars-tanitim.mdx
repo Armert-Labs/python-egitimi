@@ -22,6 +22,10 @@ Modern bir alternatif olan **Polars**'ı kavram düzeyinde tanıyacaksın: **laz
 - **Expression API**: Polars'ta sütun işlemleri `pl.col("x")` ifadeleriyle yazılır ve **paralel** çalışabilir: `df.select(pl.col("maas").mean())`. İfadeler bir araya gelip optimize edilebilen bir dil oluşturur.
 - **Ne zaman üstün?** Çok büyük veri (bellekten taşan), ağır gruplama/birleştirme, çok çekirdekli paralellik gerektiren işler. Küçük veride ve hazır pandas ekosisteminde ( scikit-learn vb. entegrasyonu) pandas hâlâ pratiktir.
 
+Lazy'nin neden hız kazandırdığını somutlaştıralım. pandas'ta `df[df["yas"] > 30]["maas"].mean()` yazdığında pandas **önce** tüm satırları filtreler (tüm sütunları belleğe alarak), **sonra** maaş sütununu seçer, **sonra** ortalar — her adım ayrı bir ara tablo üretir. Polars lazy modda ise bu üç adımı henüz çalıştırmaz; bir **plan** olarak biriktirir. `.collect()` anında plana bakıp "zaten sadece `maas` ortalaması isteniyor, o hâlde diğer sütunları hiç okumayayım (projection pushdown) ve filtreyi dosyayı okurken uygulayayım (predicate pushdown)" der. Sonuç: daha az veri okunur, daha az ara tablo oluşur, iş çekirdeklere bölünür.
+
+Bir zihinsel model daha: pandas **komut** temellidir (her satır bir emir, hemen koşar); Polars lazy ise **sorgu** temellidir (SQL gibi tüm niyeti tanımlarsın, motor en iyi yürütme planını kendisi bulur). Bu yüzden Polars ifadelerini yazarken "nasıl" değil "ne" istediğini tarif edersin; optimizasyon motorun işidir. Aynı sebeple Polars'ta index yoktur — hizalama index'e değil, açık ifadelere dayanır; bu da davranışı daha öngörülebilir kılar.
+
 ## ▶️ Örnek — Eager (anlık) Polars
 
 <Callout type="ipucu">
@@ -64,6 +68,8 @@ sonuc = plan.collect()
 2. `filter`, `group_by`, `agg` plana adım ekler; hâlâ hiçbir veri işlenmez.
 3. `.collect()` → Polars planı **optimize eder** (örn. yalnızca gereken sütunları okur, filtreyi okuma anına çeker) ve tek seferde çalıştırır.
 
+Bu akıştaki kritik zihinsel kayma şudur: `scan_csv(...).filter(...).group_by(...).agg(...)` zinciri **hiçbir veri işlemez** — sadece bir tarif yazar. Elinde bir tablo değil, bir `LazyFrame` (plan) vardır. `.collect()` çağrısı "tarifi pişir" demektir. Bu ayrım, çok büyük dosyalarda "yanlışlıkla tüm dosyayı belleğe almadan önce planı görme" imkânı verir: `.explain()` ile Polars'ın hangi optimizasyonları uygulayacağını çalıştırmadan inceleyebilirsin.
+
 ### pandas ↔ Polars karşılığı
 
 ```python
@@ -86,6 +92,10 @@ Mantık aynı; Polars'ta sütunlar `pl.col(...)` ifadeleriyle anılır ve plan o
 
 <Callout type="uyari">
 Lazy modda `.collect()` çağırmayı unutma. `scan_csv(...).filter(...)` tek başına bir **plandır**, sonuç değil. `.collect()` çağırana kadar hiçbir hesap yapılmaz ve veri elinde olmaz.
+</Callout>
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Yüksek frekanslı bir DAQ veya osiloskop kaydı kolayca gigabaytlara ulaşır — birkaç MHz örnekleme, dakikalar süren bir test, milyarlarca örnek. Böyle bir sinyal logunu pandas'a olduğu gibi yüklemek tarayıcının (ve çoğu zaman masaüstünün) ~2 GB bellek tavanını aşar. Polars'ın `scan_parquet(...).filter(pl.col("zaman").is_between(t0, t1)).group_by(...)` lazy akışı ise dosyanın **yalnızca ilgili zaman penceresini ve gereken kanalları** okur (predicate + projection pushdown); ilgilenmediğin kanalları belleğe hiç almaz. Yani "tüm testi yükle sonra süz" yerine "yalnızca ihtiyacın olanı oku" der — gömülü/kenar cihazlardaki kısıtlı bellekle büyük telemetri arşivlerini işlemenin modern yolu budur. (Tarayıcıda kurulu değil; gerçek projede Pro Mod'da `uv add polars`.)
 </Callout>
 
 ## 📝 Özet

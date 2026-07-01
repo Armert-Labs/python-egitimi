@@ -45,6 +45,14 @@ WHERE EXISTS (SELECT 1 FROM calisanlar c WHERE c.departman_id = d.id)
 `EXISTS` ne döndürdüğüne bakmaz, **var mı yok mu** ona bakar. Bu yüzden içine `SELECT 1` yazmak gelenektir — sütun değeri önemsizdir, sadece "bir satır çıktı mı" önemlidir.
 </Callout>
 
+Alt sorgunun **nerede** durduğu da anlamını değiştirir:
+
+- **`WHERE`'de** (yukarıdaki üç tip) → satırları filtrelemek için kullanılır.
+- **`SELECT`'te** (scalar) → her satırın yanına hesaplanmış bir değer ekler: `SELECT ad, (SELECT AVG(maas) FROM calisanlar) AS ort FROM calisanlar` her satıra genel ortalamayı yazar.
+- **`FROM`'da** (türetilmiş tablo / derived table) → bir alt sorgunun sonucunu geçici bir tablo gibi kullanırsın: `SELECT * FROM (SELECT ... ) AS t WHERE ...`. Bu, ileride göreceğin CTE'nin (`WITH`) daha eski ve satır-içi kardeşidir.
+
+**Bağımsız (uncorrelated) vs bağlı (correlated) ayrımı kritiktir:** Bağımsız alt sorgu dış sorguya hiç bakmaz, **bir kez** çalışır, sonucu sabittir (örn. `AVG(maas)`). Bağlı alt sorgu ise içinde dış satıra ait bir sütun (`d.id`) kullanır ve dıştaki **her satır için yeniden** çalışır — güçlüdür ama pahalı olabilir.
+
 ## ▶️ Canlı Örnek — Üç Alt Sorgu Tipi
 
 <PyCell code={`import sqlite3
@@ -83,6 +91,8 @@ print([r[0] for r in imlec.fetchall()])`} />
 2. **IN:** İç sorgu Ankara'daki departman id'lerini (1 ve 3) döndürür. Dış sorgu `departman_id IN (1,3)` olan çalışanları getirir → Ali, Veli, Fatma.
 3. **EXISTS (correlated):** Dıştaki her departman için iç sorgu, o departmanda çalışan var mı diye bakar. Yazılım, Satış, İK — üçünün de çalışanı var, üçü de gelir. (Çalışanı olmayan bir departman olsaydı `EXISTS` onu eler, `NOT EXISTS` ise sadece boşları getirirdi.)
 
+**Değerlendirme sırasını canlandır:** Bağımsız scalar/IN alt sorgusunda motor önce **içi** çözer (tek değer ya da liste), sonucu belleğe alır, sonra dış sorguyu bu sabit sonuçla çalıştırır — parantez-içini-önce-çöz mantığı. Correlated `EXISTS`'te ise sıra farklıdır: dış sorgu satır satır ilerler, **her** satırda iç sorgu o satırın değeriyle (`d.id`) yeniden koşar ve ilk eşleşmeyi bulunca **hemen durur** (tümünü saymaz). Bu "erken çıkış" davranışı, `EXISTS`'i "en az bir tane var mı?" sorusu için `COUNT(*) > 0`'dan daha verimli kılar.
+
 <Callout type="ipucu">
 **`IN` vs `EXISTS` sezgisi:** Genelde "iç sorgu küçük bir sabit liste döndürüyorsa `IN` okunaklıdır" — ama iç sorgu çok büyük veya dış satıra bağlıysa (`d.id` gibi) `EXISTS` daha doğaldır ve eşleşmeyi bulunca **durur**. Ayrıca iç sorgu `NULL` içeriyorsa `NOT IN` beklenmedik biçimde **hiçbir şey** döndürebilir; `NOT EXISTS` bu tuzağa düşmez.
 </Callout>
@@ -108,6 +118,10 @@ print([r[0] for r in imlec.fetchall()])`} />
   hintOnFail={`Scalar alt sorgu: WHERE fiyat > (SELECT AVG(fiyat) FROM urunler). Ortalama 40.6, ondan büyükler Çanta(120) ve Kitap(60). ORDER BY fiyat DESC.`}
   solution={`imlec.execute("SELECT ad FROM urunler WHERE fiyat > (SELECT AVG(fiyat) FROM urunler) ORDER BY fiyat DESC")\nfor r in imlec.fetchall():\n    print(r[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Titreşim tabanlı arıza tespitinde tipik soru şudur: "kendi normalinin üstünde titreşen motorlar hangileri?" `olcumler(motor_id, rms_titresim)` tablosunda genel eşiği scalar alt sorguyla bulursun: `WHERE rms_titresim > (SELECT AVG(rms_titresim) FROM olcumler)`. Ama her motorun taban gürültüsü farklıysa **correlated** alt sorgu gerekir — her motoru **kendi** ortalamasıyla kıyaslarsın: `WHERE o.rms > (SELECT AVG(rms) FROM olcumler i WHERE i.motor_id = o.motor_id)`. Bu, sabit bir eşik yerine her kanala uyarlanmış bir **anomali detektörüdür**; bir motorun kendi geçmişine göre sapmasını yakalar. `EXISTS` ise "bu sensörden son 1 saatte hiç alarm geldi mi?" gibi var/yok kontrollerinde, tüm kayıtları saymadan ilk alarmda durarak hızlı yanıt verir.
+</Callout>
 
 ## 📝 Özet
 - Alt sorgu = parantez içinde, başka sorgunun parçası olan `SELECT`.

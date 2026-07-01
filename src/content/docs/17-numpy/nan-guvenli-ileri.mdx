@@ -31,10 +31,14 @@ Eksik veri (`NaN`) içeren dizilerde doğru istatistik almayı (`nanmean`, `nans
 - **`out=`** → sonucu yeni dizi yaratmadan var olan diziye yaz (büyük veride bellek tasarrufu).
 - **`where=`** → işlemi sadece koşulun `True` olduğu yerlerde yap.
 
+**NaN neden "bulaşır"?** IEEE-754 kayan nokta standardında `NaN` "tanımsız/geçersiz" demektir ve her aritmetik onu yayar: `NaN + 5 = NaN`, `NaN < 3 = False`, hatta `NaN == NaN = False`. Bu tasarım bilinçlidir — bir hesaba geçersiz bir sayı sızdıysa, sonucun da geçersiz olduğunu *sessizce yutmamak* istersin. `mean` bu yüzden tek bir eksikte tüm sonucu `NaN` yapar; `nanmean` ise "bu değerleri hesaba katma" diyerek eksikleri açıkça atlar.
+
+**Kenar durumu:** Bir dilimin **tamamı** `NaN` ise `np.nanmean` yine `NaN` verir (ve bir uyarı basar) — çünkü ortalaması alınacak hiçbir geçerli değer yoktur. Bunu satır bazında yapıyorsan (`axis=1`), o satırlar için sonucu ayrıca kontrol etmen gerekir.
+
 **Sınıflandırma/dönüştürme araçları:**
-- **`np.clip(a, alt, ust)`** → sınırların dışındaki değerleri kırpar (alt/ust'a sabitler).
-- **`np.select(kosullar, secimler)`** → çok koşullu `if/elif/else` zincirinin vektörel hali.
-- **`np.digitize(a, kenarlar)`** → her değeri hangi aralığa (bin) düştüğüne göre numaralandırır.
+- **`np.clip(a, alt, ust)`** → sınırların dışındaki değerleri kırpar (alt/ust'a sabitler). Tek yönlü kırpma için karşı sınıra `None` verilir: `np.clip(a, 0, None)` sadece negatifleri sıfırlar.
+- **`np.select(kosullar, secimler)`** → çok koşullu `if/elif/else` zincirinin vektörel hali. **Sıra önemlidir:** ilk `True` olan koşul kazanır, bu yüzden en dar/özel koşulu en başa koy. İki koşullu basit durumlarda `np.where(kosul, a, b)` daha sadedir.
+- **`np.digitize(a, kenarlar)`** → her değeri hangi aralığa (bin) düştüğüne göre numaralandırır. `kenarlar` **artan sırada** olmalı; dönen sayı, değerin kaçıncı kenarı geçtiğidir.
 
 ## ▶️ Canlı Örnek
 
@@ -79,11 +83,11 @@ print(sonuc)   # negatif konumlar 0 kaldı`} />
 
 ## 🔬 Adım adım
 1. `olcum.mean()` → tek bir `NaN` bile tüm sonucu `nan` yapar (bulaşma).
-2. `np.nanmean(olcum)` → `NaN` konumlarını atlayıp kalanların ortalamasını alır.
-3. `np.clip(notlar, 0, 100)` → 0'ın altını 0'a, 100'ün üstünü 100'e sabitler.
-4. `np.select([k1, k2], [s1, s2], default=...)` → ilk **True** koşulun seçimini uygular; hiçbiri tutmazsa `default`.
-5. `np.digitize(a, [60, 85])` → 60 altı→0, 60-85 arası→1, 85 üstü→2 etiketi verir.
-6. `np.sqrt(a, out=sonuc, where=a>0)` → yalnızca pozitif konumlara yazar, ara dizi üretmez → büyük veride bellek dostu.
+2. `np.nanmean(olcum)` → `NaN` konumlarını atlayıp kalanların ortalamasını alır. Dikkat: paydayı da **geçerli eleman sayısına** göre düzeltir; yani `NaN`'leri 0 sayıp toplama katmaz.
+3. `np.clip(notlar, 0, 100)` → 0'ın altını 0'a, 100'ün üstünü 100'e sabitler. İçerideki değerlere dokunmaz; yalnızca sınır ihlallerini törpüler.
+4. `np.select([k1, k2], [s1, s2], default=...)` → ilk **True** koşulun seçimini uygular; hiçbiri tutmazsa `default`. Koşullar listesi ile seçimler listesi **aynı uzunlukta** olmalı.
+5. `np.digitize(a, [60, 85])` → 60 altı→0, 60-85 arası→1, 85 üstü→2 etiketi verir. Kenardaki değerin hangi kovaya gireceğini (sol mu sağ mı dahil) `right=` parametresi belirler.
+6. `np.sqrt(a, out=sonuc, where=a>0)` → yalnızca pozitif konumlara yazar, ara dizi üretmez → büyük veride bellek dostu. `where=False` olan konumlar `out`'taki **eski değerle** kalır; bu yüzden `out`'u önceden anlamlı bir değerle (örn. `zeros_like`) doldurmak gerekir.
 
 ## ⚠️ Sık Hatalar
 
@@ -105,6 +109,10 @@ print(sonuc)   # negatif konumlar 0 kaldı`} />
   hintOnFail={`Normal .mean() NaN verir. np.nanmean(sicaklik) eksikleri atlar -> (20+22+24)/3 = 22.0`}
   solution={`import numpy as np\nsicaklik = np.array([20.0, np.nan, 22.0, 24.0, np.nan])\nort = np.nanmean(sicaklik)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek bir sensör ağında paketler düşer: I2C hattında bir CRC hatası, kablosuz bir düğümden gelmeyen bir okuma ya da bir ADC'nin doyum anı. Bu boşlukları `NaN` ile işaretleyip (0 ile **değil** — 0 gerçek bir ölçümdür ve ortalamayı yanıltır) `np.nanmean` ile filtrelersen, düşen paketler hesabı bozmadan geçerli örneklerin ortalamasını alırsın. `np.clip` motor/servo kontrolünde **komut doygunluğudur (saturation)**: bir PID çıkışını `np.clip(u, -255, 255)` ile PWM aralığına kırparsın, aksi halde sürücüye geçersiz komut gider. `np.digitize` ise sürekli bir sinyali ayrık **duruma** çevirir — örneğin bir mesafe sensörünün değerini `[20, 50]` eşikleriyle "yakın / orta / uzak" bölgelerine ayırıp durum makinesini beslersin. `where=`/`out=` ise bellek-kısıtlı gömülü Python (MicroPython/CircuitPython değil ama örn. bir Raspberry Pi üzerinde) tarafında geçici dizi çöpünü azaltarak döngü süresini öngörülebilir tutar.
+</Callout>
 
 ## 📝 Özet
 - `NaN` bulaşıcıdır; tek bir tanesi tüm `mean/sum`'ı `nan` yapar.

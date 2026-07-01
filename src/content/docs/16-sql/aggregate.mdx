@@ -36,6 +36,13 @@ FROM ogrenciler
 GROUP BY sehir
 ```
 
+İki ince ayrım özet fonksiyonlarını gerçekten anlamayı sağlar:
+
+- **`COUNT(*)` vs `COUNT(sütun)`:** `COUNT(*)` satır sayısını sayar (dolu/boş fark etmez). `COUNT(sehir)` ise yalnızca `sehir` değeri `NULL` **olmayan** satırları sayar. Yani "kaç kayıt var" için `COUNT(*)`, "kaç tanesinde şehir dolu" için `COUNT(sehir)` kullanılır.
+- **`NULL` sessizce atlanır:** `SUM`, `AVG`, `MIN`, `MAX` hesap yaparken `NULL` değerleri **görmezden gelir**. Bu yüzden `AVG(not)` = `SUM(not) / COUNT(not)`'tur — `COUNT(*)` değil. Bazı notlar boşsa ortalama, "boşları 0 saysaydık" çıkacak değerden farklı olur; bu bir hata değil, tasarımdır.
+
+Birden çok sütuna göre de gruplayabilirsin: `GROUP BY sehir, sinif` → her (şehir, sınıf) **kombinasyonu** ayrı bir grup olur. Gruplama anahtarı ne kadar detaylıysa, o kadar çok ama o kadar küçük grup elde edersin.
+
 <Callout type="ipucu">
 Bir grubun adını da görmek istiyorsan, onu hem `SELECT`'e hem `GROUP BY`'a yaz: `SELECT sehir, COUNT(*) ... GROUP BY sehir`. Böylece "hangi şehir, kaç kişi" birlikte gelir.
 </Callout>
@@ -74,6 +81,8 @@ for sehir, adet, ort in imlec.fetchall():
 4. `GROUP BY sehir` → satırları şehre göre kümeler: Ankara grubu (3 kişi), İzmir grubu (2 kişi).
 5. Özet fonksiyonları her grup için **ayrı ayrı** hesaplanır → her şehir bir satır olarak döner.
 
+**Neden böyle çalışır?** `GROUP BY`'ı zihinde şöyle canlandır: satırlar önce anahtar değerine göre **kümelere** ayrılır (Ankara kümesi, İzmir kümesi), sonra her küme **tek bir sonuç satırına** katlanır. Katlarken özet fonksiyonu o kümedeki tüm değerleri görür ve tek sayıya indirir. Bu yüzden `GROUP BY` sonrası satır sayısı, farklı grup sayısına eşittir — orijinal satır sayısına değil. `round(ortalama, 1)`'i **Python tarafında** yaptığımıza dikkat et: SQL istersen `ROUND(AVG(yas), 1)` ile aynı işi sorgu içinde de yapabilir.
+
 <Callout type="ipucu">
 Grupları kendi içinde filtrelemek için `HAVING` kullanılır: `... GROUP BY sehir HAVING COUNT(*) >= 3` → sadece 3 ve üzeri kişisi olan şehirler. `WHERE` satırları gruplamadan **önce**, `HAVING` gruplardan **sonra** süzer.
 </Callout>
@@ -99,6 +108,10 @@ Grupları kendi içinde filtrelemek için `HAVING` kullanılır: `... GROUP BY s
   hintOnFail={`imlec.execute("SELECT sehir, COUNT(*) FROM ogrenciler GROUP BY sehir ORDER BY sehir") sonra fetchall döngüsünde print(f"{sehir}: {adet}").`}
   solution={`imlec.execute("SELECT sehir, COUNT(*) FROM ogrenciler GROUP BY sehir ORDER BY sehir")\nfor sehir, adet in imlec.fetchall():\n    print(f"{sehir}: {adet}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensörü kalibre ederken temel refleks, robot dururken **N örnek** okuyup istatistiğini çıkarmaktır. `olcumler(sensor, deger)` tablosuna sabit koşulda toplanan ham okumaları yazarsın; sonra `SELECT sensor, AVG(deger), MIN(deger), MAX(deger), COUNT(*) FROM olcumler GROUP BY sensor` sana her sensör için **offset** (ortalama = sıfır noktası kayması) ve **gürültü aralığını** (MAX − MIN) tek sorguda verir. `AVG` bir alçak geçiren filtre gibi rastgele gürültüyü söndürür; `GROUP BY sensor` ise aynı işi bütün sensör kanallarına aynı anda uygular — bir IMU'nun üç ekseninin bias'ını tek seferde hesaplaman gibi.
+</Callout>
 
 ## 📝 Özet
 - Özet fonksiyonları çok satırı tek sonuca indirir: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`.

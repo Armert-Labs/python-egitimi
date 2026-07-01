@@ -32,6 +32,10 @@ Anahtar sezgi: **şekil (satır sayısı)**.
 - Sonucu **orijinal tabloya yeni sütun olarak eklemek** istiyorsan → `transform` (çünkü satır sayısı korunur, hizalama otomatik olur).
 - İkisine de sığmayan, grup başına serbest mantık gerekiyorsa → `apply` (ama vektörel `agg`/`transform` varsa onları tercih et; `apply` Python döngüsüne yakın çalıştığı için yavaştır).
 
+`transform`'un asıl gücü **hizalamadadır**. `agg` grup sayısı kadar satır döndürür ve grup adları index olur; onu orijinale eklemek için bir eşleştirme (`merge`/`map`) gerekir. `transform` ise hesabı yapar ama sonucu **orijinal satır düzeninde** geri yayar — yani her satır, kendi grubunun özet değerini alır. Bu yüzden `df["grup_ort"] = df.groupby("g")["x"].transform("mean")` ekstra bir eşleştirme olmadan doğrudan çalışır. Gruba göre normalleştirme (z-score), gruba göre oran, gruba göre sıralama gibi işlemlerin hepsi bu "hesapla + geri yay" desenine oturur.
+
+Bir de `filter` vardır (adı yanıltıcıdır): `groupby(...).filter(lambda g: kosul)` **satır değil, grup** eler — bir grubun tamamını, o gruba dair bir koşula göre (örneğin "en az 5 örneği olan gruplar") tutar veya atar. `agg`/`transform`/`apply` üçlüsünü tamamlayan dördüncü araçtır.
+
 ## ▶️ Canlı Örnek — Üçünü Yan Yana
 
 <PyCell packages={['pandas']} code={`import pandas as pd
@@ -53,6 +57,8 @@ print(df.groupby("sinif")["not_"].transform("mean"))`} />
 1. `agg("mean")` → her grubu ortalamasına **indirger**: A=70, B=70. Çıktı index'i grup isimleridir.
 2. `transform("mean")` → aynı ortalamayı hesaplar ama **orijinal satır düzeninde geri yayar**: A satırlarına 70, B satırlarına 70 yazar, 5 değer döner.
 3. `transform` sonucu orijinalle aynı uzunlukta olduğu için doğrudan yeni sütuna atanabilir.
+
+Neden `transform("mean")` beş değer üretirken `agg("mean")` iki değer üretir? Çünkü ikisi de aynı grup ortalamalarını (A=70, B=70) hesaplar; fark **çıktının şekli**dir. `agg` her grubu tek satıra "büzer"; `transform` ise o tek değeri grubun **her üyesine kopyalar**, böylece giriş ve çıkış satır sayısı birebir eşleşir. Bu şekil garantisi, sonucu orijinal tabloya güvenle iliştirmenin anahtarıdır.
 
 ### transform ile yeni sütun: "ortalamadan sapma"
 
@@ -111,6 +117,10 @@ Her şeyi `apply` ile yapmak cazip ama tuzak. `apply` esnek olduğu için "her z
   hintOnFail={`df["ort"] = df.groupby("kategori")["fiyat"].transform("mean")`}
   solution={`import pandas as pd\n\ndf = pd.DataFrame({\n    "kategori": ["x", "x", "y", "y"],\n    "fiyat": [10, 20, 100, 200],\n})\ndf["ort"] = df.groupby("kategori")["fiyat"].transform("mean")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Dört motorlu bir dronun her motorundan akım okuması topluyorsun. "Hangi motor kendi normalinden sapıyor?" (dengesizlik/arıza işareti) sorusu bir `transform` işidir: `df["akim_z"] = df.groupby("motor")["akim"].transform(lambda s: (s - s.mean()) / s.std())` ile her okumayı **kendi motorunun** ortalama ve standart sapmasına göre normalize edersin — sonuç orijinalle aynı satır sayısında olduğu için doğrudan yeni sütun olur ve zaman ekseniyle hizalı kalır. Buna karşılık "her motorun tepe akımı ve toplam örnek sayısı" gibi bir **özet rapor** istiyorsan `groupby("motor").agg(["max", "count"])` (indirgeme) doğru araçtır. "Her motorda en yüksek 3 akım tepesini getir" gibi kalıba sığmayan bir teşhis ise `apply`'ın alanıdır — ama vektörel bir yolu varsa hız için onu tercih et.
+</Callout>
 
 ## 📝 Özet
 - `agg` → her grubu **tek değere indirger** (özet tablo, grup sayısı kadar satır)

@@ -83,6 +83,8 @@ for r in imlec.fetchall():
 2. `ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC)` → her müşterinin pencereleri ayrılır, harcamaya göre 1'den numaralandırılır.
 3. **Top-3 için:** Bu sorguyu bir alt sorguya/CTE'ye sarıp dışta `WHERE sira <= 3` yazarsın (window doğrudan `WHERE`'de çalışmaz).
 
+**Neden CTE + window birlikte?** Rapor iki katmanlı bir iştir: önce **doğru granülerlikte topla** (müşteri+ürün başına harcama — bunu CTE'de `GROUP BY` ile yaparız, böylece sipariş-kalem fan-out'u tek yerde ve doğru seviyede çözülür), sonra bu temiz özet üzerine **sırala** (`ROW_NUMBER` window ile). İki adımı ayırmak hem okunabilirliği hem doğruluğu getirir: eğer `SUM` ile `ROW_NUMBER`'ı tek seferde, fan-out'lu ham JOIN üzerinde yapmaya çalışsaydın hem çift sayım hem karmaşa olurdu. Kural: önce indir (aggregate), sonra sırala (rank) — bu iki katmanı CTE sınırıyla ayır.
+
 ## 🧩 Parça 3 — Rapor 2: Aylık Ciro + Running Total
 
 <PyCell code={`import sqlite3
@@ -129,6 +131,10 @@ Gerçek bir projede bu raporları her seferinde baştan hesaplamak yerine sonuç
   hintOnFail={`ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) ile sira ver, sorguyu alt sorguya sar, dista WHERE sira=1. Ali'de Canta(200), Ela'da Kitap(140) sira 1.`}
   solution={`imlec.execute("""\nSELECT musteri, urun FROM (\n  SELECT musteri, urun,\n    ROW_NUMBER() OVER (PARTITION BY musteri ORDER BY harcama DESC) AS sira\n  FROM urun_harcama\n) WHERE sira=1 ORDER BY musteri""")\nfor m, u in imlec.fetchall():\n    print(f"{m} -> {u}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu rapor motorunun birebir karşılığı bir **robot filosu telemetri panosudur**. `robotlar` (müşteri yerine), `gorevler` (sipariş yerine), `bilesenler` (kalem yerine: motor akımı, işlemci sıcaklığı, batarya çevrimi) tabloları düşün. **Rapor 1 (top-N):** Her robotun en çok enerji tüketen üç bileşenini `ROW_NUMBER() OVER (PARTITION BY robot ORDER BY enerji DESC)` ile çıkarırsın — bakım önceliklendirmesinin temeli. **Rapor 2 (running total):** Saatlik enerji tüketimini `GROUP BY saat` ile özetleyip `SUM() OVER (ORDER BY saat)` ile birikimli topla → günlük batarya bütçesi ve menzil kestirimi. **Rapor 3 (fan-out farkındalığı):** Bir görevin birden çok bileşen ölçümü olduğu için toplam enerjiyi doğrudan JOIN sonrası toplarsan çift sayarsın — tıpkı sipariş-kalem tuzağı gibi. Önce doğru sorguyu kur (window + CTE), sonra bu raporları bir özet tabloya yazıp periyodik yenileyerek gerçek-zamanlı panoyu hızlandırırsın.
+</Callout>
 
 ## 📝 Özet
 - Analitik raporlar aynı ham veriden farklı "tabaklar" çıkarır: top-N, aylık trend, müşteri sıralaması.

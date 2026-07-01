@@ -20,7 +20,13 @@ import Callout from '../../../components/Callout.astro';
 ## 📖 Kavram
 **Vektörel işlem**: iki array arasındaki `+`, `-`, `*`, `/` işlemleri **eleman-eleman** (element-wise) yapılır. `a + b`, aynı konumdaki elemanları toplar. Döngü (`for`) yazmazsın — hem daha kısa hem çok daha hızlıdır.
 
-**Broadcasting** ("yayma"): boyutları farklı şeyleri birlikte kullandığında NumPy küçüğü otomatik "yayar". En basit hali: bir dizi + tek sayı. `a + 10` → 10, dizinin her elemanına eklenir; sanki `[10, 10, 10, ...]` varmış gibi davranır ama bellekte kopyalamaz.
+**Neden hem kısa hem hızlı?** Kısa, çünkü niyetini doğrudan yazarsın: "iki fiyatı topla" = `a + b`, döngü kurmanın gürültüsü yok. Hızlı, çünkü döngü Python yorumlayıcısında değil, derlenmiş C katmanında döner ve işlemci birden çok sayıyı tek komutta işleyebilir (SIMD). Aynı hesabı saf Python döngüsüyle yapmak, tipik olarak 10–100 kat daha yavaştır — fark, dizi büyüdükçe açılır.
+
+**Karşılaştırma ve mantık da vektöreldir:** Sadece aritmetik değil, `a > 5`, `a == b`, `np.maximum(a, b)` gibi işlemler de eleman-eleman çalışıp bir dizi döndürür. Bu, "her elemana aynı kararı uygula" demenin döngüsüz yoludur.
+
+**Broadcasting** ("yayma"): boyutları farklı şeyleri birlikte kullandığında NumPy küçüğü otomatik "yayar". En basit hali: bir dizi + tek sayı. `a + 10` → 10, dizinin her elemanına eklenir; sanki `[10, 10, 10, ...]` varmış gibi davranır ama bellekte kopyalamaz. "Kopyalamaz" kısmı önemli: NumPy o tek sayıyı çoğaltıp bellek şişirmez, sadece okurken aynı değere tekrar bakar — bu yüzden milyonluk bir diziyi bir skalerle işlemek hem hızlı hem bellek dostudur.
+
+**Sonuç yeni dizidir:** `b = a + 10` orijinal `a`'yı **değiştirmez**, yeni bir dizi üretir. Yerinde değiştirmek (bellek tasarrufu) istiyorsan `a += 10` kullanılır; bu `a`'nın kendisini günceller.
 
 ## ▶️ Canlı Örnek
 
@@ -64,10 +70,11 @@ fahrenheit = sicaklik * 9 / 5 + 32
 print("Fahrenheit:", fahrenheit)`} />
 
 ## 🔬 Adım adım
-1. `a + b` → `a[0]+b[0]`, `a[1]+b[1]` ... aynı sıradakiler toplanır.
-2. `fiyat * 1.20` → tek sayı `1.20` her elemana yayılır (broadcasting).
-3. `sicaklik * 9 / 5 + 32` → işlemler sırayla **tüm diziye** uygulanır; her adımda yeni bir dizi çıkar.
-4. Sonuç her zaman yeni bir dizidir; orijinal `fiyat` değişmez.
+1. `a + b` → `a[0]+b[0]`, `a[1]+b[1]` ... aynı sıradakiler toplanır. İki dizinin şekli aynı (ya da broadcast edilebilir) olmalı.
+2. `fiyat * 1.20` → tek sayı `1.20` her elemana yayılır (broadcasting). Sonuç ondalık içerdiği için dizinin dtype'ı `float64`'e yükselir.
+3. `sicaklik * 9 / 5 + 32` → işlemler **işlem önceliğine** göre sırayla tüm diziye uygulanır (önce `* 9`, sonra `/ 5`, sonra `+ 32`); her ara adım yeni bir dizi üretir. Uzun formüllerde bu ara diziler bellek harcar — çok büyük veride `out=` ya da yerinde işlemlerle azaltılabilir.
+4. Sonuç her zaman yeni bir dizidir; orijinal `fiyat` değişmez. Bu "değiştirilemezlik hissi" güvenlidir: kaynağı bozmadan türetilmiş büyüklükler hesaplarsın.
+5. Bölmede sıfıra dikkat: `b / a` içinde `a`'nın bir elemanı 0 ise NumPy hata fırlatmaz, o konumu `inf` (veya `0/0` için `nan`) yapar ve bir uyarı basar. Sonuçta beklenmedik `inf`/`nan` görürsen paydayı kontrol et.
 
 ## ⚠️ Sık Hatalar
 
@@ -89,6 +96,10 @@ Eleman-eleman işlem için iki dizinin **şekli (shape) uyumlu** olmalı. `[1,2,
   hintOnFail={`İki diziyi doğrudan çarp: adetler * birimFiyat`}
   solution={`import numpy as np\nadetler = np.array([2, 5, 1, 3])\nbirimFiyat = np.array([10, 4, 20, 7])\ntutarlar = adetler * birimFiyat`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir veri toplama oturumunda binlerce ham ADC örneğini fiziksel birime çevirmek saf vektörel iştir: `gerilim = ham * (5.0 / 1023)` bir satırda tüm tamponu volt'a çevirir (broadcasting ile ölçek), döngü yok. İki sensörü birleştirmek de eleman-elemandır: sol ve sağ tekerlek enkoderlerinden `hiz = (sol + sag) / 2` ile ortak ilerleme hızını, `donme = sag - sol` ile dönme eğilimini tek hamlede çıkarırsın — bir diferansiyel sürüş robotunun odometrisi budur. Güç hesabı `guc = gerilim * akim` (iki ölçüm dizisinin eleman-eleman çarpımı) yine vektöreldir. Bu işlemlerin döngüsüz ve öngörülebilir sürede koşması, gerçek zamanlı bir kontrol döngüsünün deadline'ına yetişmesi için kritiktir; saf Python döngüsü aynı işi 30 FPS bir akışta yetiştiremeyebilir.
+</Callout>
 
 ## 📝 Özet
 - Diziler arası `+ - * /` **eleman-eleman** (vektörel) çalışır; döngü gerekmez.

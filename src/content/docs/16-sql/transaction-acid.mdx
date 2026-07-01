@@ -43,6 +43,11 @@ Para transferi, stok düşme, rezervasyon gibi işlemlerde birden çok adımın 
 **Trade-off:** En sıkı `SERIALIZABLE` her anomaliyi önler ama işlemler birbirini bekler (yavaş). En gevşek `READ UNCOMMITTED` hızlıdır ama dirty read'e açıktır. Çoğu sistem dengeli bir noktayı (örn. PostgreSQL varsayılanı `READ COMMITTED`) seçer; para gibi kritik işlerde gerektiğinde sıkılaştırılır.
 </Callout>
 
+Transaction'ın "ya hep ya hiç" garantisini nasıl sağladığını sezmek işe yarar. Veritabanı, `COMMIT` gelene kadar değişikliklerini bir **günlüğe** (write-ahead log, WAL) veya geri-alma alanına yazar; `COMMIT` anında bu değişiklikler kalıcılaşır (Durability), `ROLLBACK`'te ise günlük kullanılarak eski hâle dönülür (Atomicity). İki ince ayrıntı:
+
+- **Savepoint (ara kayıt noktası):** Uzun bir transaction içinde `SAVEPOINT s1` koyup, sonra yalnızca o noktaya kadar geri alabilirsin (`ROLLBACK TO s1`) — tüm transaction'ı iptal etmeden bir alt-adımı geri sarmak gibi.
+- **Otomatik commit modu:** Bir transaction açmazsan her komut kendi başına anında commit edilir (autocommit). Çok adımlı bir işi bölünmez yapmak istiyorsan, komutları **açıkça** bir transaction içine almalısın; yoksa her adım tek tek kalıcılaşır ve arada hata olunca yarım kalır.
+
 ## ▶️ Canlı Örnek — Atomik Para Transferi
 
 <PyCell code={`import sqlite3
@@ -80,6 +85,8 @@ print("Son durum:", imlec.fetchall())`} />
 4. 1000'lik transferde Ali -900'e düşer → `ValueError` → `rollback()` ile **her iki** adım da geri alınır. Ali'nin parası eksilmez, Veli'ninki artmaz.
 5. Sonuç: yalnızca başarılı transfer kalıcıdır — atomiklik (A) ve tutarlılık (C) korunur.
 
+**"Neden tek transaction?" testi:** İki `UPDATE`'i ayrı ayrı commit etseydin, birinci commit ile ikinci arasında hata olunca (istisna, güç kesintisi) para "Ali'den düştü ama Veli'ye geçmedi" durumunda takılırdı — sistem tutarsız kalırdı. Transaction bu ikisini tek bir bölünmez pakete sarar: ikisi de olur ya da hiçbiri. `isolation_level = None` ile otomatik commit'i kapatıp `BEGIN`/`commit`/`rollback`'i tamamen elle yönettiğimize dikkat et — bu, "işlem sınırını" nerede çizeceğine **senin** karar vermeni sağlar. Kural: mantıksal olarak bölünemez olan (oku-doğrula-yaz) her şey aynı transaction sınırının içinde kalmalı.
+
 <Callout type="ipucu">
 Python `sqlite3` modülünde DML komutları (`INSERT`/`UPDATE`/`DELETE`) için bir transaction **otomatik** açılır; sen `commit()` veya `rollback()` çağırana kadar açık kalır. `connect(..., isolation_level=None)` ile bu otomatiği kapatıp `BEGIN`/`COMMIT`'i tamamen elle yönetebilirsin.
 </Callout>
@@ -107,6 +114,10 @@ Python `sqlite3` modülünde DML komutları (`INSERT`/`UPDATE`/`DELETE`) için b
   hintOnFail={`BEGIN ile basla, UPDATE ile 10 dus, SELECT ile kontrol et; negatifse baglanti.rollback() cagir. Rollback sonrasi adet 5'e geri doner.`}
   solution={`imlec.execute("BEGIN")\nimlec.execute("UPDATE stok SET adet = adet - 10 WHERE urun='Kalem'")\nimlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\nif imlec.fetchone()[0] < 0:\n    baglanti.rollback()\nelse:\n    baglanti.commit()\nimlec.execute("SELECT adet FROM stok WHERE urun='Kalem'")\nprint(f"Kalem: {imlec.fetchone()[0]}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunu yeni bir poza götürmek, birden çok eklemin hedef açısını **birlikte** ayarlamayı gerektirir. Bu hedefleri bir konfigürasyon tablosuna yazarken üçünü ayrı ayrı commit edersen, ikinci ile üçüncü yazım arasında bir hata olursa kol **yarı-tanımlı** bir poza kilitlenir — bazı eklemler yeni hedefte, bazıları eskisinde; mekanik olarak zorlanma ya da çarpışma riski. `BEGIN ... COMMIT` ile üç eklem hedefini tek transaction'a alırsan, ya hepsi birden geçerli olur ya da hiçbiri (rollback), kol tutarlı kalır. Aynı "ya hep ya hiç" mantığı bir üretim reçetesindeki adım dizisinde ya da stok/rezervasyon düşme işleminde de geçerlidir. Acil durdurma (E-stop) senaryosunda `ROLLBACK` tam bir güvenlik valfidir: yarım kalan komut dizisini geri alıp bilinen güvenli duruma dönersin. Not: gerçek-zaman kontrol döngüsünün kendisi transaction'la yönetilmez (zaman kritik); transaction, kontrolün **durum/konfigürasyon** yazımlarını tutarlı tutmak içindir.
+</Callout>
 
 ## 📝 Özet
 - **Transaction** bir grup komutu "ya hep ya hiç" çalıştırır: `BEGIN` → `COMMIT` (kalıcı) veya `ROLLBACK` (geri al).

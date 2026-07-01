@@ -30,9 +30,16 @@ Array'in listeden 3 büyük farkı:
 
 **Vektörel işlem** (vectorized — "bütün diziye aynı anda uygulanan işlem"), bir işlemi tek tek elemanlar yerine tüm dizi üzerinde tek hamlede yapmaktır. Döngü yazmadan `dizi * 2` dersin, NumPy hepsini birden ikiyle çarpar.
 
+**Peki neden bu kadar hızlı?** İki temel neden var:
+
+1. **Bitişik bellek (contiguous memory):** Python listesi aslında *işaretçilerin* (pointer) listesidir — her eleman bellekte başka bir yerde duran ayrı bir Python nesnesidir; onlara ulaşmak için bilgisayar sürekli oraya buraya zıplar. NumPy array ise tüm sayıları **yan yana, tek bir bellek şeridinde** tutar. İşlemci sıradaki veriyi önceden tahmin edip önbelleğe (cache) çekebildiği için erişim çok hızlıdır.
+2. **C döngüsü + SIMD:** `dizi * 2` yazdığında döngü Python'da değil, derlenmiş C kodunda döner. Modern işlemciler tek komutla birden çok sayıyı aynı anda çarpabilir (SIMD); NumPy bu yeteneği kullanır. Yani yavaş Python yorumlayıcısı devreden çıkar.
+
 Her array'in iki kimlik bilgisi vardır:
 - **`dtype`** (data type — "veri türü"): elemanların türü, örn. `int64` (tam sayı), `float64` (ondalık).
 - **`shape`** (şekil): dizinin boyutları, örn. `(3,)` üç elemanlı tek satır, `(2, 3)` 2 satır 3 sütun.
+
+**Boyut (ndim) kavramı:** `shape`'in uzunluğu dizinin **kaç boyutlu** olduğunu söyler. `(5,)` → 1 boyut (bir sıra), `(2, 3)` → 2 boyut (tablo), `(2, 3, 4)` → 3 boyut (tablo yığını). Tek elemanlı `(1,)` ile boyutsuz **skaler** (`np.array(5)`, `shape` `()`) farklı şeylerdir — birincisi hâlâ bir dizidir, ikincisi tek sayıdır. Bu ayrım ileride broadcasting'de kritik olacak.
 
 ## ▶️ Canlı Örnek
 
@@ -51,10 +58,12 @@ print("Şekil (shape):", notlar.shape)
 print("Eleman sayısı:", notlar.size)`} />
 
 ## 🔬 Adım adım
-1. `np.array([90, 75, ...])` → Python listesini alır, hepsi tam sayı olduğu için `dtype` otomatik `int64` olur.
-2. `notlar.dtype` → kutudaki sayıların türünü söyler.
-3. `notlar.shape` → `(5,)` yani 5 elemanlı tek boyutlu dizi. Sondaki virgül "tek boyut" demektir, yazım hatası değil.
-4. `notlar.size` → toplam eleman sayısı (5).
+1. `np.array([90, 75, ...])` → Python listesini alır, hepsi tam sayı olduğu için `dtype` otomatik `int64` olur. NumPy, listeyi tararken en "geniş" türü seçer: hepsi tamsa `int64`, bir tanesi ondalıksa `float64` (tür yükseltme / type promotion).
+2. `notlar.dtype` → kutudaki sayıların türünü söyler. Bu tür **tüm** elemanlar için geçerlidir; array baştan sona tek tiptir.
+3. `notlar.shape` → `(5,)` yani 5 elemanlı tek boyutlu dizi. Sondaki virgül "tek boyut" demektir, yazım hatası değil — Python'da tek elemanlı tuple `(5,)` böyle yazılır ki `(5)`'ten (parantez içi sayı) ayrılsın.
+4. `notlar.size` → toplam eleman sayısı (5). `shape` boyut *listesini* verir, `size` ise o boyutların **çarpımını** (toplam hücre sayısı). `(2, 3)` için `size` 6'dır.
+
+**Sık karışan nokta:** `len(dizi)` ile `dizi.size` aynı değildir. `len` yalnızca **ilk eksenin** uzunluğunu verir; `(2, 3)` bir dizide `len` 2, `size` ise 6'dır. Toplam eleman için her zaman `.size` kullan.
 
 ### Vektörel gücü gör
 
@@ -103,6 +112,10 @@ Array **tek tür** tutar. `np.array([1, 2, 3.5])` yazarsan NumPy hepsini ondalı
   hintOnFail={`np.array(...) ile diziyi kur, sonra 'sayilar * 3' yaz — döngü gerekmez!`}
   solution={`import numpy as np\nsayilar = np.array([10, 20, 30, 40, 50])\nucKati = sayilar * 3`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyiciden UART/I2C üzerinden saniyede binlerce ADC örneği (enkoder, IMU, sıcaklık sensörü) okuduğunda bunları Python listesinde tutmak hem yavaştır hem de her sayı bellekte ayrı bir nesne olarak dağınık durur. Aynı örnekleri tek `dtype`'lı bir `np.array` içine alırsan (ham okuma için `int16`, ölçekleme sonrası `float32`), veri bellekte **bitişik** durur ve `ort = ornekler.mean()` gibi bir hareketli ortalama filtresi döngüsüz, tek hamlede işlenir. `shape` sana "kaç kanal × kaç örnek" olduğunu, `dtype` ise gömülü taraftaki C `int16_t` tamponuyla baytların birebir uyuşup uyuşmadığını söyler — sensör verisini işlerken bu iki kimlik bilgisi hata ayıklamanın ilk durağıdır.
+</Callout>
 
 ## 📝 Özet
 - **NumPy** veri biliminin temel kütüphanesi; `import numpy as np` ile yüklenir.

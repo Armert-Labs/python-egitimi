@@ -26,10 +26,13 @@ Bir array bellekte **tek boyutlu düz bir şerittir**. NumPy onu `shape` + `stri
 - **C-order** (satır öncelikli, varsayılan): Satırlar yan yana dizilir; aynı satırdaki elemanlar bellekte komşudur.
 - **F-order** (sütun öncelikli, Fortran): Sütunlar yan yana dizilir.
 
-**Bitişiklik (contiguity):** Elemanlar bellekte boşluksuz ve doğru sırada mı? `a.flags['C_CONTIGUOUS']` ile bakılır. `transpose` veya `[::2]` gibi işlemler diziyi **bitişik olmaktan çıkarır** — `reshape` o zaman kopyalamak zorunda kalır.
+**Adım hesabı nereden geliyor?** C-order'da bir eksenin strides'ı, o eksenden **sağdaki** tüm eksenlerin boyutları çarpı eleman baytıdır. `(2,3)` int64 (8 bayt) için: sütun ekseninin (en sağ) strides'ı `8` (komşu eleman), satır ekseninin strides'ı `3×8 = 24` (bir satır atlamak = 3 elemanı geç). Bu yüzden bir dizinin `(shape, strides)` çifti, düz şeridi çok boyutlu ızgaraya çeviren **koordinat formülüdür**.
 
-- **`np.ascontiguousarray(a)`** → diziyi bitişik C-order kopyaya çevirir (gerekiyorsa).
+**Bitişiklik (contiguity):** Elemanlar bellekte boşluksuz ve doğru sırada mı? `a.flags['C_CONTIGUOUS']` ile bakılır. `transpose` veya `[::2]` gibi işlemler diziyi **bitişik olmaktan çıkarır** — `reshape` o zaman kopyalamak zorunda kalır. Neden hız için önemli? İşlemci belleği tek tek değil, **satır satır (cache line)** okur; bitişik veride bir sonraki eleman zaten önbelleğe gelmiştir (cache hit), sıçramalı erişimde ise her adım yeni bir bellek gidişi (cache miss) olabilir — bu, aynı işlemi kat kat yavaşlatır.
+
+- **`np.ascontiguousarray(a)`** → diziyi bitişik C-order kopyaya çevirir (gerekiyorsa). Zaten bitişikse kopya almaz, olduğu gibi döner (bedava).
 - **`np.lib.stride_tricks.as_strided`** → strides'ı elle kurarak kopyasız "kayan pencere" gibi numaralar yapar (güçlü ama tehlikeli).
+- **`np.lib.stride_tricks.sliding_window_view(a, k)`** → `as_strided`'ın **güvenli** halidir; bir dizi üzerinde `k` uzunluklu kayan pencereleri kopyasız (view olarak) verir. FIR filtre/konvolüsyon gibi pencere tabanlı işlemlerin bel kemiğidir.
 
 ## ▶️ Canlı Örnek
 
@@ -77,8 +80,9 @@ print(c)`} />
 1. `a.strides` → her eksende bir adım atlamanın **bayt** maliyeti. C-order'da en sağdaki eksen en küçük strides'a sahiptir (komşu elemanlar).
 2. `a.T` → veriyi **taşımaz**; sadece strides'ı ve shape'i ters çevirir → bu yüzden view ve bedava.
 3. Transpose sonrası dizi artık **C-bitişik değildir**; elemanlar bellekte "satır okuma" sırasında dağınıktır.
-4. `reshape` yeni shape'i mevcut strides ile **boşluksuz** ifade edebiliyorsa **view** verir; edemiyorsa (bitişik değilse) **kopyalamak zorundadır**.
-5. `np.ascontiguousarray(t)` → veriyi bitişik düzene yeniden dizer; ardışık erişim hızlanır.
+4. `reshape` yeni shape'i mevcut strides ile **boşluksuz** ifade edebiliyorsa **view** verir; edemiyorsa (bitişik değilse) **kopyalamak zorundadır**. Emin olmak için `np.may_share_memory(a, a.reshape(...))` ile sonuç ile orijinalin belleği paylaşıp paylaşmadığını kontrol edebilirsin.
+5. `np.ascontiguousarray(t)` → veriyi bitişik düzene yeniden dizer; ardışık erişim hızlanır. Bir diziyi C ile yazılmış bir kütüphaneye (veya donanım tamponuna) geçirmeden önce bitişik olduğundan emin olmak yaygın bir güvenlik adımıdır.
+6. `.strides` bir eksende **0** ise, o eksen broadcasting ile "yayılmış" demektir: aynı belleğe tekrar tekrar bakılıyor, gerçek kopya yok. Bu, broadcasting'in neden bellek şişirmediğinin de mekanik açıklamasıdır.
 
 ## ⚠️ Sık Hatalar
 
@@ -100,6 +104,10 @@ print(c)`} />
   hintOnFail={`t = a.T. Bitişiklik için t.flags['C_CONTIGUOUS'] kullan; transpose sonrası bu False olur.`}
   solution={`import numpy as np\na = np.arange(8).reshape(2, 4)\nt = a.T\nbitisikMi = t.flags['C_CONTIGUOUS']`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör akışına gerçek zamanlı FIR filtresi ya da hareketli standart sapma uygulamak, matematiksel olarak bir **kayan pencere** işlemidir. Döngüyle her pencereyi tek tek kesip almak yavaştır; `sliding_window_view(tampon, 16)` ile 16 örneklik pencereleri **kopyasız** (strides hilesiyle) bir `(N-15, 16)` görünüme dönüştürür, ardından `.mean(axis=1)` ile tüm pencerelerin ortalamasını tek hamlede alırsın — ne ek bellek ne döngü. Bitişiklik ise donanım tarafında somuttur: bir diziyi bir C sürücüsüne, bir DMA transferine veya `frombuffer` ile bir seri protokol tamponuna verirken veri **C-bitişik** olmak zorundadır; `transpose` sonrası bitişik olmayan bir diziyi olduğu gibi geçirirsen ya çöp okursun ya çökme alırsın. Bu yüzden donanıma veri göndermeden önce `np.ascontiguousarray` ile düzene sokmak, gömülü tarafla köprü kurmanın standart refleksidir. `as_strided`'ı elle kurmaktan ise kaçın: sınır dışı okuma, gerçek bir sistemde bellek çöpü ya da anlık çökme demektir.
+</Callout>
 
 ## 📝 Özet
 - Array bellekte **düz bir şerittir**; `shape` + `strides` onu çok boyutlu gibi yorumlar.

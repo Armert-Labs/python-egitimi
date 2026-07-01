@@ -32,6 +32,12 @@ Aynı veriye **aynı anda** iki kullanıcı yazmaya çalıştığında ne olduğ
 **Deadlock'tan kaçınmanın altın kuralı:** Birden çok satırı/tabloyu kilitleyen tüm işlemler bunu **aynı sırayla** yapsın (örn. her zaman küçük id'den büyüğe). O zaman "A önce 1 sonra 2", "B de önce 1 sonra 2" ister; biri 1'i alır, diğeri bekler ama döngü oluşmaz.
 </Callout>
 
+Birkaç ek kavram tabloyu tamamlar:
+
+- **Kilit taneciği (granularity):** Bazı sistemler tek satırı kilitler (yüksek eşzamanlılık), bazıları daha geniş bir aralığı ya da tüm tabloyu. SQLite en basit uçtadır: yazma sırasında **tüm veritabanını** kilitler — bu yüzden ağır eşzamanlı yazımda PostgreSQL gibi satır-kilitli sistemler tercih edilir.
+- **Kilit bekleme ve zaman aşımı:** Kilit alamayan işlem beklemeye geçer; sonsuza dek beklememesi için genelde bir **timeout** vardır (SQLite'ta `busy_timeout`). Süre dolunca hata alır ve tekrar dener.
+- **Atomik güncelleme, kilidi gereksiz kılar:** `UPDATE stok SET adet = adet - 1 WHERE ...` gibi "oku-değiştir-yaz"ı **tek** ifadede yapan komutlar veritabanı tarafından atomik yürütülür; iki işlem çakışsa bile ikisi de doğru düşer. Uygulama tarafında okuyup Python'da hesaplayıp geri yazmak ise kilit/versiyon gerektirir.
+
 ## ▶️ Örnek — Optimistic Locking (Versiyon Kontrolü)
 
 <PyCell code={`import sqlite3
@@ -69,6 +75,8 @@ print("Güncel durum:", imlec.fetchone())`} />
 3. Araya başka bir işlem girip versiyonu değiştirirse, ilk işlemin `WHERE version = (eski)` koşulu artık eşleşmez → `UPDATE` **0 satır** etkiler (`rowcount == 0`) → çakışma anlaşılır, işlem baştan denenir.
 4. Böylece kilit tutmadan, "lost update" (kaybolan güncelleme) engellenmiş olur.
 
+**Optimistic'in mantığını içselleştir:** Kilit koymak yerine "yazarken doğrula" yaklaşımı kullanır. `WHERE version = okudugum_version` koşulu bir **atomik sınama-ve-yaz** (compare-and-swap) gibi çalışır: yalnızca kimse araya girmediyse yazar. Kritik nokta `rowcount`'u kontrol etmektir — `1` ise senindir, `0` ise başkası önce davranmış demektir ve sen baştan (yeniden oku, yeniden hesapla, yeniden yaz) denemelisin. Bu "başarısızsa tekrar dene" döngüsü optimistic modelin kalbidir. Kilit yoktur, dolayısıyla deadlock riski de yoktur; bedeli, çakışma anında yapılan tekrar denemedir. Çakışma nadirse bu bedel neredeyse sıfırdır.
+
 <Callout type="ipucu">
 **Hangisini seç?** Çakışma **nadirse** optimistic (kilit yok, hızlı, çakışınca tekrar dene) idealdir — örn. profil düzenleme. Çakışma **sıksa** ya da tekrar denemek pahalıysa pessimistic (`SELECT ... FOR UPDATE`) daha uygundur — örn. son bir bilet için yoğun talep.
 </Callout>
@@ -96,6 +104,10 @@ print("Güncel durum:", imlec.fetchone())`} />
   hintOnFail={`WHERE'e version=beklenen_v kosulunu ekle, version=version+1 ile artir. Sonra imlec.rowcount==1 ise OK. Kayit v1, beklenen_v=1 oldugu icin eslesir.`}
   solution={`imlec.execute("UPDATE urun SET adet=adet-2, version=version+1 WHERE id=1 AND version=?", (beklenen_v,))\nprint("OK" if imlec.rowcount == 1 else "CAKISMA")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolu **paylaşılan bir kaynaktır**; iki farklı görev kontrolcüsü (örn. "parça al" ile "parça bırak" düğümleri) aynı anda kola komut verirse hareketler çakışır. Bu, gömülü yazılımdaki **mutex** ile aynı problemdir: kolu kullanacak kontrolcü önce "kilidi" (kaynağı) alır, işini bitirince bırakır — pessimistic yaklaşım (`SELECT ... FOR UPDATE` benzeri), yoğun talep gören tek bir aktüatör için uygundur. Optimistic yaklaşım ise nadir çakışan durumlar için idealdir: bir konfigürasyon parametresini `version` sütunuyla güncellersin, iki düğüm aynı anda değiştirmeye kalkarsa biri `rowcount==0` görüp yeniden dener. Deadlock tehlikesi çok kaynaklı senaryoda gerçektir: kontrolcü A "önce kol, sonra konveyör", kontrolcü B "önce konveyör, sonra kol" kilitlerse sistem donar (ikisi de birbirini bekler — E-stop gerektiren bir kilitlenme). Kural aynı: tüm düğümler kaynakları **aynı sırayla** kilitlesin. Not: sabit zamanlı gerçek-zaman kontrol döngüleri genelde DB kilidi yerine donanım mutex/semaphore kullanır; DB kilitleme, paylaşılan **durum/görev kuyruğu** koordinasyonu içindir.
+</Callout>
 
 ## 📝 Özet
 - Kilit, aynı satıra eşzamanlı yazmada "kaybolan güncelleme"yi önler; `SELECT ... FOR UPDATE` satırı okurken kilitler (pessimistic).

@@ -33,6 +33,8 @@ JOIN'in sessizce **yanlış** sayı üretebileceğini göreceksin. "Fan-out" (sa
 **Hızlı sezgi:** `INNER JOIN` satır **kaybettirebilir** (eşi olmayanlar düşer), bire-çok bir `JOIN` ise satır **kazandırır** (fan-out). Sorgudan önce "sonuçta kaç satır beklerim?" diye tahmin et; gelen sayı tahmininden çok farklıysa muhtemelen bu iki tuzaktan biri vardır.
 </Callout>
 
+**Fan-out neden bu kadar sinsi?** Çünkü sözdizimi tamamen geçerlidir, hata mesajı çıkmaz ve küçük veride sonuç bazen "yeterince doğru" görünür — bozukluk ancak bir tarafta birden fazla eş olduğunda ortaya çıkar. En güvenilir savunma, **toplamayı doğru granülerlikte (tanecikte) yapmaktır**: sayısal değeri, onun "yaşadığı" tabloda topla. Sipariş tutarı sipariş seviyesinde yaşıyorsa, kalemlerle birleştirdikten **sonra** değil, **önce** topla. Genel kalıp: bir tarafı önce bir alt sorgu/CTE'de tek satıra indirge (`GROUP BY ile ... SUM`), sonra birleştir — böylece JOIN artık bire-bir olur ve çoğalma olmaz. Alternatif olarak "sadece var mı?" sorusu için `JOIN` yerine `EXISTS` kullanmak fan-out'u tümden ortadan kaldırır (satır çoğaltmaz).
+
 ## ▶️ Canlı Örnek — Fan-out SUM'ı Bozuyor
 
 <PyCell code={`import sqlite3
@@ -65,6 +67,8 @@ print("Gerçek ciro:", imlec.fetchone()[0])`} />
 3. Artık `SUM(s.tutar)` Ali'nin 100'ünü **iki kez** ekler → 100+100+200 = 400. Hata mesajı yok, sadece yanlış sayı.
 4. **Çözümler:** (a) Toplamı fan-out'tan önce ayrı bir alt sorguda hesapla, (b) `SUM(DISTINCT ...)` yetmez çünkü iki gerçek 100'lük sipariş olsaydı yanlış olurdu — doğru yol kalem sayımını ayrı yapıp sonra birleştirmektir, (c) sadece kalem **sayısı** lazımsa `COUNT(k.urun)` zaten doğru çalışır.
 
+**"Doğru granülerlik" testi:** Kendine sor: "bu sayı hangi tabloda **bir kez** yazılıdır?" Sipariş tutarı `siparisler` tablosunda sipariş başına bir kez yazılıdır — o hâlde toplamı orada, kalemlerle birleşmeden yap. Fan-out'tan sonra `SUM(s.tutar)` yapmak, tutarı kalem sayısı kadar tekrarlanmış görür. `SUM(DISTINCT)`'in neden kurtarmadığına dikkat et: iki farklı siparişin tutarı **tesadüfen** eşit olsaydı (ikisi de 100), `DISTINCT` bunlardan birini "kopya" sanıp atardı ve yine yanlış olurdu. Değer düzeyinde tekilleştirme, satır düzeyindeki çoğalmayı düzeltmez — çözüm, çoğalmayı hiç yaratmamaktır.
+
 <Callout type="ipucu">
 **LEFT JOIN ne zaman?** "Hiç siparişi olmayan müşteriyi de listede istiyorum, yanına 0 yazsın" gibi durumlarda `LEFT JOIN` kullanırsın: soldaki müşteri kalır, sağ taraf `NULL` gelir, `COUNT(siparis.id)` o müşteri için 0 olur. `INNER JOIN` kullansaydın siparişsiz müşteri sonuçtan **tamamen kaybolurdu**.
 </Callout>
@@ -90,6 +94,10 @@ print("Gerçek ciro:", imlec.fetchone()[0])`} />
   hintOnFail={`LEFT JOIN sart (Ela'nin siparisi yok ama gelmeli). COUNT(s.id) NULL saymaz, Ela icin 0 olur. GROUP BY m.id, ORDER BY m.ad.`}
   solution={`imlec.execute("SELECT m.ad, COUNT(s.id) FROM musteriler m LEFT JOIN siparisler s ON s.musteri_id=m.id GROUP BY m.id ORDER BY m.ad")\nfor ad, n in imlec.fetchall():\n    print(f"{ad}: {n}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotta gövde başına toplam enerji tüketimini hesaplarken bu tuzak sessizce vurur. `robotlar(id, govde_akimi)` tablosunu, her robotun birden çok kaydı olan `sensor_okumalari(robot_id, ...)` tablosuyla birleştirip `SUM(r.govde_akimi)` yaparsan, robotun akımını sensör sayısı kadar **çift sayarsın** — ölçüm hatası yokmuş gibi görünen, gerçekte 2-3 kat şişmiş bir enerji raporu çıkar. Doğrusu: robot başına akımı JOIN'den önce topla, ya da her tabloyu kendi granülerliğinde özetleyip sonra birleştir. Aynı hata, bir aracın CAN bus loglarında "motor başına akım" ile "tekerlek başına enkoder" tablolarını körlemesine birleştirip toplamada da olur. Üretimde en pahalı hatalar patlayan sorgular değil, **sessizce yanlış sayı üreten** sorgulardır — kontrol kararlarını (batarya menzil kestirimi gibi) bu sayılara dayandırırsan sistem yanlış davranır.
+</Callout>
 
 ## 📝 Özet
 - **Fan-out:** Bire-çok bir JOIN soldaki satırı çoğaltır; sonradan `SUM`/`AVG` yapmak değerleri çift sayar. Toplamı JOIN'den önce ayrı hesapla.

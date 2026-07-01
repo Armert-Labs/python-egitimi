@@ -45,6 +45,8 @@ Ama **mantıksal yürütme sırası** (logical execution order — motorun adım
 `ORDER BY` (adım 6), `SELECT`'ten **sonra** çalışır. Bu yüzden `ORDER BY` içinde `SELECT`'te verdiğin takma adı **kullanabilirsin** — orada artık o ad mevcuttur. Tek istisna budur.
 </Callout>
 
+Bu sıra iki açıdan daha önemlidir. **Doğruluk açısından:** `WHERE` özet fonksiyonlarını (adım 3-4'te doğan `SUM`/`COUNT`) göremez, çünkü onlardan **önce** çalışır — bu yüzden grup koşulu `HAVING`'e gider. Window fonksiyonları (`ROW_NUMBER() OVER (...)`) ise `SELECT` aşamasında (adım 5) hesaplanır, dolayısıyla onları da `WHERE`'de kullanamazsın; alt sorguya sarman gerekir. **Performans açısından:** `WHERE`'i erken çalıştırmak, sonraki adımların (gruplama, sıralama) üzerinde işlem yapacağı satır sayısını en baştan azaltır. Koşulu doğru aşamaya koymak yalnızca "çalışır/çalışmaz" değil, "hızlı/yavaş" farkı da yaratır: elenecek satırı ne kadar erken elersen o kadar iyidir.
+
 ## ▶️ Canlı Örnek — Aynı Sorgu, Sıranın Etkisi
 
 <PyCell code={`import sqlite3
@@ -78,6 +80,8 @@ for sehir, toplam in imlec.fetchall():
 5. **SELECT** → `sehir` ve `SUM(tutar)` hesaplanır, ikincisine `toplam` takma adı verilir.
 6. **ORDER BY `toplam` DESC** → takma adı burada kullanabiliriz. İzmir (280) önce, Ankara (150) sonra.
 
+**"Elinde ne var" testi:** Her adımı zihinde bir masa gibi düşün. `FROM` sonrası masada ham satırlar var. `WHERE` sonrası masada daha az satır var ama hâlâ **satır seviyesindesin** (gruplar yok). `GROUP BY` sonrası masada artık satırlar değil **gruplar** var; tek tek satırlara erişemezsin, yalnızca grup özetlerine. `HAVING` grupları eler. `SELECT` sonrası masada nihai sütunlar ve takma adlar belirir. Bir ifadenin geçerli olup olmadığını "o adımda masada ne var?" diye sorarak anlarsın: `SUM(tutar)`'ı `WHERE`'de kullanamazsın çünkü o aşamada henüz grup — dolayısıyla toplam — yoktur.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -99,6 +103,10 @@ for sehir, toplam in imlec.fetchall():
   hintOnFail={`Tek satir filtresi WHERE fiyat>=10; grup filtresi HAVING COUNT(*)>2. imlec.execute("SELECT kategori, COUNT(*) FROM urunler WHERE fiyat>=10 GROUP BY kategori HAVING COUNT(*)>2 ORDER BY kategori").`}
   solution={`imlec.execute("SELECT kategori, COUNT(*) FROM urunler WHERE fiyat>=10 GROUP BY kategori HAVING COUNT(*)>2 ORDER BY kategori")\nfor k, n in imlec.fetchall():\n    print(f"{k}: {n}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu mantıksal sıra, bir **sinyal işleme hattının** (pipeline) aşamalarıyla birebir örtüşür. Ham sensör örneklerini işlerken önce **elersin** (`WHERE deger BETWEEN alt AND ust` — sensör aralığı dışı/hatalı okumaları at, tıpkı bir sınır denetleyici gibi), sonra **pencerelere bölersin** (`GROUP BY zaman_dilimi` — saniyelik/dakikalık kutulara ayır), sonra pencere özetini **hesaplarsın** (`AVG(deger)` — pencere ortalaması, alçak geçiren filtre etkisi), sonra gürültülü pencereleri **elersin** (`HAVING COUNT(*) >= 10` — yeterli örnek toplamamış pencereyi güvenilmez sayıp at). Aşamayı yanlış yere koymak — örneğin filtreyi gruplamadan sonraya bırakmak — hem yanlış sonuç üretir hem de gereksiz veriyi işleyip gerçek-zaman bütçeni tüketir. Doğru sıra: erken ele, sonra topla.
+</Callout>
 
 ## 📝 Özet
 - Yazma sırası `SELECT...FROM...WHERE...GROUP BY...HAVING...ORDER BY`, ama **yürütme sırası** `FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`.

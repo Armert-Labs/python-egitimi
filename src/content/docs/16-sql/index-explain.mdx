@@ -32,6 +32,12 @@ CREATE INDEX idx_musteri_sehir ON musteriler(sehir);
 **Hangi sütuna index?** Genel kural: `WHERE`, `JOIN ... ON` ve `ORDER BY`'da sık geçen sütunlar. `PRIMARY KEY` zaten otomatik index'lidir. Çok az farklı değeri olan sütun (örn. `cinsiyet` — sadece 2 değer) için index genelde işe yaramaz; çok çeşitli değeri olan sütunlar (e-posta, tarih) iyi adaydır.
 </Callout>
 
+İki kavram index'i "iyi kullanmayı" belirler:
+
+- **Seçicilik (selectivity):** Bir index, aramayı ne kadar daraltıyorsa o kadar değerlidir. `cinsiyet` gibi 2 değerli sütunda index tablonun yarısını işaret eder — pek işe yaramaz. `email`/`zaman` gibi neredeyse her satırda farklı olan sütunlar yüksek seçicidir; index aramayı tek/az satıra indirir.
+- **Birleşik (composite) index'te sütun sırası:** `(a, b)` index'i bir telefon rehberi gibidir — önce `a`'ya (soyad), sonra `b`'ye (ad) göre sıralı. Bu yüzden `WHERE a=...` ve `WHERE a=... AND b=...` hızlanır, ama tek başına `WHERE b=...` bu index'ten yararlanamaz (soyadı bilmeden adla arama gibi). En seçici / en sık filtrelenen sütunu **başa** koy.
+- **Kapsayan (covering) index:** Sorgunun ihtiyaç duyduğu tüm sütunlar index'te varsa, veritabanı asıl tabloya hiç gitmeden yanıtı index'ten okur — en hızlı senaryo.
+
 ## ▶️ Canlı Örnek — EXPLAIN ile Plan Farkı
 
 <PyCell code={`import sqlite3
@@ -63,6 +69,8 @@ plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
 2. **Index ekledikten sonra:** Plan `SEARCH musteriler USING INDEX idx_sehir` der → sıralı index'ten 'Ankara' satırlarına doğrudan gider, gerisini taramaz.
 3. **Anti-pattern (`LOWER(sehir)`):** Sütunu bir fonksiyona soktuğun an, index'teki sıralı **ham** değerler işe yaramaz hale gelir → tekrar `SCAN`. İndex `sehir`'in kendisi üzerinedir, `LOWER(sehir)` üzerinde değil.
 
+**Neden fonksiyon index'i "öldürür"?** Index, sütunun **ham** değerlerini sıralı tutar. `LOWER(sehir)` yazdığında veritabanı her satırın `sehir`'ini önce dönüştürmek zorunda kalır — ama dönüştürülmüş değerler sıralı değildir, dolayısıyla ikili arama yapamaz, hepsini taramak zorunda kalır. Aynı sebep `WHERE fiyat*1.2 > 100` (sütunda aritmetik) ve `WHERE LIKE '%abc'` (baştaki joker, "ile biten" sıralı yapıda aranamaz) için de geçerlidir. Kurtuluş yolu: sütunu **olduğu gibi** bırak, işlemi **sabit** tarafa taşı — `WHERE fiyat > 100/1.2` gibi. Bazı veritabanları `LOWER(sehir)` üzerine ayrıca bir **ifade index'i** (functional index) kurmana da izin verir; o zaman o özel ifade yeniden hızlanır.
+
 <Callout type="ipucu">
 `EXPLAIN QUERY PLAN`'da görmek istediğin kelime **`SEARCH ... USING INDEX`**'tir (index çalışıyor). **`SCAN`** görüyorsan ve tablo büyükse, ya index yok ya da bir anti-pattern index'i devre dışı bırakmış demektir.
 </Callout>
@@ -90,6 +98,10 @@ plani_yazdir("Sütuna fonksiyon (LOWER) -> index DEVRE DIŞI:",
   hintOnFail={`EXPLAIN QUERY PLAN sonucunun son sutunlarini birlestir, icinde 'USING INDEX' var mi diye bak. kullanici sutununda index oldugu icin esitlik aramasi index kullanir.`}
   solution={`imlec.execute("EXPLAIN QUERY PLAN SELECT * FROM loglar WHERE kullanici=?", ("u3",))\nplan = " ".join(str(s[-1]) for s in imlec.fetchall())\nprint("INDEX KULLANILDI" if "USING INDEX" in plan else "TARAMA")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot yüksek frekanslı telemetriyi (`olcumler(zaman, sensor_id, deger)`) günde milyonlarca satır olarak biriktirir. Saha sonrası analizde neredeyse her sorgu bir **zaman penceresi** ister: "14:00-14:05 arası motor sıcaklığı". `zaman` sütununda index yoksa veritabanı her seferinde milyonlarca satırı baştan tarar (`SCAN`) — analiz dakikalarca sürer. `CREATE INDEX idx_zaman ON olcumler(zaman)` ya da daha iyisi birleşik `(sensor_id, zaman)` index'i ile sorgu ilgili aralığa doğrudan atlar (`SEARCH ... USING INDEX`). Birleşik index'te sırayı doğru seç: önce hangi sensör (`sensor_id`), sonra zaman aralığı — telefon rehberi mantığı. Ama index bedava değil: yüksek hızlı **yazım** sırasında her `INSERT` index'i de günceller, bu da gömülü sistemde CPU/flash maliyetidir. Bu yüzden kaydederken minimum index tut, ağır sorgulama offline aşamada yapılırsa index'i o zaman ekle — "önce ölç (EXPLAIN), sonra index" kuralı zaman serisinde de geçerli.
+</Callout>
 
 ## 📝 Özet
 - **Index** sütunu sıralı tutan (genelde B-tree) ek yapıdır; aramayı tam tablo taramasından arama-ağacına indirir.

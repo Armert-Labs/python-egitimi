@@ -39,6 +39,12 @@ kayitlar(ogrenci_id, ders_id)   -- junction: her satır bir "X öğrencisi Y der
 **Yabancı anahtar (foreign key):** `kayitlar.ogrenci_id`, `ogrenciler.id`'ye işaret eder. `FOREIGN KEY` kısıtı koyarsan veritabanı "olmayan bir öğrenciye kayıt" eklenmesini **engeller** (referans bütünlüğü). SQLite'ta yabancı anahtarları `PRAGMA foreign_keys=ON` ile açman gerekir.
 </Callout>
 
+Birkaç ek modelleme kararı bu temeli sağlamlaştırır:
+
+- **Bileşik anahtar (composite key):** Junction tablonun `PRIMARY KEY (ogrenci_id, ders_id)` gibi **iki sütunlu** anahtarı, "aynı çift iki kez giremez" kuralını doğrudan şemaya gömer — kod kontrolüne gerek kalmaz.
+- **Otomatik artan `id` vs UUID:** Otomatik artan sayısal id kısa ve hızlıdır (tek veritabanı için ideal). Dağıtık sistemlerde (birden çok cihaz aynı anda kayıt üretiyorsa) UUID tercih edilir; çünkü çakışmadan, merkezî sayaç beklemeden benzersiz id üretilebilir.
+- **Kendine referans veren FK:** Bir tablo kendi anahtarına işaret edebilir — `calisanlar(id, ad, yonetici_id)` içinde `yonetici_id → calisanlar.id` hiyerarşi kurar. Ağaç yapıları böyle modellenir.
+
 ## ▶️ Örnek — M:N Junction + Audit + Soft Delete
 
 <PyCell code={`import sqlite3
@@ -75,6 +81,8 @@ print("Matematik (aktif):", [r[0] for r in imlec.fetchall()])`} />
 4. Ece silinmek yerine `deleted_at` ile **işaretlenir** (soft delete); satır fiziksel olarak durur.
 5. Sorgu `WHERE o.deleted_at IS NULL` ile sadece aktifleri getirir → Ali gelir, silinmiş Ece gelmez.
 
+**Soft delete'in gizli maliyeti:** "Silmek yerine işaretlemek" geçmişi korur ama **her** sorguya `WHERE deleted_at IS NULL` filtresini eklemeyi hatırlaman gerekir; unutursan silinmiş kayıtlar geri sızar. Bu yüzden büyük sistemlerde genelde aktif kayıtlar için bir görünüm (view) tanımlanır. Bileşik anahtar ile soft delete birlikte düşünülmelidir: `PRIMARY KEY (ogrenci_id, ders_id)` varken bir kaydı soft-delete edip **aynı** çifti yeniden eklemek istersen anahtar çakışır — bu tür durumlarda ya kaydı gerçekten silmen ya da anahtara bir sürüm/tarih sütunu katman gerekir. Modelleme kararları izole değildir; biri diğerini kısıtlar.
+
 <Callout type="ipucu">
 Junction tabloya ekstra bilgi de koyabilirsin: `kayitlar(ogrenci_id, ders_id, not_)` ile "bu öğrencinin bu dersteki notu" gibi **ilişkiye ait** veriyi tutarsın. M:N ilişkisinin kendisine ait alanlar tam da buraya gider.
 </Callout>
@@ -102,6 +110,10 @@ Junction tabloya ekstra bilgi de koyabilirsin: `kayitlar(ogrenci_id, ders_id, no
   hintOnFail={`Junction kayitlar tablosunu ogrenciler ile k.ogrenci_id=o.id uzerinden JOIN et, WHERE k.ders_id=10, ORDER BY o.ad.`}
   solution={`imlec.execute("SELECT o.ad FROM ogrenciler o JOIN kayitlar k ON k.ogrenci_id=o.id WHERE k.ders_id=10 ORDER BY o.ad")\nfor r in imlec.fetchall():\n    print(r[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir üretim hattındaki robotların hangi görevleri yürüttüğü tipik bir **çoktan-çoğa** ilişkidir: bir robot çok göreve atanabilir, bir görev çok robotta koşabilir. Bunu `robotlar`, `gorevler` ve aralarına `atamalar(robot_id, gorev_id, baslangic, cycle_time)` junction tablosuyla modellersin — `cycle_time` gibi ilişkiye ait ölçümler tam da köprü tabloya girer. `created_at`/`updated_at` audit alanları burada kritiktir: bir robotun firmware'i ya da PID ayarı ne zaman değişti sorusunu yanıtlar ve arıza sonrası kök-neden analizinde paha biçilmezdir. Bileşik anahtar `(robot_id, gorev_id)` aynı atamanın iki kez girilmesini önler; kendine-referanslı FK ise robot kolunun eklem hiyerarşisini modelleyebilir. Soft delete ise devreden çıkarılan bir sensörü fiziksel silmeyip `deleted_at` ile işaretler — geçmiş loglar hâlâ o sensöre bağlı kalır.
+</Callout>
 
 ## 📝 Özet
 - **Surrogate key** (yapay `id`/UUID) çoğu durumda birincil anahtar için tercih edilir; **natural key** (e-posta vb.) `UNIQUE` olarak iyi ama PK olarak riskli (değişebilir).

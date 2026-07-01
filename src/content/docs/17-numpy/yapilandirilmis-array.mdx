@@ -27,9 +27,11 @@ Tür kodları:
 
 **Alana erişim:** `dizi["alan_adi"]` o alanın tüm değerlerini normal bir array olarak verir. Tüm vektörel işlemler bu alan üzerinde çalışır.
 
-**Record array** (`np.recarray`): Structured array'in noktayla erişim sağlayan biçimi — `dizi.Ad` yazabilirsin (`dizi["Ad"]` yerine). `np.rec.array(...)` ile kurulur.
+**Alanların bellek düzeni:** Structured array yine **bitişik** bir bellek şerididir; her kaydın alanları arka arkaya dizilir. `("ad","U10"),("yas","i4"),("boy","f8")` bir kayıt `10×4 + 4 + 8` bayt (`U10` = 10 Unicode karakter × 4 bayt) yer kaplar ve `dizi.itemsize` bunu söyler. Bu düzen, kaydın baytlarının bir C `struct`'ının bellekteki hâliyle birebir eşleşmesini sağlar — binary parse'ın çalışmasının nedeni tam da budur.
 
-**Neden binary parse için iyi?** Sabit boyutlu kayıtlardan oluşan binary bir akışı (örn. bir dosya formatı), alan düzenini `dtype` ile tanımlayıp `np.frombuffer` ile **tek hamlede** çözebilirsin — döngüsüz, hızlı.
+**Record array** (`np.recarray`): Structured array'in noktayla erişim sağlayan biçimi — `dizi.Ad` yazabilirsin (`dizi["Ad"]` yerine). `np.rec.array(...)` ile kurulur. Kolaylık sağlar ama alan erişimi köşeli paranteze göre biraz daha yavaştır; performans kritik döngülerde `dizi["ad"]` tercih edilir.
+
+**Neden binary parse için iyi?** Sabit boyutlu kayıtlardan oluşan binary bir akışı (örn. bir dosya formatı ya da bir seri protokol), alan düzenini `dtype` ile tanımlayıp `np.frombuffer` ile **tek hamlede** çözebilirsin — döngüsüz, hızlı. Kritik ayrıntı **bayt sırası (endianness)**: tür kodunda `<` (little-endian) veya `>` (big-endian) öneki verilebilir (`"<i4"`, `">i4"`). Ağ protokolleri genelde big-endian, x86 işlemciler little-endian'dır; yanlış seçersen sayılar ters baytlarla okunur ve çöp çıkar.
 
 ## ▶️ Canlı Örnek
 
@@ -76,12 +78,12 @@ print("Adlar:", kayit.ad)
 print("Yaşlar:", kayit.yas)`} />
 
 ## 🔬 Adım adım
-1. `np.dtype([(...), ...])` → her alanın **adı + türü** tanımlanır; bu, satırın iskeletidir.
-2. Veriyi **tuple listesi** olarak verirsin: her tuple bir satır (kayıt).
-3. `kisiler["yas"]` → sadece o sütunu normal array olarak çeker; `.mean()` gibi işlemler doğrudan çalışır.
+1. `np.dtype([(...), ...])` → her alanın **adı + türü** tanımlanır; bu, satırın iskeletidir. İstersen alan boyutu da eklenir: `("ivme", "f4", (3,))` → her kayıtta 3 elemanlı bir alt-dizi (örn. x,y,z).
+2. Veriyi **tuple listesi** olarak verirsin: her tuple bir satır (kayıt). Tuple'daki değer sırası, dtype'taki alan sırasıyla eşleşmelidir.
+3. `kisiler["yas"]` → sadece o sütunu normal array olarak çeker; `.mean()` gibi işlemler doğrudan çalışır. Bu erişim bir **view**'dır: `kisiler["yas"][0] = 99` orijinal kaydı da değiştirir.
 4. `kisiler[0]` → ilk **kaydı** (tüm alanlarıyla) verir; `kisiler[0]["boy"]` ile tek alana inilir.
-5. `np.sort(..., order="yas")` → belirtilen alana göre satırları sıralar.
-6. `np.rec.array(...)` → `kayit.ad` gibi **noktayla** erişim sağlar (record array).
+5. `np.sort(..., order="yas")` → belirtilen alana göre satırları sıralar; `order=["yas","boy"]` ile çok anahtarlı (önce yaş, eşitlikte boy) sıralama yapılır.
+6. `np.rec.array(...)` → `kayit.ad` gibi **noktayla** erişim sağlar (record array). Alan adı bir Python metoduyla (`size`, `mean`...) çakışırsa nokta erişimi karışır; böyle durumda köşeli parantez daha güvenlidir.
 
 ## ⚠️ Sık Hatalar
 
@@ -103,6 +105,10 @@ print("Yaşlar:", kayit.yas)`} />
   hintOnFail={`np.array([("Kalem",5.0),...], dtype=tur). Ortalama: stok["fiyat"].mean(). Satırlar tuple olmalı.`}
   solution={`import numpy as np\ntur = np.dtype([("urun", "U8"), ("fiyat", "f8")])\nstok = np.array([("Kalem", 5.0), ("Defter", 12.5), ("Silgi", 3.0)], dtype=tur)\nortFiyat = stok["fiyat"].mean()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mikrodenetleyici ya da CAN bus/telemetri kaydı, çoğunlukla **sabit düzenli binary paketler** yollar: örneğin her paket `[zaman: uint32][ivme: float32][sıcaklık: int16][durum: uint8]` gibi karışık türden alanlardan oluşur — tıpkı bir C `struct` gibi. Bu ham bayt akışını Python'da alan alan döngüyle çözmek hem yavaş hem hataya açıktır. Bunun yerine paket düzenini bir `np.dtype([("zaman","<u4"),("ivme","<f4"),("sicaklik","<i2"),("durum","u1")])` ile *bir kez* tanımlar, tüm günlük dosyasını `np.frombuffer(ham_baytlar, dtype=paket_turu)` ile **tek hamlede** structured array'e çevirirsin. Ardından `kayitlar["ivme"].max()` ile tepe ivmeyi, `kayitlar[kayitlar["durum"] == 1]` ile hata bayrağı kalkmış paketleri döngüsüz süzersin. Bayt sırası (`<` little-endian) donanımınkiyle eşleşmezse sayılar ters okunur; bu yüzden protokol dokümanındaki endianness'i dtype'a doğru yansıtmak, gömülü tarafla NumPy arasındaki köprünün doğru kurulmasının anahtarıdır.
+</Callout>
 
 ## 📝 Özet
 - **Structured array** tek dizide **farklı türden isimli alanları** tutar (mini Excel tablosu).

@@ -22,10 +22,16 @@ Tüm diziye tek seferde matematik fonksiyonu uygulamayı (`np.sqrt`, `np.sin`), 
 
 **Agregasyon** (aggregation — "toplulaştırma/özetleme"): bir diziyi tek bir sayıya indirger. `sum` (toplam), `mean` (ortalama), `max`/`min` (en büyük/küçük), `std` (standart sapma).
 
+**ufunc'ların gizli gücü:** Sadece tek argümanlı (`np.sqrt`) değil, iki argümanlı ufunc'lar da vardır (`np.add`, `np.maximum`) ve hepsi broadcasting, `out=`, `where=` gibi ortak yeteneklere sahiptir. Ayrıca bir ufunc'ın `.reduce` metodu ile de indirgeme yapılır: `np.add.reduce(a)` = `a.sum()`. Bu, `sum`/`prod`/`max` gibi agregasyonların aslında bir ufunc'ı diziye tekrar tekrar uygulamaktan ibaret olduğunu gösterir.
+
 **axis** ("eksen"): 2D tabloda hangi yönde özetleneceğini söyler.
 - `axis=0` → **sütun** boyunca aşağı in, her sütun için bir sonuç (sütun özeti).
 - `axis=1` → **satır** boyunca sağa git, her satır için bir sonuç (satır özeti).
 - Hiç vermezsen → tüm dizinin tek özeti.
+
+**Neden `axis` kafa karıştırır?** İnsan sezgisi "sütun toplamı istiyorum → sütun ekseni `axis=1`" der ama bu yanlıştır. Doğru kural tek cümle: **verdiğin eksen tüketilir (yok olur).** Sütun başına bir sonuç (yani sütun toplamı) istiyorsan, satırları toplayıp yok etmelisin → `axis=0`. Çıktının uzunluğuna bakarak da doğrulayabilirsin: `(3,4)` bir tabloda `axis=0` → `(4,)` (sütun sayısı kadar), `axis=1` → `(3,)` (satır sayısı kadar).
+
+**`argmax`/`argmin` farkı:** `max` en büyük **değeri**, `argmax` ise en büyüğün **indeksini** verir. "En sıcak gün hangisi?" gibi sorularda değeri değil konumu istersin — bu ayrım pratikte çok işine yarar.
 
 ## ▶️ Canlı Örnek
 
@@ -73,11 +79,12 @@ print("Öğrenci ort. (axis=1):", tablo.mean(axis=1))
 print("Sınav ort. (axis=0):", tablo.mean(axis=0))`} />
 
 ## 🔬 Adım adım
-1. `np.sqrt(a)` → her elemanın karekökünü alır, yeni dizi döndürür.
-2. `notlar.sum()` → tüm elemanları toplar, **tek sayı** verir.
+1. `np.sqrt(a)` → her elemanın karekökünü alır, yeni dizi döndürür. Negatif bir eleman varsa o konum `nan` olur ve bir uyarı basılır — matematiksel olarak reel karekök tanımsızdır.
+2. `notlar.sum()` → tüm elemanları toplar, **tek sayı** verir. Büyük tam sayı dizilerinde toplam, dizinin dtype'ında biriktiği için taşabilir; hassas ortalamalarda `dtype=` ile geniş türe zorlamak gerekebilir.
 3. `tablo.mean(axis=1)` → her **satırın** (öğrencinin) ortalamasını alır → 3 elemanlı dizi.
 4. `tablo.mean(axis=0)` → her **sütunun** (sınavın) ortalamasını alır → 3 elemanlı dizi.
-5. Hangi eksen verilirse o boyut "yok olur": `axis=1` veren bir (3,3) tablo → (3,) çıktı.
+5. Hangi eksen verilirse o boyut "yok olur": `axis=1` veren bir (3,3) tablo → (3,) çıktı. `keepdims=True` eklersen o eksen 1 olarak kalır — `(3,1)` — ve sonucu geri broadcasting ile satırlara yaymak (örn. normalize etmek) kolaylaşır.
+6. `std`/`var` varsayılan olarak **nüfus (population)** formülünü kullanır (`ddof=0`); örneklem standart sapması istiyorsan `std(ddof=1)` vermen gerekir. Küçük örneklemlerde bu fark önemlidir.
 
 ## ⚠️ Sık Hatalar
 
@@ -99,6 +106,10 @@ Matematik fonksiyonları `np.` ile çağrılır: `np.sqrt(a)`, `np.sin(a)`. Düz
   hintOnFail={`Satır boyunca toplama için axis=1 kullan: satislar.sum(axis=1)`}
   solution={`import numpy as np\nsatislar = np.array([[10, 20], [30, 40], [50, 60]])\ngunlukToplam = satislar.sum(axis=1)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Ham ADC okumalarını fiziksel birime çevirmek saf ufunc işidir: `gerilim = ham * (3.3 / 4095)` (broadcasting ile ölçekleme), `sicaklik = np.log(direnc / R0) * B_katsayisi` (bir NTC termistör için). Bir titreşim ya da akım sinyalinin **RMS (kök ortalama kare)** değeri — motor yükünü ya da sinyal enerjisini ölçmenin standart yolu — tam olarak `rms = np.sqrt(np.mean(sinyal**2))` ile, üç ufunc/agregasyonun zinciriyle hesaplanır. Bir IMU'nun `(N, 3)` ivme verisinde her örneğin **vektör büyüklüğünü** `buyukluk = np.sqrt((ivme**2).sum(axis=1))` ile (son eksende topla) alırsın; `axis` seçimi burada "her zaman anındaki 3 ekseni birleştir" demektir. Çok kanallı bir `(örnek, kanal)` tamponda `veri.mean(axis=0)` her kanalın DC bileşenini (offset), `veri.std(axis=0)` ise her kanalın gürültü seviyesini tek hamlede verir — sensör sağlığını izlemenin en hızlı yolu.
+</Callout>
 
 ## 📝 Özet
 - **ufunc** (`np.sqrt`, `np.sin`, `np.abs`...): diziye eleman-eleman uygulanır, aynı boyutta dizi döndürür.

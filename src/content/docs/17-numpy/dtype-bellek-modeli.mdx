@@ -29,11 +29,13 @@ Tamsayı türleri ve sınırları:
 | `int32` | 4 | ~ -2.1 milyar | ~ 2.1 milyar |
 | `int64` | 8 | çok büyük | çok büyük |
 
-**Taşma (overflow):** Bir sayı türün üst sınırını aşınca başa sarar — tıpkı kilometre sayacı gibi. NumPy bunu **sessizce** yapar, hata fırlatmaz. Bu yüzden tuhaf negatif sonuçların kaynağı çoğu zaman yanlış `dtype` seçimidir.
+**İşaretsiz türler (unsigned):** `uint8`, `uint16`... "u" ile başlayanlar **negatif tutmaz**, tüm bit bütçesini pozitife ayırır. `uint8` bu yüzden -128…127 değil **0…255** sayar. Görüntü pikselleri ve ham ADC okumaları çoğunlukla `uint8`/`uint16`'dır. Ama işaretsiz türlerde çıkarma tehlikelidir: `uint8(3) - uint8(5)` → -2 değil, **254**! (başa sarar).
 
-**NaN** (Not a Number — "sayı değil"), eksik/tanımsız değeri temsil eden özel bir işarettir. `NaN` yalnızca **float** (ondalık) türlerde yaşar; tamsayı dizisine `NaN` koyamazsın. Bu yüzden eksik veri olabilecek her dizi otomatik `float64` olmak zorundadır.
+**Taşma (overflow):** Bir sayı türün üst sınırını aşınca başa sarar — tıpkı kilometre sayacı gibi. NumPy bunu **sessizce** yapar, hata fırlatmaz. Bu yüzden tuhaf negatif sonuçların kaynağı çoğu zaman yanlış `dtype` seçimidir. Kritik ayrıntı: taşma **işlemin yapıldığı `dtype`'a** bağlıdır. `a + 1` işleminde `a` int8 ise sonuç da int8'de hesaplanır ve sarar; taşmayı önlemek için işlemden **önce** `a.astype("int32")` ile geniş türe çıkmak gerekir.
 
-**nbytes**, dizinin toplam bellek ayak izidir: `eleman sayısı × her elemanın baytı`.
+**NaN** (Not a Number — "sayı değil"), eksik/tanımsız değeri temsil eden özel bir işarettir. `NaN` yalnızca **float** (ondalık) türlerde yaşar; tamsayı dizisine `NaN` koyamazsın. Bu yüzden eksik veri olabilecek her dizi otomatik `float64` olmak zorundadır. `NaN`'in tuhaf bir özelliği daha var: kendine bile eşit değildir (`np.nan == np.nan` → `False`); bir değerin `NaN` olup olmadığını `np.isnan(x)` ile test edersin.
+
+**nbytes**, dizinin toplam bellek ayak izidir: `eleman sayısı × her elemanın baytı`. Yani `nbytes = size × itemsize`. Bir milyon elemanlı bir dizi `float64` ile 8 MB, `float32` ile 4 MB, `int8` ile yalnızca 1 MB yer kaplar — büyük veride veya bellek-kısıtlı bir sistemde `dtype` seçimi doğrudan "sığar mı sığmaz mı" sorusudur.
 
 ## ▶️ Canlı Örnek
 
@@ -71,10 +73,11 @@ karisik = np.array([1, 2, np.nan])
 print("NaN içeren dizi dtype:", karisik.dtype)  # float64`} />
 
 ## 🔬 Adım adım
-1. `dtype="int8"` → her sayı yalnızca 1 bayt yer kaplar; ama sadece -128…127 arası sayabilir.
+1. `dtype="int8"` → her sayı yalnızca 1 bayt yer kaplar; ama sadece -128…127 arası sayabilir. Tür adındaki sayı **bit** sayısıdır: int8 = 8 bit = 1 bayt, int64 = 64 bit = 8 bayt. n-bit işaretli tür `-2^(n-1) … 2^(n-1)-1` arasını sayar.
 2. `itemsize` → tek bir elemanın kaç bayt olduğu; `nbytes` → tüm dizinin toplam baytı (`size × itemsize`).
-3. `127 + 1` int8'de **-128**'e sarar — sayaç başa döner, **hata yoktur**. Tuhaf negatif sonuç görürsen ilk şüphelin budur.
+3. `127 + 1` int8'de **-128**'e sarar — sayaç başa döner, **hata yoktur**. Tuhaf negatif sonuç görürsen ilk şüphelin budur. Aynı biçimde `uint8`'de `255 + 1` → `0`'a döner. Kural: taşan değer, tür aralığının boyutuna (`2^n`) göre modülo alınır.
 4. `np.nan` ondalık bir işarettir; bir dizide tek bir `NaN` bile varsa NumPy tüm diziyi `float64` yapar — çünkü tamsayı kutusunda `NaN` saklanamaz.
+5. Bir dizinin türünü sonradan değiştirmek için `dizi.astype("float64")` kullanılır; bu **yeni bir kopya** üretir, orijinali değiştirmez. `astype` daralan bir dönüşümse (`float→int`) ondalık kısım **kesilir** (yuvarlanmaz): `np.array([2.9]).astype("int32")` → `2`.
 
 ## ⚠️ Sık Hatalar
 
@@ -96,6 +99,10 @@ print("NaN içeren dizi dtype:", karisik.dtype)  # float64`} />
   hintOnFail={`np.array([...], dtype='int16') ile kur; bellek için veri.nbytes kullan (5 eleman * 2 bayt = 10).`}
   solution={`import numpy as np\nveri = np.array([10, 20, 30, 40, 50], dtype="int16")\nayakIzi = veri.nbytes`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir enkoder sayacını 16-bit bir donanım registerında (`uint16`, 0…65535) takip ediyorsun. Motor sürekli aynı yönde dönerse sayaç 65535'ten sonra **0'a sarar** — tam olarak `uint16` taşması. Eğer iki ardışık okuma arasındaki farkı `sonra - once` diye naif hesaplarsan, sarma anında dev bir yanlış değer alırsın (örn. hız aniden negatif fırlar). Doğru yöntem farkı **taşmanın kendisinden yararlanarak** almaktır: `fark = np.uint16(sonra - once)` ifadesi sarma etrafında bile doğru artışı verir, çünkü modulo aritmetiği donanımdaki registerla birebir aynı davranır. Aynı mantık ADC okumalarında da geçerli: 12-bit bir ADC'nin 0…4095 değerini `uint16`'da tutup ölçeklerken, aritmetiği `float32`'ye çıkmadan yaparsan sessiz taşma seni yanıltır. dtype seçimi burada bir konfor değil, ölçüm doğruluğunun ta kendisidir.
+</Callout>
 
 ## 📝 Özet
 - **dtype** = her sayının bellekteki türü ve baytı; `int8` 1 bayt, `int64` 8 bayt.

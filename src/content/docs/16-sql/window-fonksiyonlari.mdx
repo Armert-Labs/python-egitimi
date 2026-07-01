@@ -41,6 +41,10 @@ Sık kullanılan window fonksiyonları:
 **Running total (birikimli toplam)** için `SUM(tutar) OVER (ORDER BY tarih)` yazarsın. `ORDER BY` olan bir `OVER`'da toplam, "baştan bu satıra kadar" anlamına gelir — her satırda biraz daha büyür. `ORDER BY` koymazsan tüm pencerenin tek toplamı her satıra yazılır.
 </Callout>
 
+**Sıralama fonksiyonlarının eşitlik (tie) davranışını** ayırt etmek önemlidir. Üç ürün de 500 TL olsaydı: `ROW_NUMBER` yine 1, 2, 3 verir (keyfi ama benzersiz); `RANK` üçüne de 1 verir sonra 4'e atlar (1,1,1,4); `DENSE_RANK` üçüne 1 verir sonra 2'den devam eder (1,1,1,2). "Her grupta ilk 3 **farklı** kayıt" istiyorsan `ROW_NUMBER`, "500 TL'lik tüm ürünler ilk sırada sayılsın" istiyorsan `RANK`/`DENSE_RANK` seçersin.
+
+**Çerçeve (frame):** `OVER (ORDER BY ...)` varsayılan olarak "pencerenin başından **bu satıra kadar**" bakar. Bunu açıkça `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` gibi daraltabilirsin — bu, "son 3 satırın ortalaması" gibi **kayan pencere** (moving/sliding window) hesaplarının anahtarıdır. Çerçeveyi yazmazsan tüm birikim, yazarsan sabit genişlikte bir pencere elde edersin.
+
 ## ▶️ Canlı Örnek — Sıra, Top-N, Running Total, LAG
 
 <PyCell code={`import sqlite3
@@ -74,6 +78,8 @@ for r in imlec.fetchall():
 3. `ROW_NUMBER()` → her pencerede 1'den başlayan sıra verir. Telefon: B(500)=1, C(400)=2, A(300)=3. Laptop: X(1200)=1, Y(900)=2.
 4. **Top-N kalıbı:** Window fonksiyonunu doğrudan `WHERE`'de filtreleyemezsin (yürütme sırası: `SELECT` `WHERE`'den sonra). O yüzden sorguyu bir **alt sorguya** sarar, dış sorguda `WHERE sira = 1` (ya da `<= 3`) yazarsın. Bu, "her grupta top-N" probleminin standart çözümüdür.
 
+**GROUP BY ile farkı somutla:** Aynı veriyle `SELECT kategori, MAX(fiyat) ... GROUP BY kategori` yazsaydın her kategori **tek satıra** inerdi ve sadece en yüksek fiyatı görürdün — hangi ürün olduğunu kaybederdin. Window ise tüm satırları korur ve yanlarına sıra numarası yazar; böylece "en pahalı ürünün **adını** da" alırsın. Kural: grup başına özet + o özete ait detay satırı birlikte lazımsa window, sadece özet yeterliyse `GROUP BY`. `LAG(fiyat) OVER (ORDER BY ...)` ise bir satırdan diğerine geçişi (fark, oran) hesaplamana izin verir — bu `GROUP BY` ile imkânsızdır çünkü orada komşu satır kavramı yoktur.
+
 <Callout type="ipucu">
 **`LAG`/`LEAD` ile değişim:** `LAG(fiyat) OVER (ORDER BY tarih)` bir önceki satırın fiyatını getirir; `fiyat - LAG(fiyat) OVER (...)` ile "geçen aya göre artış" hesaplarsın. İlk satırda önceki olmadığından `LAG` `NULL` döner — `COALESCE` ile 0'a çevirebilirsin.
 </Callout>
@@ -99,6 +105,10 @@ for r in imlec.fetchall():
   hintOnFail={`Running total icin OVER icinde ORDER BY sart: SELECT tarih, SUM(tutar) OVER (ORDER BY tarih) FROM islemler ORDER BY tarih. print(f"{t}: {b}").`}
   solution={`imlec.execute("SELECT tarih, SUM(tutar) OVER (ORDER BY tarih) FROM islemler ORDER BY tarih")\nfor t, b in imlec.fetchall():\n    print(f"{t}: {b}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Window fonksiyonları, zaman serisi sensör verisinde ayrık (discrete) türev ve integral gibidir. Bir enkoderin `olcumler(t, konum)` logunda **hız** = konum farkı / zaman farkı; bunu `(konum - LAG(konum) OVER (ORDER BY t)) / (t - LAG(t) OVER (ORDER BY t))` ile hesaplarsın — LAG "bir önceki örnek" demektir, tam da sayısal türevin ihtiyacı. `SUM(akim) OVER (ORDER BY t)` ise akımın zamana göre birikimi, yani tüketilen **yük** (integral, coulomb sayımı — batarya doluluk kestirimi böyle yapılır). `AVG(deger) OVER (ORDER BY t ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)` ise 5-örneklik **kayan ortalama** filtresidir — gürültüyü söndürür. Bir PID döngüsündeki `error - LAG(error)` farkı da türev (D) terimine karşılık gelir. Yani window, satır bazlı sinyal işlemenin SQL'deki karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - Window fonksiyonu satırları **korur**, yanına özet/sıra ekler — `GROUP BY`'ın aksine satır kaybetmez.

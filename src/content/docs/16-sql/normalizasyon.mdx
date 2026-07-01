@@ -35,6 +35,13 @@ Kabaca **3NF**: "Her olgu tek bir yerde; bir sütun, kendi tablosunun anahtarın
 Pratik kural: Aynı bilgiyi (müşteri adı, kategori adı) **birden çok satırda kopyalıyorsan**, muhtemelen o bilgi ayrı bir tabloya gitmeli ve burada sadece id'siyle gösterilmeli. Tekrar gördüğün yerde bir ilişki gizlidir.
 </Callout>
 
+Normalizasyonun altındaki tek fikir **fonksiyonel bağımlılıktır**: "hangi sütun hangi sütunu belirler?" `urun_id` verildiğinde `urun_adi` kesin bellidir — yani `urun_adi`, `urun_id`'ye bağlıdır. Normalizasyon, her bağımlılığı ait olduğu, anahtarın tam olarak o bilgiyi tayin ettiği tabloya yerleştirmektir. Bu bakışla üç kuralı tek cümlede toplayabilirsin: **her olgu, kendi anahtarına — bütün anahtara ve sadece anahtara — bağlı olacak.** (3NF'in bir adım ötesi BCNF'tir; pratikte 3NF çoğu OLTP şeması için yeterli sağlamlığı verir.)
+
+Anomali türlerini de adlandırmak faydalı, çünkü normalizasyonun **neyi** önlediğini gösterirler:
+- **Güncelleme anomalisi:** Tekrar eden bilgiden birini güncelleyip diğerini unutmak → tutarsızlık.
+- **Ekleme anomalisi:** Bir bilgiyi (yeni kategori) kaydetmek için ilgisiz bir satır (o kategoride ürün) yaratmak zorunda kalmak.
+- **Silme anomalisi:** Son ürünü silince, o ürüne iliştirilmiş kategori bilgisini de istemeden kaybetmek.
+
 ## 📖 OLTP vs OLAP ve Denormalizasyon
 İki farklı dünya, iki farklı şema tercihi vardır:
 
@@ -86,6 +93,8 @@ print(imlec.fetchall())`} />
 3. `UPDATE musteriler SET sehir='İstanbul'` **tek** satır günceller; tüm siparişler `JOIN` ile otomatik yeni şehri gösterir.
 4. Güncelleme/silme/ekleme anomalileri ortadan kalkar — her olgu tek yerde.
 
+**Bedeli ne, dengesi nasıl kurulur?** Normalizasyon yazımı ve tutarlılığı kolaylaştırır ama okuma için bedel ister: parçalanmış veriyi geri birleştirmek `JOIN` gerektirir. Düz (denormalize) tabloda "ürün + şehir" tek satırda hazırken, normalize şemada bunu `JOIN` ile toplarsın. OLTP'de bu bedel önemsizdir (sorgular küçük, tek kayda dokunur); OLAP'ta milyonlarca satırı çok tabloyla birleştirmek pahalılaşır — bu yüzden analitik tarafta bilinçli denormalizasyon devreye girer. Kritik nokta: normalize etmek **doğruluğu**, denormalize etmek **okuma hızını** optimize eder; hangisini seçtiğin, sistemin yazma-ağırlıklı mı okuma-ağırlıklı mı olduğuna bağlıdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -109,6 +118,10 @@ print(imlec.fetchall())`} />
   hintOnFail={`Kategori adi kategoriler tablosunda; JOIN ile baglan, WHERE k.ad='Kırtasiye' ile filtrele, ORDER BY u.ad ile sirala.`}
   solution={`imlec.execute("SELECT u.ad FROM urunler u JOIN kategoriler k ON u.kategori_id=k.id WHERE k.ad='Kırtasiye' ORDER BY u.ad")\nfor r in imlec.fetchall():\n    print(r[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunun telemetrisini kaydederken naif yaklaşım, her ölçüm satırına sensörün tipini, birimini, kalibrasyon katsayısını ve robotun modelini **tekrar tekrar** yazmaktır. Bir sensörün kalibrasyon katsayısını güncellemen gerektiğinde milyonlarca satırı düzeltmek zorunda kalırsın (güncelleme anomalisi) ve biri kaçarsa telemetri yalan söyler. Normalize şemada `olcumler` sadece `(zaman, sensor_id, ham_deger)` tutar; sensörün tipi/birimi/katsayısı `sensorler(id, tip, birim, katsayi)` tablosunda **bir kez** durur. Katsayıyı değiştirince tek satır güncellenir, tüm okumalar `JOIN` ile otomatik doğru yorumlanır. OLAP tarafında (offline analiz) ise raporları hızlandırmak için bu şemayı bilinçli denormalize edip "geniş" bir olay tablosu kurabilirsin — önce doğruluk (OLTP kayıt), sonra ölçülen hız (OLAP rapor).
+</Callout>
 
 ## 📝 Özet
 - **Normalizasyon** tekrarı ve anomaliyi önlemek için veriyi tablolara böler; her olgu tek yerde durur.

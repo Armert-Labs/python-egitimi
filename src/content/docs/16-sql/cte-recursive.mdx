@@ -48,6 +48,16 @@ SELECT * FROM altlar
 Recursive CTE'de `RECURSIVE` anahtar kelimesi ve `UNION ALL` ile birleştirilen iki parça (çıpa + özyineleme) şarttır. Özyineleme parçası CTE'nin kendi adını **içermek** zorundadır — yoksa "tekrar" olmaz.
 </Callout>
 
+**Neden CTE, iç içe alt sorgudan iyidir?** İkisi de aynı sonucu üretebilir, ama fark **okunabilirlik ve tekrar kullanımdadır**. İç içe alt sorguları içten dışa doğru, tersten okumak zorunda kalırsın; CTE ise yukarıdan aşağıya "önce bunu hesapla, sonra şunu" diye akar. Ayrıca bir CTE'yi aşağıda **birden çok kez** kullanabilirsin (alt sorguyu her yerde tekrar yazman gerekir). Birden fazla CTE'yi virgülle zincirlersin ve sonraki CTE **öncekine** atıfta bulunabilir:
+
+```
+WITH ucuzlar AS (SELECT * FROM urunler WHERE fiyat < 50),
+     ucuz_ozet AS (SELECT kategori, COUNT(*) AS n FROM ucuzlar GROUP BY kategori)
+SELECT * FROM ucuz_ozet WHERE n > 3
+```
+
+Bu, karmaşık bir mantığı adımlara bölen "boru hattı" (pipeline) yazma biçimidir. CTE'nin kendisi tabloyu değiştirmez; sadece o sorgu süresince yaşayan geçici, adlandırılmış bir ara sonuçtur.
+
 ## ▶️ Canlı Örnek — Kategori Ağacı (Recursive)
 
 <PyCell code={`import sqlite3
@@ -85,6 +95,8 @@ for derinlik, ad in imlec.fetchall():
 4. **3. tur:** Bu yeni id'lerin altında kimse yok → yeni satır gelmez → özyineleme **durur**.
 5. Sonuç tüm ağaç, derinliğe göre girintili yazdırılır.
 
+**Özyinelemenin nasıl "durduğunu" anla:** Recursive CTE, özyineleme parçası **yeni satır üretmediği** turda durur. Her tur yalnızca bir önceki turda eklenen satırları girdi alır (tüm birikimi değil); o girdilerin altında çocuk yoksa `JOIN` boş döner, tur biter. Bu yüzden `derinlik` sütununu taşımak hem çıktıyı girintilemeye yarar hem de bir güvenlik valfi olur: veride beklenmedik bir döngü varsa `WHERE a.derinlik < 100` ile özyinelemeyi zorla kesebilirsin. Anahtar sezgi: çıpa "başlangıç katmanı", her özyineleme turu "bir alt katman" — genişlik-öncelikli (BFS) bir gezinme gibi seviye seviye iner.
+
 <Callout type="ipucu">
 Recursive CTE sadece ağaç için değildir: bir sayı dizisi (`1,2,3,...`) ya da tarih aralığı üretmek, yol (path) birleştirmek gibi işler de yapılır. "Bir önceki sonuçtan bir sonrakini türet" diyebildiğin her yerde işe yarar.
 </Callout>
@@ -110,6 +122,10 @@ Recursive CTE sadece ağaç için değildir: bir sayı dizisi (`1,2,3,...`) ya d
   hintOnFail={`Cipa: WHERE id=1 (Demir). Ozyineleme: c.yonetici_id = e.id ile alt calisanlari getir. Son SELECT ad FROM ekip ORDER BY ad.`}
   solution={`imlec.execute("""WITH RECURSIVE ekip AS (\n  SELECT id, ad FROM calisanlar WHERE id=1\n  UNION ALL\n  SELECT c.id, c.ad FROM calisanlar c JOIN ekip e ON c.yonetici_id = e.id\n) SELECT ad FROM ekip ORDER BY ad""")\nfor r in imlec.fetchall():\n    print(r[0])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolu, birbirine bağlı eklemlerden (link) oluşan bir **kinematik zincirdir**: taban → omuz → dirsek → bilek → uç işlevci (end-effector). Bunu `eklemler(id, ad, ust_id)` tablosuyla modellersen, ROS'taki **TF ağacına** birebir benzer bir hiyerarşi elde edersin. "Dirseğin altındaki tüm eklemler hangileri?" ya da "uç işlevciden tabana kadar olan zincir" sorusunu recursive CTE ile tek sorguda cevaplarsın — her tur bir eklem aşağı/yukarı iner, `derinlik` sütunu de zincirdeki sıra numarasını verir. İleri kinematik hesabında dönüşüm matrislerini bu zincir sırasıyla çarparsın; recursive CTE sana o sırayı, döngüsüz ve eksiksiz üretir. Aynı yapı, bir montaj hattındaki alt-parça ağacını (BOM — bill of materials) gezmek için de kullanılır.
+</Callout>
 
 ## 📝 Özet
 - CTE (`WITH ad AS (...)`) sorgunun başına yazılan, adı olan geçici sonuçtur; iç içe alt sorguları okunaklı adımlara böler.

@@ -31,7 +31,11 @@ B:    (4,)   ->  sola 1 eklenir ->  (1, 4)
 sonuç:        (3, 4)   ✓  (B her satıra yayılır)
 ```
 
+**Neden "yayma" bellek kopyalamaz?** Broadcasting, `1` olan ekseni *gerçekten* çoğaltıp bellek şişirmez. NumPy bunun yerine o eksenin **adımını (stride) sıfır** yapar: okuma sırasında aynı elemana tekrar tekrar bakar, sanki çoğaltılmış gibi davranır ama tek kopya bellekte durur. Bu yüzden bir satır vektörünü `(1000, 4)` bir tabloyla toplamak, 1000 kopya üretmeden çalışır — hem hızlı hem bellek dostudur.
+
 **`(n,)` vs `(n,1)` tuzağı:** `(n,)` tek boyutludur (bir sıra). `(n,1)` iki boyutludur (n satır, 1 sütun — yani bir sütun vektörü). Bunları çarparsan, biri yataya biri dikeye yayılır ve `(n,n)` bir tablo çıkar — çoğu zaman istediğin bu değildir!
+
+**Kenar durumu — boyut 0 ve tek eleman:** Eksenlerden biri `1` değil de `0` ise (boş dizi) yayma olmaz, `0` sadece `0` veya `1` ile hizalanır. Ayrıca `(1, 1)` bir dizi *her* şekle yayılır — pratikte tek bir skaleri array biçiminde taşımanın yoludur. En sağdaki eksenden başlayıp sola doğru ilerlerken **her adımda** iki boyuttan birinin 1 ya da eşit olması yeterlidir; kural eksen eksen bağımsız işler, bir eksenin uyması diğerini kurtarmaz.
 
 ## ▶️ Canlı Örnek
 
@@ -81,8 +85,10 @@ print(merkezli)`} />
 ## 🔬 Adım adım
 1. Şekilleri **sağa daya**: `(3,1)` ve `(4,)` → kısa olana sola 1 ekle → `(3,1)` ve `(1,4)`.
 2. Her eksende boyutlar ya eşit ya da biri 1 mi? Eksen0: 3 ve 1 → 1 genişler. Eksen1: 1 ve 4 → 1 genişler. Sonuç `(3,4)`.
-3. `keepdims=True` → `mean(axis=1)` normalde `(3,)` verir; `keepdims` ile `(3,1)` kalır, böylece **sütun** olarak her satıra düzgün yayılır.
-4. `(n,)` bir sıradır; sütun istiyorsan `.reshape(n,1)` veya `[:, None]` ile boyut ekle.
+3. Sonuç şeklini önceden kestirmenin kısa yolu: hizaladıktan sonra **her eksende ikisinin büyüğünü** al. `(3,1)` ve `(1,4)` → `(max(3,1), max(1,4))` = `(3,4)`. Bu zihinsel kısayol neredeyse her zaman doğru sonucu verir.
+4. `keepdims=True` → `mean(axis=1)` normalde `(3,)` verir; `keepdims` ile `(3,1)` kalır, böylece **sütun** olarak her satıra düzgün yayılır. `keepdims` olmadan da `[:, None]` ile boyutu geri koyabilirsin — ikisi eşdeğerdir.
+5. `(n,)` bir sıradır; sütun istiyorsan `.reshape(n,1)` veya `[:, None]` ile boyut ekle. `None` (yani `np.newaxis`) koyduğun yere yeni bir `1`'lik eksen açar: `v[:, None]` → `(n,1)`, `v[None, :]` → `(1,n)`.
+6. Emin değilsen önce iki şekli kâğıda **sağa dayalı** yaz, eksenleri alt alta kontrol et; bu 10 saniyelik alışkanlık broadcasting hatalarının çoğunu daha kod çalışmadan yakalar.
 
 ## ⚠️ Sık Hatalar
 
@@ -104,6 +110,10 @@ print(merkezli)`} />
   hintOnFail={`fiyatları sütuna çevir: fiyatlar.reshape(3,1) (veya fiyatlar[:,None]). Sonra * oranlar ile (3,1)x(3,) -> (3,3).`}
   solution={`import numpy as np\nfiyatlar = np.array([100, 200, 300])\noranlar = np.array([1.0, 1.1, 1.2])\ntablo = fiyatlar.reshape(3, 1) * oranlar`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU'dan `(N, 3)` şeklinde N örnek × 3 eksen (x, y, z) ivme verisi topladığını düşün. Her eksenin kendi **bias** (sıfır kayması) ve **ölçek** kalibrasyon katsayısı vardır: `bias = np.array([0.02, -0.01, 0.05])` ve `olcek = np.array([1.01, 0.99, 1.00])` — ikisi de `(3,)`. Kalibre etmek için `kalibre = (ham - bias) * olcek` yazman yeterli: `(N,3)` ile `(3,)` sağdan hizalanır, kalibrasyon vektörü **her satıra (her örneğe) otomatik yayılır**. Döngü yok, geçici kopya yok — gerçek zamanlı kontrol döngüsünde tam olarak istediğin şey budur. Eğer yanlışlıkla bias'ı `(3,1)` sütun yaparsan `(N,3)` ile hizalanamaz ya da `(N,3,3)`'e patlar; bu ders tam da o hatayı önlemek içindir.
+</Callout>
 
 ## 📝 Özet
 - **Kural 1:** Şekiller **sağdan hizalanır**; kısa olanın soluna 1 eklenir.

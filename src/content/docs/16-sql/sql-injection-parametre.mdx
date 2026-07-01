@@ -41,6 +41,8 @@ Burada `?` bir **yer tutucudur**. Veritabanı sorgunun yapısını **önce** der
 Kaçış karakteri (escaping) ya da "tehlikeli kelimeleri filtrele" **doğru çözüm değildir** — atlanabilir, eksik kalır, kodlamaya/dile göre kırılır. Tek güvenilir savunma, veriyi sorgu metnine **hiç katmamak**: parametre binding.
 </Callout>
 
+**Binding'in "sihri" derleme aşamasındadır.** Veritabanı parametreli bir sorguyu iki aşamada işler: (1) **hazırlama/derleme** — sorgunun yapısı (hangi tablo, hangi koşul, `?`'lerin nerede olduğu) `?` değerlerine bakılmadan ayrıştırılır ve bir "plan" olarak sabitlenir; (2) **bağlama/çalıştırma** — değerler bu sabit plana saf veri olarak takılır. Kritik olan şudur: yapı, değer görülmeden önce **kilitlenir**. Bu yüzden değerin içinde `'`, `;`, `OR`, hatta koca bir `DROP TABLE` olsa bile bunlar asla "komut" olarak yorumlanamaz — plan çoktan bitmiştir, değer yalnızca bir kutuya yerleşen metindir. Elle kaçış (escaping) ise bunun tam tersini yapar: değeri hâlâ sorgu **metnine** katıp "tehlikeli karakterleri zararsızlaştırmaya" çalışır; bir tek durumu kaçırırsan (farklı kodlama, çok baytlı karakter, iç içe kaçış) açık geri döner. Bu yüzden savunma "değeri temizlemek" değil, değeri metne **hiç sokmamaktır**.
+
 ## ▶️ Canlı Örnek — Injection vs Binding
 
 <PyCell code={`import sqlite3
@@ -72,6 +74,8 @@ print("admin rolü:", imlec.fetchone())`} />
 2. **Parametre binding:** Aynı kötü girdi `?` ile verilince, veritabanı onu **tek bir metin değeri** olarak arar: "tam olarak `yok' OR '1'='1` adlı kullanıcı" — öyle biri yok, sonuç boş. Saldırı etkisiz.
 3. **İsimli parametre** (`:ad` + sözlük) çok parametreli sorgularda okunaklıdır ve aynı güvenliği sağlar.
 
+**Değer ile tanımlayıcı ayrımı — sınırı bil:** Binding yalnızca **değerler** (WHERE'deki bir metin, sayı, tarih) için çalışır. Tablo/sütun adı gibi **tanımlayıcıları** parametreyle veremezsin (`SELECT * FROM ?` ya da `ORDER BY ?` beklendiği gibi çalışmaz), çünkü onlar sorgunun **yapısına** aittir ve yapı derleme aşamasında sabittir. Sütun/tablo adı kullanıcıdan geliyorsa (örn. "şu sütuna göre sırala" seçeneği), doğru yol bir **izin verilenler listesidir** (allowlist): `if sutun not in {"ad","yas","sehir"}: raise ...` ile önce doğrula, ancak listede varsa sorguya kat. Böylece kullanıcı yalnızca senin onayladığın adları seçebilir, keyfi metin enjekte edemez.
+
 <Callout type="ipucu">
 Parametre binding sadece **değerler** içindir (WHERE'deki bir isim, sayı). **Tablo/sütun adlarını** parametreyle veremezsin (`SELECT * FROM ?` çalışmaz). Sütun adı kullanıcıdan geliyorsa, onu bir **izin verilenler listesiyle** (allowlist) doğrula, asla doğrudan metne ekleme.
 </Callout>
@@ -99,6 +103,10 @@ Parametre binding sadece **değerler** içindir (WHERE'deki bir isim, sayı). **
   hintOnFail={`String birlestirme YOK. imlec.execute("SELECT ad, fiyat FROM urunler WHERE ad = ?", (aranan,)) sonra fetchone ile ad, fiyat al, print(f"{ad}: {fiyat}").`}
   solution={`imlec.execute("SELECT ad, fiyat FROM urunler WHERE ad = ?", (aranan,))\nad, fiyat = imlec.fetchone()\nprint(f"{ad}: {fiyat}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Injection'ın kalbindeki "komut ile veriyi karıştırma" hatası, gömülü/robotik sistemlerde de birebir vardır. Bir cihaz seri porttan komut alıyorsa ve gelen metni doğrudan bir komut ayrıştırıcıya (ya da beter: bir `eval`/shell'e) veriyorsa, saldırgan "veri" gibi görünen bir yükle "komut" çalıştırabilir — tıpkı SQL injection gibi. Doğru tasarım her yerde aynıdır: **komut kanalı ile veri kanalını ayır**. MODBUS/CAN gibi endüstriyel protokoller bunu yapı olarak zorlar — bir register yazımında fonksiyon kodu (komut) ile payload (veri) ayrı alanlardır, veri asla komuta dönüşemez; parametreli sorgunun `?` yer tutucusu da tam olarak bu ayrımı yapar. Bir robot telemetrisini DB'ye yazarken gelen sensör etiketini `execute(sorgu, (etiket,))` ile bağlarsan, bozuk/kötücül bir etiket sorgu yapısını bozamaz. Kural: dış dünyadan gelen hiçbir şey — seri porttan, ağdan, kullanıcıdan — asla doğrudan "komut metnine" yapıştırılmaz; her zaman ayrı bir veri kanalından geçer.
+</Callout>
 
 ## 📝 Özet
 - **SQL injection**: kullanıcı girdisi sorgu metnine yapışınca "veri" yerine "komut" olarak çalışır (`' OR '1'='1`).

@@ -29,7 +29,11 @@ import Callout from '../../../components/Callout.astro';
 | `expand_dims` / `[:,None]` | 1 boyutluk yeni eksen ekle | **VIEW** |
 | `swapaxes(i, j)` | İki ekseni yer değiştir | **VIEW** |
 
-**`reshape(-1, ...)`:** `-1` "kalanı sen hesapla" demektir. `reshape(-1, 3)` → "3 sütun olsun, satır sayısını otomatik bul".
+**`reshape(-1, ...)`:** `-1` "kalanı sen hesapla" demektir. `reshape(-1, 3)` → "3 sütun olsun, satır sayısını otomatik bul". Yalnızca **bir** eksene `-1` verilebilir; NumPy toplam eleman sayısını (`size`) diğer boyutlara bölerek kalanı çözer. `reshape(-1)` tek başına ise "tümünü düz 1B'ye getir" demektir.
+
+**`reshape` neyi değiştirmez:** Şekli değiştirir ama **eleman sırasını (bellekteki okuma düzenini) korur**. NumPy elemanları C-order'da, yani "en sağdaki eksen en hızlı değişir" kuralıyla okur: `[0,1,2,3,4,5]` → `reshape(2,3)` → satır satır dolar `[[0,1,2],[3,4,5]]`. Bu yüzden reshape "veriyi karıştırmaz", sadece aynı şeridi farklı bir ızgarayla yorumlar.
+
+**Eksenin "yok olması" ne demek:** Bir indirgeme (sum/mean/max) verdiğin ekseni tüketir ve o boyutu çıktıdan **düşürür**. `(4,3,2)` bir dizide `sum(axis=1)` → `(4,2)`. `keepdims=True` verirsen o eksen 1 olarak **kalır**: `(4,1,2)` — bu, sonucu geri broadcasting ile yaymak istediğinde işine yarar.
 
 ## ▶️ Canlı Örnek
 
@@ -83,8 +87,9 @@ print("swapaxes shape:", np.swapaxes(m, 0, 1).shape)  # (3,2)`} />
 2. `axis=1` → her satırı **sağa** süpürür; sütunlar kaybolur, satır başına bir sonuç kalır.
 3. `reshape(3,4)` → eleman sayısı aynı kaldığı (12 = 3×4) için çalışır; çoğunlukla **view** verir.
 4. `reshape(-1, 4)` → `-1`, satır sayısını NumPy'a hesaplattırır (12/4 = 3).
-5. `ravel()` mümkünse view, `flatten()` **her zaman** yeni kopya verir — orijinali korumak istiyorsan `flatten` güvenlidir.
-6. `.T`, `expand_dims`, `swapaxes` hep **view**'dır; veriyi kopyalamaz, sadece "bakış açısını" değiştirir.
+5. `ravel()` mümkünse view, `flatten()` **her zaman** yeni kopya verir — orijinali korumak istiyorsan `flatten` güvenlidir. Tersine, düzleştirilmiş sonuç üzerinde çalışıp orijinali de etkilemek istiyorsan `ravel()` (view) daha hızlı ve bellek dostudur.
+6. `.T`, `expand_dims`, `swapaxes` hep **view**'dır; veriyi kopyalamaz, sadece "bakış açısını" (shape + strides) değiştirir.
+7. `transpose` ile `reshape` **aynı şey değildir**. `transpose` eksenleri yeniden sıralar (verinin okuma yönünü değiştirir); `reshape` okuma sırasını koruyup ızgarayı yeniden çizer. `(2,3)` bir diziyi `reshape(3,2)` yaparsan elemanlar satır satır yeniden dizilir; `.T` yaparsan satır-sütun rolleri devreder — ikisi farklı sonuç verir. Karıştırılırsa sessiz, fark edilmesi zor bir mantık hatası doğar.
 
 ## ⚠️ Sık Hatalar
 
@@ -106,6 +111,10 @@ print("swapaxes shape:", np.swapaxes(m, 0, 1).shape)  # (3,2)`} />
   hintOnFail={`np.arange(12).reshape(4,3). Sütun toplamı = satırları yok et = axis=0. tablo.sum(axis=0).`}
   solution={`import numpy as np\ntablo = np.arange(12).reshape(4, 3)\nsutunToplam = tablo.sum(axis=0)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok kanallı bir DAQ (data acquisition) kartından veya bir seri porttan gelen örnekler genellikle **iç içe geçmiş (interleaved)** bir düz akış hâlinde gelir: `[ch0_t0, ch1_t0, ch2_t0, ch0_t1, ch1_t1, ...]`. 3 kanallı bir sensörden 1000 zaman adımı okuduysan elinde `(3000,)` düz bir tampon vardır. `tampon.reshape(-1, 3)` yazarsan bu akış anında `(1000, 3)` bir tabloya dönüşür: her satır bir zaman anı, her sütun bir kanal. Artık `tablo.mean(axis=0)` ile **her kanalın** ortalamasını (bias/offset kestirimi), `tablo.mean(axis=1)` ile **her an** kanallar arası ortalamayı tek hamlede alırsın. Kanalları satıra almak (kütüphaneler çoğu zaman `(kanal, zaman)` düzeni bekler) için `tablo.T` yeterli — veri kopyalanmadan, sadece bakış açısı döner. `reshape`'i yanlış sırada (`reshape(3, -1)`) yaparsan kanallar birbirine karışır ve sinyal tamamen bozulur; bu yüzden akışın interleave düzenini bilmek şarttır.
+</Callout>
 
 ## 📝 Özet
 - **`axis=0`** satırlar boyunca aşağı, **`axis=1`** sütunlar boyunca sağa süpürür; **verdiğin eksen yok olur**.

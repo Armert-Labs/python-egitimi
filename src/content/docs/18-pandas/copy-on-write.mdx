@@ -29,6 +29,10 @@ Pratik sonuçları:
 - Bir dilimi değiştirmek istiyorsan niyetini açıkça belirt: `.copy()` ile yeni bağımsız tablo al, ya da `df.loc[...]` ile asıl tabloya yaz.
 - `SettingWithCopyWarning` tarihe karışıyor; yerine net "bu değişiklik kaynağı etkilemez" semantiği geliyor.
 
+Neden bu kadar önemli? Eski dünyada bir dilim (`df[...]`) bazen kaynakla **aynı belleğe bakan bir view**, bazen **ayrı bir copy** olurdu ve bunu önceden bilemezdin. Sonuç: aynı kod bir veri setinde asıl tabloyu değiştirir, başka birinde değiştirmez — üstelik sessizce. CoW bu belirsizliği **tek bir kuralla** kaldırır: "türetilen her şey mantıksal olarak bağımsızdır". Artık davranış veriye göre değişmez; her zaman aynıdır ve tahmin edilebilir.
+
+Performans endişesini de not et: "her seçim kopya oluşturuyorsa yavaşlamaz mı?" Hayır — çünkü kopya **yalnızca ilk yazma anında** yapılır (lazy copy). Sadece okuduğun sürece bellek paylaşılır; okuma milyonlarca satırda bile bedavadır. Bu yüzden CoW hem güvenli hem de gereksiz kopyalamadan kaçındığı için hızlıdır.
+
 <Callout type="ipucu">
 pandas 2.x'te CoW'u erkenden açmak için: `pd.set_option("mode.copy_on_write", True)`. pandas 3.0'da bu **varsayılan** davranıştır, ayrı açmaya gerek kalmaz.
 </Callout>
@@ -56,6 +60,8 @@ print(df)`} />
 2. `parca = df.iloc[0:2]` → henüz kopya yok, bellek paylaşılıyor (ucuz).
 3. `parca.loc[0, "a"] = 999` → **yazma anı**; CoW tam burada `parca` için ayrı bir kopya oluşturur.
 4. Sonuç: `parca` değişir, asıl `df` **değişmez**. Eski pandas'ta bu sonuç belirsizdi.
+
+Buradaki zihinsel model şudur: `parca = df.iloc[0:2]` satırı bir **söz** gibidir — "sana df'in ilk iki satırını göstereceğim". Sadece bakarsan söz ucuzdur (kopya yok). Ama `parca`'ya bir şey yazdığın an, pandas "bu değişiklik df'i etkilemesin" garantisini tutmak için tam o anda ayrı bir kopya çıkarır ve yazmayı ona uygular. Yani kopyanın maliyetini yalnızca gerçekten değiştirdiğinde ödersin.
 
 ### Niyetini açık belirtmek
 
@@ -98,6 +104,10 @@ Eski kodlarında zincirleme atamaya bel bağladıysan, CoW'a geçişte bu satır
   hintOnFail={`yedek = df.copy()\nyedek["a"] = 0`}
   solution={`import pandas as pd\n\npd.set_option("mode.copy_on_write", True)\ndf = pd.DataFrame({"a": [1, 2, 3]})\nyedek = df.copy()\nyedek["a"] = 0`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gerçek-zamanlı bir telemetri sisteminde canlı bir tampon (ring buffer) DataFrame'in var; bir yandan yeni sensör örnekleri yazılıyor, bir yandan analiz kodu bir dilim alıp filtre/istatistik hesaplıyor. Eski pandas'ta analiz için aldığın dilime yanlışlıkla yazmak, canlı tamponu **sessizce bozabilir** — kontrol kararlarını etkileyecek en sinsi bug türüdür. CoW garantisi bu sınıfı tamamen kaldırır: analiz kopyası ile canlı veri artık kesin biçimde ayrıdır; dilime yazmak asıl tamponu asla etkilemez. Asıl tamponu bilerek güncelleyeceksen (örneğin bir kalibrasyon düzeltmesi) niyetini `df.loc[...]` ile **açıkça** belirtirsin. "Güvenlik-kritik veride belirsizlik olmaması" tam da gömülü/robotik yazılımın aradığı davranıştır.
+</Callout>
 
 ## 📝 Özet
 - **Copy-on-Write**: türetilen her parça mantıksal bağımsızdır; kopya yalnızca yazma anında yapılır

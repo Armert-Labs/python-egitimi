@@ -57,6 +57,20 @@ print([f() for f in fonksiyonlar])   # [0, 1, 2]  ✓
 `lambda i=i: i` ifadesindeki sağdaki `i` döngü değişkeni, soldaki `i` lambda'nın kendi parametresidir. Varsayılan değer döngünün **o turundaki** `i`'yi anında alır ve lambda'nın içine kilitler.
 </Callout>
 
+### Closure neden değerli? Durumu fonksiyonla taşımak
+Closure, "ayar + davranış"ı tek bir taşınabilir pakette birleştirir. `carpan_uret(2)` sana, içinde `n=2` ayarı **gömülü** bir fonksiyon verir — bunu bir listeye koyabilir, başka bir fonksiyona geçebilir, sonra çağırabilirsin. Sınıf yazmaya değmeyecek kadar küçük "durumlu fonksiyonlar" (callback, fabrika, basit sayaç) için en hafif yoldur.
+
+### Tuzak lambda'ya özgü değildir
+Late-binding `def` ile de olur. Şu da `[2, 2, 2]` üretir:
+```
+fns = []
+for i in range(3):
+    def f():
+        return i
+    fns.append(f)
+```
+Çünkü üç `f` de **aynı** `i` hücresini paylaşır ve döngü bitince `i == 2`'dir. Çözüm yine aynı: değeri **o turda dondurmak** — `def f(i=i): return i` ya da değeri ayrı bir fabrika fonksiyonuna parametre olarak geçirmek.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# 1) Klasik closure: dıştaki n'i hatırlar
@@ -90,6 +104,7 @@ print("doğru:", [f() for f in dogru])     # [0, 1, 2]`} />
 3. `iki.__code__.co_freevars` → hatırlanan isimleri (`('n',)`), `iki.__closure__[0].cell_contents` → o anki değeri (`2`) gösterir.
 4. Tuzakta üç lambda da **aynı** `i` hücresine bakar. `f()` çağrıldığında döngü bitmiştir, `i == 2`'dir → hepsi `2`.
 5. Çözümde `lambda i=i` → varsayılan değer **döngü turunda** hesaplanıp lambda'ya kopyalanır; her lambda kendi değerini taşır.
+6. Anahtar gözlem: tuzaktaki üç lambda ayrı ayrı **kopya** tutmaz; hepsi tek bir `i` **hücresine** (cell) bakar. `lambda i=i` ise değeri hücreden değil, **varsayılan argümandan** okur — ve varsayılan, döngünün o turunda hesaplanıp lambda'ya kilitlendiği için her biri kendi değerini taşır.
 
 <Callout type="ipucu">
 Late-binding sadece lambda'ya özgü değildir; `def` ile döngüde fonksiyon üretirsen de olur. Aynı çözüm (default argüman) ya da değeri ayrı bir fonksiyona parametre olarak geçirmek (factory) işe yarar.
@@ -128,6 +143,10 @@ Late-binding sadece lambda'ya özgü değildir; `def` ile döngüde fonksiyon ü
   hintOnFail={`return [lambda i=i: i * i for i in range(4)]`}
   solution={`def kareler_uret():\n    return [lambda i=i: i * i for i in range(4)]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir GPIO panosunda 8 butona döngüyle olay işleyici (callback) bağladığını düşün: `for pin in range(8): butona_bagla(pin, lambda: isle(pin))`. Late-binding yüzünden **her** buton son `pin` değeriyle (7) çağrılır — 3. butona basınca 7. kanal tetiklenir, saatlerce "donanım arızası" ararsın. Çözüm: değeri o turda dondur → `lambda p=pin: isle(p)` ya da bir fabrika fonksiyonu. Aynı tuzak, bir sensör listesine zamanlanmış işler (timer callback) bağlarken de çıkar; closure'ın değeri **kopyalamadığını, referans tuttuğunu** unutma.
+</Callout>
 
 ## 📝 Özet
 - **Serbest değişken:** iç fonksiyonda kullanılan, dıştan gelen değişken

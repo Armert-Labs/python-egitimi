@@ -47,6 +47,12 @@ def ekle(eleman, liste=None):
 `None`, "değer yok / verilmedi" anlamında bir **nöbetçi değerdir** (sentinel). `is None` ile kontrol etmek, "kullanıcı kendi listesini verdi mi, yoksa varsayılanı mı bırakti?" sorusunu güvenle ayırt etmenin standart yoludur.
 </Callout>
 
+### Neden tanım anında? Çünkü varsayılan fonksiyon nesnesine yapışır
+`def` satırı çalıştığında Python bir **fonksiyon nesnesi** üretir ve varsayılanları o nesnenin `__defaults__` demetine **bir kez** koyar. Sonraki her çağrı bu hazır nesneyi yeniden kullanır; gövde her çağrıda baştan çalışsa da varsayılan ifadeler **tekrar değerlenmez**. Mutable bir nesne (`[]`, `{}`, `set()`) buraya konunca, onu değiştiren her çağrı aslında **tek ve aynı** paylaşılan nesneyi değiştirir.
+
+### Nadiren bu "tuzak" bilinçli kullanılır
+Aynı mekanizma, kasıtlı olarak çağrılar arası **durum saklamak** için de kullanılabilir (örn. basit bir önbellek: `def f(x, _cache={})`). Ama bu ileri bir kalıptır ve okuyanı şaşırtır; çoğu durumda istediğin şey taze nesnedir. "Paylaşımı bilerek mi istiyorum?" sorusuna *evet* diyemiyorsan, **varsayılan olarak None-sentinel** yaz.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`# TUZAK: paylaşılan varsayılan liste
@@ -81,6 +87,7 @@ print("Saklanan varsayılan:", hatali_ekle.__defaults__)`} />
 3. İkinci çağrıda `liste` verilmediği için **aynı** nesne kullanılır — içinde hâlâ `'a'` var, üstüne `'b'` eklenir.
 4. `dogru_ekle`'de varsayılan `None`'dur (immutable, sorun yok). Her çağrıda `if liste is None` doğru olduğu için **yepyeni** bir `[]` yaratılır.
 5. `__defaults__` ile fonksiyonun sakladığı varsayılan nesneyi gerçekten görebilirsin.
+6. Kanıtı kendin gözle: `hatali_ekle.__defaults__` çağrılar arasında **dolmaya** devam eder (`(['a', 'b', 'c'],)`), oysa `dogru_ekle.__defaults__` hep `(None,)` kalır. Varsayılan nesnenin fonksiyona "yapıştığını" tam bu kutuda görürsün.
 
 <Callout type="ipucu">
 Aynı tuzak `dict` ve `set` için de geçerlidir: `def f(d={})` de tehlikelidir. Kural basit: **varsayılan bir mutable nesne yazma**; bunun yerine `None` koy, içeride taze nesne yarat.
@@ -119,6 +126,10 @@ Aynı tuzak `dict` ve `set` için de geçerlidir: `def f(d={})` de tehlikelidir.
   hintOnFail={`if sayac is None: sayac = {}  sonra sayac[anahtar] = sayac.get(anahtar, 0) + 1`}
   solution={`def sayac_arttir(anahtar, sayac=None):\n    if sayac is None:\n        sayac = {}\n    sayac[anahtar] = sayac.get(anahtar, 0) + 1\n    return sayac`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör sürücüsünde `def oku(kanallar, tampon=[])` gibi yazarsan, ikinci ölçümde `tampon` önceki örneklerle **dolu** gelir — hareketli ortalama (moving average) filtren bozulur ve hatayı bulmak günler alır, çünkü ilk çağrı hep doğru görünür. Aynı sinsi etki sınıf düzeyinde `class Filtre: gecmis = []` ile de olur: tüm filtre nesneleri **aynı** geçmişi paylaşır. Doğrusu: parametrede `tampon=None` → `if tampon is None: tampon = []`; sınıfta ise `__init__` içinde `self.gecmis = []`. Her okuma/her filtre kendi taze tamponuyla başlamalı.
+</Callout>
 
 ## 📝 Özet
 - Varsayılan değer **tanım anında bir kez** hesaplanır — her çağrıda değil

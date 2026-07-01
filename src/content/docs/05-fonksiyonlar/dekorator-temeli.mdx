@@ -81,6 +81,19 @@ def tekrarla(kez):              # 1. katman: dekoratör argümanı
 ```
 `@tekrarla(3)` önce `tekrarla(3)`'ü çalıştırır (bu `dekorator`'u döndürür), sonra `dekorator` fonksiyona uygulanır.
 
+### Dekoratör tanım anında çalışır, sarmal her çağrıda
+Önemli ayrım: `@logla` satırı **modül yüklenirken bir kez** çalışır — `topla` fonksiyonunu alıp `sarmal` ile değiştirir. İçerideki `sarmal` ise asıl fonksiyon **her çağrıldığında** çalışır. Yani "kurulum" (sarma) bir kez, "iş" (loglama, sayma, süre ölçme) her çağrıda olur. Bir kez yapılacak hazırlığı dış katmana, her çağrıda yapılacak işi `sarmal`'a koy.
+
+### İstifleme: alttaki önce sarar
+Bir fonksiyona birden çok dekoratör yığarsan, **en alttaki (fonksiyona en yakın) önce uygulanır**, üsttekiler onu sarar:
+```
+@dis
+@ic
+def f(): ...
+# eşittir: f = dis(ic(f))
+```
+`f` çağrılınca dıştaki katman önce girer, içe doğru iner, asıl fonksiyona ulaşır, sonra geri çıkar (soğan gibi). Sıra önemlidir: log + retry istifinde hangisinin dışta olduğu, "her denemeyi mi yoksa toplamı mı ölçtüğünü" değiştirir.
+
 ## ▶️ Canlı Örnek
 
 <PyCell code={`from functools import wraps
@@ -134,6 +147,7 @@ print("toplam çağrı:", cagri_sayisi["n"])        # 3`} />
 3. `@wraps(fn)` olmasa `topla.__name__` `"sarmal"` olurdu; `wraps` asıl fonksiyonun kimliğini sarmal'a kopyalar.
 4. Parametreli dekoratörde **üç katman** var: `tekrarla(kez)` → `dekorator(fn)` → `sarmal(*args)`. `@tekrarla(3)` önce `tekrarla(3)`'ü çağırır (içteki `dekorator`'u döndürür), o da fonksiyonu sarar.
 5. `sarmal` döngüde `fn`'i `kez` defa çağırır; son dönüşü döndürür.
+6. `@logla` satırı **import anında bir kez** çalışıp `topla`'yı `sarmal` ile değiştirir; `sarmal` ise `topla(...)` her çağrıldığında yeniden çalışır. "Sarma bir kez, iş her çağrıda" ayrımını aklında tut.
 
 <Callout type="ipucu">
 Katman sayısını şöyle hatırla: **argümansız** dekoratör 2 katman (`dekorator(fn)` → `sarmal`), **argümanlı** dekoratör 3 katman (`fabrika(arg)` → `dekorator(fn)` → `sarmal`). En dışta dekoratörün argümanı, en içte çağrının argümanları.
@@ -172,6 +186,10 @@ Katman sayısını şöyle hatırla: **argümansız** dekoratör 2 katman (`deko
   hintOnFail={`def carp(kac): def dekorator(fn): @wraps(fn) def sarmal(*a,**k): return fn(*a,**k)*kac; return sarmal; return dekorator`}
   solution={`from functools import wraps\n\ndef carp(kac):\n    def dekorator(fn):\n        @wraps(fn)\n        def sarmal(*args, **kwargs):\n            return fn(*args, **kwargs) * kac\n        return sarmal\n    return dekorator`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Donanım sürücülerinde dekoratör, **çapraz kesen** (cross-cutting) kaygıları asıl mantıktan ayırır. Bir register okuma/yazma fonksiyonunu değiştirmeden üstüne `@yeniden_dene(3)` (I²C/SPI hattındaki geçici hatada tekrar dene), `@zaman_asimi(0.5)` (bir aktüatör yanıtı için üst sınır) ya da `@zaman_olc` (kontrol döngüsü süresini profil et) ekleyebilirsin. `functools.wraps` burada kozmetik değil: hata izlerinde gerçek fonksiyon adının görünmesi, sahadaki bir cihazda kök-neden analizini hızlandırır. Bir sonraki ders olan proje, tam da bu retry + timing dekoratörlerini sıfırdan kurar.
+</Callout>
 
 ## 📝 Özet
 - **Dekoratör:** bir fonksiyon alıp onu saran yeni fonksiyon döndüren fonksiyon

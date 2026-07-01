@@ -24,6 +24,12 @@ import Callout from '../../../components/Callout.astro';
 - **VACUUM:** Ölü satırların yerini geri kazanan bakım işlemi. **Autovacuum** bunu otomatik, arka planda yapar. (`VACUUM FULL` ise tabloyu tamamen yeniden yazar ama tabloyu kilitler — dikkatli kullanılır.)
 - **Uzun transaction tuzağı:** VACUUM, **en eski açık transaction**'ın görebileceği hiçbir ölü satırı temizleyemez ("belki o işlem hâlâ görüyor"). Saatlerce açık kalan bir transaction, kendisinden sonra üretilen tüm ölülerin temizlenmesini bloke eder → bloat birikir.
 
+**Neden PostgreSQL yerinde güncelleme yapmaz?** Cevap eşzamanlılıktadır. Bir satırı `UPDATE` ederken üstüne yazsaydı, o an eski değeri okuyan başka bir sorgu yarım/tutarsız veri görürdü. MVCC bunun yerine **yeni bir sürüm** ekler ve eskisini "şu transaction'a kadar geçerliydi" diye işaretler; böylece her okuyucu, işlemine başladığı andaki tutarlı **anlık görüntüyü** (snapshot) görür — kimse kilitlenmez, kimse yarım veri görmez. Bedeli: eski sürümler (ölü satırlar) diskte kalır ve birinin temizlemesi gerekir. VACUUM tam olarak bu "temizlikçidir".
+
+**Zincirin can alıcı halkası — görünürlük eşiği:** VACUUM bir ölü satırı silmeden önce sorar: "Bu satırı *hâlâ görebilecek* açık bir transaction var mı?" Sistemdeki **en eski** açık transaction, bir görünürlük ufku (xmin horizon) belirler; bu ufuktan daha yeni ölen hiçbir satır temizlenemez. İşte uzun transaction'ın yıkıcılığı burada: saatlerce açık kalan **tek** bir bağlantı, o süre boyunca üretilen milyonlarca ölü satırın hepsini "belki hâlâ lazım" diye kilitler. Sorun genellikle çok güncelleme *değil*, o güncellemeleri temizlemesi engellenen **atıl (idle in transaction) bağlantıdır.**
+
+**Sık karışan nokta — `VACUUM` ≠ `VACUUM FULL`:** Normal `VACUUM` (ve autovacuum) ölü satırların yerini **tekrar kullanılabilir** yapar ama dosyayı küçültmez; tabloyu kilitlemez, canlı sistemde güvenle çalışır. `VACUUM FULL` ise tabloyu **baştan yeniden yazıp** diske iade eder — ama süresince tabloyu **tamamen kilitler**. İkisini karıştırıp `VACUUM FULL`'ü yoğun saatte çalıştırmak kesintiye yol açar.
+
 ## 📄 Örnek (komutlar — referans)
 
 Aşağıdaki komutlar PostgreSQL ortamında çalışır (**tarayıcıda değil**):
@@ -53,6 +59,8 @@ ORDER BY n_dead_tup DESC;
 3. **Uzun transaction engeller:** Açık bir transaction varsa, VACUUM onun görebileceği ölüleri **atlamak** zorundadır → temizlenemeyen ölüler birikir.
 4. **Bloat büyür:** Temizlenemeyen ölüler tablo boyutunu şişirir; sorgular daha çok sayfa okur, yavaşlar.
 5. **Çözüm:** Uzun/atıl transaction'ları bul ve kapat; autovacuum'u yoğun tablolara göre ayarla; aşırı durumda planlı `VACUUM FULL`.
+
+**Teşhis refleksi:** "Tablo şişiyor" gördüğünde ilk bakılacak yer autovacuum değil, **açık transaction'lardır**. `pg_stat_activity`'de `state = 'idle in transaction'` olan ve `xact_start`'ı saatler öncesine giden bir satır, neredeyse her zaman suçludur. Bunu bir kez içselleştir: bloat çoğunlukla bir *ayar* sorunu değil, birinin `COMMIT`/`ROLLBACK` yapmayı unuttuğu bir *kod* sorunudur. Aşağıdaki hücre bu ilişkiyi somutlaştırır — `uzun_islem=True` olduğunda vacuum ölülerin ancak bir kısmını geri kazanabilir, çünkü kalanı hâlâ o açık işlem için "görünür" sayılır.
 
 Bu mekanizmayı saf Python'la canlandıralım — uzun transaction'ın bloat'ı nasıl kilitlediğini görelim:
 
@@ -100,6 +108,10 @@ assert bloat_orani(0, 5) == 0.0`}
   hintOnFail={`if canli == 0: return 0.0; return round((canli + olu) / canli, 2)`}
   solution={`def bloat_orani(canli, olu):\n    if canli == 0:\n        return 0.0\n    return round((canli + olu) / canli, 2)\n\nprint(bloat_orani(100, 0))\nprint(bloat_orani(100, 100))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kenar (edge) cihazında koşan yüksek frekanslı bir **veri kaydedici** (data logger) düşün — enkoder, IMU ve akım sensörü örneklerini saniyede yüzlerce kez bir PostgreSQL tablosuna yazıyor, hatta "son değer" tablolarını sürekli `UPDATE` ediyor. Her güncelleme bir ölü satır bırakır; kenar cihazının **sınırlı diski** bu bloat'a çok daha duyarlıdır — masaüstünde fark etmeyen şişme, gömülü/edge donanımda diski doldurup kaydı durdurabilir. Klasik tuzak: bir mühendisin "günün verisini analiz edeyim" diye açıp saatlerce açık bıraktığı uzun bir okuma transaction'ı; bu tek bağlantı, o sırada üretilen tüm telemetri ölülerinin VACUUM ile temizlenmesini bloke eder ve tablo sessizce şişer. Çözüm de mekatronik disipliniyle aynıdır: transaction'ları **kısa ve deterministik** tut (tıpkı bir kontrol döngüsü periyodunu kaçırmamak gibi), `idle_in_transaction_session_timeout` ile atıl bağlantıları otomatik kes, yoğun yazılan telemetri tablolarında autovacuum'u **daha agresif** ayarla. Bu komutlar tarayıcıda değil, gerçek bir PostgreSQL üstünde (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **MVCC:** her satırın birden çok sürümü olabilir; okuyucular kilitlenmeden tutarlı veri görür

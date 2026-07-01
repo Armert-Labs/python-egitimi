@@ -113,7 +113,15 @@ REST_FRAMEWORK = {
 </Callout>
 
 ## 🔬 Adım adım — API isteği yaşam döngüsü
-Tarayıcıda Django yok, ama API'nin **omurgasını** (kimlik → throttle → N+1-güvenli veri → serialize) saf Python'la uçtan uca canlandırabiliriz:
+Bu projede dört ders tek bir istek akışında birleşir; her katmanın **neden** o sırada olduğunu görmek kritik:
+
+1. **Kimlik (authentication):** İstek bir token taşır; token geçersizse `401` ile daha ilk adımda reddedilir. Pahalı hiçbir işe girilmez.
+2. **Throttle:** Kimliği geçen istek, sıklık sınırından geçer; aşılıyorsa `429`. Bunu erken yapmak, bir istemcinin veritabanını sel altında bırakmasını önler.
+3. **Permission (object-level):** "Bu kullanıcı *bu* kaydı değiştirebilir mi?" Okuma herkese açık (`SAFE_METHODS`), ama yazma yalnızca sahibe. Bu kontrol **nesne düzeyinde** (`has_object_permission`) yapılır — yalnızca "giriş yaptı mı" yetmez.
+4. **N+1-güvenli veri:** Liste sorgusu `select_related("yazar")` ile ilişkili yazarı tek JOIN'de çeker; döngüde `g.yazar.ad`'e erişmek ek sorgu doğurmaz.
+5. **Serialize:** Son adımda kayıt JSON'a çevrilir ama `gizli_not` **dışarıda bırakılır** — güvenli alan listesi bir güvenlik kararıdır.
+
+Neden bu **sıra**? Ucuz ve hızlı reddleri (kimlik, throttle) başa, pahalı işleri (veritabanı, serialize) sona koyarsın; böylece kötü niyetli veya hatalı bir istek, sistemin en pahalı katmanlarına hiç ulaşmadan durdurulur. Tarayıcıda Django yok, ama API'nin **omurgasını** (kimlik → throttle → N+1-güvenli veri → serialize) saf Python'la uçtan uca canlandırabiliriz:
 
 <PyCell code={`# DRF API isteminin omurgasi: kimlik -> throttle -> veri -> serialize
 kullanicilar = {
@@ -181,6 +189,10 @@ assert guvenli_serialize({"id": 1}, ["id", "yok"]) == {"id": 1}`}
   hintOnFail={`return {a: kayit[a] for a in acik_alanlar if a in kayit}`}
   solution={`def guvenli_serialize(kayit, acik_alanlar):\n    return {a: kayit[a] for a in acik_alanlar if a in kayit}\n\nprint(guvenli_serialize({"id": 1, "ad": "a", "parola": "p"}, ["id", "ad"]))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu projenin tam karşılığı, **çok-operatörlü bir robot filosu API'sidir.** Düşün: bir depoda 30 mobil robot, her biri farklı bir operatöre ait. **Permission (nesne düzeyi)** burada güvenliğin kalbidir — herkes tüm robotların telemetrisini *okuyabilir* (durum panosu), ama bir operatör yalnızca *kendi* robotuna hareket komutu (`POST /robot/<id>/git`) gönderebilir; `has_object_permission` ile "bu robot bu operatörün mü?" kontrolü yapılır, yoksa biri başkasının robotunu sürebilir. **Throttling**, komut uçlarını korur: bir istemci saniyede yüzlerce hedef-nokta gönderirse hem sunucu hem de robotun kontrol döngüsü boğulur; sınır, gerçek-zaman güvenliği için şarttır. **Serializer**, robotun iç kalibrasyon katsayılarını veya güvenlik anahtarını (`gizli_not`'un robotik karşılığı) izleme uygulamasına sızdırmaz. **N+1 optimizasyonu** ise pano performansıdır: 30 robotu ve her birinin sensörlerini `select_related`/`prefetch` ile tek seferde çekmek, her robot için veri yoluna ayrı poll atmaktan kat kat verimlidir. Kısacası bu "ilan panosu" projesi, birebir bir robot-filosu kontrol panelinin iskeletidir. Gerçek cihaz erişimi tarayıcıda değil, sunucuda (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Çok-kullanıcılı REST API:** DRF + ORM + güvenlik tek projede birleşti

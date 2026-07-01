@@ -35,6 +35,12 @@ import Callout from '../../../components/Callout.astro';
 
 **Cache key tasarımı:** Anahtar **deterministik** ve çakışmasız olmalı. Parametreleri *sıralı* ve normalize edilmiş biçimde anahtara koy; sürüm öneki (`v2:urun:5`) ekle ki şema değişince toplu invalidation kolay olsun.
 
+**Neden invalidation "iki zor şeyden biri"?** Çünkü doğruluk (fresh veri) ile hız (cache hit) arasında bir gerilim var ve iki uç da tehlikeli: TTL'i çok uzun tutarsan **bayat veri** sunulur (fiyat düştü ama eski fiyat görünür); TTL'i çok kısa tutarsan neredeyse her istek miss olur, cache anlamsızlaşır ve kaynağı yorar. Doğru cevap veriye bağlıdır — nadir değişen referans verisi uzun TTL'i kaldırır, saniyede değişen sayaç kaldırmaz.
+
+**Write sırasında iki seçenek — sil mi, güncelle mi?** Cache-aside'da klasik kural: yazınca ilgili anahtarı **sil** (yeniden hesaplat), *üzerine yazma*. Nedeni bir yarış koşulu: "DB'yi güncelle sonra cache'e yeni değeri yaz" adımları arasına eşzamanlı bir okuma girip *eski* değeri cache'e geri yazabilir (stale set). Silmek bu riski küçültür çünkü bir sonraki okuma taze çeker. Kenar durum: silme ile DB-commit sırası da önemlidir — önce DB commit, sonra cache invalidate.
+
+Sık karışan nokta: **stale-while-revalidate ≠ bayat veriyi kalıcı sunmak**. Bayatı yalnızca *tazeleme tamamlanana kadar geçici* sunarsın; arka plandaki yenileme bitince cache güncellenir. Yani kullanıcı asla beklemez ama bir sonraki okumada taze veriyi görür — "hız için tek seferlik küçük bir bayatlık" takası.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Gerçek Redis tarayıcıda **çalışmaz**. Cache-aside + single-flight kilidi (statik):
@@ -116,6 +122,10 @@ print("Tek-ucus (lock)    :", benzet(True))   # 1 pahali hesap`} />
   hintOnFail={`parcalar = [k + "=" + str(parametreler[k]) for k in sorted(parametreler)]\nanahtar = "urunler?" + "&".join(parcalar)`}
   solution={`parametreler = {"sayfa": 2, "sirala": "ad", "filtre": "aktif"}\nparcalar = [k + "=" + str(parametreler[k]) for k in sorted(parametreler)]\nanahtar = "urunler?" + "&".join(parcalar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir gömülü kontrolörde sensör **kalibrasyon katsayıları** (örn. termistör direnç→sıcaklık polinomu, IMU bias/scale matrisi) tipik bir "önbellek" içeriğidir: her kontrol turunda flash/EEPROM'dan okumak veya yeniden hesaplamak pahalıdır, o yüzden RAM'de tutulur. Sensörü *yeniden kalibre ettiğinde* (write) bu RAM kopyasını **invalidate** etmezsen kontrol döngüsü eski kazançları kullanmaya devam eder — tam da bu dersin "bayat veri" tuzağı, ama sonucu titreyen bir motor veya yanlış sıcaklık kesme kararı olur. Stampede benzeri durum da gerçektir: çok çekirdekli bir kontrolörde birden fazla thread kalibrasyon TTL'i aynı anda dolduğunda hep birlikte EEPROM'a hücum edip yavaş I2C hattını kilitleyebilir; çözüm yine **single-flight** — bir thread yeniler, diğerleri hazır olan değeri okur. Sürüm önekli anahtar da karşılığını bulur: kalibrasyon şeması değişince (`v2:kalib:...`) tüm eski katsayıları toplu geçersiz kılarsın.
+</Callout>
 
 ## 📝 Özet
 - **Desenler:** cache-aside (en yaygın), read-through, write-through — yazınca anahtarı **sil**

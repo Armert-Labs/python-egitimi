@@ -36,6 +36,12 @@ Yetkilendirme modelleri:
 
 Altın kural: **Kaynak ID'sine asla güvenme.** Kullanıcı `id`'yi değiştirebilir. Her istekte "bu kullanıcı bu nesneye erişebilir mi?" sorusunu **sunucuda** yanıtla.
 
+**BOLA neden bu kadar yaygın?** Çünkü sinsi biçimde "görünmez"dir. Kimlik doğrulama eksikse test hemen kırılır (giriş yapamazsın); ama BOLA'da her şey *çalışıyor gibi* görünür — sen kendi verinle test edersin, kendi kaynaklarına erişirsin, yeşil. Açık ancak *başka birinin* ID'siyle denendiğinde ortaya çıkar ve bu senaryo çoğu test paketinde yoktur. Bu yüzden BOLA yıllardır OWASP API listesinin bir numarasıdır: kolay yapılır, zor fark edilir. Kür, "çapraz erişim" testini bilinçli olarak yazmaktır (A'nın token'ıyla B'nin kaynağını iste → 404 bekle).
+
+**İki hata sınıfını ayır: BOLA nesne seviyesinde, BFLA fonksiyon seviyesindedir.** BOLA'da *doğru tipte ama başkasına ait* bir nesneye erişirsin (`/fatura/306` — fatura ama seninki değil). BFLA'da ise *yapmaya yetkin olmadığın bir işlemi* çağırırsın (`DELETE /admin/users/5` — normal kullanıcı admin ucunu tetikliyor). Biri "hangi *veriye*", diğeri "hangi *işleve*" erişebildiğinle ilgilidir; ikisi için de ayrı kontrol gerekir — sahiplik kontrolü BFLA'yı kapatmaz, rol kontrolü BOLA'yı kapatmaz.
+
+**Neden başkasının kaynağında 403 değil 404?** `403` ("yasak") dolaylı olarak "böyle bir kayıt *var*" bilgisini sızdırır. Saldırgan ardışık ID'leri (`1, 2, 3...`) tarayarak, `403` alanların gerçek/`404` alanların boş olduğunu haritalayabilir — bu bir *enumeration* açığıdır. Hassas alanlarda `404` dönerek "var mı yok mu, senin mi değil mi" ayrımını tamamen gizlersin.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -95,6 +101,8 @@ def scope_gerek(istenen):
 6. İnce taneli izin gerekiyorsa **scope** kullan: token sadece izinli işlemleri yapabilsin.
 7. Bu kontrolleri yeniden kullanılabilir **dependency**'lere taşı, her uçta çağır.
 
+Bu adımların altındaki tek düstur: **her istekte, sunucuda, kaynak seviyesinde karar ver.** "Sunucuda", çünkü istemci (önyüz) manipüle edilebilir — gizlenen bir buton `curl` ile yine çağrılır. "Her istekte", çünkü bir uçta unuttuğun kontrol tüm koruma zincirini kırar; bu yüzden kontrolü kopyala-yapıştır yerine tek bir **dependency**'ye koyup her yerde çağırırsın (unutmayı yapısal olarak imkânsızlaştırırsın). "Kaynak seviyesinde", çünkü "giriş yapmış olmak" yetmez — *bu* kullanıcının *bu* nesneye erişebildiğini de doğrulaman gerekir. Kenar durum: liste uçları (`GET /faturalar`) da BOLA'ya açıktır; tüm faturaları döndürmek yerine sorguyu **sahibe göre filtrele** (`WHERE owner_id = :me`) — aksi halde tek uçtan herkesin verisi sızar.
+
 Sahiplik + rol kararını saf Python'la canlandıralım:
 
 <PyCell code={`# Yetkilendirme karari: sahiplik veya admin rolu
@@ -129,6 +137,10 @@ print(erisim_karari(7, 9, "admin"))   # admin her seyi gorur`} />
   hintOnFail={`Once rol == "admin" mi bak (izin). Sonra kullanici_id == sahip_id mi (izin). Ikisi de degilse "red".`}
   solution={`def erisim_kontrol(kullanici_id, sahip_id, rol):\n    if rol == "admin":\n        return "izin"\n    if kullanici_id == sahip_id:\n        return "izin"\n    return "red"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Çok kiracılı (multi-tenant) bir **robot filosu** ya da endüstriyel IoT platformunda BOLA doğrudan fiziksel bir tehlikeye dönüşür. Diyelim ki her operatör API üzerinden kendi AGV'lerini yönetiyor: `/robot/17/hareket`. Sahiplik kontrolü unutulursa, A operatörü ID'yi `18` yapıp **B operatörünün robotunu** okuyabilir hatta *süreebilir* — başka bir hattaki bir motoru yanlış kişinin komut etmesi, veri sızıntısından çok daha ağırdır: çarpışma, hat durması, iş güvenliği ihlali. Bu yüzden her komut ve telemetri ucunda "bu operatör bu cihazın sahibi/yetkilisi mi?" kontrolü (`robot.owner_id == kullanici.id`) şarttır. **RBAC** burada rolleri ayırır (izleyici sadece telemetri okur, operatör hareket ettirir, bakım teknisyeni firmware günceller); **BFLA** koruması ise yıkıcı uçları (acil durdurmayı devre dışı bırakma, güvenlik limitini değiştirme, firmware yazma) yalnızca yetkili role açar. **Scope**, bir cihaz token'ının yalnızca izinli işlemleri yapabilmesidir — bir telemetri jetonu asla motor süremesin. Ardışık tahmin edilebilir cihaz ID'leri (`robot-1, robot-2...`) taramayı kolaylaştırır; UUID belirsizlik ekler ama asıl koruma yine **her istekte sahiplik kontrolüdür**. Filo ölçeğinde bu kontrolü bir dependency'de toplayıp otomatik çapraz-erişim testiyle her deploy'da doğrulamak, sahadaki güvenliğin yazılım ayağıdır.
+</Callout>
 
 ## 📝 Özet
 - **BOLA/IDOR (OWASP API1):** başkasının verisine ID'yi değiştirerek erişme — en sık API açığı

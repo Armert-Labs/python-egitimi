@@ -34,11 +34,15 @@ SCD2, defterde üzerini çizmeyip **yeni satır** eklemektir.
 ### Grain (tanecik)
 Bir fact tablosu tasarlarken **ilk** belirlenecek şey grain'dir: "Bir satır **tam olarak neyi** temsil ediyor?" Örneğin "her satış **kalemi** (ürün satırı)" mı, yoksa "her **fiş**" mi? Grain'i karıştırırsan toplamların yanlış çıkar. Önce grain'i sabitle, sonra ölçü ve boyutları ekle.
 
+**Grain neden her şeyden önce gelir?** Çünkü grain, tablonun "atomu"dur — bir kere karıştırırsan hiçbir toplam güvenilir olmaz. Klasik hata: fiş grain'inde bir satıra hem fiş toplamını hem de kalem detayını koymak. O zaman `SUM(tutar)` ya kalemleri ya fişi **çift sayar**. Kural: **en ince (atomik) grain'i** seç (mümkünse en detaylı olay — satış kalemi), çünkü ince grain'den kaba özet (fiş, gün, ay) her zaman toplayarak üretilebilir; ama kaba grain'den ince detaya **geri dönemezsin**. Bir de her ölçünün (measure) grain'e **toplanabilir (additive)** olup olmadığına dikkat et: `tutar` her boyutta toplanabilir, ama `stok_seviyesi` gibi anlık değerler zaman boyunca toplanamaz (yarı-toplanabilir / non-additive) — bunları `SUM`'lamak sessiz bir hatadır.
+
 ### Surrogate Key (yapay anahtar)
 Boyut tablosunda iki tür anahtar bulunur:
 
 - **Natural / business key** (doğal anahtar): gerçek dünyadan gelen kimlik, örn. `musteri_id = "M1"`. Değişmez ama versiyonları ayırt edemez.
 - **Surrogate key** (yapay anahtar): ambarın kendi ürettiği, **her versiyona** özel sayı (`sk = 1, 2, 3...`). SCD2'de aynı müşterinin iki versiyonu farklı surrogate key alır; fact tablosu bu `sk`'ye bağlanır. Böylece fact, **o anki** versiyonu işaret eder.
+
+**Neden natural key yetmez de surrogate key şart?** Üç sebep. (1) **Versiyon ayrımı:** SCD2'de aynı `musteri_id = "M1"` boyutta **birden çok satır** olarak durur (Ege dönemi, Marmara dönemi). Fact `musteri_id`'ye bağlanırsa hangi dönemi kastettiği belirsizdir; `sk`'ye bağlanırsa tam olarak o versiyonu işaret eder. (2) **Bağımsızlık:** Natural key kaynak sistemin insafındadır — biçimi değişebilir, yeniden kullanılabilir, hatta iki sistem aynı id'yi farklı şeyler için kullanabilir. Surrogate key ambarın kendi ürettiği, anlamsız (sadece kimlik) bir sayıdır; kaynaktaki değişimden etkilenmez. (3) **Performans:** Fact tablosu milyarlarca satır olabilir; tek bir tamsayı (`sk`) ile join, uzun metin natural key'lerle join'den hem daha hızlı hem daha küçüktür. Kenar durum — **late-arriving dimension:** Fact geldi ama ilgili boyut versiyonu henüz gelmediyse, fact'i bir "bilinmiyor" (`sk = -1`) satırına bağlayıp sonra düzeltirsin; asla `NULL` bırakma, yoksa join'ler o satırları sessizce düşürür.
 
 ### Star vs Snowflake
 - **Star schema** (yıldız): fact ortada, boyutlar tek halka — boyutlar **denormalize** (örn. şehir ve ülke aynı boyutta). Az JOIN, hızlı okuma.
@@ -109,6 +113,10 @@ print("2025 satisinin bolgesi:", bolge_o_an("M1", date(2025, 6, 1)))   # Marmara
   hintOnFail={`for r in dim:\n    bas, son = r["gecerli_bas"], r["gecerli_son"]\n    if bas <= t and (son is None or t < son):\n        return r["bolge"]\nreturn None`}
   solution={`def bolge_o_an(dim, t):\n    for r in dim:\n        bas, son = r["gecerli_bas"], r["gecerli_son"]\n        if bas <= t and (son is None or t < son):\n            return r["bolge"]\n    return None`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IMU sensörü ömrü boyunca birkaç kez **yeniden kalibre** edilir — sıcaklık kayması, montaj değişikliği veya periyodik bakım yüzünden bias/ölçek katsayıları değişir. Geçen ayki ham IMU okumasını **bugünkü** kalibrasyonla düzeltirsen sonuç yanlış çıkar; o ölçümü **ölçüldüğü andaki** kalibrasyonla yorumlaman gerekir. İşte bu tam bir **SCD Type 2** problemidir: her kalibrasyon olayı boyut tablosunda yeni bir **versiyon** satırı açar (`gecerli_bas`/`gecerli_son`), eski katsayıları silmez. Her ölçüm (**fact**), o anki kalibrasyon versiyonunun **surrogate key**'ine bağlanır — böylece "bu okuma hangi kalibrasyonla düzeltilmeli?" sorusu **point-in-time** doğrulukla yanıtlanır. Kalibrasyonu SCD Type 1 gibi üzerine yazarsan (eski katsayıları kaybedersen), arşivlenmiş tüm eski telemetriyi bir daha asla doğru yorumlayamazsın — geçmiş kalıcı olarak bozulur.
+</Callout>
 
 ## 📝 Özet
 - **Grain** = bir fact satırının tam olarak neyi temsil ettiği; önce onu sabitle

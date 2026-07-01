@@ -32,6 +32,12 @@ FastAPI bu modeli üç iş için kullanır:
 
 **Response modeli** ise `@app.post(..., response_model=...)` ile verilir: yanıtın hangi alanları içereceğini garantiler (ör. şifreyi yanıttan ayıklar).
 
+**Doğrulamanın sınırı — sözdizimi mi, anlam mı?** Tip ipucu (`yas: int`) bir alanın *biçimini* garantiler ama *anlamını* değil: `yas: int` "-5" veya "10000" değerini kabul eder çünkü ikisi de geçerli tam sayıdır. Gerçek bir sınır koymak için `Field` kullanılır: `yas: int = Field(ge=0, le=120)` (ge = "greater or equal", le = "less or equal"). Karmaşık iş kuralları (ör. "başlangıç tarihi bitiş tarihinden önce olmalı") için `@field_validator`/`@model_validator` yazarsın. Kural: **basit sınırlar `Field`'de, alanlar-arası kurallar validator'da, gerçek iş mantığı ise servis katmanında** durur.
+
+**Katı mı, hoşgörülü mü (strict vs. coercion)?** Pydantic varsayılan olarak *dönüştürür* (coercion): `"25"` metnini `25` sayısına çevirir. Bu API'ler için pratiktir çünkü JSON ve form verisi genelde metindir. Ama `1.9` bir `int` alana gelirse bilgi kaybıyla `1`'e yuvarlanmaz — reddedilir. Kesin tip istiyorsan `Strict` tipleri (`StrictInt`) veya `model_config = ConfigDict(strict=True)` kullanırsın.
+
+Bir kenar durum: **fazladan alan** gönderilirse Pydantic varsayılan olarak onları **sessizce yok sayar**. Saldırgan `{"ad": "x", "yas": 20, "rol": "admin"}` gönderse bile `rol` modelde yoksa içeri girmez — bu, sonraki güvenlik derslerinde göreceğin *mass assignment* korumasının temelidir.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Aşağıdaki kod gerçek bir web sunucusu ister, tarayıcıda çalışmaz:
@@ -93,6 +99,9 @@ uv pip install fastapi uvicorn
 3. `def kayit(kullanici: KullaniciGiris)` → FastAPI gelen JSON'u **otomatik** bu modele çevirir. Hatalıysa fonksiyon hiç çalışmaz, `422` döner.
 4. `response_model=KullaniciCikis` → yanıtın sadece `ad` ve `yetiskin_mi` içereceğini garantiler; fazla alan varsa ayıklanır.
 5. Fonksiyon içinde `kullanici.yas` gibi alanlara **nokta** ile erişirsin (sözlük değil, nesne).
+6. Doğrulama **sınırda** (endpoint'e girerken) biter: fonksiyonun içine artık *garanti geçerli* bir nesne gelir. Bu yüzden fonksiyon gövdesinde tekrar `if yas is None` gibi savunma kontrolleri yazmana gerek kalmaz — bu, kodu hem kısaltır hem güvenli kılar.
+
+Önemli bir sezgi: doğrulama bir **sınır (boundary) mekanizmasıdır**. Ham/güvenilmez veri (JSON, form, query) uygulamana yalnızca bu sınırdan geçerek girer; sınırı geçtikten sonra artık *tipli ve doğrulanmış* nesnelerle çalışırsın. Bu ayrım büyük sistemlerde kritiktir: "güvenilmez dış dünya" ile "güvenli iç dünya" arasındaki çizgiyi Pydantic modelleri çizer. Ne kadar erken ve ne kadar dar doğrularsan, iç katmanların o kadar sade olur.
 
 Doğrulama mantığını saf Python'la canlandırabiliriz — gerçek Pydantic'i değil, onun yaptığı işi taklit ederek:
 
@@ -129,6 +138,10 @@ print(kullanici_dogrula({"ad": "Can", "yas": "yirmi"}))`} />
   hintOnFail={`Once 'isim' ve 'fiyat' anahtarlari var mi diye bak, sonra fiyat < 0 kontrolu, en son sozlugu kur.`}
   solution={`def urun_dogrula(veri):\n    if "isim" not in veri or "fiyat" not in veri:\n        return {"hata": "eksik alan"}\n    if veri["fiyat"] < 0:\n        return {"hata": "fiyat negatif olamaz"}\n    return {"isim": veri["isim"], "fiyat": veri["fiyat"], "kdvli": veri["fiyat"] * 1.2}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor sürücüsüne ağdan gelen komutu düşün: `{"eksen": 2, "hedef_aci": 95.0, "hiz": 120}`. Bu komut bir aktüatörü fiziksel olarak hareket ettirecek — yani **bozuk veri gerçek dünyada hasara yol açabilir** (mekanik dayanağa çarpma, aşırı akım, dişli kırılması). Pydantic modeli burada bir **güvenlik zarfıdır (safety envelope)**: `hedef_aci: float = Field(ge=0, le=180)` servo açısını mekanik sınırların içinde tutar; `hiz: int = Field(gt=0, le=200)` maksimum hız aşımını daha komut sürücüye ulaşmadan reddeder. Kontrol mühendisliğindeki *saturation/clamping* (doyum sınırlama) fikrinin API sınırındaki karşılığı budur. Ayrıca `response_model` ile telemetri dönüşünden ham kalibrasyon katsayıları veya iç register adresleri gibi alanları ayıklarsın — istemciye yalnızca güvenli, yorumlanmış değerler (ör. `sicaklik_C`) döner. Doğrulanmamış bir setpoint'in aktüatöre ulaşması, gömülü sistemlerde en pahalı hatalardan biridir.
+</Callout>
 
 ## 📝 Özet
 - **Pydantic modeli:** gelen/giden verinin şeklini tanımlayan sınıf (`BaseModel`)

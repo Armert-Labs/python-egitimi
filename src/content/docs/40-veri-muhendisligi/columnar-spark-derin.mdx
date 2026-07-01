@@ -28,6 +28,8 @@ Parquet böyle çalışır: sütunları ayrı tutar, sadece istediğin sütunu o
 - **Parquet**: Diskte **sütunlu** depolama. Bir analiz sorgusu 50 sütundan sadece 3'ünü kullanıyorsa, Parquet sadece o 3 sütunu okur (**column pruning** — sütun budama). Ayrıca her sütun kendi içinde iyi **sıkışır** (aynı tipte değerler yan yana).
 - **Arrow**: **Bellekte** sütunlu format. Diskten (Parquet) belleğe (Arrow) veri, kopyalama olmadan akar; pandas/DuckDB/Spark aynı Arrow belleğini paylaşabilir.
 
+**Neden columnar analiz için bu kadar hızlı? İki bağımsız kazanç var.** (1) **Az okuma:** Analiz sorguları genelde "milyon satır, ama sadece 3 sütun" şeklindedir; sütunlu depoda o 3 sütun diskte yan yana durduğu için diğer 47 sütuna diski hiç sürtmeden ulaşırsın. Satır formatında ise her satır tümüyle diskte bitişiktir, istemediğin sütunlar da okuma kafasının altından geçer. (2) **Daha iyi sıkışma:** Aynı sütundaki değerler aynı tiptedir ve çoğu zaman birbirine benzer (örn. "şehir" sütununda binlerce "Istanbul"). Yan yana benzer değerler, sözlük kodlama (dictionary encoding) ve run-length encoding ile **çok** daha küçük sıkışır. Küçük dosya = daha az disk I/O = daha hızlı. Kenar durum: OLTP tarzı "tek bir satırın tüm sütunlarını getir/güncelle" işleri columnar'da **yavaştır** — o satırın parçaları farklı sütun bloklarına dağılmıştır. Columnar analiz (OLAP) için, satır formatı işlem (OLTP) için.
+
 ### Predicate pushdown (filtreyi aşağı itme)
 "`WHERE sehir = 'Istanbul'`" filtresini, veriyi **belleğe çektikten sonra** uygulamak yerine, **okuma anında** dosya/depo seviyesinde uygulamak. Parquet, hangi bloklarda hangi değer aralığı olduğunu bilir; alakasız blokları **hiç okumaz**. Az veri okunur = hızlı + ucuz.
 
@@ -36,6 +38,8 @@ Spark, sen `.filter()`, `.groupBy()` yazarken **hemen hesaplamaz**; bir **plan**
 
 ### Shuffle (karıştırma) — en pahalı işlem
 `groupBy`, `join`, `distinct` gibi işlemler, aynı anahtarlı satırları **aynı makineye** toplamak için veriyi makineler arası **ağdan** taşır. İşte bu **shuffle**'dır ve dağıtık işlemenin **en pahalı** kısmıdır (disk + ağ + serileştirme). Senior optimizasyonun büyük kısmı "shuffle'ı azalt" demektir.
+
+**Neden shuffle bu kadar pahalı?** Çünkü tek işlem değil, bir zincirdir: her makine kendi verisini anahtara göre parçalara ayırır (partition), diske **yazar** (spill), sonra bu parçalar **ağdan** hedef makinelere taşınır, orada tekrar **okunur** ve birleştirilir. Yani disk yazma + ağ transferi + serileştirme/deserileştirme üst üste biner. Buna karşılık `filter`, `select`, `map` gibi işlemler **shuffle gerektirmez** (her satır kendi başına, yerinde işlenir) — bunlara "narrow" (dar) dönüşüm, shuffle gerektirenlere "wide" (geniş) dönüşüm denir. Optimizasyon sezgisi: wide dönüşümden **önce** filtreyle veriyi küçült, ki ağdan taşınan bayt azalsın. Ayrıca aynı anahtarın bir değeri diğerlerinden **çok** daha kalabalıksa ("data skew" — veri çarpıklığı), o anahtarın makinesi boğulur ve tüm iş onu bekler; bu, shuffle'ın en sinsi kenar durumudur.
 
 ### Broadcast join (yayın birleştirme)
 İki tabloyu birleştirirken biri **küçükse** (örn. birkaç MB boyut tablosu), onu **her makineye kopyalarsın** (broadcast). Büyük tablo yerinde kalır, küçük tabloyla yerel olarak eşleşir — **shuffle yok**. Büyük-büyük join ise shuffle gerektirir (sort-merge join).
@@ -136,6 +140,10 @@ print("10 GB veri ->", partition_sayisi(10240), "partition") # ~80`} />
   hintOnFail={`return max(1, math.ceil(veri_mb / hedef_mb))`}
   solution={`import math\n\ndef partition_sayisi(veri_mb, hedef_mb=128):\n    return max(1, math.ceil(veri_mb / hedef_mb))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir dayanıklılık testinde robot kolu 4 saat boyunca 20 kanalı (enkoder açısı, IMU ivme x/y/z, 3 motor akımı, sıcaklık, gerilim...) 1 kHz'de kaydediyor — saatlerce süren dev bir telemetri log'u. Bunu **Parquet** (columnar) yazarsan, "tüm koşu boyunca sadece 2. motorun akımını incele" dediğinde motor akımı kanalı diskte bitişik durduğu için diğer 19 kanala hiç dokunmadan okursun (**column pruning**) — analiz saniyeler sürer. "Akım 5 A'i aştığı anlar" filtresi ise **predicate pushdown** ile dosya bloklarında zaten min/max tutulduğundan, eşiği aşmayan blokları hiç okumaz. Telemetri (büyük **fact**) ile eksen kalibrasyon tablosunu (küçük **dimension**: eksen → offset/ölçek) birleştirirken kalibrasyon tablosu birkaç KB olduğu için **broadcast join** kullanırsın: her worker'a kopyalanır, shuffle olmadan yerel eşleşir. 4 saatlik log'u tek dev dosya yerine ~128 MB **partition**'lara bölmek de paralel analizi mümkün kılar; ama her saniyeyi ayrı dosyaya yazmak "small files" tuzağıdır.
+</Callout>
 
 ## 📝 Özet
 - **Columnar (Parquet/Arrow)** = sütunları ayrı tutar; sadece gereken sütunu okur (column pruning), iyi sıkışır

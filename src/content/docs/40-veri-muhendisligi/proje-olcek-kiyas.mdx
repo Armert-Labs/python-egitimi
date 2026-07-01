@@ -67,6 +67,8 @@ con.close()`} />
 ## 🧩 Parça 3 — İki motorun aynı cevabı verdiğini doğrula (çalışır)
 "Araç değişir, sonuç değişmez" ilkesini kanıtla: pandas ve SQL motoru **aynı** sonucu vermeli.
 
+Bu doğrulama adımı bir formaliteden ibaret değildir — bir **regresyon güvenlik ağı**dır. Ölçek büyüyünce pandas'tan DuckDB'ye ya da Spark'a geçersin; taşıma sırasında ince farklar (float yuvarlama, `NULL`/`NaN` davranışı, gruplama sırası, tamsayı taşması) sonucu sessizce kaydırabilir. İki motoru **aynı girdiyle** koşup çıktıları eşitlemek, "yeni araç eski cevabı bozdu mu?" sorusunu otomatik yanıtlar. Kenar durum: float toplamlarda tam eşitlik (`==`) yerine küçük bir toleransla (`abs(a-b) < 1e-9`) karşılaştırmak gerekebilir, çünkü farklı motorlar farklı toplama sırası kullanır ve kayan nokta aritmetiği sıraya duyarlıdır.
+
 <PyCell packages={['pandas']} code={`import sqlite3
 import pandas as pd
 
@@ -170,6 +172,10 @@ Doğru ölçek aracını seçip ayarlarken işaretle:
 - [ ] Çıktı partition boyutu **~128 MB** mı? (ne dev ne small-files)
 - [ ] Yazma **idempotent** mi? (partition-overwrite, rerun ikilenmiyor)
 - [ ] Aracı **veriye göre** mi seçtin, modaya göre değil mi? (erken PySpark israf)
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Robot filosunun telemetrisinden "eksen (motor) başına toplam hareket süresi" raporunu çıkardığını düşün. Bunu prototipte pandas ile (tek koşu), aylık analizde DuckDB ile (out-of-core), tüm filoda PySpark ile (dağıtık) hesaplayabilirsin — ama üçü de **birebir aynı** eksen-toplamlarını vermeli; çünkü doğru cevap fiziktir, araçtan bağımsızdır. Eğer pandas 3. motor için 412 dakika, Spark 409 dakika diyorsa bu bir alarm: ya bir motorun anahtarı (`axis_id`) taşımada bozuldu, ya `NULL` telemetri satırları bir motorda farklı ele alındı. İşte bu yüzden ölçek aracını değiştirmeden önce **iki motoru aynı girdiyle koşup sonucu eşitlemek** — bir bakım kararını yanlış sayıya dayandırmamanın güvencesidir. Ayrıca ambara yazarken **partition-overwrite** kullanırsın: bir koşuyu yeniden işlersen (decoder düzeltildi) eksen toplamları ikilenmez, filo istatistikleri şişmez.
+</Callout>
 
 ## 📝 Özet
 - Aynı analitik iş (group-by) pandas, DuckDB, PySpark'ta **aynı cevabı** verir — araç değişir, sonuç değişmez

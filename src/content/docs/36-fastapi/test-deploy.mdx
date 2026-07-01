@@ -31,6 +31,10 @@ FastAPI uygulamanı **test etmeyi** (`TestClient` ile gerçek sunucu açmadan is
 - **uvicorn**: tek bir **ASGI** (modern async sunucu arayüzü) sunucusu — geliştirme ve küçük yük için.
 - **gunicorn**: birden çok **worker** (işçi süreç) yönetir; her worker bir uvicorn çalıştırır — üretim (production) için. Çok çekirdeği böyle kullanırsın.
 
+**TestClient neden gerçek sunucudan iyidir?** `TestClient(app)` uygulamanı doğrudan bellekte, ağ katmanı olmadan çağırır — port açmaz, TCP el sıkışması yapmaz, gerçek HTTP paketi üretmez. Sonuç: testler **hızlı** (milisaniyeler), **deterministik** (port çakışması/ağ gecikmesi yok) ve **izole**dir. Yine de FastAPI'nin tüm ardışık düzeni (routing, doğrulama, bağımlılıklar, exception handler'lar) gerçekten çalışır; yani "sahte" değil, "ağsız gerçek"tir. Bu, birim testleriyle E2E testleri arasındaki tatlı noktadır: uygulamanın davranışını uçtan uca doğrularsın ama bir sunucu ayağa kaldırmanın kırılganlığı olmadan.
+
+**Testin bir "durum kodu sözleşmesi" olduğunu unutma.** İyi bir test yalnızca "çalıştı mı" demez; *hangi durumda hangi kodun* döndüğünü sabitler: geçerli istek → 200, eksik alan → 422, bulunamayan kaynak → 404, yetkisiz → 401/403. Bu kodlar API'nin istemcilerle *sözleşmesidir*; bir refactor yanlışlıkla 404 yerine 500 döndürmeye başlarsa test bunu yakalar. Kenar durum: async endpoint'leri test etmek için ekstra bir şey yapmana gerek yok — `TestClient` senkron arayüz sunar, async'i arka planda kendi çalıştırır.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Test kodu — `TestClient` ile, sunucuyu ağda açmadan:
@@ -100,6 +104,8 @@ uv pip install fastapi uvicorn gunicorn pytest httpx
 5. `async def` + `await` → endpoint beklerken sunucu **tıkanmaz**, başka istekleri işler.
 6. **uvicorn** geliştirme için; **gunicorn + uvicorn worker** üretim için çoklu süreç sağlar.
 
+Bu adımların altındaki iki temel ayrımı içselleştir. Birincisi **test = güven**: her yeşil test, o davranışı gelecekte kırarsan seni uyaracak bir bekçidir; testsiz kod, her değişiklikte elle kontrol gerektiren bir yüktür. İkincisi **async ≠ hız her yerde**: `async def` yalnızca *beklemenin* olduğu (I/O) işlerde kazandırır; saf hesapta (CPU) fayda vermez, hatta yanlış kullanılırsa (içine bloklayan çağrı) zarar verir. Kenar durum — deployment'ta worker sayısı: `(çekirdek × 2) + 1` bir *başlangıç* değeridir, kutsal değil; gerçek sayıyı yük testiyle ve RAM ölçümüyle bulursun (bu, yük testi dersinin konusudur). Her worker uygulamanın ayrı bir kopyası olduğundan, aralarında bellek paylaşılmaz — durum gerekiyorsa dışarıda (Redis/DB) tutulur.
+
 Bir testin kalbi — durum kodu seçme mantığı — saf Python'la canlanır:
 
 <PyCell code={`# Bir endpoint'in durum kodu seçme mantigi (gercek sunucu yok)
@@ -140,6 +146,10 @@ print("Tum testler gecti")`} />
   hintOnFail={`Once 'kod in stok' kontrolu yap. Varsa 200 ve stok[kod], yoksa 404 ve {'detay': 'urun yok'} dondur.`}
   solution={`def urun_getir(stok, kod):\n    if kod in stok:\n        return {"durum": 200, "govde": stok[kod]}\n    return {"durum": 404, "govde": {"detay": "urun yok"}}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kontrol API'sini gerçek robotu çalıştırmadan test etmek, gömülü dünyadaki **tezgah testinin (bench test)** ta kendisidir. `TestClient(app)`, motoru gerçekten döndürmeden kontrol mantığını çağırır — tıpkı bir aktüatörü sahte bir yükle ya da simüle bir enkoderle deneyip komut → beklenen tepki eşleşmesini doğrulamak gibi. "Geçerli komut → 200, aralık dışı setpoint → 422, yetkisiz cihaz → 401" sözleşmesini bench'te sabitlersin; böylece firmware'i sahaya (production'a) almadan güvenlik davranışını kanıtlarsın — yanlış kodu gerçek motorda denemek pahalı ve tehlikelidir. **Async endpoint** ise bir sensör düğümünün, yavaş bir I/O'yu (uzak sensör okuması, ağ) *beklerken* diğer isteklere bakabilmesidir; ama derste vurgulanan tuzak burada da geçerli: gerçek-zamanlı hatta `time.sleep` gibi bloklayan bir çağrı, kontrol döngüsünü dondurur. **Deployment**'taki çoklu-worker fikri de tanıdık: birden çok bağımsız süreç ancak dışarıdaki paylaşımlı bir durum (Redis/DB, ya da gömülüde bir RTOS kuyruğu) üzerinden haberleşir.
+</Callout>
 
 ## 📝 Özet
 - **TestClient:** sunucuyu ağda açmadan uygulamana istek atıp `status_code` ve `json()` kontrol etmeni sağlar

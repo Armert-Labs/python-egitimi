@@ -31,10 +31,14 @@ Pipeline'lar **çöker** ve **yeniden çalıştırılır** — bu istisna değil
 - **Partition-overwrite** (bölüm-üstüne-yazma): Veriyi tarihe göre bölümlere ayır; bir bölümü yazmadan **önce o bölümü tümüyle sil**, sonra yaz. "2026-06-01" partition'ı kaç kez yazılırsa yazılsın, içinde hep o günün tam verisi olur. (Mevcut ETL dersindeki "önce sil sonra yaz" bunun gün bazlı halidir.)
 - **MERGE upsert** (birleştir): Her satırın bir **anahtarı** vardır. Yüklerken "bu anahtar varsa **güncelle**, yoksa **ekle**" dersin. Aynı satır iki kez gelse de tek satır kalır — çünkü ikincisi birincinin **üstüne** yazar.
 
+**Hangisini ne zaman?** İkisi de idempotent yazma sağlar ama farklı şekillerde. **Partition-overwrite** "toplu ve tam" yeniden yazmaya uygundur: bir günün/bölümün verisini **bir bütün olarak** yeniden üretebiliyorsan (kaynak o günün tamamını verebiliyorsa), o partition'ı silip baştan yazmak en basit ve en sağlam yoldur. **MERGE upsert** ise "satır satır ve kısmi" güncellemeye uygundur: sadece **değişen** birkaç satır geliyorsa (tüm günü değil), anahtar bazında üzerine yazarsın. Kenar durum — **silmeler:** MERGE upsert varsayılan olarak sadece ekler/günceller; kaynakta bir kayıt **silindiyse** hedefte hayalet olarak kalır. Bunu ya CDC'nin delete olayıyla, ya da partition-overwrite'ın doğal davranışıyla (o partition'da artık o satır yoksa yeniden yazımda kaybolur) çözersin. İşte bu yüzden "tam yeniden üretilebilir" partition'lar silmeleri bedavaya halleder.
+
 ### Incremental load + watermark
 Her gece tüm tabloyu baştan işlemek pahalıdır. **Incremental load**: sadece **değişen** satırları çek. Bunu **watermark** (su işareti) ile yaparsın — "en son nereye kadar işledim?" değerini saklarsın (örn. en büyük `guncelleme_zamani`). Sonraki çalıştırmada sadece bu işaretten **sonra** geleni çekersin, sonra işareti ilerletirsin.
 
 **CDC** (Change Data Capture — değişiklik yakalama): Kaynak veritabanının değişiklik kaydını (insert/update/delete) okuyup ambara taşıma. Watermark'ın daha güçlü, silmeleri de yakalayan biçimidir.
+
+**Watermark'ın iki sinsi kenar durumu.** (1) **`>` mi `>=` mi?** Watermark'tan **büyük** (`>`) çekersen, işaret değerine **eşit** olan satırları kaçırma riskin var (aynı zaman damgalı iki kayıt, biri işlendi biri işlenmedi). `>=` çekersen bu sefer son işlenen satırı **tekrar** çekersin. Çözüm: `>=` ile çek (hiç kaybetme) ama tüketici **idempotent** olsun (tekrarı MERGE ile ele) — yine idempotency kurtarır. (2) **Saat çarpıklığı (clock skew):** Watermark bir zaman damgasıysa ve kaynak sistemlerin saatleri birbirinden kaymışsa, "geç yazılan ama erken zaman damgalı" bir kayıt watermark'ın **altında** kalıp bir daha asla çekilmez. Bu yüzden güvenli tasarımlarda watermark'ı biraz **geri** tutarsın (örn. "son 5 dakikayı henüz kesinleşmiş sayma") veya monoton artan bir kaynak dizisi (log sequence number) kullanırsın.
 
 ### Backfill ve late-arriving veri
 - **Backfill** (geçmişi doldurma): Pipeline'ı yeni yazdın ama geçmiş 90 günü de doldurmak istiyorsun; ya da bir bug'ı düzelttin, eski günleri **yeniden işlemen** gerek. Idempotent pipeline'da backfill güvenlidir: ilgili partition'ları overwrite edersin, kimse çift kayıttan korkmaz.
@@ -98,6 +102,10 @@ print("Yeni watermark:", watermark)`} />
   hintOnFail={`for k in kayitlar:\n    hedef[k["id"]] = k\nreturn hedef`}
   solution={`def upsert(hedef, kayitlar):\n    for k in kayitlar:\n        hedef[k["id"]] = k\n    return hedef`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör ağının gateway'i (örneğin fabrika sahasındaki 200 titreşim sensörü) telemetriyi merkezi bir zaman-serisi ambarına akıtıyor. Ağ sık sık kopar, gateway yeniden başlar — pipeline **çökmesi kuraldır, istisna değil**. İdempotency burada hayat kurtarır: her okumanın anahtarı `(sensor_id, zaman_damgasi)` ise, aynı batch bağlantı koptuğu için iki kez gelse de **MERGE upsert** sayesinde tek satır kalır; titreşim eğrisi sahte tekrarlarla bozulmaz. **Watermark** ise "bu sensörden en son hangi zamana kadar okudum?" değeridir — gateway yeniden bağlanınca sadece o işaretten **sonrasını** çeker, ama işareti **veriyi başarıyla yazdıktan sonra** ilerletir (önce ilerletirse, aradaki titreşim örnekleri kalıcı kaybolur ve bir arıza kaçabilir). Bir decoder bug'ını düzeltip geçmiş 30 günü yeniden çözmek istersen (**backfill**), idempotent partition-overwrite ile o günleri güvenle yeniden işlersin. Bu, gömülü/gerçek-zaman dünyasındaki "komut idempotency"sinin (aynı 'eksene git' komutunu tekrar göndermek zararsızdır) veri katmanındaki tam karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - **Idempotency** = pipeline'ı kaç kez çalıştırırsan çalıştır, sonuç bir kez çalışmış gibi (asansör düğmesi)

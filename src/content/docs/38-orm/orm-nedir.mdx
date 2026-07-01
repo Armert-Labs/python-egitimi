@@ -35,6 +35,10 @@ Bir veritabanı **tablo** (table) ve **satır**lardan (row) oluşur. Python ise 
 3. **Okunabilirlik:** `kullanici.email` yazmak, string birleştirerek SQL üretmekten daha temizdir.
 4. **Tip güvenliği:** IDE otomatik tamamlar, hatayı erken yakalarsın.
 
+**Peki neden bu eşleme hiç ücretsiz değil?** Nesne dünyası ile tablo dünyası birebir örtüşmez; buna **nesne-ilişkisel empedans uyuşmazlığı** (object-relational impedance mismatch) denir. Python'da bir nesnenin başka nesnelere referansı vardır (`kullanici.siparisler` bir liste); veritabanında ise referans yoktur, sadece **yabancı anahtar** (foreign key) ile bağlı ayrı satırlar vardır. ORM bu iki modeli köprülemek için her erişimde arka planda sorgu çalıştırabilir — işte bunu bilmeden `for` döngüsü içinde ilişkiye erişirsen gizli bir **N+1 sorgu** patlaması yaşarsın (sonraki derslerde göreceğiz). Yani ORM sihir değil, **her nesne erişiminin altında bir SQL cümlesi olabileceğini** aklında tut.
+
+**Kenar durum — ORM'in zayıf olduğu yer:** Devasa toplu güncelleme (`milyonlarca satırı tek seferde değiştir`), karmaşık analitik rapor (çok katmanlı `GROUP BY`, pencere fonksiyonları) ve mikro-optimizasyon gereken sıcak sorgularda ORM'in ürettiği genel-amaçlı SQL yavaş kalabilir. Bu durumlarda deneyimli geliştirici **hibrit** çalışır: CRUD (ekle/oku/güncelle/sil) için ORM, ağır rapor için elle yazılmış SQL / Core katmanı. ORM'i "her şeyi çözen tek çekiç" değil, doğru işe uygulanan bir araç olarak düşün.
+
 ## 📄 Örnek (kavramsal eşleme)
 
 Aşağıda solda bir tablo, sağda ona karşılık gelen Python sınıfı var. ORM ikisini birbirine "eşler":
@@ -94,6 +98,10 @@ kullanicilar = [Kullanici(**satir) for satir in ham_satirlar]
 for k in kullanicilar:
     print(k, "->", k.email)`} />
 
+Bu minyatürde eşlemeyi tek satır yapan şey `Kullanici(**satir)` ifadesidir: sözlüğün anahtarları (`id`, `ad`, `email`) doğrudan `__init__` parametre adlarına denk gelir. Gerçek bir ORM'de bu işi **metadata** yapar — model sınıfındaki her `mapped_column` bir sütuna karşılık gelir ve ORM, gelen ham satırın hangi alanının hangi özniteliğe gideceğini bu haritadan bilir. Yani `**satir` numarası, gerçek ORM'in yaptığı "sütun → öznitelik" eşlemesinin çıplak halidir.
+
+**Dikkat edilecek katman:** Eşleme **iki yönlüdür**. Okurken satır → nesne olur; yazarken nesne → satır olur (`session.add(kullanici)` sonra `commit`). ORM, nesnede yaptığın değişiklikleri izler (**dirty tracking**) ve sadece değişen alanlar için `UPDATE` üretir. Saf Python taklidimizde bu izleme yok; nesneyi değiştirsen bile "veritabanı" (liste) kendiliğinden güncellenmez. Gerçek ORM ile taklit arasındaki en büyük fark budur: gerçek ORM **durumu takip eder**, sen sadece nesneyle oynarsın.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -114,6 +122,10 @@ for k in kullanicilar:
   hintOnFail={`kullanici = Kullanici(**ham_satir); sonuc = kullanici.ad`}
   solution={`class Kullanici:\n    def __init__(self, id, ad):\n        self.id = id\n        self.ad = ad\n\nham_satir = {"id": 3, "ad": "Zeynep"}\nkullanici = Kullanici(**ham_satir)\nsonuc = kullanici.ad`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun (AGV) üstünde IMU, enkoder ve pil sensörü saniyede yüzlerce örnek üretir; bunlar telemetri veritabanına ham satırlar olarak düşer: `{"t": 1719, "eksen": "z", "ivme": 9.79, "sensor_id": 4}`. Bu satırlarla doğrudan uğraşmak yerine bir `SensorOkuma` sınıfına **eşlersin** — tıpkı bu dersteki `Kullanici(**satir)` gibi. Böylece analiz kodun `okuma.ivme`, `okuma.sensor.kalibrasyon_katsayisi` diye nesnelerle düşünür, arka planda ORM `SELECT` üretir. Kritik nokta ders ile birebir aynı: enkoder loglarını çeken bir döngüde her satır için ilişkiye (sensör metadatası) erişirsen gizli **N+1** patlar ve 1 kHz'lik veri akışında telemetri boru hattın tıkanır. ORM sensör verisini nesneleştirir ama SQL'in ne zaman koştuğunu bilmek yine senin işin.
+</Callout>
 
 ## 📝 Özet
 - **ORM:** veritabanı tabloları ile Python nesneleri arasında **tercümanlık** yapar

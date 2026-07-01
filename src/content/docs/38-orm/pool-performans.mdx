@@ -30,6 +30,10 @@ Toplam üst sınır = `pool_size + max_overflow`. Bu sayı, **veritabanının ka
 ### N+1 sorgu tuzağı
 Bir listedeki her öğe için **ayrı bir sorgu** atmak. Örneğin 100 kullanıcıyı çekmek için 1 sorgu, sonra her kullanıcının siparişlerini ayrı ayrı çekmek için 100 sorgu daha = **1 + N** sorgu. Tek bir **JOIN** ya da toplu yükleme (`selectinload`) ile bunu 1-2 sorguya indirebilirsin.
 
+**Neden N+1 asıl maliyet ağ gecikmesidir?** Her sorgu tek başına hızlı olabilir (0.5 ms) ama her biri uygulama ile veritabanı arasında bir **gidiş-dönüş** (round-trip) gerektirir. Uzak bir veritabanında bu gidiş-dönüş 1-2 ms sürer; 100 sorgu = 100 gidiş-dönüş = yüzlerce ms, sadece **beklemekle**. Tek toplu sorgu ise bir gidiş-dönüşte tüm veriyi getirir. Yani N+1'in derdi "veritabanı yavaş" değil, "gereksiz yere yüzlerce kez ağ turu atmak"tır — bu yüzden veritabanı uzaklaştıkça (ayrı sunucu, bulut) N+1'in cezası da büyür.
+
+**Pool'un asıl işi — bağlantı kurmanın gizli maliyeti.** Yeni bir TCP bağlantısı + TLS el sıkışma + veritabanı kimlik doğrulama, sorgunun kendisinden **kat kat** pahalı olabilir (onlarca ms). Pool bunu bir kez ödeyip bağlantıyı yeniden kullanır. `pool_pre_ping=True` ise incedir: havuzdaki bir bağlantı, veritabanı tarafından (zaman aşımı, yeniden başlatma) sessizce kapatılmış olabilir; pre-ping onu kullanmadan önce "canlı mısın?" diye yoklar ve ölüyse tazeler — yoksa istek ölü bağlantıyla patlar.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Pool ayarı `create_engine`'de yapılır (**tarayıcıda çalışmaz**):
@@ -104,6 +108,10 @@ print("N+1 sorgu sayisi:", n_plus_1)
 print("Toplu yukleme sorgu sayisi:", toplu)
 print("Kazanc (kat):", n_plus_1 // toplu)`} />
 
+Bu aritmetik iki dersi netleştirir. **Pool tarafında** `(pool_size + max_overflow) × worker` **tepe** bağlantı ihtiyacını verir — bu, veritabanının `max_connections` sınırından **küçük** kalmalı (biraz da pay bırak: veritabanının kendi bakım/monitoring bağlantıları var). Sınırı aşarsan yeni bağlantılar **reddedilir** ve uygulama çöker — "daha çok bağlantı = daha hızlı" tam tersine döner. **N+1 tarafında** ise 100 kayıt için `1+100 = 101` sorgu yerine `2` sorgu; kayıt sayısı büyüdükçe kazanç **doğrusal** büyür (10.000 kayıtta 10.001'e karşı 2). İşte bu yüzden N+1 geliştirmede (10 kayıt) görünmez ama üretimde (on binlerce kayıt) servisi dondurur.
+
+**Pratik uyarı — havuz sadece yukarı değil aşağı da sınırlıdır.** Havuz **tükenirse** (tüm bağlantılar meşgul), yeni istekler `pool_timeout` süresince **bekler**, sonra hata alır. Bu yüzden bir isteği işlerken bağlantıyı gereğinden uzun tutmak (transaction içinde ağ çağrısı, yavaş dış API beklemek) tüm havuzu boğar — session'ı **kısa** tut, işi bitince bırak.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -124,6 +132,10 @@ print("Kazanc (kat):", n_plus_1 // toplu)`} />
   hintOnFail={`tepe = (pool_size + max_overflow) * worker\nreturn tepe <= db_limiti`}
   solution={`def guvenli_mi(pool_size, max_overflow, worker, db_limiti):\n    tepe = (pool_size + max_overflow) * worker\n    return tepe <= db_limiti\n\nsonuc = guvenli_mi(5, 10, 4, 100)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir filo telemetri ingest servisi düşün: 200 robot aynı anda veri akıtıyor, bir de dashboard sorguları var. Havuzu robot sayısı kadar (`pool_size=200`) açmak cazip gelir ama PostgreSQL varsayılan `max_connections ≈ 100`; üstelik 4 worker çalışıyorsa `200×4 = 800` bağlantı ister — veritabanı bağlantıları **reddeder** ve tüm ingest çöker. Doğru yaklaşım küçük havuz + hızlı bırakma: robotların çoğu zaman **bekliyor**, aktif sorgu anı kısa; `pool_size=10, max_overflow=10, worker=4` → tepe 80, sınırın altında. N+1 ise dashboard'da vurur: "her robotu çek, sonra her robotun son sensör okumasını ayrı sorgula" 200+ gidiş-dönüş demektir ve panel donar; `selectinload(Robot.sensor_loglari)` ile 2 sorguya inersin. Gömülü/kenar tarafta ek incelik: kablosuz bağlantı kopabilir, bu yüzden `pool_pre_ping=True` ile ölü bağlantıları kullanmadan önce yokla — yoksa robot yeniden bağlandığında ilk sorgu bayat bir soketle patlar.
+</Callout>
 
 ## 📝 Özet
 - **Connection pool:** bağlantıları açık tutup yeniden kullanır (kurmak pahalıdır)

@@ -25,6 +25,12 @@ import Callout from '../../../components/Callout.astro';
 
 **CSRF** (Cross-Site Request Forgery): Kullanıcı bir siteye girişliyken, kötü bir başka site onun tarayıcısına o siteye gizlice istek attırabilir (örn. "para gönder" formu). Site bunun gerçekten kullanıcıdan geldiğini sanır. **Savunma: CSRF token** — her formda, yalnızca asıl sitenin bildiği gizli bir jeton bulunur; istek bu jetonu taşımıyorsa reddedilir.
 
+**Üçünün tek kök nedeni: veri ile komutun karışması.** SQL injection'da *veri* (kullanıcı adı) *komut* (SQL) olarak yorumlanır; XSS'te *veri* (yorum metni) *kod* (JavaScript) olarak çalışır; CSRF'te ise *isteğin kaynağı* (kötü site) *güvenilir kullanıcı* sanılır. Savunmanın ortak felsefesi de birdir: bir metnin nerede *veri*, nerede *komut* olduğunu makineye **açıkça söylemek** ve bu sınırı asla girdinin belirlemesine izin vermemek.
+
+**Parametreli sorgu neden kesin çözüm?** Elle string birleştirmede veritabanı önce metni birleştirir, *sonra* ayrıştırır (parse) — bu yüzden girdideki `'` tırnak işareti sorgunun yapısını değiştirebilir. Parametreli sorguda ise sürücü, sorgu *iskeletini* (`WHERE ad = ?`) ve *değeri* ayrı kanallardan gönderir; veritabanı sorgu planını değer gelmeden önce derler, dolayısıyla değer *asla* sorgu yapısına dahil olamaz. "Kaçış karakteri ekleyerek temizleme" kırılgandır (bir karakteri unutursun); parametreli sorgu ise mimari olarak açığı kapatır — tercih daima budur.
+
+**"Denylist" değil "allowlist".** Tehlikeli girdileri *yasaklamaya* çalışmak (denylist: "`<script>` içeriyorsa reddet") kaybedilen bir savaştır — saldırgan `<ScRiPt>`, `<img onerror=...>` gibi sonsuz varyasyon bulur. Doğru yaklaşım *izin verileni tanımlamaktır* (allowlist: "sadece harf/rakam kabul et"). Kenar durum: doğrulama (validation) girişte, kaçış (escaping/encoding) çıkışta yapılır — ikisi farklı katmanlardır ve biri diğerinin yerini tutmaz.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Gerçek veritabanı sürücüsü tarayıcıda **çalışmaz**; iskeleti görmen yeterli.
@@ -109,6 +115,10 @@ for ad in ornekler:
   hintOnFail={`istek_kabul = gelen_token == beklenen_token`}
   solution={`beklenen_token = "abc123"\ngelen_token = "abc123"\nistek_kabul = gelen_token == beklenen_token`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** "Veriyi komuttan ayır" ilkesi gömülü/endüstriyel kontrolde bir *can güvenliği* meselesidir. Bir PLC'ye veya robot kontrolcüsüne dışarıdan gelen bir **setpoint string'ini** (örn. hedef pozisyon, hız) doğrudan komut olarak yorumlatmak, tam da SQL injection'ın fiziksel eşdeğeridir: kötü niyetli veya bozuk bir mesaj, beklenmedik bir hareket komutuna dönüşürse motor limitleri aşar, mekanizma kırılır, insan yaralanır. Aynı savunmalar birebir uygulanır: gelen setpoint'i **sunucu tarafında (kontrolcüde) yeniden doğrula** — aralık/limit kontrolü (izin verilenler listesi: "0-180 derece dışını reddet"), tıpkı allowlist gibi; asla "istemci zaten kontrol etti" varsayma (istemci-tarafı doğrulamaya güvenmeme). CSRF/imza fikri de karşılığını bulur: bir robota gelen "hareket et" komutunun gerçekten yetkili operatörden geldiğini **imza (HMAC)** ile doğrulamak, sahte bir düğümün ağ üstünden komut enjekte etmesini engeller. Endüstriyel protokollerde (Modbus/G-code) tarihsel olarak bu doğrulama zayıftı; modern güvenli tasarım bu dersin "girdiye asla güvenme, kontrolü uçta yap" ilkesini donanıma taşır.
+</Callout>
 
 ## 📝 Özet
 - **OWASP:** web güvenliğinde en sık tehlikeleri listeleyen standart kaynak

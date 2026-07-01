@@ -29,6 +29,12 @@ Migration dersinde **expand-contract**'ı kavramsal öğrendin; burada onu **ger
 - **`CREATE INDEX CONCURRENTLY`:** Normal `CREATE INDEX` index bitene kadar tabloya **yazmayı kilitler** (büyük tabloda dakikalarca kesinti). `CONCURRENTLY` kilitlemeden kurar — ama **transaction içinde çalışmaz**, ayrı (autocommit) çalıştırılmalı.
 - **`NOT NULL` doğru sırayla:** Boş bir tabloya `NOT NULL` sütun (default'suz) eklemek eski satırları ihlal eder ve tablo taraması/kilidi yaratır. Doğrusu: önce **nullable** ekle, **parça parça** geri doldur (backfill), sonra kısıtı **ayrı** adımda doğrula.
 
+**Neden "kilit" bu kadar tehlikeli — `ACCESS EXCLUSIVE` sezgisi.** Bazı `ALTER TABLE` işlemleri tabloya **ağır kilit** (PostgreSQL'de `ACCESS EXCLUSIVE`) alır; bu kilit tutulduğu sürece o tabloya **her** `SELECT/INSERT/UPDATE` sıraya girer, yani pratikte tablo **donar**. İşlem milisaniye sürerse kimse fark etmez; ama büyük bir tabloyu baştan sona tarayan bir `ALTER` (örn. default'lu `NOT NULL` ekleme, tip değişimi) dakikalarca kilit tutabilir ve bu süre boyunca uygulama o tabloya erişemez → fiili kesinti. Zero-downtime'ın tüm hüneri, bu ağır-kilitli/uzun operasyonları ya **kısa** (metadata-only, anlık) parçalara bölmek ya da **kilitsiz** varyantlarını (`CONCURRENTLY`) kullanmaktır.
+
+**`CONCURRENTLY` neden transaction içinde çalışmaz?** `CREATE INDEX CONCURRENTLY`, tabloyu kilitlememek için index'i **iki geçişte** kurar ve arada devam eden yazmaları izler; bu çok-fazlı süreç kendi commit'lerini yönetmesi gerektiği için **açık bir transaction bloğunun içine sığmaz**. Bu yüzden Alembic içinde `autocommit_block()` ile transaction dışına çıkarılır. Bedeli: `CONCURRENTLY` başarısız olursa (örn. çakışan değer) tabloda **geçersiz (invalid) bir index** bırakabilir — onu bulup `DROP` etmek gerekir.
+
+**Neden `NOT NULL` dört adım?** Tek `ALTER ... SET NOT NULL` tüm tabloyu tarayıp her satırın dolu olduğunu doğrular (uzun kilit). Bunun yerine: **(1)** nullable ekle (anlık), **(2)** batch backfill (kilitsiz, parça parça), **(3a)** `CHECK (... IS NOT NULL) NOT VALID` — bu kısıt yeni satırlara **hemen** uygulanır ama eskiyi taramaz (kısa kilit), **(3b)** `VALIDATE CONSTRAINT` eskiyi **ağır kilit almadan** tarar, **(4)** artık PostgreSQL 12+ geçerli bir `CHECK` varsa `SET NOT NULL`'ı **taramadan** kabul eder (anlık). Uzun taramayı kilitsiz `VALIDATE`'e devretmiş olursun.
+
 ## 📄 Komut Örneği — CONCURRENTLY ve NOT NULL sırası (statik)
 
 PostgreSQL DDL'i ve Alembic terminal aracıdır; **tarayıcıda çalışmaz**. Doğru sıralama:
@@ -87,6 +93,8 @@ eski_ihtiyac = {"id", "tam_ad"}
 sema = {"id", "tam_ad"}              # 3) CONTRACT: eski sutunu kaldir
 print("3) contract            :", guvenli_mi(sema, eski_ihtiyac, yeni_ihtiyac))      # True`} />
 
+Bu emülasyonun anlattığı tek şey aslında **rolling deploy'un altın kuralıdır**: bir an için eski ve yeni kod **birlikte** trafik alır, bu yüzden şema **ikisinin de** ihtiyacını aynı anda karşılamalı — kod matematiksel olarak `eski_ihtiyac ⊆ sema AND yeni_ihtiyac ⊆ sema`. Tek adımda rename (`eski_ad` → `tam_ad`) bu koşulu bozar: yeni sütun eklendiği an eski kod hâlâ `eski_ad`'ı arar, `eski_ad ⊆ sema` yanlış olur → eski sunucular patlar. Expand-contract koşulu her adımda korur: **expand**'de her iki sütun da vardır (kesişim tam), geçiş tamamlanınca **contract**'ta artık kimse eskisini istemez, güvenle kaldırılır. Migration sırasının (`expand kod öncesi, contract kod sonrası`) tek gerekçesi bu küme koşulunu hiçbir anda ihlal etmemektir.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -107,6 +115,10 @@ print("3) contract            :", guvenli_mi(sema, eski_ihtiyac, yeni_ihtiyac)) 
   hintOnFail={`return eski_ihtiyac <= sema and yeni_ihtiyac <= sema`}
   solution={`def guvenli_mi(sema, eski_ihtiyac, yeni_ihtiyac):\n    return eski_ihtiyac <= sema and yeni_ihtiyac <= sema\n\nsonuc = guvenli_mi({"id", "a", "b"}, {"id", "a"}, {"id", "b"})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** 7/24 üretim hattının telemetri veritabanı düşün — robotlar ve PLC'ler saniyede binlerce ölçüm yazıyor, hattı **durduramazsın**. `olcum` tablosuna hızlı sorgu için `(robot_id, t)` index'i eklemen gerekiyor. Düz `CREATE INDEX` bu dev tabloya ağır kilit alır ve index kurulana kadar (dakikalar) **ingest durur** — yani telemetri kör kalır, canlı dashboard boşalır, alarmlar kaçar. `CREATE INDEX CONCURRENTLY` ise kilitlemeden kurar; akış hiç kesilmez. Benzer şekilde her `olcum`'a `NOT NULL firmware_versiyon` eklemek istersen tek `ALTER` ile tüm tabloyu tarayıp kilitlemek yerine dört adımlı sırayı (nullable → batch backfill → `CHECK NOT VALID` + `VALIDATE` → `SET NOT NULL`) izlersin ki hat bir an bile durmasın. Deploy sırası da kritik: yeni firmware alanını **kod deploy'undan önce** (expand) ekle, saha cihazlarını rolling güncelle, eski kolonu **herkes geçtikten sonra** (contract) kaldır — çünkü bir süre eski ve yeni firmware toplayıcıları aynı veritabanına birlikte yazar. Her migration'ı önce bir **staging** kopyasında süre ölçerek dene; `lock_timeout` ile uzun bir `ALTER`'ın tüm hattı boğmasını engelle.
+</Callout>
 
 ## 📝 Özet
 - Zero-downtime: rolling deploy'da **eski + yeni kod birlikte** çalışır → her migration ikisi için de güvenli olmalı

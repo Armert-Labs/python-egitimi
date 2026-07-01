@@ -31,11 +31,19 @@ Pipeline'ları **cron script** ile değil, profesyonel araçlarla yönetmeyi ö�
 - **Sensor**: "Bir koşul gerçekleşene kadar bekle" task'ı. Örn. "kaynak dosya gelene kadar bekle, sonra başla."
 - **Backfill**: Bir DAG'ı geçmiş tarihler için çalıştırma. Idempotent task'larla güvenlidir.
 
+**Neden cron değil de Airflow?** Bir cron satırı "saat 3'te şu script'i çalıştır" der ve orada biter — script çökerse haberin olmaz, bir görev diğerine **bağlıysa** sırayı sen elle ayarlarsın, geçmiş bir günü yeniden çalıştırmak istersen elle uğraşırsın. Airflow bu üç boşluğu kapatır: **bağımlılık** (`A >> B`), **görünürlük** (her task'ın durumu, logu, süresi) ve **yeniden deneme** (retry + backfill). DAG'ın "asiklik" (döngüsüz) olması şart çünkü A → B → A bir kilitlenme yaratır; Airflow bunu graf tanımında **reddeder**.
+
+**Zamanlamanın ince noktası — `ds` ve `catchup`:** Airflow bir DAG'ı bir **tarih aralığı** için çalıştırır; her çalıştırmanın kendi `ds` (execution date / data interval) değeri vardır. `catchup=False` "sadece bugünü çalıştır, kaçırılan geçmiş günleri atla" demektir; `catchup=True` ise başlangıç tarihinden bugüne dek **tüm** aralıkları sırayla doldurur (backfill). Kenar durum: task içinde `datetime.now()` kullanırsan backfill bozulur — çünkü geçmiş bir günü işlerken bugünün tarihini alırsın. Doğrusu, partition anahtarı olarak **her zaman** Airflow'un verdiği `ds`'yi kullanmaktır; böylece "2026-03-01 çalıştırması" hangi gün tetiklenirse tetiklensin hep aynı partition'ı üretir.
+
 ### dbt (data build tool)
 - **Model**: Bir `SELECT` sorgusu = bir tablo/görünüm. `models/gunluk_satis.sql` dosyası bir modeldir.
 - **ref**: Modeller arası bağımlılık. `{{ ref('ham_siparisler') }}` yazınca dbt, bu modelin ötekine bağlı olduğunu **anlar** ve doğru sırada çalıştırır (Airflow'un DAG'ı gibi, ama SQL modelleri arasında).
 - **test**: Veri kalitesi kontrolü. `unique`, `not_null`, `accepted_values` — "bu sütun benzersiz olmalı" gibi kuralları SQL üretmeden tanımlarsın.
 - **contract** (sözleşme): Bir modelin **çıktı şeması** sabittir; sütun adı/tipi sözleşmedir. Birisi bir sütunu silerse veya tipini değiştirirse dbt **çalışmadan önce** hata verir — buna **breaking change** (bozan değişiklik) yakalama denir.
+
+**`ref` neden sihirli?** `{{ ref('ham_siparisler') }}` yazınca dbt iki şey birden yapar: (1) doğru veritabanı/şema adını **kendisi** çözer (sen ortam adını sabit yazmazsın, taşınabilir olur); (2) bu modelin ötekine **bağımlı** olduğunu graf'a ekler. Yani dbt de tıpkı Airflow gibi bir DAG kurar — ama task'lar arasında değil, **SQL modelleri** arasında. `dbt run` çağırınca modelleri topolojik sırada, bağımlılıklara saygı göstererek çalıştırır. Bu yüzden dbt içinde `ref` kullanmayıp tablo adını elle yazmak (hard-code) en sık yapılan hatadır: sıra bozulur, contract devre dışı kalır.
+
+**test ile contract farkı — ne zaman patlar?** İkisi de kalite güvencesidir ama **zamanlaması** farklıdır. **Contract** yapısaldır ve model **derlenmeden/çalışmadan önce** patlar (şema uyumsuzsa hiç veri işlenmez — "fail fast"). **test** ise veriyi çalıştırdıktan **sonra** kontrol eder (örn. "bu sütunda gerçekten NULL var mı?"). Kural: şema garantisi (sütun var mı, tipi ne) → contract; içerik garantisi (değerler geçerli mi, benzersiz mi) → test.
 
 ## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
 
@@ -128,6 +136,8 @@ else:
 
 Gerçek dbt bunu `contract: enforced` ile **deploy'dan önce** yapar; CI (sürekli entegrasyon) bu testte takılırsa kod birleştirilmez — aşağı akıştaki raporlar hiç kırılmaz.
 
+**Kenar durum — bağımlılık ile idempotency birlikte:** Airflow bir task'ı retry ettiğinde, o task'ın **aşağı akıştaki** task'ları önceki başarısız denemeden hiçbir kalıntı görmemeli. Yani hem her task idempotent olacak, hem de `A >> B` bağımlılığı sayesinde B, A **başarıyla bitmeden** hiç başlamayacak. İkisi bir aradadır: bağımlılık "sıra"yı, idempotency "tekrarın zararsızlığını" garanti eder. Birini atlarsan diğeri seni kurtarmaz.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -148,6 +158,10 @@ Gerçek dbt bunu `contract: enforced` ile **deploy'dan önce** yapar; CI (sürek
   hintOnFail={`for ad, tip in eski.items():\n    if ad not in yeni:\n        sorunlar.append("sil:" + ad)\n    elif yeni[ad] != tip:\n        sorunlar.append("tip:" + ad)`}
   solution={`def bozan_degisiklik(eski, yeni):\n    sorunlar = []\n    for ad, tip in eski.items():\n        if ad not in yeni:\n            sorunlar.append("sil:" + ad)\n        elif yeni[ad] != tip:\n            sorunlar.append("tip:" + ad)\n    return sorunlar`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot test hücresini düşün — her gece enkoder, IMU ve motor akım sensörlerinden gün boyu biriken log'lar bir analiz ambarına aktarılmalı. Bu akış tam bir Airflow DAG'ıdır: `dosya_bekle (FileSensor: log CSV'si USB'den kopyalanana kadar bekle)` → `extract (ham telemetriyi oku)` → `kalibrasyon_uygula (enkoder offset + IMU bias düzelt)` → `load (ambara yaz)`. Her task **idempotent** olmalı: bir gecelik iş yarıda çökerse (disk doldu, tezgah resetlendi) DAG o günün partition'ını `ds` anahtarıyla **overwrite** ederek yeniden çalışır, telemetri satırları ikilenmez. dbt **contract**'ın karşılığı ise ROS mesaj sözleşmesidir: bir `sensor_msgs/Imu` mesajından `angular_velocity` alanını sessizce kaldırırsan, o alanı okuyan aşağı akış düğümleri (filtre, kestirim) çalışma anında kırılır — contract, tıpkı dbt'nin deploy'dan önce şema kontrolü gibi, mesaj alanını değiştirdiğinde CI'da **önceden** patlayıp bozan değişikliği yakalamanı sağlar.
+</Callout>
 
 ## 📝 Özet
 - **Airflow** = orkestra şefi: **DAG** ile sıra/bağımlılık, çökerse durur ve yeniden dener

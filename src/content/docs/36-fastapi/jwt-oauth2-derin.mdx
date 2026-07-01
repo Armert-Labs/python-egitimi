@@ -35,6 +35,12 @@ JWT ve OAuth2'yi **güvenli** kullanmayı öğreneceksin: en meşhur açık olan
 
 **Authorization Code + PKCE:** Tarayıcı/mobil uygulamalar gizli anahtar saklayamaz. PKCE (Proof Key for Code Exchange) bunu çözer: istemci rastgele bir `code_verifier` üretir, onun **hash'ini** (`code_challenge`) gönderir; token alırken ham `verifier`'ı gösterir. Araya giren biri kodu çalsa bile `verifier`'ı bilemez.
 
+**`alg:none` neden bu kadar tehlikeli — kök neden.** JWT header'ı token'ın *içinde* ve saldırganın kontrolündedir. Kütüphane "hangi algoritmayı kullanayım?" sorusunu token'ın kendi header'ına sorarsa, kurdu kümesin bekçisi yapmış olursun: saldırgan `alg`'ı `none` yazar, imzayı siler, kütüphane de "imza yok, demek doğrulamaya gerek yok" der. Aynı sınıfa ait ikinci bir tuzak **algoritma karıştırmadır (key confusion)**: RS256 bekleyen bir sistemde saldırgan `alg`'ı HS256 yapıp, herkese açık olan *public* anahtarı HMAC gizli anahtarı gibi kullanarak geçerli imza üretebilir. Her iki tuzağın da tek çözümü aynıdır: **algoritmayı token'a değil, doğrulama koduna sabitle** (`algorithms=["RS256"]`).
+
+**Simetrik mi asimetrik mi — ne zaman hangisi?** `HS256` (simetrik) tek gizli anahtar paylaşır; imzalayan ve doğrulayan aynı sırrı bilir. Tek servis ya da güvenilen küçük bir grup için basit ve hızlıdır. `RS256` (asimetrik) ise **özel** anahtarla imzalar, **açık** anahtarla doğrular. Çok sayıda servis token doğrulayacaksa asimetrik tercih edilir: açık anahtarı herkese dağıtabilirsin (paylaşmak güvenli), gizli anahtar tek bir yerde (kimlik sağlayıcı) kalır. Böylece bir doğrulayıcı sızsa bile token üretemez.
+
+Bir kenar durum — **saat kayması (clock skew):** `exp` kontrolü sunucuların saatine bağlıdır. İki makine arasında birkaç saniyelik fark, sınırdaki token'ları haksız yere reddedebilir; kütüphaneler bunun için küçük bir `leeway` (tolerans) sunar, ama bunu dakikalar mertebesine çıkarmak `exp`'in anlamını zayıflatır.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -102,6 +108,8 @@ Test için kendi token'ını üret, sonra header'ını elle `none` yapıp tekrar
 6. İptal edilmiş bir refresh tekrar gelirse = hırsızlık → kullanıcının tüm oturumlarını kapat.
 7. Tarayıcı/mobil için **Authorization Code + PKCE** kullan; gizli anahtar istemcide durmaz.
 
+Bu adımların ardındaki tek zihinsel model: **savunmayı token'ın *iddialarına* değil, kendi *kurallarına* dayandır.** Token ne derse desin — hangi algoritma, hangi izleyici, ne zaman bitiyor — sen kabul edeceğin değerleri önceden sabitlersin ve token bunlara *uymak zorundadır*. Rotation da aynı felsefenin zamana yayılmış hâlidir: "bu refresh'i daha önce kullandın mı?" sorusu, jetonun kendi iddiasına değil senin tuttuğun kayda dayanır. Bir kenar durum: rotation'da eski ve yeni token arasında bir yarış (race) olabilir — istemci yenisini almadan ağ koparsa iki tarafın durumu ayrışır; bunu "grace window" (kısa bir süre eski token'ı da kabul etme) veya idempotent yenileme ile yönetirsin.
+
 Doğrulayıcının karar mantığını saf Python'la canlandıralım:
 
 <PyCell code={`# JWT dogrulama karari (kutuphane yok, sadece mantik)
@@ -140,6 +148,10 @@ print(jwt_dogrula({"alg": "HS256", "imza_gecerli": True, "exp": 100}, simdi=50))
   hintOnFail={`Kontrolleri sirayla yap: once alg none mi, sonra imza, sonra exp <= simdi. Hepsi gecerse "kabul".`}
   solution={`def token_karari(token, simdi):\n    if token["alg"] == "none":\n        return "reddet: alg"\n    if not token["imza_gecerli"]:\n        return "reddet: imza"\n    if token["exp"] <= simdi:\n        return "reddet: sure"\n    return "kabul"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir cihaz filosuna **OTA (over-the-air) firmware güncellemesi** dağıtan sistem, bu dersin güvenlik disiplinini birebir yaşar. Firmware imajı imzalıdır; cihaz, imzayı **kendi gömülü açık anahtarıyla** doğrular ve ancak geçerliyse belleğe yazar. `alg:none` tuzağının donanım karşılığı, **imzasız bir firmware imajını kabul etmektir** — bu, saldırgana cihaza istediği kodu yükleme kapısını açar (bir aktüatörü ele geçirmek, güvenlik limitlerini kaldırmak). Bu yüzden gömülü doğrulayıcı da algoritmayı imajın kendi başlığından değil, **cihaza sabitlenmiş** politikadan alır — tıpkı `algorithms=["RS256"]`. `exp`/nonce ile **replay** (eski geçerli bir imajı geri yükleme, downgrade saldırısı) engellenir; refresh rotation'ın "bir kez kullanılan jeton tekrar gelirse hırsızlık" mantığı, monoton artan sürüm sayacı (anti-rollback counter) ile aynı fikirdir. Asimetrik imza (özel anahtar üretim tarafında, açık anahtar cihazda) burada zorunludur: bir cihaz ele geçse bile geçerli firmware imzalayamaz. Kısa ömürlü provisioning token'ları da devreye alma anını güvenli tutar.
+</Callout>
 
 ## 📝 Özet
 - **`alg:none` tuzağı:** doğrularken `algorithms=[...]` listesini sen ver, `none` asla içinde olmasın

@@ -106,6 +106,8 @@ for f in fact:
 
 İki satış da aynı müşteriye ait ama **farklı surrogate key** ve **farklı bölge** — SCD2 sayesinde geçmiş doğru.
 
+Dikkat et: `sk_bul` fonksiyonu satışın **tarihine** göre doğru versiyonu seçiyor — 2024 satışı v1'e (Ege), 2025 satışı v2'ye (Marmara) bağlanıyor. Eğer fact'i güncel bölgeye (her ikisini Marmara'ya) bağlasaydık, 2024'ün raporu **yanlış** çıkardı. İşte "point-in-time" doğruluk budur: her olguyu, **olay anında geçerli olan** boyut versiyonuna bağlamak. Bu üç parçanın (idempotent staging + SCD2 boyut + point-in-time fact) hiçbiri tek başına yeterli değildir; ambarın doğruluğu üçünün **birlikte** çalışmasından doğar.
+
 ## 🧩 Parça 4 — Orkestrasyon (Airflow + dbt, statik kod)
 Yukarıdaki aşamaları sıraya koymak ve kaliteyi test etmek için:
 
@@ -170,6 +172,10 @@ Rerun-güvenli, geçmişi koruyan bir ambar kurarken işaretle:
 - [ ] Orkestrasyon her task'ı **idempotent** mi varsayıyor? (Airflow retry güvenli)
 - [ ] Veri kalite **testi** var mı? (örn. `musteri_sk not_null`)
 - [ ] Pipeline'ı iki kez çalıştırınca sonuç **aynı** mı? (kanıtladın mı?)
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu uçtan uca ambarı bir robot bakım/analiz sistemi olarak düşün. **Bronze** = ham telemetriyi (enkoder, IMU, motor akımı) gün/koşu bazında idempotent al — bir kayıt işi yarıda koparsa partition-overwrite ile ikilenmeden yeniden yazılır. **Silver (SCD2 boyut)** = her sensörün **kalibrasyon geçmişi**; sensör yeniden kalibre edildiğinde eski katsayıları silmeyip yeni bir versiyon satırı açarsın (`gecerli_bas`/`gecerli_son`). **Gold (point-in-time fact)** = her ham ölçümü, **ölçüldüğü andaki** kalibrasyon versiyonunun surrogate key'ine bağla — böylece arşivdeki eski telemetri o dönemin kalibrasyonuyla doğru yorumlanır. Fact'i güncel kalibrasyona bağlarsan geçmiş ölçümler yanlış düzeltilir. Pipeline'ı iki kez çalıştırıp fact tablosunun **ikilenmediğini** kanıtlaman ise, gömülü dünyadaki "aynı komutu tekrar gönder, zarar yok" idempotency'sinin veri katmanındaki karşılığıdır: bakım kararlarını sahte tekrarlarla şişmiş istatistiklere değil, rerun-güvenli bir doğruya dayandırırsın.
+</Callout>
 
 ## 📝 Özet
 - Uçtan uca ambar = **Bronze (idempotent staging)** → **Silver (SCD2 boyut)** → **Gold (point-in-time fact)**

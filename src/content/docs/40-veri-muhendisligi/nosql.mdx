@@ -34,14 +34,16 @@ import Callout from '../../../components/Callout.astro';
 
 İki anahtar kavram:
 
-- **Şema esnekliği** (schema-less): Doküman veritabanında her kayıt farklı alanlara sahip olabilir. Önceden sütun tanımlamak zorunda değilsin.
-- **Önbellek** (cache): Sık istenen veriyi, asıl (yavaş) veritabanı yerine bellekte (RAM) tutup anında vermek. Redis'in en yaygın işi budur.
+- **Şema esnekliği** (schema-less): Doküman veritabanında her kayıt farklı alanlara sahip olabilir. Önceden sütun tanımlamak zorunda değilsin. Ama dikkat: "schema-less" **"şema yok"** demek değildir — şema yine vardır, sadece veritabanı yerine **uygulama kodunda** yaşar. Esneklik bir kolaylık ama aynı zamanda bir sorumluluktur: veritabanı sana yanlış tipte veri girmeni engellemez, o kontrolü kod tarafında sen yaparsın.
+- **Önbellek** (cache): Sık istenen veriyi, asıl (yavaş) veritabanı yerine bellekte (RAM) tutup anında vermek. Redis'in en yaygın işi budur. Önbellekte iki kaçınılmaz soru vardır: (1) **Geçerlilik** — asıl veri değişince önbellekteki bayat (stale) kopyayı ne yapacaksın? Genelde bir **TTL** (time-to-live) koyup "şu kadar saniye sonra kendiliğinden silinsin" dersin. (2) **Isınma (cache miss)** — önbellekte olmayan veri istenince asıl veritabanından çekip önbelleğe yazarsın; ilk istek yavaş, sonrakiler hızlıdır.
 
 ### Ne zaman NoSQL?
 
 - **Redis seç:** Veriye **çok hızlı** ve sık erişmen lazımsa (önbellek), bir sayacı saniyede binlerce kez artıracaksan, oturum (session) bilgisi tutacaksan.
 - **MongoDB seç:** Verinin **şekli değişkense** (her ürünün farklı özellikleri var), iç içe veriyi tek parça okumak istiyorsan, hızlı prototip yapıyorsan.
 - **İlişkisel (SQL) seç:** Veriler arası **ilişkiler** önemliyse (banka, muhasebe), **tutarlılık** kritikse, karmaşık raporlar/JOIN gerekiyorsa. Şüphedeyken **SQL ile başla** — çoğu proje için yeterlidir.
+
+**"Şüphedeyken SQL" neden bu kadar güçlü bir varsayılan?** Çünkü ilişkisel veritabanları on yıllardır iki zor şeyi çözmüş: **ACID işlemler** (bir dizi değişiklik ya tümüyle olur ya hiç olmaz — para transferinde şart) ve **esnek sorgu** (yeni bir soru sorunca yeni bir JOIN yazarsın, veriyi yeniden modellemene gerek yok). NoSQL'de ise sorgu deseni **önceden** bilinmeli — veriyi "nasıl okuyacağıma göre" modellersin; yarın farklı bir erişim deseni çıkarsa modeli değiştirmek pahalıdır. Bu yüzden gerçek karar "hangisi modern?" değil, **"erişim desenim netleşti mi ve ölçek/hız bir NoSQL'i zorunlu kılıyor mu?"** sorusudur. Netleşmediyse SQL'in esnekliği seni korur.
 
 ## 📄 Statik Kod Örneği (çalıştırılamaz, sadece okuma)
 
@@ -156,6 +158,10 @@ print("ziyaret sayisi:", kv_get("ziyaret"))`} />
   hintOnFail={`if id in onbellek:\n    return onbellek[id]\nif id in kaynak:\n    onbellek[id] = kaynak[id]\n    return onbellek[id]\nreturn None`}
   solution={`kaynak = {1: "Ayşe", 2: "Mehmet"}\nonbellek = {}\n\ndef get_kullanici(id):\n    if id in onbellek:\n        return onbellek[id]\n    if id in kaynak:\n        onbellek[id] = kaynak[id]\n        return onbellek[id]\n    return None`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir IoT/robot platformu tasarladığını düşün — sahada farklı marka ve modelde yüzlerce cihaz var. Üç veritabanı türü tam üç farklı işe oturur: **Redis** ile her cihazın **en son** sensör değerini (sıcaklık, batarya) ve "çevrimiçi mi?" durumunu TTL'li anahtarlarla önbelleklersin — bir gösterge panosu saniyede binlerce kez bunu okur, asıl veritabanını yormaz. **MongoDB** ile her cihazın **şekli değişen** konfigürasyonunu tutarsın: bir titreşim sensörünün alanlarıyla bir termal kameranınki tamamen farklıdır; schema-less doküman modeli bu heterojenliğe doğal uyar. **İlişkisel (SQL)** ile ise cihaz **envanterini**, bakım kayıtlarını ve garanti/sözleşme ilişkilerini tutarsın — burada tutarlılık ve JOIN kritiktir. İşte bu üçünü bir arada kullanmak (polyglot persistence) gerçek platformların standardıdır. Ama Redis'e yazdığın anlık sensör değerini "tek doğru kaynak" sanma: RAM'dedir, kalıcı değildir; ham telemetri arşivi kalıcı bir depoda durmalı.
+</Callout>
 
 ## 📝 Özet
 - **NoSQL** = ilişkisel olmayan veritabanlarının şemsiye adı (Not Only SQL)

@@ -26,6 +26,13 @@ SQL mantığı **üç değerlidir**: `TRUE`, `FALSE`, `UNKNOWN`. `NULL` içeren 
 
 **JOIN fan-out** (yelpazelenme): bir satırı, ilişkili tabloda **birden çok** eşleşen satırla join edersen, o satır sonuçta **tekrar tekrar** belirir. Ardından `SUM(ana.tutar)` yaparsan aynı tutarı **kaç kez tekrarlandıysa o kadar** toplar → sonuç şişer. Hata yoktur, sayı yanlıştır.
 
+**`NOT IN` + `NULL` tuzağını adım adım açalım** — çünkü bu, en pahalı sessiz hatalardan biridir. `x NOT IN (a, b, NULL)` aslında `x <> a AND x <> b AND x <> NULL` demektir. Son parça `x <> NULL` her zaman `UNKNOWN`'dır (NULL ile karşılaştırma). `TRUE AND UNKNOWN` = `UNKNOWN`, `FALSE AND UNKNOWN` = `FALSE`... yani sonuç **asla `TRUE` olamaz** — en iyi ihtimalle `UNKNOWN`. `WHERE` yalnızca `TRUE` satırları geçirdiği için sonuç **tamamen boşalır**. Kurnaz yanı: alt sorgu bugün `NULL` döndürmese bile, yarın bir satırın alanı `NULL` olunca sorgun sessizce boş dönmeye başlar. Bu yüzden `NOT IN` yerine **`NOT EXISTS`** tercih edilir — o, `NULL`'a karşı doğru davranır (`UNKNOWN` üretmez, satır yoksa `TRUE`).
+
+**`NULL` üç-değerli mantığın diğer yüzleri:**
+- **Toplama fonksiyonları `NULL`'ı atlar:** `SUM`, `AVG`, `COUNT(sutun)` `NULL` değerleri **saymaz/toplamaz**. Ama `COUNT(*)` tüm satırları sayar. Yani `AVG(tutar)`, `NULL` tutarları paydadan da düşürür — "ortalama" beklediğinden farklı çıkabilir.
+- **`NULL` grupları:** `GROUP BY` tüm `NULL`'ları **tek bir grup** sayar (karşılaştırmada eşit değiller ama gruplamada bir arada).
+- **`UNIQUE` ve `NULL`:** çoğu veritabanında bir `UNIQUE` sütuna **birden çok** `NULL` girilebilir (çünkü `NULL = NULL` değil `UNKNOWN`) — "benzersiz olmalı" sandığın sütun `NULL`'larla dolabilir.
+
 ## 📄 Canlı Örnek — NULL tuzakları
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
@@ -75,6 +82,13 @@ cur.close(); conn.close()`} />
 
 Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değerini topluyorsan dur.** Her join çarpan etkisi yapar. Çözüm: her agregayı **kendi** sorgusunda/alt-sorgusunda hesapla, sonra birleştir.
 
+**Fan-out neden bu kadar sinsi?** Çünkü sorgu **hata vermez** — sözdizimi doğru, sonuç bir sayı, rapor "çalışıyor" görünür. Sadece sayı yanlıştır. Tek çocuk tablo join edildiğinde fark edilmez; asıl felaket **iki** çocuk tablo (örn. `kalem` ve `odeme`) aynı anda join edildiğinde olur: satırlar **kartezyen** çarpılır (3 kalem × 2 ödeme = 6 satır) ve hem `SUM(tutar)` hem `SUM(odeme)` **ikisi birden** şişer. Zihinsel test şudur: "Bu `JOIN`'den sonra bir siparişin kaç satırı var?" Birden fazlaysa, o siparişe ait **tekil** bir değeri (tutar) `SUM`'lamak yanlıştır.
+
+**Doğru desenler:**
+- **Önce agrega, sonra join:** Çocuğu kendi içinde topla (`SELECT siparis_id, COUNT(*) FROM kalem GROUP BY siparis_id`), sonra bu **önceden özetlenmiş** sonucu ana tabloyla join et — artık her sipariş tek satır.
+- **`COUNT(DISTINCT ...)`:** Fan-out'ta tekrarları elemek için sayımı `DISTINCT`'le (`COUNT(DISTINCT kalem.id)`), ama bu `SUM`'ı düzeltmez — `SUM(DISTINCT tutar)` de yanlıştır (aynı tutarlı iki farklı sipariş varsa birini yer).
+- **`LATERAL` / skaler alt sorgu:** Her ana satır için ilişkili özeti "yanında" hesapla.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -95,6 +109,10 @@ Kural: **Bir sorguda birden fazla "çocuk" tabloyu join edip ana tablonun değer
   hintOnFail={`if a is None or b is None:\n    return "UNKNOWN"\nreturn a == b`}
   solution={`def esit_mi(a, b):\n    if a is None or b is None:\n        return "UNKNOWN"\n    return a == b\n\nsonuc = esit_mi(None, 5)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Sensör verisinde `NULL`, "sensör o an okuma gönderemedi" (dropout, arıza, iletişim kaybı) anlamına gelir — ve tam da "bilinmiyor"un fiziksel karşılığıdır. Bir titreşim eşiği raporunda `WHERE ivme = NULL` yazarsan **hiçbir** dropout satırını bulamazsın; doğrusu `WHERE ivme IS NULL` ile arızalı örnekleri ayıklamaktır. Ortalama titreşim hesaplarken `AVG(ivme)` `NULL` örnekleri **paydadan düşer** — yani "sensör susmuş anlar" ortalamaya girmez; bunu bilmeden "ortalama düştü, sistem iyileşiyor" diye yanlış yorumlayabilirsin. Fan-out ise şöyle vurur: bir robotu hem `konum_logu` hem `hata_logu` ile aynı sorguda join edip `SUM(kat_edilen_mesafe)` alırsan, her hata kaydı mesafe satırlarını çarpar ve robot 10 km gitmişken rapor 40 km gösterir — bakım kararların yanlış veriye dayanır. Kural aynı: her metriği (mesafe, hata sayısı) **kendi** sorgusunda topla, sonra birleştir. Bu bug'lar alarm üretmez; sadece **yanlış sayı** verir, ki güvenlik-kritik bir sistemde yanlış sayı sessiz felakettir.
+</Callout>
 
 ## 📝 Özet
 - `NULL` = "bilinmiyor"; her karşılaştırması `UNKNOWN` üretir, `WHERE` onu eler

@@ -51,6 +51,8 @@ print("Worker/kuyruk derinligini buna gore boyutlandir")`} />
 
 Dikkat: **ortalama** gecikme "idare eder" gibi görünür ama **p99** çok yüksektir — istemcilerin en kötü %1'i ciddi bekliyor. Bu desen (düşük p50, fırlamış p99) klasik **doygunluk** işaretidir: async bir endpoint içinde **bloklayan** bir çağrı event loop'u kilitleyince azınlık istekler kuyrukta birikir. **Little yasası** (eşzamanlı istek = throughput × ortalama gecikme) worker ve kuyruk boyutunu ölçüyle seçmeni sağlar.
 
+Percentile okumanın altındaki sezgiyi netleştirelim: p99 = 300 ms demek, "her 100 istekten biri 300 ms'den *fazla* bekliyor" demektir. Yüksek trafikte bu "1%" hiç de küçük değildir — saniyede 500 istek varsa, saniyede **5 kullanıcı** kötü deneyim yaşıyor demektir; üstelik bir kullanıcının oturumu onlarca istekten oluştuğu için o kullanıcının *en az bir* yavaş isteğe çarpma olasılığı çok daha yüksektir (tail latency birikir). Kırılma noktasını ararken iki eğriye bak: yükü artırdıkça **throughput** bir yere kadar doğrusal artar sonra **düzleşir** (sistem doydu), tam o noktada **gecikme** dikey fırlar. Bu diz (knee) noktası kapasitendir. Bir kenar durum: doygunlukta hata oranı da artar (timeout/503); bu yüzden gecikmeyi *hata oranıyla birlikte* okumazsan yanıltıcı "hızlı" sonuçlar görürsün — reddedilen istekler hızlı biter ama bu başarı değildir.
+
 ## 🧩 Parça 4-5: Gerçek (Pro Mod) yük testi — locust ve k6
 
 Locust senaryosu (Python ile sanal kullanıcı):
@@ -116,6 +118,10 @@ uv pip install locust          # k6 ayri: brew install k6
 - [ ] Yük testi **gözlemlenebilirlikle** koşuldu (request ID ile metric → log → trace zıplaması).
 - [ ] Dayanıklılık doğrulandı: yük altında timeout/backpressure (`503`) beklendiği gibi devrede.
 - [ ] Düzeltme **sonrası** aynı senaryo tekrar koşuldu; iyileşme sayıyla kanıtlandı.
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Yük testinin "köprüye artan kamyon koyma" mantığı, gömülü/robotik sistemlerde **telemetri toplayan bir kenar ağ geçidini** ölçekli sensör ağıyla zorlamaya birebir benzer. Yüzlerce IMU/enkoder düğümü saniyede binlerce çerçeve gönderirse, ağ geçidinin ingest hattı doyar; **p99 gecikme fırlaması**, kontrol dünyasındaki **jitter** ve **çerçeve düşmesinin (dropped frame)** ta kendisidir — ortalama gecikme "iyi" görünse de en kötü %1'de bir kontrol çevrimi deadline'ını kaçırıyordur ve bu, kapalı-döngü bir sistemde kararsızlığa yol açar. **Little yasası** (eşzamanlı = throughput × gecikme) burada ingest tamponunun/kuyruğunun boyutunu hesaplamak için kullanılır: 1000 çerçeve/sn ve 20 ms işleme süresiyle ortalama 20 çerçeve aynı anda "uçuşta"dır; tamponu buna göre boyutlandırırsın. Ve tıpkı async içindeki bloklayan çağrının suçlu olması gibi, gömülü tarafta da suçlu genelde ana döngüde senkron okunan **yavaş bir I2C/SPI sensörü** ya da kilitlenen bir muteks'tir. Kür de aynı: ölç → suçlu satırı bul → bloklayanı ana hattan çıkar (DMA/ayrı görev) → **tekrar ölç**, iyileşmeyi sayıyla kanıtla.
+</Callout>
 
 ## 📝 Özet
 - Yük testi "yavaş" hissini **sayıya** çevirir: throughput (istek/sn), p50/p95/p99 gecikme, hata oranı

@@ -36,6 +36,8 @@ MongoDB bir **doküman** veritabanıdır: kayıtlar JSON benzeri belgelerdir. En
 - **Embed** örneği: kullanıcının **adresi** — kullanıcıyla birlikte okunur, sınırlı, ona özel. Belgenin içine göm.
 - **Reference** örneği: bir ürünün **yorumları** — sınırsız büyür, ayrı listelenir. Yorumları ayrı koleksiyona koy, `urun_id` ile bağla.
 
+**Kararın altındaki gerçek sebep — okuma bir bütün mü?** MongoDB'de bir belgeyi okumak **atomik ve tek diske erişim**tir; ilişkiyi gömersen bir okumada her şeyi alırsın (JOIN yok). Bu yüzden "hep birlikte okunan" veriyi gömmek muazzam hızlıdır. Ama iki kırmızı çizgi var: (1) **Belge büyüme sınırı** — MongoDB'de bir belge en fazla 16 MB'dır; sınırsız büyüyen bir diziyi (yorum, log, sensör okuması) gömersen er ya da geç bu tavana çarparsın. (2) **Güncelleme maliyeti** — gömülü veri çok yerde tekrarlanıyorsa (denormalize), bir değişiklikte **hepsini** güncellemen gerekir; sık değişen paylaşılan veri bu yüzden referansa gider. Pratik kural olarak akılda tut: **"bire-az" ve birlikte okunuyorsa göm; "bire-çok/çoka-çok" veya sınırsız büyüyorsa referansla.**
+
 ### Aggregation Pipeline (toplama hattı)
 MongoDB'de toplu analiz, veriyi **aşama aşama** süzen bir hatla yapılır. SQL'deki `WHERE` + `GROUP BY` karşılığıdır:
 
@@ -53,6 +55,8 @@ Veri bir aşamadan çıkıp diğerine girer; tıpkı bir montaj bandı gibi.
 - **P — Partition tolerance** (bölünmeye dayanıklılık): Makineler arası iletişim koparsa bile çalışır.
 
 Ağ kopması (P) gerçek dünyada kaçınılmazdır, yani pratikte seçim **C ile A arasındadır**. Birçok NoSQL sistemi A'yı seçip **eventual consistency** (sonunda tutarlılık) sunar: yazdığın değer hemen her yere yayılmaz, ama **bir süre sonra** tüm kopyalar aynı değere yakınsar. "Yorumu attım ama arkadaşım 2 saniye sonra gördü" — işte bu.
+
+**"İkisini seç" cümlesinin ince yorumu.** CAP bir "menüden iki tabak seç" değildir; asıl mesele şudur: **ağ bir kez koptuğunda (partition olduğunda)** ne yaparsın? İki seçenek kalır: ya kopan tarafa **cevap vermeyi reddedersin** (tutarlılığı korursun, C — ama erişilebilirliği kaybedersin), ya da **eski/yerel veriyle cevap verirsin** (erişilebilir kalırsın, A — ama o an tutarsız olabilirsin). Ağ **normal** çalışırken bir sistem hem tutarlı hem erişilebilir olabilir; CAP'in zorunlu tercihi **sadece kopma anında** devreye girer. Modern sistemler bunu bir kadran gibi ince ayarlar (PACELC): "kopma yoksa gecikme mi tutarlılık mı?" sorusunu da sorarlar. Kenar durum: aynı veritabanında bile **işlem bazında** seçim yapılabilir — parasal yazma güçlü tutarlılık ister, "beğeni sayısı" eventual consistency'yle gayet mutludur.
 
 **Polyglot persistence** (çok-dilli kalıcılık): Tek veritabanı her işe uymaz. Gerçek sistemlerde **birden çok** veritabanı birlikte kullanılır — sipariş PostgreSQL'de, oturum Redis'te, ürün kataloğu MongoDB'de.
 
@@ -143,6 +147,10 @@ for sehir, ciro in sorted(asama2.items(), key=lambda kv: -kv[1]):
   hintOnFail={`if sinirsiz_buyur or paylasilir:\n    return "reference"\nif birlikte_okunur:\n    return "embed"\nreturn "reference"`}
   solution={`def modelle(birlikte_okunur, sinirsiz_buyur, paylasilir):\n    if sinirsiz_buyur or paylasilir:\n        return "reference"\n    if birlikte_okunur:\n        return "embed"\n    return "reference"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunu (yüzlerce AGV — otomatik yönlendirmeli araç) yöneten bir sisteme veri modeli çıkar. Her robotun MongoDB belgesine **mevcut konfigürasyonunu** (firmware sürümü, tekerlek çapı, PID kazançları) **göm** — robotla birlikte okunur, sınırlıdır, ona özeldir. Ama robotun sürekli akan **telemetrisini** (her saniye onlarca sensör okuması) belgeye gömme: sınırsız büyür ve 16 MB tavanına toslar → ayrı bir zaman-serisi koleksiyonuna koyup `robot_id` ile **referansla**. **Redis pattern'leri** filoda birebir işe yarar: `setex("heartbeat:robot42", 5, "online")` ile 5 saniyede bir yenilenen bir kalp atışı (TTL dolarsa robot "çevrimdışı" sayılır), `incr` ile atanan görev sayacı, `lpush` ile merkezi görev kuyruğu. **Eventual consistency** ise fiziksel bir gerçektir: merkez bir PID kazancını güncellese de kablosuz ağ üzerinden tüm robotlara yayılması **anlık değildir** — bu bir bug değil, dağıtık filonun tasarımıdır; güvenlik-kritik bir "acil dur" ise eventual consistency'ye değil, güçlü tutarlılık/anlık yayın veren bir kanala aittir.
+</Callout>
 
 ## 📝 Özet
 - **Embed (göm)** = birlikte okunan, sınırlı, paylaşılmayan, az değişen veri (örn. adres)

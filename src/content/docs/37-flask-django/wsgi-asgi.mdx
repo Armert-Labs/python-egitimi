@@ -23,6 +23,12 @@ Bir Python web uygulamasının "altında ne döndüğünü" öğreneceksin: **WS
 - **Senkron vs asenkron kazanç:** Async, **I/O-ağırlıklı** işte (DB/ağ beklemesi) parlar. Saf **CPU-ağırlıklı** işte fayda etmez (hesap yine sırayla yapılır).
 - **App/request context (Flask):** Flask, `request` ve `g` gibi nesneleri **thread-local** (her iş parçacığına özel) bir "context" üzerinden sunar. Bu nesnelere yalnızca bir istek işlenirken erişebilirsin; context dışında erişmek "working outside of request context" hatası verir.
 
+**Bloke olmak (blocking) ne demek, gerçekten?** Senkron bir worker bir sunucu bağlantısından cevap beklerken (örneğin veritabanı `SELECT`'i sürerken), o worker'ın işlemcisi aslında **hiçbir şey yapmaz** — sadece "cevap geldi mi?" diye bekler. CPU boşta, ama worker meşgul sayılır çünkü sıradaki satıra geçemez. Bu yüzden WSGI'de eşzamanlılık = **daha çok worker/thread**: 100 eşzamanlı bekleyen istek istiyorsan kabaca 100 worker gerekir, her biri kendi belleğini yer. Async'in numarası tam burada: tek bir iş parçacığı, bir istek "beklemeye" girdiği anda (`await`) kontrolü event loop'a geri verir; loop o boş zamanda başka isteğin CPU işini yürütür. Yani async, CPU'yu hızlandırmaz — **bekleme zamanlarını üst üste bindirerek** boşa geçen süreyi doldurur.
+
+**Kritik ayrım — I/O-bound vs CPU-bound:** Async'in kazandığı yer, işin çoğunun *beklemek* olduğu (I/O-bound: veritabanı, ağ, disk, seri port) senaryodur. Eğer işin çoğu *hesaplamak* ise (CPU-bound: büyük matris çarpımı, görüntü işleme, sıkıştırma), `await` verecek bir "bekleme" yoktur; tek event loop bu hesabı yaparken **kilitlenir** ve o an başka hiçbir isteğe bakamaz. Bu durumda async sadece fayda etmez, aktif olarak **zararlı** olabilir. Doğru araç: CPU işini ayrı işlemlere (process pool) dağıtmak.
+
+**Neden context bu kadar hassas?** `request` aslında sabit bir nesne değil, "şu an bu iş parçacığında işlenen istek" için bir **proxy**'dir. Flask her isteğe başlarken context'i "iter" (push), bitince "çıkarır" (pop). Bir arka plan thread'i veya zamanlanmış görev bu push/pop döngüsünün dışındadır — orada `request`'in işaret edeceği bir istek yoktur, bu yüzden hata alırsın. Kural nettir: ihtiyacın olan değeri (`request.args["id"]` gibi) context içindeyken **sade bir değişkene kopyala**, sonra o değişkeni taşı.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek sunucu ister; ama her iki arayüzün iskeleti budur.
@@ -62,6 +68,8 @@ uvicorn asgi_app:asgi_app       # ASGI sunucusu (asenkron)
 2. **Sunucuyu eşle:** WSGI uygulamasını `gunicorn`, ASGI uygulamasını `uvicorn` ile çalıştır. Yanlış eşleme (`gunicorn` ile saf async app) çalışmaz.
 3. **İş profilini gör:** Çok sayıda eşzamanlı, I/O-bekleyen istek mi? → ASGI/async kazandırır. Ağır CPU hesabı mı? → async fayda etmez, daha çok worker/işlem gerekir.
 4. **Context'e dikkat (Flask):** `request`/`g` thread-local'dir; istek dışında erişme. Async kodda da context'in doğru taşındığından emin ol.
+
+**Ölçmeden karar verme:** "Async'e geçelim, hızlanır" cümlesi çoğu zaman ölçümsüz bir inançtır. Önce işin profilini çıkar: bir isteğin süresinin ne kadarı *bekleme* (DB/ağ), ne kadarı *hesap*? Aşağıdaki hücredeki basit zaman modeli tam bunu gösterir — I/O ağırlıklı isteklerde async süreyi çarpıcı biçimde düşürürken, hesabın (cpu) toplamı sabittir çünkü o sırayla yapılmak zorundadır. Gerçek dünyada bu "cpu toplamı" async'in kırılamayan tabanıdır: ne kadar çok worker/loop koyarsan koy, saf hesap süresi altına inmez.
 
 Tarayıcıda gerçek sunucu yok, ama senkron vs asenkron sürenin **iç fikrini** kaba bir zaman modeliyle görebiliriz:
 
@@ -108,6 +116,10 @@ assert async_sure([(1, 1), (1, 1), (1, 1)]) == 4`}
   hintOnFail={`toplam_cpu = sum(c for c, io in istekler); en_uzun = max(io for c, io in istekler); return toplam_cpu + en_uzun`}
   solution={`def async_sure(istekler):\n    toplam_cpu = sum(cpu for cpu, io in istekler)\n    en_uzun_io = max(io for cpu, io in istekler)\n    return toplam_cpu + en_uzun_io\n\nprint(async_sure([(5, 100), (5, 120)]))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kenar (edge) sunucusunu düşün — aynı anda 20 sensör düğümünden (ROS düğümü, MQTT ile bağlı IMU/enkoder/sıcaklık probu) veri toplayıp bir kontrol istasyonuna WebSocket üzerinden canlı akıtıyor. Bu iş **I/O-ağırlıklıdır**: sunucu çoğunlukla sensörlerden bir sonraki paketi *bekler*. İşte tam **ASGI/async**'in parladığı yer: tek event loop, onlarca seri/ağ okumasının beklemesini üst üste bindirir; senkron olsaydı her sensör için bir thread bloke olurdu. Ama aynı sunucuya bir de **kontrol döngüsü** (PID hesabı, Kalman filtresi, görüntüden nesne tespiti) koyarsan durum tersine döner — bu saf CPU işi event loop'u kilitler ve tüm telemetri akışını dondurur. Kural mekatronikte de aynı: gerçek-zaman kontrol/hesap işini ayrı bir işleme (hatta ayrı bir mikrodenetleyiciye) taşı, ağ/sensör I/O'sunu async loop'a bırak. Flask'in "context dışında erişme" kuralı da benzer bir gerçek-zaman disiplinidir: bir sensör okumasını bir istek bağlamı içinde alıp, arka plan işine ham değer olarak kopyalayarak geçirirsin — canlı proxy'yi değil.
+</Callout>
 
 ## 📝 Özet
 - **WSGI:** senkron arayüz (`environ, start_response`); worker istekte **bloke** olur → eşzamanlılık için çok worker. Sunucu: `gunicorn`. Flask, klasik Django.

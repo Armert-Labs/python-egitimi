@@ -30,6 +30,12 @@ Bunun parçaları:
 
 Akış: web sunucusu görevi kuyruğa **atar** (saniyenin altında biter) → kullanıcıya hemen "işin alındı" der → worker görevi kuyruktan alır → arka planda çalıştırır.
 
+**Neden bloke etmek bu kadar kötü?** Bir web sunucusunun aynı anda çalıştırabildiği istek sayısı sınırlıdır (worker/thread havuzu). 4 worker'lı bir sunucuda 4 uzun istek gelirse havuz *dolar*; 5. kullanıcı hiçbir şey yapılmadan bekler. Yani tek bir yavaş iş, sadece o kullanıcıyı değil, **arkasındaki herkesi** yavaşlatır. İşi kuyruğa atmak web worker'ını milisaniyeler içinde serbest bırakır ve havuz açık kalır.
+
+**Result backend (sonuç deposu):** Görevin bir sonucu varsa (örn. üretilen raporun linki), worker bunu Redis/veritabanı gibi bir *result backend*'e yazar; web tarafı görev id'siyle sonucu sorgular. Bu "at-ve-unut" (fire-and-forget) ile "sonucu bekle" arasındaki farktır — çoğu bildirim işi at-ve-unuttur, sonuç istemez.
+
+Sık karışan nokta: **kuyruk ≠ görevin çalışması**. `.delay(...)` yalnızca bir *mesajı* broker'a yazar; o an worker meşgulse görev kuyrukta bekler. Yani "işin alındı" demek "iş bitti" demek değildir — sadece "işi kaydettim, sıraya koydum" demektir. Görevin ne zaman biteceği worker sayısına ve kuyruk uzunluğuna bağlıdır.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Celery gerçek bir broker (Redis/RabbitMQ) ve ayrı bir worker süreci ister; **tarayıcıda çalışmaz**. İskeleti:
@@ -129,6 +135,10 @@ worker_calistir()`} />
   hintOnFail={`for gorev in gelen_gorevler:\n    islenen.append(gorev)`}
   solution={`gelen_gorevler = ["eposta", "rapor", "video"]\nislenen = []\nfor gorev in gelen_gorevler:\n    islenen.append(gorev)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun **gerçek-zamanlı kontrol döngüsü** (örn. 1 kHz'de dönen PID) hiçbir koşulda bloke olmamalıdır; bir döngü turunda diske log yazmak veya buluta veri yüklemek gibi yavaş bir I/O işi yaparsan zamanlama (timing) kaçar, motor titrer. Çözüm tam olarak bu dersin fikridir: kontrol döngüsü ölçtüğü IMU/enkoder verisini bir **kuyruğa** (örn. `queue.Queue` veya lock-free ring buffer) *atar* ve mikrosaniyeler içinde bir sonraki tura geçer; ayrı bir düşük-öncelikli **worker thread** (aşçı) kuyruktan batch'leri alıp SLAM harita güncellemesi, log dosyası veya telemetri yüklemesi gibi ağır işi arka planda yapar. Böylece hard-real-time üretici (kontrol) ile yavaş tüketici (kayıt/işleme) birbirinden ayrışır — Celery'nin web sunucusunu worker'dan ayırması ile birebir aynı desen, sadece ölçek gömülü sisteme inmiştir.
+</Callout>
 
 ## 📝 Özet
 - **Arka plan görevi:** uzun işi isteğin içinde değil, sonraya atıp kullanıcıyı bekletmemek

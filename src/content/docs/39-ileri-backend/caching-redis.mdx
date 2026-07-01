@@ -31,6 +31,12 @@ import Callout from '../../../components/Callout.astro';
 
 **Rate limiting** (hız sınırlama), bir istemcinin belirli bir zaman penceresinde yapabileceği istek sayısını sınırlamaktır. Amaç: sunucuyu kötüye kullanımdan ve aşırı yükten korumak. Sık kullanılan yöntem **token bucket** (jeton kovası): her kullanıcının bir kovası olur, her istek bir jeton harcar, kova zamanla yeniden dolar.
 
+**Neden bellek (RAM) diskten çok hızlı?** Bir SSD okuması ~100 mikrosaniye, RAM okuması ~100 nanosaniye civarındadır — yaklaşık 1000 kat fark. Redis veriyi tamamen RAM'de tuttuğu için tek bir `GET` mikrosaniyeler sürer; işte cache'in tüm sihri budur. Bedeli: RAM pahalı ve sınırlıdır, o yüzden Redis'e "her şeyi" değil, *sık okunan ve pahalı üretilen* şeyi koyarsın. Elektrik giderse RAM silinir — bu yüzden cache "gerçek kaynak" değil, kaynağın hızlı bir *kopyasıdır*; kaybolursa yeniden doldurulabilir olmalı.
+
+**Cache neyi hızlandırır, neyi hızlandırmaz?** Kazanç, okuma/hesap **tekrarlıysa** gelir: aynı veri defalarca istenmeli. Her istek benzersizse (hiç tekrar yok) cache hep miss verir ve sadece ek yük olur. İyi cache adayları: yavaş DB sorguları, ağır hesaplar, uzak API yanıtları — hepsi "aynı girdi → aynı çıktı" olan şeyler.
+
+**Rate limiting'de pencere seçimi:** En basit yöntem *sabit pencere* sayacıdır (`INCR` + ilk istekte `EXPIRE`) — bu derste gösterilen budur. Kenar durum: pencere sınırında çift sayım olabilir (penceresin son saniyesinde 60, yeni pencerenin ilk saniyesinde 60 → 2 saniyede 120). Daha hassas yöntemler (sliding window, token bucket) bunu düzeltir; bir sonraki dağıtık rate-limit dersi bunu derinleştirir.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Redis kullanımı gerçek bir Redis sunucusu ister; **tarayıcıda çalışmaz**. İskeleti:
@@ -121,6 +127,10 @@ print("Toplam pahali hesap:", hesap_sayaci)  # 2 (4 ve 5 icin)`} />
   hintOnFail={`izin = istek_sayisi <= limit`}
   solution={`istek_sayisi = 61\nlimit = 60\nizin = istek_sayisi <= limit`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Gömülü sistemlerde caching'in klasik hali **lookup table (LUT)**'tir: bir termistörün direncini sıcaklığa çeviren Steinhart-Hart denklemini her kontrol turunda hesaplamak yerine, önceden hesaplanmış bir dizi (RAM'de `dict`/array) tutup `sicaklik = lut[ham_adc]` ile mikrosaniyede okursun — tıpkı cache hit gibi, pahalı hesabı bir kez yapıp tekrar tekrar kullanırsın. Rate limiting'in donanım karşılığı da nettir: yavaş bir I2C/SPI sensörü her turda yoklamak (poll) veriyolunu doygunluğa iter ve gerçek-zaman zamanlamasını bozar; bu yüzden okuma hızını "en fazla 100 Hz" gibi bir **token-bucket** benzeri sınıra bağlayıp veriyolunu ve sensörün örnekleme süresini korursun. Kısası: LUT = cache, veriyolu koruması = rate limit.
+</Callout>
 
 ## 📝 Özet
 - **Caching:** pahalı sonucu saklayıp tekrar kullanma; cache hit hızlı, cache miss kaynağa gider

@@ -32,6 +32,12 @@ Mikroservislerin birbiriyle konuşmasında REST dışındaki standart yolu öğr
 - REST/JSON: dış/genel API, insan-okur, tarayıcı dostu, esnek ama daha büyük/yavaş.
 - Kural: dış dünyaya REST/GraphQL, **servisler arasında** gRPC sık tercih edilir.
 
+**Alan numaraları neden bu kadar önemli?** Protobuf, kabloda (wire) alan *adını* hiç göndermez — sadece `alan_numarası + tip + değer` gönderir. `{"eposta": "..."}` yerine `3: "..."` gider. Bu hem küçüklüğün kaynağıdır (ad tekrarlanmaz) hem de şema evriminin kuralını dayatır: iki taraf "3 numara = eposta" konusunda önceden anlaşmıştır. Bir alanın *numarasını* değiştirirsen eski istemci hâlâ "3" görüp onu eposta sanır ama sen artık başka şey koymuşsundur → **sessiz veri bozulması** (exception değil, yanlış veri). Bu yüzden altın kural: numaraları asla değiştirme/yeniden kullanma; kaldırılan alanı `reserved` işaretle.
+
+**Geri/ileri uyumluluk (backward/forward compatibility):** Protobuf'ın gücü, eski ve yeni tarafların *bir arada* yaşayabilmesidir. Yeni bir isteğe-bağlı (optional) alan eklersen: eski istemci onu tanımaz, sessizce *atlar* (forward-compat); yeni sunucu eski istemciden gelen mesajda o alanı bulamazsa varsayılan değeri kullanır (backward-compat). Kural: yeni alanlar hep *yeni numara* ve *optional* olmalı; zorunlu (required) alan eklemek uyumluluğu kırar (bu yüzden proto3 `required`'ı tamamen kaldırdı).
+
+**İkili neden hızlı — sadece küçüklük değil:** JSON'ı parse etmek için metni tarayıp `12345` string'ini int'e çevirmek gerekir (pahalı). Protobuf'ta sayı zaten ikili (varint/fixed) olduğundan doğrudan belleğe kopyalanır — hem daha küçük *hem* parse maliyeti çok düşük. Düşük güçlü bir işlemcide (mikrodenetleyici) bu fark CPU bütçesini belirler.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Şema önce gelir (`servis.proto`, statik):
@@ -108,6 +114,10 @@ print("Tasarruf: yuzde", round((1 - len(ikili) / len(metin)) * 100))`} />
   hintOnFail={`numara_ad = {n: a for n, a in alanlar}`}
   solution={`alanlar = [(1, "id"), (2, "ad"), (3, "eposta")]\nnumara_ad = {n: a for n, a in alanlar}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Protobuf'ın "şema-önce, kompakt ikili, alan-numaralı" tasarımı aslında **CAN bus / gömülü seri protokollerin** ta kendisidir. Bir aracın CAN ağında her ECU, bir **DBC dosyasında** (Protobuf'ın `.proto`'suna denk sözleşme) hangi mesaj ID'sinin hangi byte offset'inde hangi sinyali taşıdığında önceden anlaşır — motor devri şu bitlerde, sıcaklık bu byte'ta. Tıpkı alan numaralarını değiştirmenin tüm istemcileri bozması gibi, bir DBC'de bir sinyalin byte offset'ini kaydırırsan ağdaki *her* düğüm o mesajı yanlış çözer (sessiz veri bozulması → yanlış motor komutu). İkili biçimin küçüklüğü de gömülü dünyada lükstür değil zorunluluktur: CAN çerçevesi yalnızca 8 byte taşır; oraya JSON sığmaz, kompakt bit-paketleme şarttır. gRPC streaming'in "server-streaming" modu ise bir sensörün sürekli örnek akışını (telemetri) yollamasına, "bidirectional" modu ise teleop komut+telemetri çift yönlü akışına doğal karşılık gelir. Kısası: bu ders, gömülü mühendisinin CAN/DBC ile yıllardır yaptığı işin sunucu-dünyasındaki adıdır.
+</Callout>
 
 ## 📝 Özet
 - **gRPC:** uzaktaki servisin fonksiyonunu yerel gibi çağırma (RPC), HTTP/2 üstünde, çok dilli

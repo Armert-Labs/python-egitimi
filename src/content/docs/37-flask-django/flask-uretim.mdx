@@ -25,6 +25,10 @@ Flask "sihir yok" felsefesindedir: sana yapı dayatmaz, yapıyı sen kurarsın. 
 - **Uzantı** (extension): Flask'in çekirdeğinde olmayan ama ekosistemden gelen parçalar — veritabanı için `Flask-SQLAlchemy`, giriş için `Flask-Login` gibi. `db.init_app(app)` deseniyle uygulamaya sonradan bağlanır.
 - **Jinja2 auto-escaping:** Şablon motoru, `{{ degisken }}` içine koyduğun değerdeki tehlikeli HTML karakterlerini (`<`, `>`, `&`) otomatik kaçışlar. Bu, XSS (cross-site scripting — zararlı script enjeksiyonu) saldırılarına karşı yerleşik korumadır.
 
+**Neden factory deseni gerçekten önemli?** Anahtar sözcük "durum" (state). Modülün en üstünde `app = Flask(__name__)` yazarsan, bu uygulama nesnesi **import edilir edilmez** oluşur ve tüm program boyunca **tek** bir örnek olarak yaşar. Test yazmak istediğinde sorun çıkar: her test için farklı yapılandırmayla (örneğin bellek-içi test veritabanı) taze bir uygulama kuramazsın — hep aynı, kirlenmiş nesneyi paylaşırsın. Ayrıca uzantılar (`db`, `login`) global uygulamaya bağlanınca **döngüsel import** (A modülü B'yi, B de A'yı import eder) tuzağı doğar. `create_app()` bu düğümü çözer: uygulama artık bir **fonksiyonun içinde**, çağrıldığı anda kurulur; her çağrı bağımsız, temiz bir uygulama üretir. Bu yüzden factory, "büyük uygulama" için stil değil, **zorunluluktur**.
+
+Blueprint ile factory'nin birbirini nasıl tamamladığına dikkat et: blueprint route'ları *tanımlar* ama onları hiçbir uygulamaya bağlamaz — sadece bir "kayıt defteri" tutar. Uygulamaya asıl bağlanma, factory içinde `register_blueprint` çağrıldığında olur. Bu gecikmeli bağlama (late binding) sayesinde aynı blueprint'i bir test uygulamasına da, bir üretim uygulamasına da takabilirsin.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek bir sunucu ister. Ama üretim Flask'inin iskeleti budur.
@@ -107,6 +111,13 @@ Klasör düzenini (`app/__init__.py`, `blog/routes.py`) oluştur, sonra `flask -
 5. **Uzantıyı bağla:** Uzantıyı dışarıda `db = SQLAlchemy()` ile oluştur, factory içinde `db.init_app(app)` ile o uygulamaya bağla.
 6. **Çalıştır:** `flask --app "app:create_app"` → Flask fabrikayı çağırıp uygulamayı kurar.
 
+**Sık karışan noktalar:**
+
+- **Blueprint adı benzersiz olmalı:** İki blueprint'e aynı adı (`Blueprint("blog", ...)`) verirsen Flask kayıt sırasında çakışma hatası verir. Ad, `url_for("blog.detay")` gibi endpoint referanslarında da kullanıldığı için benzersizliği önemlidir.
+- **`url_prefix` route'a eklenir, route'un içine yazılmaz:** Blueprint'e `url_prefix="/blog"` verip route'u `@blog_bp.get("/blog/")` yazarsan yol `/blog/blog/` olur. Ön-eki bir kez blueprint'te tanımla, route'ları ön-eksiz (`/`, `/<id>`) yaz.
+- **`errorhandler` factory içinde kayıtlı olmalı:** Hata yöneticisini `create_app` dışında, hiçbir uygulamaya bağlı olmayan bir yerde tanımlarsan çalışmaz. Uygulamaya (veya blueprint'e) kayıtlı olması gerekir.
+- **Uzantıyı iki kez kurmak:** `db = SQLAlchemy()` nesnesini **modül düzeyinde bir kez** oluştur, factory içinde yalnızca `db.init_app(app)` çağır. Her `create_app` çağrısında yeni bir `SQLAlchemy()` üretirsen model tanımlarınla bağ kopar.
+
 Tarayıcıda gerçek sunucu yok, ama blueprint + factory'nin **iç fikrini** (route'ları ön-ekle toplayıp tek URL haritasına birleştirme) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# Blueprint: bir grup route'u bir on-ek (prefix) altinda toplar
@@ -177,6 +188,10 @@ assert html_kacis("<&>") == "&lt;&amp;&gt;"`}
   hintOnFail={`metin = metin.replace("&", "&amp;"); metin = metin.replace("<", "&lt;"); metin = metin.replace(">", "&gt;"); return metin`}
   solution={`def html_kacis(metin):\n    metin = metin.replace("&", "&amp;")\n    metin = metin.replace("<", "&lt;")\n    metin = metin.replace(">", "&gt;")\n    return metin\n\nprint(html_kacis("a<b"))\nprint(html_kacis("<&>"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun üstünde koşan bir kontrol/telemetri sunucusunu düşün. Blueprint'ler burada donanım **alt sistemlerine** karşılık gelir: `motor_bp` (url_prefix `/motor`) tekerlek/servo komutlarını, `sensor_bp` (`/sensor`) IMU/enkoder okumalarını, `teshis_bp` (`/teshis`) log ve durum uçlarını gruplar. Her alt sistem kendi modülünde gelişir, ekip parçaları paralel yazabilir. **Application factory** ise burada altın değerindedir: aynı `create_app()` tarifiyle, gerçek donanıma bağlı bir **saha yapılandırması** (gerçek GPIO/CAN sürücüleri) veya donanımsız bir **simülasyon/test yapılandırması** (sahte sürücüler, mock sensör) kurabilirsin — kod aynı, sadece config değişir. Böylece robotu masada, donanım olmadan uçtan uca test edebilirsin. Jinja2'nin otomatik kaçışı ise operatör panelinde bir sensör etiketi veya kullanıcı notu gösterirken, o metnin içine sızmış bir betiğin panelde çalışmasını engeller. Gerçek sürücü kodu tarayıcıda değil, cihaz üstünde (Pro Mod) koşar.
+</Callout>
 
 ## 📝 Özet
 - **Blueprint:** ilgili route'ları bir `url_prefix` altında gruplayan modül

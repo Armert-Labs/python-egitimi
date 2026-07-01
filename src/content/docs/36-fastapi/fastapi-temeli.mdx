@@ -36,6 +36,13 @@ FastAPI'de bir endpoint, bir Python fonksiyonunun üstüne **dekoratör** (fonks
 | Path | Adresin içinde | `/urun/5` | Hangi kaynak (zorunlu) |
 | Query | `?` sonrası | `/urun/5?renk=mavi` | Ek ayar (genelde isteğe bağlı) |
 
+**Neden bu ayrım var?** Path parametresi *kimliktir* — "hangi kaynak"tır ve genelde bir kaynak hiyerarşisine işaret eder (`/depo/3/raf/12`). Query parametresi ise aynı kaynağın *nasıl* döneceğini ayarlar (filtre, sıralama, sayfalama: `?siralama=fiyat&sayfa=2`). Sezgisel bir kural: path'i değiştirince **başka bir şeye** bakıyorsan o path parametresidir; sadece aynı şeyin **görünümünü** değiştiriyorsan o query parametresidir.
+
+Sık karışan iki nokta:
+
+- **Sıralama önemi:** FastAPI yolları **tanımlanma sırasına** göre eşleştirir. `@app.get("/urun/{id}")` ile `@app.get("/urun/ozel")` ikisi de `/urun/ozel`'e uyar; `{id}` olan üstteyse `ozel` metni `id`'ye düşer. Sabit (statik) yolları, değişkenli yollardan **önce** tanımla.
+- **Zorunlu vs. isteğe bağlı query:** Varsayılan değer verirsen (`kez: int = 1`) query isteğe bağlıdır. Varsayılan **vermezsen** (`metin: str`) o query artık **zorunludur** ve gelmezse FastAPI otomatik `422` döndürür. Yani "path mı query mi" ayrımını *adresteki konum*, "zorunlu mu" ayrımını ise *varsayılan değer var mı* belirler.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Aşağıdaki kod gerçek bir **web sunucusu** ister, bu yüzden tarayıcıda çalışmaz. Ama ilk FastAPI uygulamasının iskeleti tam olarak budur:
@@ -101,6 +108,10 @@ Sonra `app.py` dosyasını oluştur ve `uvicorn app:app --reload` ile başlat. T
 5. Fonksiyon parametresinin **varsayılan değeri** varsa (`kez: int = 1`) bu bir **query parametresidir** ve isteğe bağlıdır.
 6. `uvicorn` sunucuyu ayağa kaldırır; artık herhangi bir tarayıcı veya program bu uçlara istek atabilir.
 
+Perde arkasında dört adımlık bir zincir çalışır: **(1) yönlendirme (routing)** — gelen `GET /selam/Ayse` isteği hangi fonksiyona ait? **(2) çıkarma (parsing)** — `Ayse` metni `isim` parametresine, `?kez=3` metni `kez`'e atanır. **(3) dönüştürme + doğrulama** — tip ipuçlarına göre `"3"` sayıya çevrilir, uymazsa `422`. **(4) serileştirme** — döndürdüğün sözlük JSON'a çevrilip ağdan gönderilir. Sen sadece 3. adımdaki "işle" kısmını yazarsın; kalan üçünü FastAPI tip ipuçlarından üretir. Bu yüzden **tip ipuçları dekorasyon değil, çalışan sözleşmedir.**
+
+Bir kenar durum: aynı fonksiyonda hem path hem query kullanabilirsin (`/tekrarla/{metin}?kez=3`). FastAPI adreste süslü parantez içinde olanı path, olmayanı query sayar — ikisini isimlerinden değil, **adresteki konumdan** ayırır.
+
 Tarayıcı ortamımızda gerçek sunucu yok, ama bir endpoint fonksiyonunun **iç mantığını** (parametreleri al → işle → sözlük döndür) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# Bir endpoint fonksiyonunun ic mantigi (FastAPI olmadan)
@@ -131,6 +142,10 @@ print(tekrarla("merhaba"))   # kez varsayilan 1`} />
   hintOnFail={`Once 'Merhaba ' + isim veya 'Sayin ' + isim metnini hazirla, sonra {'selam': metin} dondur.`}
   solution={`def selam_endpoint(isim, resmi=False):\n    if resmi:\n        return {"selam": "Sayin " + isim}\n    return {"selam": "Merhaba " + isim}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot kolunu veya AGV'yi (otonom taşıyıcı) bir ağ üzerinden yöneten **gömülü ağ geçidi** (ESP32/Raspberry Pi) çoğu zaman minik bir REST API'si yayınlar. Burada path parametresi *hangi donanım* olduğunu söyler — `/eksen/2` ikinci ekleme motoru, `/sensor/imu0` ilk IMU'dur; kaynak kimliğidir, zorunludur. Query parametresi ise o donanıma *ayar* geçer: `/eksen/2/hareket?hiz=120&ivme=30` motoru 120 derece/s hızla, 30 derece/s² ivmeyle döndür demektir. FastAPI'nin `hiz: int` tip dönüşümü tam da mekatronikte kritik olan yerdir: ağdan gelen `"120"` metni, motor sürücüsüne göndermeden önce **sayıya** çevrilmeli; yanlış tip gelirse (`?hiz=hizli`) endpoint gövdesine hiç girmeden `422` döner ve aktüatöre bozuk bir setpoint (hedef değer) **ulaşmaz**. Yani tip doğrulaması, donanımı koruyan ilk güvenlik katmanıdır.
+</Callout>
 
 ## 📝 Özet
 - **FastAPI:** az kodla API yazdıran modern web çerçevesi

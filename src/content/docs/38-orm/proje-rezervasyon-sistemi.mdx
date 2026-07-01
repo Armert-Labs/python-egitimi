@@ -24,6 +24,10 @@ Bu projede Transaction/İzolasyon, DB Idempotency, SQLAlchemy 2.0 Derin ve Async
 4. **SQLAlchemy 2.0:** Aynı mantığı `update()` + `ON CONFLICT DO NOTHING` ile yaz.
 5. **Async:** Yüksek throughput için `AsyncSession` versiyonu.
 
+**İki problemin neden ayrı ayrı çözüldüğünü netleştirelim** — çünkü kolayca birbirine karıştırılır. **Oversell** bir **eşzamanlılık** (concurrency) sorunudur: iki istek aynı anda "yer var" görüp ikisi de alır. Çözümü atomik `UPDATE ... WHERE satilan < kapasite` — kararı veritabanına verdirip "kontrol et sonra yaz" penceresini kapatmak. **Çift işlem** ise bir **tekrar (retry)** sorunudur: kullanıcı ya da ağ aynı isteği iki kez gönderir. Çözümü `idem_key UNIQUE` — anahtar zaten varsa eski sonucu döndürüp yeni etki yaratmamak. Bu ikisi **farklı** tehditlerdir; sağlam bir rezervasyon sistemi **ikisini birden** çözmek zorundadır, çünkü tek başına atomik stok retry'ı engellemez, tek başına idempotency oversell'i engellemez.
+
+**Üçüncü ayak — atomiklik (tek transaction).** Rezervasyon kaydı ile stok düşme **aynı** transaction'da olmalı: ya ikisi de olur ya hiçbiri. Aksi hâlde stok düşer ama rezervasyon kaydı yazılamazsa, koltuk "satıldı" görünür ama kime ait olduğu belirsiz kalır (hayalet rezervasyon). Yani bu proje aslında track'in üç kavramını (atomik yazma + idempotency + transaction sınırı) tek bir akışta birleştiren bir sentezdir.
+
 ## 🧩 Parça 1 — Veri Modeli
 
 <PyCell code={`import sqlite3
@@ -187,6 +191,10 @@ uv pip install "sqlalchemy[asyncio]" asyncpg
   hintOnFail={`if key in durumlar:\n    return durumlar[key]\nif etkinlik["satilan"] < etkinlik["kapasite"]:\n    etkinlik["satilan"] += 1\n    durumlar[key] = "ONAYLANDI"\nelse:\n    durumlar[key] = "DOLU"\nreturn durumlar[key]`}
   solution={`durumlar = {}\netkinlik = {"kapasite": 1, "satilan": 0}\n\ndef rezerve(durumlar, etkinlik, key):\n    if key in durumlar:\n        return durumlar[key]\n    if etkinlik["satilan"] < etkinlik["kapasite"]:\n        etkinlik["satilan"] += 1\n        durumlar[key] = "ONAYLANDI"\n    else:\n        durumlar[key] = "DOLU"\n    return durumlar[key]\n\nilk = rezerve(durumlar, etkinlik, "k-1")\nsonuc = rezerve(durumlar, etkinlik, "k-1")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu rezervasyon sistemi, bir otomatik depoda **paylaşılan kaynak tahsisini** birebir modeller. `etkinlik/kapasite` yerine "şarj istasyonu / yuva sayısı", `rezervasyon` yerine "AGV görev talebi" koy. Yüzlerce AGV aynı anda sınırlı şarj yuvasına ya da tek bir daraltılmış koridor geçiş hakkına saldırır — dijital oversell'in fiziksel karşılığı **çarpışma** ya da kaynak çakışmasıdır. Oversell'i tam bu dersteki atomik ifadeyle engellersin: `UPDATE istasyon SET dolu = dolu + 1 WHERE id = ? AND dolu < yuva` — iki AGV aynı anda gelse bile yuvayı **tek** robot kapar, `rowcount = 0` dönen "dolu, başka istasyon dene" der. İdempotency de kritik: kablosuz ağ komutu düşürüp AGV "yuva rezerve et"i iki kez gönderirse, `idem_key UNIQUE` sayesinde robot iki yuva işgal etmez. Görev kaydı + yuva düşme **tek transaction**'da olmalı ki ortada hata olursa yuva serbest kalsın (yoksa hiç gelmeyen robota yuva asılı kalır — deadlock/starvation). Çok yoğun çekişmede (aynı koridora onlarca robot) ya atomik `UPDATE`'te kal (kilit kısa, en hızlısı), ya `SELECT ... FOR UPDATE` ile satırı kilitle; `SERIALIZABLE` kullanırsan serialization failure'ı yakalayıp **yeniden dene**. Yüksek istek hacminde (binlerce AGV) `AsyncSession` ile tek worker, bir tahsis DB yanıtını beklerken başka robotların taleplerini işler.
+</Callout>
 
 ## 📝 Özet
 - **Oversell'i** atomik `UPDATE ... SET satilan = satilan + 1 WHERE satilan < kapasite` ile engelle (read-modify-write yarışını çöz)

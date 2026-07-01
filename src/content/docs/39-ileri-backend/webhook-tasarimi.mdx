@@ -29,6 +29,14 @@ Webhook, "sen sorma, ben olay olunca sana haber veririm" modelidir (polling'in t
 
 **4) Replay önleme:** İmza geçerli olsa bile saldırgan eski bir isteği yakalayıp *tekrar* gönderebilir. İmzaya bir **zaman damgası** dahil et ve "şu kadar saniyeden eski istekleri reddet" (örn. 5 dakika). İsteğe bağlı olarak `id`'leri kısa süre saklayıp nonce (tek-kullanımlık) kontrolü ekle.
 
+**HMAC neden "sadece o servisten gelir"i ispatlar?** HMAC, gövde + *paylaşılan gizli anahtar*'ı birlikte özetler. Anahtarı yalnızca gönderen ve sen bilirsin. Saldırgan gövdeyi değiştirir ama doğru imzayı üretemez (anahtarı bilmiyor); anahtarsız hesapladığı her imza tutmaz. Kritik incelik: bu bir *şifreleme* değil, *kimlik+bütünlük* kanıtıdır — gövde açıkça okunur, ama kurcalanamaz ve taklit edilemez.
+
+**`compare_digest` neden normal `==`'den farklı?** Sıradan string karşılığı, ilk *farklı* karakterde durur — yani doğru tahmin ne kadar uzun eşleşirse karşılaştırma o kadar *uzun* sürer. Saldırgan bu mikrosaniyelik zaman farkını ölçerek imzayı karakter karakter tahmin edebilir (**timing attack**). `hmac.compare_digest` her zaman *sabit süre* çalışır (tüm karakterleri karşılaştırır), bu sızıntıyı kapatır. Güvenlik-kritik karşılaştırmalarda kural budur.
+
+**Neden replay ayrı bir savunma?** İmza + idempotency yetmez düşünülebilir ama açık kalır: geçerli imzalı bir isteği ele geçiren saldırgan, idempotency penceresinden *sonra* (id kaydı silinince) onu tekrar oynatabilir. Zaman damgası penceresi bu kapıyı kapatır: imza artık "gövde + zaman"ı kapsar, 5 dakikadan eski hiçbir istek — geçerli imzalı bile olsa — kabul edilmez. Kenar durum: gönderen ve alıcının saatleri kaymış (clock skew) olabilir; pencereyi makul tut (çok dar → meşru istek reddedilir, çok geniş → replay penceresi büyür).
+
+**2xx'i ne zaman dönmeli?** İşi *güvenle kaydettikten sonra*. Ama "güvenle kaydetmek" tüm ağır işi bitirmek zorunda değil: doğru desen, olayı dayanıklı bir kuyruğa yazıp hemen 2xx dönmektir. Ağır işi senkron yaparsan gönderen timeout'a düşer, seni başarısız sanıp *tekrar* yollar (gereksiz retry). Hızlı 2xx + arka planda işleme, hem gönderenin timeout'unu hem çift teslimatı azaltır.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Webhook alıcısı bir web sunucusu ister; **tarayıcıda çalışmaz**. FastAPI iskeleti (statik):
@@ -112,6 +120,10 @@ print("Sahte imza :", dogrula(govde, "0000sahte"))`} />
   hintOnFail={`fark = simdi - istek_zamani\ngecerli = 0 <= fark <= tolerans`}
   solution={`simdi = 1000\nistek_zamani = 970\ntolerans = 60\nfark = simdi - istek_zamani\ngecerli = 0 <= fark <= tolerans`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robota veya otomasyon hücresine ağ üstünden **komut yollarken** webhook güvenliğinin dört kuralı doğrudan can güvenliğine dönüşür. **HMAC imzası**, "gripper'ı aç" veya "acil-durdur'u kaldır" gibi bir komutun gerçekten yetkili kontrolcüden geldiğini ispatlar — imzasız bir hat, ağa sızan herkesin sahte hareket komutu enjekte etmesine izin verir (aktüatör güvenliği ihlali). **Replay önleme** burada özellikle kritiktir: saldırgan meşru bir "kapağı aç" komutunu kaydedip *sonradan tekrar oynatırsa* mekanizma yanlış anda hareket eder; zaman damgası + nonce ile eski komut reddedilir. **Idempotency** ise göreli/tekrarlı komutların çift-uygulanmasını önler — ağ paket kaybı yüzünden tekrar gelen "10 derece dön" komutu ikinci kez uygulanmamalı (her komuta sıra numarası). **`compare_digest`'in zaman-sabit karşılaştırması** gömülü tarafta da geçerlidir: düşük güçlü bir mikrodenetleyicide bile imza doğrulaması timing sızıntısı vermemeli. Kısası, bir SCADA/robot kontrol kanalı tasarlarken bu ders aynen uygulanır: imzala, tazeliği doğrula, tekrarı ele.
+</Callout>
 
 ## 📝 Özet
 - **Webhook:** olay olunca dış servisin senin URL'ine POST atması (polling'in tersi)

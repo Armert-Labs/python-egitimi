@@ -33,6 +33,14 @@ Mikroservislerde en zor soruyu çözmeyi öğreneceksin: **birden çok servise y
 
 **Önemli:** Saga **atomik değil, eninde sonunda tutarlıdır** (eventual consistency). Telafiler de idempotent olmalı (iki kez çalışsa zarar vermesin).
 
+**Telafi neden `ROLLBACK` değil?** Tek veritabanında `ROLLBACK` sihirlidir: henüz *commit edilmemiş* değişiklikleri yok sayar, sanki hiç olmamış gibi. Ama saga adımları *ayrı servislerde ve zaten commit edilmiştir* — para gerçekten çekildi, stok gerçekten düştü. Bunları "yok saymak" mümkün değil; ancak **yeni bir işlemle geri almak** mümkün: iade et, serbest bırak. Yani telafi bir "geri sarma" değil, *ileriye doğru bir düzeltme*dir. Bu ayrım sagayı anlamanın anahtarıdır.
+
+**Her telafi mükemmel geri alamaz — semantik telafi:** Bazı eylemler harfiyen geri alınamaz. Çekilen para iade edilir ama müşteri faiz/komisyon görmüş olabilir; gönderilen e-posta geri alınamaz (ancak "iptal" e-postası atılabilir). Bu yüzden geri-alınamaz eylemleri (e-posta, fiziksel sevkiyat) saga'nın **en sonuna** koyarsın — onlardan önce her şey doğrulanmış olur, patlama olasılığı en aza iner.
+
+**Neden telafiler ters sırada?** Çünkü adımlar arasında bağımlılık olabilir: kargo, ödeme onayına; ödeme, stok rezervasyonuna dayanır. Geri alırken bağımlıyı önce çözmek gerekir — LIFO (son giren ilk çıkar), tıpkı bir yığını (stack) boşaltmak gibi. Ödemeyi iade etmeden stoğu geri koyarsan tutarsız bir ara durum oluşabilir.
+
+**Idempotency saga'da neden çift kritik?** Saga adımları ve telafileri **retry** ile birlikte çalışır (önceki dersler). Bir telafi çağrısı ağ hatası yüzünden iki kez gidebilir; "iade et" iki kez çalışırsa müşteriye iki kez para iade edersin. Bu yüzden hem ileri adımlar hem telafiler idempotency key ile korunmalı.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Orchestration tarzı saga koordinatörü (statik, kavramsal):
@@ -113,6 +121,10 @@ print("Sonuc:", saga_calistir("kargo_olustur"))`} />
   hintOnFail={`telafi_sirasi = list(reversed(tamamlanan_telafiler))`}
   solution={`tamamlanan_telafiler = ["stok_iade", "odeme_iade"]\ntelafi_sirasi = list(reversed(tamamlanan_telafiler))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Saga deseni, çok adımlı bir **robotik montaj sekansının** tam kalbidir çünkü fiziksel dünyada `ROLLBACK` yoktur — yerleştirilmiş bir parça, sürülmüş bir vida, uygulanmış bir tutkal "yok sayılamaz", ancak *aktif bir ters eylemle* geri alınır. Bir montaj hücresini düşün: *parçayı kavra ve yerleştir → tutkal uygula → vidayı sık → kalite kamerası doğrula*. Vida sıkma adımı tork hatası verirse, o ana kadar yapılanları **ters sırada telafi** edersin: vidayı geri sök, tutkalı temizle, parçayı kavrayıp ret kutusuna bırak. Tıpkı derste anlatıldığı gibi, **geri alınamaz eylemler sona konur**: tutkal kürlendiyse veya lazer kaynağı yapıldıysa geri dönüş yoktur, o yüzden bu eylemler ancak tüm doğrulamalar geçtikten *sonra*, sekansın en sonunda tetiklenir. Telafilerin **idempotent** olması da kritiktir: bir "vidayı sök" komutu tekrar giderse robot boşa dönüp mekanizmayı zorlamamalı. 2PC'nin "koordinatör çökerse herkes kilitli kalır" sorununun donanım karşılığı da nettir — bir istasyon diğerlerini beklerken tüm hattı durdurmak yerine, her istasyonu yerel-atomik + telafili tasarlamak hattı akışkan tutar.
+</Callout>
 
 ## 📝 Özet
 - **Sorun:** birden çok servise yayılan işte klasik tek-DB transaction (atomiklik) yoktur

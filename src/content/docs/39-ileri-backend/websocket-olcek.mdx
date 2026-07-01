@@ -32,6 +32,12 @@ Gerçek zamanlı veri için üç yaygın teknik vardır:
 - **SSE (Server-Sent Events):** Tek yönlü canlı akış — sunucu istemciye sürekli mesaj yollar, istemci yollayamaz. Bildirim/canlı feed için yeterli ve HTTP üstünde çalışır.
 - **WebSocket:** İki yönlü, açık kalan bağlantı. Sohbet, oyun, ortak düzenleme gibi *çift yönlü* canlılık gerektiğinde gerekir.
 
+**Pub/sub neden şart, "worker'lar birbirine doğrudan bağlansın" neden olmaz?** N worker'ı ikişer ikişer bağlarsan N² bağlantı ve bir worker eklendiğinde herkesi yeniden yapılandırma gerekir — ölçeklenmez. Pub/sub bir *aracı* (broker) koyar: her worker yalnızca broker'a bağlanır (N bağlantı), mesajı kanala yayınlar, ilgilenen herkes duyar. Worker eklemek/çıkarmak diğerlerini etkilemez. Bu, "herkesle konuşma, ortak panoya yaz" mimarisidir ve dağıtık gerçek-zaman sistemlerinin belkemiğidir.
+
+**SSE / WebSocket / polling — doğru seçim neye bağlı?** Yön ihtiyacına: veri *yalnızca sunucudan istemciye* akıyorsa (bildirim, canlı gösterge, log akışı) **SSE** daha basittir, düz HTTP üstünde çalışır, otomatik yeniden bağlanma verir ve proxy dostudur. *Çift yönlü* düşük gecikme gerekiyorsa (sohbet, teleop, ortak düzenleme) **WebSocket** gerekir. Polling ise yalnızca çok seyrek güncelleme veya eski altyapı zorunluluğunda mantıklıdır — aksi halde hem gecikme hem boş istek israfı yüksektir. Fazla mühendislik tuzağı: tek yönlü bir feed için gereksiz yere WebSocket kurup bağlantı yönetimi yükünü boşuna üstlenmek.
+
+**Sticky session neden WebSocket'e özgü bir zorunluluk?** REST'te her istek bağımsızdır — load balancer'ın isteği hangi worker'a yolladığı önemsizdir. WebSocket ise *durum tutar*: bağlantı belirli bir worker'ın belleğindeki bir soket nesnesidir. Load balancer aynı kullanıcının sonraki paketlerini başka worker'a yollarsa, o worker bu soketi *tanımaz* ve bağlantı kopar. Bu yüzden WebSocket trafiğinde oturum yapışkanlığı (ip_hash vb.) şarttır. Kenar durum: her açık bağlantı bellek tutar; kopan (ama temizlenmeyen) bağlantılar zamanla worker'ı şişirir — "ölü bağlantı" tespiti (ping/pong heartbeat) gerekir.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Gerçek WebSocket sunucusu ve Redis tarayıcıda **çalışmaz**; iskeleti görmen yeterli. Tek worker'da connection manager:
@@ -127,6 +133,10 @@ for kayit in yayinla("oda1", "Merhaba oda1!"):
   hintOnFail={`alicilar = odalar.get(hedef, [])`}
   solution={`odalar = {"genel": ["ayse", "veli"], "spor": ["can"]}\nhedef = "genel"\nalicilar = odalar.get(hedef, [])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **robot filosu (fleet)** ile bulut arasındaki gerçek-zamanlı katman tam bu mimaridir. Her robot/İHA/AGV, backend'e kalıcı bir WebSocket ile bağlanır ve bir worker onun soketini bir **connection manager**'da tutar. Filo binlerce cihaza ulaşınca tek worker yetmez; birden çok worker/makine gerekir ve bir operatör panosundan gönderilen "hepsi eve dön" **broadcast** komutunun *her* worker'a bağlı robotlara ulaşması için **pub/sub köprüsü** şarttır — aynı ROS'un topic/broker mimarisi gibi. Yön seçimi de kritik bir tasarım kararıdır: robottan yer istasyonuna *tek yönlü* akan yüksek-hızlı telemetri (IMU, konum, batarya) için **SSE benzeri** basit bir akış yeterken, operatörün robotu sürdüğü **teleop** için WebSocket'in çift yönlü açık kanalı gerekir. **Sticky session** burada bağlantı kararlılığı demektir: bir robotun paketleri her seferinde farklı worker'a düşerse teleop bağlantısı sürekli kopar — kabul edilemez. Ve en önemlisi **heartbeat/ölü bağlantı tespiti**: telsiz gölgesinde kopan ama "hâlâ açık" görünen bir soket, operatöre robotun canlı olduğunu yanlış gösterir; ping/pong ile ölü bağlantıyı hızla saptayıp robotu **güvenli duruşa** almak bir emniyet gereğidir.
+</Callout>
 
 ## 📝 Özet
 - **Connection manager:** her worker'ın açık bağlantılarını (oda → bağlantılar) tuttuğu defter

@@ -26,6 +26,12 @@ DRF'i bir katman yığını olarak düşün:
 - **Permission** (izin) sınıfı: İsteğin yapılıp yapılamayacağına karar verir (`IsAuthenticated`, `IsAuthenticatedOrReadOnly` veya kendi yazdığın sınıf).
 - **Throttling** (kısıtlama): Bir kullanıcının/IP'nin belli sürede kaç istek atabileceğini sınırlar (kötüye kullanım ve DoS'a karşı).
 
+**Soyutlama merdivenini doğru çıkmak:** DRF'in `APIView → GenericView → ViewSet` üçlüsü aslında bir **kod-vs-kontrol** dengesidir. Aşağı inersen (`APIView`) her HTTP metodunu elle yazarsın: çok kod ama tam kontrol, alışılmadık uçlar için ideal. Yukarı çıkarsan (`ViewSet` + router) neredeyse hiç kod yazmadan tam CRUD alırsın: az kod ama çerçevenin varsayımlarına uymak zorundasın. Sık yapılan hata, **yanlış basamağı** seçmektir: standart bir CRUD'u `APIView` ile elle yazmak boşa emek, alışılmadık tek bir uç için koca bir `ModelViewSet` kurmaksa gereksiz karmaşıklıktır. Önce "bu ne kadar standart?" diye sor, sonra basamağı seç.
+
+**Katmanların sırası bir güvenlik zinciridir:** Bir istek geldiğinde DRF sabit bir sırayla süzer — **authentication** (sen kimsin?) → **throttling** (çok mu hızlısın?) → **permission** (bunu yapabilir misin?) → **serializer** (veri geçerli mi?). Bu sıra tesadüf değil: kimliği bilinmeyen veya sınırı aşan bir isteği, pahalı doğrulama/veritabanı işine hiç sokmadan erkenden reddedersin. Bu yüzden "kim erişebilir" sorusunun yeri **view katmanındaki permission**'dır, serializer değil — serializer o zincirde çok geç gelir ve yalnızca *veriyle* ilgilenir, *kimlikle* değil.
+
+**ModelSerializer'ın gizli tehlikesi:** `ModelSerializer` alanları modelden *otomatik* ürettiği için pratiktir; ama `fields = "__all__"` yazarsan modele **sonradan** eklediğin her alan (bir parola hash'i, iç bir bayrak) sessizce API'ye sızar. Otomatik üretimin kolaylığı, alan listesini açıkça yazma disiplinini gevşetmemeli.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — Django + DRF ortamı ister.
@@ -105,6 +111,8 @@ REST_FRAMEWORK = {
 4. **Permission ekle:** `permission_classes = [...]` → kim ne yapabilir? Okuma herkese, yazma giriş yapana gibi.
 5. **Throttle ekle:** `throttle_classes = [...]` + `settings.py`'de oran → istek seli engellenir.
 
+**Throttling'in iç mekaniği:** Aşağıdaki hücre "sabit pencere" (fixed window) throttling'i canlandırır: her kullanıcı için bir sayaç ve pencere başlangıcı tutulur; pencere dolunca sayaç sıfırlanır. Dikkat edilecek kenar durum, `throttle_classes` yazıp `settings.py`'de `DEFAULT_THROTTLE_RATES` **oranını tanımlamamaktır** — sınıf ile oran birlikte var olmalı, biri eksikse ya hata alırsın ya da kısıtlama sessizce hiç uygulanmaz. Ayrıca sabit pencerenin bilinen zayıflığı: pencere sınırında (örn. saniyenin son ve ilk anında) kısa süreli iki kat yük geçebilir; üretimde bu yüzden bazen "kayan pencere" (sliding window) tercih edilir, ama fikir aynıdır — belli sürede belli sayı.
+
 Tarayıcıda DRF yok, ama throttling'in **iç fikrini** (sabit pencerede istek sayma) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# DRF throttling: belli surede izinli istek sayisini sinirla (sabit pencere)
@@ -152,6 +160,10 @@ assert izin_var("misafir", "oku") is False`}
   hintOnFail={`if rol == "admin": return True; if rol == "okuyucu": return eylem == "oku"; return False`}
   solution={`def izin_var(rol, eylem):\n    if rol == "admin":\n        return True\n    if rol == "okuyucu":\n        return eylem == "oku"\n    return False\n\nprint(izin_var("admin", "sil"))\nprint(izin_var("okuyucu", "oku"))\nprint(izin_var("okuyucu", "sil"))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun telemetri/komut API'sini DRF ile kurduğunu düşün. **Throttling** burada doğrudan bir donanım koruması olur: bir izleme istemcisi, robotun sensör uçlarını saniyede yüzlerce kez pollarsa hem sunucuyu hem de arkadaki **seri/CAN veri yolunu** boğar — throttle, "bu istemci saatte en fazla şu kadar" diyerek veri yolunu ve gerçek-zaman kontrol trafiğini korur (tıpkı bir mikrodenetleyicide okuma frekansını sınırlamak gibi). **Permission**, motor komut uçlarında hayati bir kapıdır: `IsAuthenticatedOrReadOnly` ile herkes telemetriyi *okuyabilir* ama yalnızca yetkili operatör `/motor/hiz` uçuna *yazabilir* — yetkisiz birinin robotu hareket ettirmesini nesne düzeyinde engellersin. **Serializer** ise bir IMU paketini (quaternion, ivme, jiroskop) temiz JSON'a çevirirken, kalibrasyon sabitleri gibi iç alanları dışarıda bırakır. Katmanların sırası (kimlik → throttle → izin → serialize) da anlamlıdır: yetkisiz veya sel hâlindeki bir komutu, pahalı donanım eylemine dönüşmeden **kapıda** durdurursun. DRF kodu tarayıcıda değil, sunucuda (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Serializer:** elle alan tanımı + tam kontrol; **ModelSerializer:** alanları modelden üretir, az kod ama `fields`'i açıkça yaz

@@ -41,6 +41,8 @@ Anahtar kavramlar:
 - **Out-of-core** (bellek dışı): DuckDB gibi araçlar, RAM'e sığmayan veriyi parça parça diskten okuyup işleyebilir.
 - **Dağıtık işleme** (distributed): PySpark işi birden çok makineye böler; veri tek makineye sığmadığında devreye girer. Ama küme kurmak, ayarlamak ve hata ayıklamak ek yük getirir.
 
+**"RAM'e sığar mı?" sorusundaki sinsi çarpan.** pandas bir CSV'yi yüklerken, dosya boyutunun **2–5 katı** RAM tüketebilir — çünkü metinden tipe çevirir, indeks kurar, ara kopyalar oluşturur (`df.merge`, `df.groupby` geçici olarak veriyi ikiye katlayabilir). Yani "8 GB dosya, 16 GB RAM'im var, sığar" demek çoğu zaman yanılgıdır; işlem ortasında `MemoryError` alırsın. Kaba kural: pandas için elindeki RAM'in dosya boyutunun **en az 3 katı** olmasını iste. Out-of-core araçlar (DuckDB) bu çarpandan kurtarır: veriyi tümden yüklemez, sorguyu parça parça diskten akıtır — o yüzden 16 GB RAM'li bir laptopta 200 GB'lık Parquet'i rahatça sorgular. Dağıtık işlemenin gizli maliyeti ise **ağ ve koordinasyon**: bir kümede veri makineler arası taşındığı için, küçük veride Spark tek bir laptop'taki pandas'tan **daha yavaş** olabilir — kurulum ve shuffle yükü işin kendisini geçer.
+
 ### Karar kuralı (basitten karmaşığa)
 
 1. **pandas ile başla.** Veri birkaç GB'ın altındaysa ve RAM'e sığıyorsa, başka bir şeye gerek yok.
@@ -157,6 +159,10 @@ print(arac_sec(veri_gb=5000, ram_gb=64, makine_sayisi=50))  # PySpark`} />
   hintOnFail={`if veri_gb <= ram_gb:\n    return "pandas"\nif makineler == 1:\n    return "DuckDB"\nif veri_gb < 1000:\n    return "Dask"\nreturn "PySpark"`}
   solution={`def oneri(veri_gb, ram_gb, makineler):\n    if veri_gb <= ram_gb:\n        return "pandas"\n    if makineler == 1:\n        return "DuckDB"\n    if veri_gb < 1000:\n        return "Dask"\n    return "PySpark"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot test mühendisisin ve elinde farklı boyutlarda telemetri var. **Tek bir test koşusu** (bir robotun 10 dakikalık, birkaç yüz MB'lık log'u) → pandas'la aç, filtrele, çiz; RAM'e rahat sığar, en hızlı yol budur. **Bir aylık dayanıklılık testi** (tek iş istasyonunda biriken, RAM'i aşan onlarca GB Parquet) → **DuckDB** ile SQL yazıp diske taşarak (out-of-core) sorgula; ayrı bir küme kurmana gerek yok. **Tüm filonun yıllarca telemetrisi** (TB'larca, tek makineye asla sığmaz) → ancak o zaman **PySpark** ve bir küme. En sık görülen mühendis hatası, tek bir sensör koşusunu incelemek için Spark kümesi kurmaya kalkmaktır — modern bir laptop + DuckDB "büyük" sandığın işin çoğunu saniyeler içinde bitirir. Aracı **veriye göre** seç, modaya göre değil; en küçüğüyle başla, gerçekten tıkanınca bir üst basamağa çık.
+</Callout>
 
 ## 📝 Özet
 - Soru hep şu: **veri RAM'e sığıyor mu?**

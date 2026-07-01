@@ -24,6 +24,12 @@ Django'nun en güçlü üç parçasını öğreneceksin: **ORM** (Python ile ver
 - **Admin paneli:** Django'nun hazır getirdiği yönetim arayüzü. Modelini kaydettiğinde tarayıcıdan veri ekleyip silebileceğin bir panel otomatik oluşur. Tek bir SQL satırı yazmadan içerik yönetirsin.
 - **DRF** (Django REST Framework): Django üstüne kurulan, **REST API** (programların JSON ile konuştuğu uç noktalar) yazmayı kolaylaştıran ek kütüphane. Mobil uygulama veya başka bir servis verini JSON olarak çeksin diye kullanılır.
 
+**ORM'in gerçekte ne yaptığı:** `Yazi.objects.filter(yayinda=True)` yazdığında hiçbir SQL *hemen* çalışmaz — ORM bir **QuerySet** nesnesi kurar (bir tür "sorgu tarifi"). SQL ancak sonucu gerçekten kullandığında (döngü, `list()`, indeksleme) üretilip veritabanına gönderilir. ORM'in en büyük gizli faydası ise **parametreli sorgu**: kullanıcı girdisini asla doğrudan SQL metnine yapıştırmaz, ayrı bir parametre olarak geçirir → SQL injection'a karşı yerleşik koruma. Yani ORM sadece "SQL yazmaktan kurtarmaz", aynı zamanda seni tüm bir güvenlik açığı sınıfından korur.
+
+**Admin panelinin sınırı:** Admin, *iç ekip* için hızlı bir veri yönetim aracıdır — son kullanıcıya açılan bir arayüz değildir. Modeli `register` etmek paneli açar, ama kimin neyi görebileceği yetki (permission) sistemine bağlıdır. "Admin hazır geldi, arayüzü çözdüm" yanılgısına düşme: müşteriye giden yüz hâlâ senin tasarladığın view/template'tir.
+
+**Serializer nerede durur?** DRF'de serializer, modelin `__str__`'inden farklı olarak veriyi **iki yönlü** çevirir: giden veriyi JSON'a serileştirir *ve* gelen JSON'u doğrulayıp modele çevirir (deserialize). `fields` listesi bu iki yönün de kapısıdır — oraya koyduğun her alan hem dışarı sızabilir hem dışarıdan yazılabilir. Bu yüzden alan seçimi bir güvenlik kararıdır, kozmetik değil.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — gerçek bir veritabanı ve Django ortamı ister.
@@ -98,6 +104,8 @@ Admin paneli için `python manage.py createsuperuser` ile yönetici hesabı aç,
 4. **Serializer:** DRF'de model verisini JSON'a (ve geri) çeviren tanım. Hangi alanların görüneceğini sen seçersin.
 5. **API view:** `ModelViewSet` → liste, ekle, güncelle, sil işlemlerinin tümünü tek sınıfla, JSON olarak sunar.
 
+**Kenar durumlar:** `.get()` ile `.filter()` farkını kavramak kritik — `.get()` **tam bir** sonuç ister ve bulamazsa (`DoesNotExist`) ya da birden fazla bulursa (`MultipleObjectsReturned`) *istisna fırlatır*; oysa `.filter()` her zaman bir QuerySet döner (boş bile olsa hata vermez). "Tek kayıt bekliyorum" kesinse `.get()`, "sıfır veya çok olabilir" ise `.filter()` kullan. Aşağıdaki hücre, `filter` + `serialize` zincirini çıplak Python'la gösterir: önce ilgili satırları süz, sonra her satırdan yalnızca **güvenli** alanları JSON'a çevir. Gerçek DRF'de bu tam olarak `queryset` + `serializer_class` ikilisinin yaptığı iştir.
+
 Tarayıcıda gerçek veritabanı yok, ama ORM'in `filter` mantığını ve bir serializer'ın (nesneyi JSON'a çevirme) **iç fikrini** saf Python'la canlandırabiliriz:
 
 <PyCell code={`import json
@@ -147,6 +155,10 @@ assert "parola" not in serialize({"id": 2, "baslik": "Y", "parola": "p"})`}
   hintOnFail={`return {"id": kayit["id"], "baslik": kayit["baslik"]}`}
   solution={`def serialize(kayit):\n    return {"id": kayit["id"], "baslik": kayit["baslik"]}\n\nkayit = {"id": 5, "baslik": "Merhaba", "parola": "gizli123"}\nprint(serialize(kayit))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun bakım/kalibrasyon sistemini Django ile kurduğunu düşün. **ORM**, her sensör için kalibrasyon kayıtlarını tutar: `Sensor` modeli (tip, seri no, `offset`, `kazanc`/gain, `son_kalibrasyon_tarihi`). `Sensor.objects.filter(tip="IMU")` yazdığında ORM bunu güvenli, parametreli bir SQL sorgusuna çevirir — sen SQL öğrenmeden IMU'ların hepsini çekersin. **Admin paneli** burada saha teknisyeni için paha biçilmezdir: kod yazmadan, tarayıcıdan bir sensörün offset değerini düzeltip kaydeder (tek satır `admin.site.register(Sensor)` ile açılır). **Serializer** ise kritik bir güvenlik rolü oynar: sensörün ham kalibrasyon katsayıları (üretici sırrı olabilir) veya iç seri numarası, izleme uygulamasına giden JSON'a **sızmamalıdır** — `fields` listesine yalnızca `id`, `tip`, `son_okuma` gibi dışarı çıkması güvenli alanları koyarsın. Hücredeki `serialize` fonksiyonu, `parola` yerine `gizli_kalibrasyon` katsayısını dışarıda bırakmanın aynısıdır. Gerçek veritabanı ve cihaz erişimi tarayıcıda değil, sunucuda (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **ORM:** Python ↔ veritabanı tercümanı; SQL yazmadan `.all()`, `.filter()`, `.get()`

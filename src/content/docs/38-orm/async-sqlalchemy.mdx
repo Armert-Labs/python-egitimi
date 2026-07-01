@@ -24,6 +24,12 @@ FastAPI gibi async-first bir backend'in veri katmanını öğreneceksin: **async
 - **Önemli kural:** async'te **lazy loading yoktur** (await edilemez). İlişkileri **önceden** `selectinload` ile yükle, yoksa hata alırsın.
 - Async, **CPU-bound** işi hızlandırmaz; faydası **I/O-bound** (veritabanı/ağ bekleme) yükte aynı worker'la daha çok eşzamanlı istek işleyebilmektir.
 
+**Async neden CPU'yu hızlandırmaz — event loop sezgisi.** Async, tek bir thread'de bir **event loop** (olay döngüsü) çalıştırır. `await session.execute(...)` dediğinde şu olur: sorgu veritabanına gönderilir ve fonksiyon kendini **askıya alıp** kontrolü loop'a geri verir; loop bu "bekleme" süresinde **başka** bir isteğin işini yapar; veritabanı yanıtı gelince ilk fonksiyon kaldığı yerden devam eder. Yani async, "beklerken boşta durmayı" ortadan kaldırır — ama gerçek **hesaplama** (matris çarpımı, döngü) yapılırken loop **bloklanır**, çünkü o sırada `await` yoktur ve kontrol geri verilmez. Bu yüzden async I/O-bound (bekleme ağırlıklı) yükte parlar, CPU-bound (hesap ağırlıklı) yükte hiçbir şey kazandırmaz; hatta CPU-ağır işi async handler içinde yaparsan **tüm** istekleri bloklarsın.
+
+**"Renkli fonksiyon" kuralı — zincirin tamamı async olmalı.** `async def` bir fonksiyon ancak başka `async` fonksiyonları `await` edebilir. Zincire tek bir **senkron/bloklayan** çağrı sıkışırsa (senkron sürücü, `time.sleep`, `requests.get`, ağır CPU) o çağrı loop'u **tıkar** ve o an bekleyen tüm istekler donar. Bu yüzden `postgresql+asyncpg` (async sürücü) şart; `psycopg2` gibi senkron sürücüyü async engine'e koyamazsın. Bir `await`'i unutmak da sinsi bir hatadır: sorgu **hiç başlamaz**, elinde çalıştırılmamış bir coroutine kalır.
+
+**En kritik edge case — async'te lazy loading yok.** İlişkiye erişim (`k.siparisler`) senkron ORM'de sessizce bir sorgu tetikler; ama async'te bu sorgu `await` edilemez (öznitelik erişimi `await` alamaz), bu yüzden ya hata alırsın ya boş sonuç. Çözüm: ilişkiyi sorguda **önceden** `selectinload`/`joinedload` ile yükle. Bu, async'e geçerken senkron kod tabanının en çok patladığı yerdir.
+
 ## 📄 Örnek — async engine + FastAPI (statik kod)
 Async kod tarayıcıda canlı çalıştırılamaz; gerçek iskelet şudur:
 
@@ -77,6 +83,8 @@ uv pip install "sqlalchemy[asyncio]" asyncpg fastapi uvicorn
 4. **Sorguları await et:** `await session.execute(...)`, `await session.commit()`.
 5. **İlişkileri önceden yükle:** `selectinload`/`joinedload` — async'te lazy loading çalışmaz.
 
+**`expire_on_commit=False` neden async'te neredeyse zorunlu?** Varsayılan davranışta commit sonrası nesnenin öznitelikleri "expired" olur ve bir sonraki erişimde yeniden yüklenir — ama bu yeniden yükleme bir **sorgu** demektir ve async'te onu `await` edemezsin (öznitelik erişiminde). Bu yüzden async session'larda `expire_on_commit=False` verip commit sonrası nesneyi güvenle döndürürsün. Aynı sebeple **bir `AsyncSession` aynı anda birden çok coroutine tarafından paylaşılamaz**: session tek bir DBAPI bağlantısına bağlıdır ve eşzamanlı iki `await` onu bozar (`InterfaceError`). İstek başına bir session (FastAPI dependency) bunu garantiler.
+
 Aşağıda async'in **neden** throughput artırdığını saf-Python aritmetiğiyle görelim (gerçek async değil, sezgi): bir istek 10 ms CPU + 90 ms veritabanı bekleme ise, async tek worker'la beklemeleri **örtüştürür**:
 
 <PyCell code={`cpu_ms = 10        # her istegin gercek CPU isi
@@ -114,6 +122,10 @@ print(f"Kazanc  : ~{async_saniyede / senkron_saniyede:.0f}x (I/O-bound oldugu ic
   hintOnFail={`senkron = 1000 / (cpu_ms + bekleme_ms)\nasync_ = 1000 / cpu_ms\nreturn (senkron, async_)`}
   solution={`def throughput(cpu_ms, bekleme_ms):\n    senkron = 1000 / (cpu_ms + bekleme_ms)\n    async_ = 1000 / cpu_ms\n    return (senkron, async_)\n\nsonuc = throughput(10, 90)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir telemetri ağ geçidi (gateway) düşün: 500 robot WebSocket/MQTT ile durum akıtıyor, her istek veritabanına yazıp güncel konfigürasyonu okuyor. Bu **I/O-bound** yükün ta kendisidir — her istek zamanının %90'ını veritabanı/ağ yanıtını **beklemekle** geçirir, CPU'yu değil. Senkron bir worker her robotun sorgusunda dikilip beklerse 500 robota yetişmek için 500 thread gerekir (bellek/context-switch maliyeti patlar). Async ile tek worker, biri veritabanı yanıtını beklerken diğer robotların isteğini işleyerek yüzlerce eşzamanlı bağlantıya yetişir — garson-mutfak benzetmesinin fiziksel karşılığı. İki tuzak burada da ölümcül: **(1)** ham sensör verisini FFT/filtreleme gibi CPU-ağır işlemek istersen bunu async handler içinde yapma — event loop bloklanır ve **tüm** robotlar donar; o işi `run_in_executor` ile ayrı worker'a taşı. **(2)** Robotun ilişkili verisini (`robot.sensor_listesi`) handler içinde lazy okumaya çalışma; async'te lazy loading yok, `selectinload` ile önceden yükle. Kısacası: veri **bekleme** işiyse async kazandırır, veri **işleme** işiyse ayrı process'e taşı.
+</Callout>
 
 ## 📝 Özet
 - **asyncpg** + `create_async_engine` + `AsyncSession` = FastAPI'nin async veri katmanı

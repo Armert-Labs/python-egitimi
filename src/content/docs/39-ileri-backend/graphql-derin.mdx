@@ -31,6 +31,12 @@ GraphQL şeması üç tür işlem sunar: **query** (oku), **mutation** (değişt
 
 **Introspection riski:** GraphQL şeması kendini tarif edebilir (introspection). Geliştirmede harikadır ama production'da tüm tip/alan adlarını saldırgana sunabilir; genelde production'da kapatılır veya kısıtlanır.
 
+**DataLoader nasıl "aynı tick içinde" toplar?** Sihir, asenkron olay döngüsünde (event loop) yatar. `load(id)` çağrısı hemen sorgu atmaz; id'yi bir tampona koyar ve bir *promise/future* döndürür. Event loop o anki senkron işleri bitirip bir sonraki tick'e geçmeden önce, DataLoader biriken tüm id'leri alıp **tek toplu sorgu** atar ve her future'ı çözer. Yani "aynı tick" = "kod nefes almadan önce biriken her şey". Bu yüzden DataLoader'ı *istek başına* (per-request) oluşturursun; global paylaşırsan farklı kullanıcıların verisi karışır ve önbellek kirlenir.
+
+**N+1 neden "gizli" bir hata?** Çünkü kod tamamen doğru görünür: her alanın resolver'ı sadece "kendi verisini" çeker. Sorun tek tek değil, *toplamdadır* — 100 elemanlı liste sessizce 101 sorguya dönüşür. Küçük veriyle testte fark edilmez, production'da liste büyüyünce sayfa aniden donar. Teşhis yolu: sorgu başına DB sorgu sayısını loglamak; sayı liste boyuyla *doğru orantılı* büyüyorsa N+1 vardır.
+
+**Derinlik limiti karmaşıklık limitinden farklıdır.** Derinlik yalnızca iç içe *seviye* sayar (`a{b{c}}` = 3). Ama sığ ama *geniş* bir sorgu da pahalı olabilir: `tumKullanicilar { tumGonderiler { tumYorumlar } }` derinliği düşük ama kombinatoryal olarak devasa iş üretir. Bu yüzden production'da her alana bir *maliyet puanı* atayıp toplam bütçeyi sınırlayan **query complexity** analizi, derinlik limitinden daha güçlüdür — ikisi birlikte kullanılır.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 DataLoader gerçek bir GraphQL sunucusu ister; **tarayıcıda çalışmaz**. İskeleti (Strawberry, statik):
@@ -132,6 +138,10 @@ print("DataLoader db cagrisi:", db_cagri)   # 1`} />
   hintOnFail={`benzersiz_idler = sorted({g["yazar_id"] for g in gonderiler})`}
   solution={`gonderiler = [{"yazar_id": 7}, {"yazar_id": 7}, {"yazar_id": 9}, {"yazar_id": 3}]\nbenzersiz_idler = sorted({g["yazar_id"] for g in gonderiler})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** N+1 probleminin gömülü karşılığı **veriyolu round-trip israfı**dır. Bir Modbus veya I2C sensöründen 20 register'ı *tek tek* okursan (her biri için ayrı "adres yaz + oku" işlemi), 20 ayrı veriyolu turu yaparsın — tıpkı 100 gönderi için 100 sorgu gibi. DataLoader'ın "id'leri biriktir, `WHERE id IN (...)` ile tek sorgu at" fikrinin donanım eşdeğeri **blok/burst okumadır**: Modbus'un "Read Holding Registers" fonksiyonuyla 20 ardışık register'ı *tek* transaction'da çekmek. Round-trip başına gecikme (özellikle kablosuz/uzun hatta) sabit bir maliyet olduğundan, batch'lemek toplam okuma süresini onlarca kat düşürür ve kontrol döngüsünün örnekleme bütçesine sığmasını sağlar. Karmaşıklık/derinlik limiti de karşılık bulur: bir telemetri isteğinin ne kadar register/bant genişliği isteyebileceğini sınırlamak, yavaş bir düğümün tüm veriyolunu tıkamasını (DoS benzeri) önler.
+</Callout>
 
 ## 📝 Özet
 - **N+1:** "liste + her eleman için detay" deseni sorgu sayısını patlatır (1 + N)

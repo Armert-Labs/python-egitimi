@@ -36,6 +36,10 @@ Bunları tek sınıfta birleştirmek kısa vadede kolay, uzun vadede zincir: API
 
 **Modular monolith:** Mikroservise atlamadan önceki akıllı orta yol. Tek deploy edilebilir uygulama, ama içeride net sınırlı **modüller** (her biri kendi router/service/repo'su ile). İhtiyaç olursa bir modül ileride ayrı servise çıkarılabilir.
 
+**DIP'in gerçek sezgisi — "bağımlılığı tersine çevirmek" ne demek?** Naif tasarımda üst seviye (iş mantığı) alt seviyeye (PostgreSQL) doğrudan bağlıdır; ok yukarıdan aşağı gider. DIP bu oku *ters çevirir*: **arayüzü (Protocol) iş mantığı sahiplenir**, veritabanı adapter'ı bu arayüze *uymak zorundadır*. Yani artık DB, iş mantığına hizmet eder — tersi değil. Somut sonuç: iş mantığın "kimin ona uyacağını" belirler, kimseye bağımlı olmaz. Python'da bunu `Protocol` ile **yapısal** (duck typing) sağlarsın; `BellekRepo` ve `SqlRepo` ortak bir taban sınıftan türemese bile, aynı metod imzalarını taşıdıkları için ikisi de geçerli birer adapter olur.
+
+**Neden üç ayrı model gerçekten gerekli?** DTO, domain ve ORM modelini birleştirmek ilk gün en hızlı yoldur — ama üç *farklı hızda değişen* şeyi tek sınıfa bağlamış olursun: API sözleşmesi (istemcilerin gördüğü), iş kuralları (senin mantığın) ve tablo şeması (DB detayı). Biri değişince üçü birden kırılır. Ayrı tutmanın bedeli çeviri kodu yazmaktır; getirisi ise her katmanın kendi hızında, diğerlerini kırmadan evrilebilmesidir. Kenar durum: küçük CRUD'da bu ayrım fazladan yüktür — desenler karmaşıklık *arttıkça* değer kazanır.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -107,6 +111,8 @@ class UnitOfWork:
 5. API'de **DTO** (Pydantic), iş mantığında **domain model**, DB'de **ORM model** kullan; aralarında çevir.
 6. Uygulamayı net sınırlı **modüllere** böl (modular monolith); gerekirse ileride servise çıkar.
 
+Bu adımların hedefi tek bir cümlede: **iş mantığını framework ve altyapıdan koparmak.** Testte bunu ölçebilirsin — service'ini `import fastapi` ve gerçek DB olmadan çalıştırabiliyorsan bağımsızlığı başarmışsın demektir. Unit of Work'ün buradaki rolü ince ama önemli: çok adımlı bir işlemin (siparişi kaydet + stoktan düş + log yaz) *ya hepsi ya hiçbiri* olmasını garantiler; birinde hata olursa hepsi geri alınır (rollback), yani sistem hiçbir zaman yarım/tutarsız bir durumda kalmaz. Kenar durum: repository'yi *sızdıran* bir soyutlama yapmak (ör. metodun SQLAlchemy `Query` nesnesi döndürmesi) DIP'i kağıt üstünde bırakır — arayüz saf, framework'ten bağımsız tipler döndürmeli ki adapter gerçekten değiştirilebilir olsun.
+
 DIP'in kalbini — "service, repo'nun ne olduğunu bilmeden çalışır" — saf Python'la görelim:
 
 <PyCell code={`# Ayni service, iki farkli repo ile calisir (DIP)
@@ -151,6 +157,10 @@ print(musteri_tipi(SahteSqlRepo(), 9)) # yok`} />
   hintOnFail={`m = repo.getir(kid) ile al. m None ise "yok". m["bakiye"] > 1000 ise "vip", degilse "normal".`}
   solution={`def musteri_tipi(repo, kid):\n    m = repo.getir(kid)\n    if m is None:\n        return "yok"\n    return "vip" if m["bakiye"] > 1000 else "normal"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Hexagonal mimarinin "priz ve fiş" fikri, robotikteki **ports & adapters / HAL** tasarımının tam kendisidir. Bir PID kontrolcüsü ya da trajektori planlayıcısı, somut bir motor sürücüsüne değil, soyut bir `MotorPort` arayüzüne bağlanmalıdır: `set_torque(nm)`, `read_position()`. Sonra iki adapter yazarsın — biri gerçek CAN/EtherCAT sürücüsü, diğeri bir **simülatör** (dinamik model). Kontrol algoritman hangisinin takılı olduğunu bilmez; bu yüzden PID kazançlarını, güvenlik limitlerini ve durum makineni **hiç donanım olmadan**, saniyeler içinde koşan bir sim adapter'ıyla test edebilirsin (`UrunServis(BellekRepo())`'nun robotik karşılığı `Kontrolcu(SimMotor())`). Sensörler için de aynı: `IMUPort` arayüzü; gerçek IMU ya da kaydedilmiş veriyi geri oynatan bir adapter. **DIP** burada altın değerindedir çünkü donanım pahalı, yavaş ve kırılgandır — iş mantığını ondan koparmak, hem geliştirme hızını hem güvenliği (yanlış kodu gerçek motorda denememek) kat kat artırır. Aşırıya kaçma uyarısı da geçerli: tek bir servo süren bir oyuncakta bu soyutlamalar tören olur.
+</Callout>
 
 ## 📝 Özet
 - **DIP:** service somut DB'ye değil, soyut bir **arayüze** (Protocol) bağlanır

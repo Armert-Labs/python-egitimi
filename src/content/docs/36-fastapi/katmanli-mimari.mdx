@@ -33,6 +33,10 @@ Ek olarak FastAPI üç önemli mekanizma sunar:
 - **middleware**: her isteğin **öncesinde/sonrasında** çalışan ortak kod (log, süre ölçümü, request ID).
 - **exception handler**: belirli bir hata tipini yakalayıp standart JSON yanıta çeviren tek nokta.
 
+**Bağımlılık yönü — kural neden tek yönlü?** Sağlıklı katmanlı mimaride oklar **hep aynı yöne** bakar: router → service → repository. Bir üst katman alttakini çağırır, ama alt katman *asla* üstü tanımaz (repository, hangi HTTP ucundan çağrıldığını bilmez). Bu tek yönlülük bozulursa (repository bir `HTTPException` fırlatırsa, ya da service `Request` nesnesi görürse) katmanlar birbirine düğümlenir ve ayrı test edilemez hâle gelir. Basit bir sağlama: her katmanın *ne bilmemesi gerektiğini* sor — service HTTP status kodu biliyorsa sınır sızmış demektir.
+
+**Hangi hata nerede JSON'a döner?** İş kuralı ihlalleri (stok yok, bakiye yetersiz) service katmanında **domain exception** olarak fırlatılır — ama HTTP status kodu bilmezler. `exception_handler` bunları sınırda uygun koda (409/422) çevirir. Böylece service saf kalır (test ederken HTTP düşünmezsin) ama istemci yine de tutarlı, standart bir hata gövdesi alır. Bu, "iş dili" ile "HTTP dili"ni ayrı tutmanın pratik yoludur.
+
 Tipik klasör yapısı:
 
 ```text
@@ -130,6 +134,8 @@ Yukarıdaki klasör yapısını kur, `uvicorn app.main:app --reload` ile başlat
 5. `lifespan` açılışta bağlantı kurar, kapanışta temizler — `yield`'in öncesi açılış, sonrası kapanış.
 6. `middleware` her isteği sarar; `exception_handler` belirli hataları standart JSON'a çevirir.
 
+Bu yapının en somut getirisi **değişimin yerelleşmesidir**: bir gereksinim değiştiğinde kaç dosyaya dokunduğun, mimarinin sağlığının ölçüsüdür. SQLite'tan PostgreSQL'e geçiş yalnızca repository'yi, KDV oranı değişikliği yalnızca service'i, yeni bir uç eklemek yalnızca router'ı etkiliyorsa katmanlar doğru çizilmiştir. Bir kenar durum: `lifespan` içinde açtığın kaynağı (DB havuzu) `app.state`'e koyup bağımlılık üzerinden dağıtırsın; modül seviyesinde global açarsan hem test hem çoklu-worker senaryosunda sorun çıkar. Ve erken bölme de bir tuzaktır: üç endpoint'lik bir uygulamayı beş katmana bölmek, kazandırdığından çok gezinme yükü getirir — bölme kararını dosya büyüdükçe ve sorumluluk karıştıkça ver.
+
 Katmanların birbirini nasıl çağırdığını saf Python'la canlandıralım:
 
 <PyCell code={`# repository -> service -> router zinciri (FastAPI olmadan)
@@ -173,6 +179,10 @@ print(router_getir(99))  # 404`} />
   hintOnFail={`Once k = repo(kid) cagir. k None ise {"hata": "bulunamadi"}, degilse {"ad": k} dondur.`}
   solution={`def kullanici_getir(repo, kid):\n    k = repo(kid)\n    if k is None:\n        return {"hata": "bulunamadi"}\n    return {"ad": k}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Katmanlı mimari, olgun robotik yazılımındaki **HAL (Hardware Abstraction Layer)** felsefesinin aynısıdır. Bir robotta en altta **sürücü/HAL katmanı** durur (repository'nin karşılığı): motor sürücüsüyle CAN/SPI üzerinden konuşur, enkoder register'ını okur — "ham donanım erişimi". Ortada **kontrol/iş mantığı katmanı** vardır (service): PID hesabı, trajektori planlama, güvenlik limitleri — bu katman *hangi* motor sürücü çipi olduğunu bilmez, sadece "şu açıya git" der. En üstte **arayüz katmanı** (router): bir ROS düğümü, bir REST API ya da operatör paneli komutu alır. Bu ayrım tam da mekatronikte kritiktir: motor sürücüsünü başka bir markayla değiştirdiğinde yalnızca HAL katmanını yeniden yazarsın; PID kontrolcün ve üst arayüz **hiç değişmez** — tıpkı SQLite'tan PostgreSQL'e geçerken yalnızca repository'nin değişmesi gibi. Üstelik kontrol mantığını gerçek donanım olmadan (sahte bir HAL ile) test edebilirsin. `lifespan` ise robotun **başlatma/kapatma sırasıdır**: açılışta bağlantıları kur ve referans al (homing), kapanışta motorları güvenli konuma getirip sürücüyü serbest bırak.
+</Callout>
 
 ## 📝 Özet
 - **Router / service / repository** = HTTP / iş kuralı / veri erişimi; her katman kendi işine bakar

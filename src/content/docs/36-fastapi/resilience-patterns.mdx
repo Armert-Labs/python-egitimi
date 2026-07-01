@@ -28,6 +28,10 @@ Dağıtık bir sistemde **bir servisin çökmesinin tüm sistemi sürüklememesi
 
 **Backpressure / load shedding.** Kapasiteden fazla iş gelince kuyruğu sonsuz büyütme — bellek şişer, gecikme patlar. Sınırlı kuyruk dolunca fazlasını **hemen reddet** (`503 Retry-After`). Sistemi ayakta tutan, herkesi yavaşça batırmaktansa bir kısmını hızlı geri çevirmektir.
 
+**Cascading failure — zincirleme çöküşün anatomisi.** Bu desenlerin hepsi tek bir kâbusu önlemek için vardır: bir bağımlılık yavaşlar → ona çağrı yapan worker'lar cevap bekleyerek *dolar* → o worker'lar başka isteklere de bakamaz olur → sağlıklı uçlar da yanıt veremez → yukarıdaki servis de yavaşlar → çöküş yukarı doğru yayılır. Dikkat: başlangıçtaki sorun bir *çökme* değil, sadece bir *yavaşlama*ydı; onu felakete çeviren, timeout'suz bekleme ve paylaşılan kaynaktır. Anahtar sezgi: **başarısızlık kaçınılmazdır; hedef, başarısızlığı yerelleştirip hızlı ve öngörülebilir kılmaktır** — sessizce yayılmasını değil.
+
+**"Fail fast" neden "fail slow"dan iyidir?** Çöken bir servise 30 sn timeout'la çağrı atıp beklemek, hem kullanıcıyı hem worker'ı 30 sn tutar. Circuit breaker açıkken çağrı **hiç yapılmaz**, anında hata döner (milisaniyeler). Böylece hem çöken servise nefes aldırırsın (yük gitmiyor), hem kendi worker'larını serbest bırakırsın, hem de kullanıcıya hızlı bir "şu an olmuyor" dersin — belirsiz bir bekleyişten iyidir. Bir kenar durum: breaker'ın **yarı-açık** durumu tek bir deneme gönderir; bu deneme başarılıysa kapanır, ama trafiği aniden %100 açmak yerine kademeli açmak (ramp) toparlanan servisi yeniden yıkmayı önler.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Bulkhead — bağımlılığa ayrı, sınırlı havuz (semaphore):
@@ -81,6 +85,8 @@ uv pip install fastapi httpx purgatory-circuitbreaker
 4. Retry'lere **jitter** ekle, sayıyı sınırla — thundering herd'i kır; devre açıkken hiç deneme.
 5. Her bağımlılığa **bulkhead** (ayrı sınırlı havuz) ver — biri tüm worker'ları yutamasın.
 6. Kapasite dolunca **load shedding**: sınırlı kuyruk, fazlasına `503 Retry-After`.
+
+Bu altı adım bir savunma katmanı hiyerarşisi kurar ve **hepsi birlikte** çalışmalıdır — tek başına biri yanıltıcıdır. Timeout olmadan breaker hatayı ölçemez (çağrı hiç bitmez); breaker olmadan retry storm'u tetikler; bulkhead olmadan tek yavaş bağımlılık her şeyi kilitler; load shedding olmadan kuyruk sonsuz büyür. Sıralama da mantıklıdır: en içte **timeout** (her çağrının bir sonu olsun), onun etrafında **retry+jitter** (geçici hatayı yut ama fırtına çıkarma), onun etrafında **breaker** (kalıcı hatada denemeyi kes), yanında **bulkhead** (izolasyon), en dışta **load shedding** (kapı politikası). Kenar durum: retry'yi **idempotent olmayan** işlemlere (ödeme çekme, motor komutu) körlemesine uygularsan aynı işlemi iki kez yaparsın — retry'den önce işlemin tekrar-güvenli (idempotency key) olduğundan emin ol.
 
 Circuit breaker'ın üç-durumlu beynini saf Python'la **canlı** kuralım — bozulan, sonra düzelen bir servisle:
 
@@ -147,6 +153,10 @@ for i in range(10):
   hintOnFail={`Karsilastirma operatorunu dogrudan dondur: return ardisik_hata >= esik`}
   solution={`def devre_acilmali_mi(ardisik_hata, esik):\n    return ardisik_hata >= esik`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Dayanıklılık desenlerinin hepsinin doğrudan bir donanım karşılığı vardır — çünkü fiziksel sistemler bu dersleri yüzyıl önce öğrendi. **Circuit breaker**, adını zaten elektrik **sigortasından/termik kesiciden** alır: bir motor sürücüsü aşırı akım çekince termik koruma devreyi *açar*, motoru ve sürücüyü yakmadan durdurur, sonra soğuyunca (yarı-açık) tekrar denenir. **Bulkhead**, geminin su geçirmez bölmeleri kadar somuttur ve robotikte **ayrı güç rayları/besleme** olarak yaşar: bir aktüatör takılıp (stall) yüksek akım çekince, ayrı bir rayda beslenen MCU ve sensörler **brown-out** (gerilim çökmesi) yaşamaz, sistem hayatta kalır. **Timeout budget**, gömülü haberleşmedeki (UART/CAN) *response timeout*'tur: bir cevap gelmezse sonsuza kadar beklemek yerine hattı serbest bırakırsın. **Backpressure/load shedding** ise gerçek-zamanlı veri hattında **bayat çerçeveyi düşürmektir**: kontrol döngüsü yeni sensör verisine yetişemiyorsa, kuyrukta biriken eski değerleri işlemek zaten yanlıştır — en tazesini al, gerisini at. Ortak felsefe: **başarısızlığı yerelleştir, hızlı ve öngörülebilir kıl** — bir bileşenin arızası tüm makineyi (ya da tüm servisi) sürüklemesin.
+</Callout>
 
 ## 📝 Özet
 - **Circuit breaker:** CLOSED → (eşik aşılır) OPEN (fail fast, çağrı yok) → HALF-OPEN (tek deneme) → CLOSED; çöken servise yüklenmeyi durdurur

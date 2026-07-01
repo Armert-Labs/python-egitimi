@@ -33,6 +33,12 @@ SQLAlchemy iki katmandır:
 - **selectinload:** ilişkiyi ayrı ama **toplu** (tek `IN` sorgusu) yükler — çoğu durumda en iyi.
 - **joinedload:** `JOIN` ile tek sorguda yükler — birebir/küçük ilişkilerde iyi, ama fan-out riski.
 
+**Identity map'in neden bu kadar önemli olduğunu derinleştirelim.** Aynı satırın bir session içinde tek nesne olması sadece bellek tasarrufu değil, **tutarlılık** garantisidir. İki ayrı sorgu aynı `Kullanici(id=5)`'i döndürürse ikisi de **aynı** Python nesnesine işaret eder; birinde `ad`'ı değiştirirsen diğeri de görür — yoksa "aynı satırın iki farklı kopyası" birbirini sessizce ezerdi. Ama bunun bedeli de var: identity map, session boyunca eriştiğin **her** nesneyi tutar; uzun ömürlü bir session'da milyonlarca satır çekersen bellek şişer. Bu yüzden session **kısa ömürlü** olmalı.
+
+**flush ile commit farkını neden bu kadar önemsiyoruz?** `flush` sırasında veritabanı, `INSERT` edilen satıra bir `id` (autoincrement/sequence) **atar** ve bu değer artık senin nesnende doludur — yani `k.id`'yi commit'ten önce, aynı transaction içinde kullanabilirsin (örneğin bir alt kaydın foreign key'ine yazmak için). Ama flush edilen veri **hâlâ geri alınabilir**: bir hata olursa `rollback` her şeyi siler. `commit` ise transaction'ı **kalıcı** kapatır.
+
+**Yükleme stratejisi seçim sezgisi:** "**Çok** çocuk satırı olan ilişki" → `selectinload` (ayrı `IN` sorgusu, fan-out yok). "**Birebir / az** çocuk, hep birlikte lazım" → `joinedload` (tek JOIN'de gelir). "İlişkiye **nadiren** erişiyorum" → `lazy` bilinçli tercih olabilir. Kural: N+1'i gördüğünde önce `selectinload`'u dene.
+
 ## 📄 Örnek — hibrit ve yükleme (statik kod)
 ```python
 from sqlalchemy import create_engine, select, func
@@ -110,6 +116,10 @@ s.commit()
 print("commit sonrasi DB:", [k.ad for k in s.db])    # ['Ayse']
 print("identity ayni mi :", s.get(Kullanici, 1) is u)# True (identity map)`} />
 
+Emülasyonda dikkat çeken üç davranış, gerçek SQLAlchemy'nin tam kalbi: **(1)** `add` sonrası `db` hâlâ boş — çünkü değişiklik "bekleyen kuyrukta" (Unit of Work), henüz gönderilmedi. **(2)** `flush` sonrası nesne `identity`'de görünür oldu (aynı session içinde `get` ile erişilebilir) ama `db` hâlâ boş — **flush ≠ commit**. **(3)** `commit` sonrası `db` dolar **ve** `get(Kullanici, 1) is u` `True` döner: iki kez "sorgulasan" da aynı Python nesnesini alırsın. Gerçek ORM'de `flush` yerine SQL `INSERT` gider, `identity` yerine kimlik haritası, `db` yerine kalıcı tablo olur — ama akış birebir aynıdır.
+
+**Bir adım ileri — `expire_on_commit`:** Gerçek SQLAlchemy'de `commit` sonrası nesnelerin öznitelikleri varsayılan olarak "süresi dolmuş" (expired) işaretlenir; bir sonraki erişimde taze değer için **yeni sorgu** çalışır. Session kapandıktan sonra erişirsen `DetachedInstanceError` alırsın. Web'de commit sonrası nesneyi kullanmaya devam edeceksen `expire_on_commit=False` ver — aksi hâlde "commit ettim, nesneyi döndürdüm, patladı" sürprizini yaşarsın.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -130,6 +140,10 @@ print("identity ayni mi :", s.get(Kullanici, 1) is u)# True (identity map)`} />
   hintOnFail={`if pk in identity:\n    return identity[pk]\nnesne = kayitlar[pk]\nidentity[pk] = nesne\nreturn nesne`}
   solution={`kayitlar = {1: {"ad": "Ayse"}, 2: {"ad": "Mehmet"}}\nidentity = {}\n\ndef session_get(identity, kayitlar, pk):\n    if pk in identity:\n        return identity[pk]\n    nesne = kayitlar[pk]\n    identity[pk] = nesne\n    return nesne\n\nilk_cagri = session_get(identity, kayitlar, 1)\nsonuc = session_get(identity, kayitlar, 1)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosu telemetri boru hattında hibritin tam yeri belli olur. **CRUD** işleri — robot konfigürasyonunu güncelle, bir bakım kaydı ekle — **ORM** ile rahat; `session.add`, `flush` ile yeni kaydın `id`'sini al, bir alt kayda foreign key yaz, sonra `commit`. Ama saatlik **sensör analitiği** — "her robotun son 24 saatteki ortalama titreşimi" gibi milyonlarca satırı tarayan sorgu — **Core** ile yazılır: ORM nesnesi kurma maliyeti olmadan ham satır demetleri işlenir. Kritik tuzak N+1: robot listesini çekip döngüde her robotun `robot.sensor_loglari`'na erişirsen ORM her tur ayrı `SELECT` atar; 500 robotluk filoda bu 500+ sorgu demektir. `selectinload(Robot.sensor_loglari)` ile ilişkiyi **toplu** yükleyip tek `IN` sorgusuna indirirsin — gömülü/kenar toplayıcıda bu fark saniyeler ile milisaniyeler arasındaki farktır.
+</Callout>
 
 ## 📝 Özet
 - **Core** (SQL'e yakın, ağır rapor) + **ORM** (nesne, CRUD) → **hibrit** kullan

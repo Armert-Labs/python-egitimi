@@ -35,6 +35,12 @@ Yalıtım gevşedikçe ortaya çıkan **okuma anomalileri**:
 - **Pessimistic lock** (kötümser): "çakışma olacak" varsayıp satırı önceden **kilitler** (`SELECT ... FOR UPDATE`). **Optimistic lock** (iyimser): kilit tutmaz; yazarken bir **versiyon** sütununu kontrol eder, değişmişse işlemi reddedip tekrar dener.
 - **Deadlock:** iki transaction birbirinin kilidini bekler (A, B'yi; B, A'yı). Veritabanı birini seçip iptal eder — uygulaman bu hatayı yakalayıp yeniden denemeli.
 
+**İzolasyon seviyesi = "ne kadar yalnız hissedeyim?" ayarı.** Her seviye bir **anomali/performans takasıdır**. `READ COMMITTED` (PostgreSQL varsayılanı) sadece commit edilmiş veriyi okutur ama aynı satırı iki kez okursan arada değişmiş olabilir (non-repeatable read hâlâ mümkün). `REPEATABLE READ` transaction boyunca **tutarlı bir anlık görüntü** verir — sen başladığındaki dünyayı görürsün. `SERIALIZABLE` en katısıdır: sanki transaction'lar **sırayla, tek tek** çalışmış gibi bir sonuç garanti eder; ama bu bazen "serialization failure" ile bir transaction'ı iptal eder ve **yeniden denemen** gerekir. Kural: gereken en zayıf seviyeyi seç — güçlü seviye daha çok çakışma/yeniden deneme demektir.
+
+**Optimistic vs pessimistic — hangisi ne zaman?** Bu seçim **çekişme (contention) olasılığına** bağlıdır. Çakışma **nadir** ise (çoğu güncelleme farklı satırlara) → **optimistic** (versiyon sütunu): kilit tutmazsın, sadece yazarken versiyonu kontrol edersin, nadiren çakışıp yeniden denersin — hızlı ve ölçeklenir. Çakışma **sık ve kesin** ise (herkes aynı "son bilet" satırına saldırıyor) → **pessimistic** (`SELECT ... FOR UPDATE`): satırı baştan kilitle, sıraya sok. Optimistic'te bedel "başarısız olup tekrar dene", pessimistic'te bedel "kilitte bekle" — yüke göre biri daha ucuzdur.
+
+**MVCC'nin ince yanı:** "Okuyucu yazıcıyı bloklamaz" harika ama bedavaya değil — her `UPDATE` satırın **yeni bir sürümünü** yaratır, eski sürümler (artık kimse görmüyorsa) sonradan temizlenir (PostgreSQL'de `VACUUM`). Çok sık güncellenen satırlar "ölü sürüm" biriktirip tabloyu şişirebilir (bloat). Yani MVCC eşzamanlılığı kilitsiz çözer ama bakım (vacuum) gerektirir.
+
 ## 📄 Canlı Örnek — commit / rollback (atomiklik)
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
@@ -85,6 +91,10 @@ print("Kullanici A:", guncelle(1, 4))   # OK -> versiyon 2
 print("Kullanici B:", guncelle(1, 3))   # CAKISMA (versiyon artik 2)
 print("Son durum  :", satir)`} />
 
+Bu emülasyonun kalbi gerçek SQL'de tek bir ifadedir: `UPDATE stok SET stok=?, versiyon=versiyon+1 WHERE id=? AND versiyon=?`. `WHERE versiyon = beklenen_versiyon` koşulu **veritabanı tarafında** kontrol edildiği için, iki kullanıcı aynı anda gelse bile **atomiktir**: ilkinin `UPDATE`'i versiyonu 2 yapar, ikincisinin `WHERE versiyon=1` koşulu artık hiçbir satırla eşleşmez ve `rowcount` **0** döner — çakışmayı böyle anlarsın. Python'daki `if` kontrolüne asla güvenme; kararı `WHERE`'e gömüp veritabanına verdirmen şart, yoksa "kontrol et sonra yaz" arasında başka istek araya girer (race condition).
+
+**Neden `SELECT` sonra Python'da hesap = tuzak?** `SELECT stok` (5 oku) → Python'da `5 - 1` → `UPDATE stok = 4` üç ayrı adımdır ve aralarında **başka transaction araya girebilir**. İki istek aynı anda 5 okur, ikisi de 4 yazar → bir satış **kaybolur** (lost update / oversell). Çözüm hep aynı: kararı ve hesabı **tek atomik ifadeye** taşı — ya `UPDATE stok = stok - 1 WHERE stok > 0` (değeri veritabanı okur+yazar), ya `FOR UPDATE` ile satırı kilitle, ya versiyon kontrolü. Üçü de "araya girme penceresini" kapatmanın farklı yollarıdır.
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -105,6 +115,10 @@ print("Son durum  :", satir)`} />
   hintOnFail={`if satir["versiyon"] != beklenen_versiyon:\n    return False\nsatir["stok"] = yeni_stok\nsatir["versiyon"] += 1\nreturn True`}
   solution={`satir = {"stok": 5, "versiyon": 1}\n\ndef guncelle(satir, beklenen_versiyon, yeni_stok):\n    if satir["versiyon"] != beklenen_versiyon:\n        return False\n    satir["stok"] = yeni_stok\n    satir["versiyon"] += 1\n    return True\n\nsonuc = guncelle(satir, 1, 4)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otomatik depoda (warehouse) N adet AGV, tek bir şarj istasyonundaki M yuvaya saldırıyor. Bu tam bir "son bilet" problemidir: iki robot aynı anda "boş yuva var" görüp ikisi de aynı yuvaya giderse fiziksel **çarpışma** olur — dijital oversell'in mekanik karşılığı. Çözüm birebir bu dersteki atomik yazma: `UPDATE yuva SET dolu_robot = :robot_id WHERE id = :yuva AND dolu_robot IS NULL` — `WHERE ... IS NULL` koşulu veritabanında kontrol edildiği için yuvayı **tek robot** kapabilir, `rowcount = 0` dönen robot "yuva alındı, başkasını dene" der. Tüm hareket paketi (yuvayı ayır + görev kaydını yaz + robota komut gönder) **tek transaction** olmalı: ortada hata olursa `rollback` ile yuva serbest kalsın, yoksa hiç gelmeyen bir robota yuva "asılı" kalır (kaynak sızıntısı). Ağ çağrısını (robota komut) transaction'ın **içinde** bekletme — kilit uzar, başka robotlar bloklanır ve deadlock riski doğar; önce commit et, sonra komutu yolla (ya da outbox kullan).
+</Callout>
 
 ## 📝 Özet
 - **Transaction:** ya hep ya hiç (atomiklik); `commit` kalıcılar, `rollback` geri alır

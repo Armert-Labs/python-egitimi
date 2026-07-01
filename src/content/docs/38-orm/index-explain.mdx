@@ -24,6 +24,16 @@ Yavaş sorguyu teşhis edip hızlandırmayı öğreneceksin: **index** nedir (B-
 - **Covering index:** sorgunun ihtiyacı olan **tüm** sütunlar indexte varsa, veritabanı asıl tabloya hiç gitmez — sadece indexten okur (çok hızlı).
 - **Partial index:** sadece bir koşulu sağlayan satırları indeksler (`WHERE aktif = true`) — daha küçük, daha hızlı.
 
+**B-tree neden bu kadar hızlı — sezgi.** Ağaç **dengelidir**: kök → dallar → yapraklar, her seviyede aralığı ikiye/N'e bölersin. Bir milyon satırda aradığın değere ulaşmak için tüm satırları değil, yalnızca **~log(N)** düğüm okursun (milyon satır ≈ 3-4 seviye). Yapraklar ayrıca **sıralı ve birbirine bağlıdır**, bu yüzden aralık sorgusu (`BETWEEN`, `>`) ve `ORDER BY` de indexten "yürüyerek" karşılanır — sıralama için ayrı bir adım gerekmez. İşte `=`, aralık ve sıralamanın hepsinin aynı B-tree'den faydalanmasının sebebi budur.
+
+**Leftmost-prefix'i neden telefon rehberine benzetiyoruz?** Rehber önce **ada**, sonra soyada göre dizilidir. "Ahmet" ile başlayanları bulmak kolay (ilk anahtar); ama "soyadı Yılmaz olan herkesi" bulmak için rehber işe yaramaz, çünkü Yılmaz'lar her ismin altına dağılmıştır. `(a, b)` composite index'i de aynen böyle: `a` üstünden başlarsan (`WHERE a = ?`, `WHERE a = ? AND b = ?`) index çalışır; **sadece** `b` sorularsan (`WHERE b = ?`) index atlanır. Bu yüzden composite index'te sütun **sırası** kritik bir tasarım kararıdır.
+
+**Index'in sessizce devre dışı kaldığı kenar durumlar:**
+- **Fonksiyon sarması:** `WHERE lower(email) = ?` düz `email` index'ini kullanamaz — çünkü index `email`'i saklar, `lower(email)`'i değil. Çözüm: **functional index** (`CREATE INDEX ... ON t (lower(email))`).
+- **Tip uyuşmazlığı / örtük dönüşüm:** metin sütununu sayı ile karşılaştırmak (`WHERE kod = 123` ama `kod` TEXT) index'i baypas edebilir.
+- **Baştaki joker:** `LIKE '%abc'` (başta `%`) index kullanamaz; `LIKE 'abc%'` (sonda `%`) kullanabilir.
+- **Düşük seçicilik:** sütunun sadece iki değeri varsa (`aktif = true/false`), planlayıcı index yerine tabloyu taramayı seçebilir — çünkü satırların yarısını okuyacaksa index dolaylı yol olur.
+
 ## 📄 Canlı Örnek — EXPLAIN ile SCAN → SEARCH
 Aşağıda `sqlite3`'te `EXPLAIN QUERY PLAN` ile index'ten **önce** ve **sonra** planın nasıl değiştiğini canlı görüyoruz:
 
@@ -60,6 +70,10 @@ cur.close(); conn.close()`} />
 4. **Composite sırasını doğru kur:** En seçici / en çok eşitlikle filtrelenen sütun **başa**. Leftmost-prefix kuralını hatırla.
 5. **Tekrar EXPLAIN:** Index sonrası **SEARCH** görmelisin. Görmüyorsan index kullanılmıyordur (tip uyuşmazlığı, fonksiyon sarması vb.).
 
+**`EXPLAIN` ile `EXPLAIN ANALYZE` farkı — tahmin vs ölçüm.** Düz `EXPLAIN` planı ve **tahmini** maliyeti gösterir ama sorguyu **çalıştırmaz**; planlayıcının istatistiklerine dayanır. `EXPLAIN ANALYZE` ise sorguyu **gerçekten koşar** ve tahmini satır sayısıyla **gerçek** satır sayısını yan yana verir. İkisi çok farklıysa (planlayıcı 10 satır bekledi, gerçek 100.000) istatistikler bayattır (`ANALYZE` ile yenile) — planlayıcının yanlış plan seçmesinin bir numaralı sebebi budur. Not: `EXPLAIN ANALYZE` yazma sorgusunu da çalıştırır, bu yüzden `INSERT/UPDATE`'i transaction içinde deneyip `ROLLBACK` et.
+
+**Composite index sırasını doğru kurma kuralı:** Eşitlikle (`=`) filtrelenen sütunları **başa**, aralıkla (`<`, `>`, `BETWEEN`) filtrelenenleri **sona** koy. Sebep: B-tree bir aralık sütununa girdiği anda, ondan sonraki sütunlar artık sıralı bir alt küme değildir; yani `(durum, tarih)` index'i `WHERE durum = 'aktif' AND tarih > '2024-01'` için mükemmeldir ama sıra ters (`(tarih, durum)`) olsaydı `durum` filtrelemesi index'ten faydalanamazdı. Ayrıca `ORDER BY` sütununu index sırasına uydurursan sıralama da bedavaya gelir.
+
 <Callout type="ipucu">
 **Pro Mod:** PostgreSQL'de `EXPLAIN (ANALYZE, BUFFERS) SELECT ...` gerçek çalıştırıp süre + okunan blok verir. `WHERE lower(email) = ?` gibi sütunu **fonksiyona sarmak** normal index'i devre dışı bırakır — bunun için **functional index** (`CREATE INDEX ... ON t (lower(email))`) gerekir. Sık ama küçük bir alt küme sorguluyorsan **partial index** (`... WHERE aktif`) hem küçük hem hızlıdır.
 </Callout>
@@ -84,6 +98,10 @@ cur.close(); conn.close()`} />
   hintOnFail={`n = len(sorgu_sutunlari)\nreturn list(index_sutunlari[:n]) == list(sorgu_sutunlari)`}
   solution={`def index_kullanir_mi(index_sutunlari, sorgu_sutunlari):\n    n = len(sorgu_sutunlari)\n    return list(index_sutunlari[:n]) == list(sorgu_sutunlari)\n\nsonuc = index_kullanir_mi(["a","b"], ["b"])`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunun telemetri tablosu (`olcum`) zamanla milyarlarca satıra ulaşır; arayüzde en sık sorgu "şu robotun son 5 dakikadaki verisi" — yani `WHERE robot_id = ? AND t BETWEEN ? AND ?`. Index yoksa her sorgu tüm tabloyu **SCAN** eder ve dashboard donar. Doğru çözüm bir **composite index**: `(robot_id, t)` — `robot_id` eşitlikle filtrelendiği için **başta**, `t` aralıkla filtrelendiği için **sonda** (bu dersin sıra kuralı). Böylece veritabanı önce robotu bulur, sonra o robotun zaman-sıralı yaprakları üzerinde aralığı "yürür" — hem filtre hem `ORDER BY t` bedavaya gelir. Sadece son 5 dakika sık sorgulanıyorsa **partial index** (`WHERE t > now() - interval '1 hour'`) ile index'i küçük ve sıcak tutabilirsin. Ama unutma: her index yazmayı yavaşlatır; 1 kHz'de akan sensör verisinde gereksiz index koymak **ingest** hızını düşürür — okuma kazancı ile yazma maliyetini `EXPLAIN ANALYZE` ile ölçerek dengele.
+</Callout>
 
 ## 📝 Özet
 - **Index** (B-tree) sıralı dizindir: okumayı hızlandırır, yazmayı yavaşlatır, yer kaplar

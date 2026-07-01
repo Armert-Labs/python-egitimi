@@ -37,10 +37,14 @@ Bir **pipeline** üç adımdan oluşur:
 
 Modern veri ekipleri çoğunlukla **ELT** kullanır: ham veriyi olduğu gibi ambara dök, sonra ambarın gücüyle dönüştür. **dbt** tam da bu "T" (Transform) adımı için yapılmıştır.
 
+**ELT neden kazandı? İki neden.** (1) **Bulut ambarları artık çok güçlü:** BigQuery/Snowflake gibi motorlar devasa veriyi paralel işler; dönüşümü ayrı bir makinede yapmak yerine, veriyi zaten içinde olduğu ambarda SQL ile dönüştürmek hem daha hızlı hem daha ucuzdur. (2) **Ham veriyi saklamak değerli:** ELT'de ham veri ambarda **olduğu gibi** durur. Yarın yeni bir soru sorarsan (geçmişte fark etmediğin bir alanı analiz etmek istersen), ham veri elinde olduğu için **geriye dönük** yeniden dönüştürebilirsin. ETL'de ise dönüşümden **önce** attığın veri sonsuza dek kaybolur. Kenar durum — **ETL'in hâlâ doğru olduğu yer:** hassas veriyi (kişisel bilgi, ödeme) ambara **girmeden önce** maskelemek/anonimleştirmek gerekiyorsa, dönüşümü yolda yapmak (ETL) bir uyum (compliance) zorunluluğudur — çünkü ham hassas veri ambara hiç düşmemeli.
+
 ### İki kritik ilke
 
 - **Idempotency** (eş-güçlülük): Aynı işi **iki kez** çalıştırırsan sonuç **bir kez** çalıştırmışsın gibi olmalı. Pipeline yarıda çöker ve baştan başlatırsan veriyi **iki kere eklememeli**. Çözüm genelde: önce o günün verisini sil, sonra yaz ("önce sil, sonra ekle") — böylece tekrar çalıştırmak güvenlidir.
 - **Partitioning** (bölümleme): Büyük veriyi parçalara (genelde **tarihe** göre: gün/ay) bölmek. Böylece sadece **bugünün** verisini işlersin, milyonlarca eski satıra dokunmazsın. Hem hızlı hem ucuz.
+
+Bu iki ilke aslında **birbirini tamamlar**. Partitioning idempotency'nin doğal birimidir: veriyi gün bazında bölersen, "önce sil sonra yaz"ı **tüm tablo** üzerinde değil, sadece **o günün partition'ı** üzerinde yaparsın. Böylece hem ucuz (küçük parça), hem güvenli (rerun sadece o günü yeniden yazar, geçmiş partition'lara dokunmaz) olur. Doğru partition anahtarını seçmek önemlidir: **işlem tarihi** (event date) mi, yoksa **işleme tarihi** (processing date) mi? Genelde işlem tarihini seçersin — ki geç gelen (late-arriving) bir kayıt, ait olduğu **doğru** güne düşsün ve o günün yeniden işlenmesiyle düzelsin.
 
 ### İki popüler araç
 
@@ -140,6 +144,10 @@ print("Idempotent mi?", ambar["2026-06-01"] == [100, 200])`} />
   hintOnFail={`ambar[gun] = []\nambar[gun].extend(satislar)`}
   solution={`def yukle(ambar, gun, satislar):\n    ambar[gun] = []\n    ambar[gun].extend(satislar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir otonom aracın her sürüşten sonra ürettiği ham log'u (CAN mesajları, kamera zaman damgaları, GPS izi) düşün. Bu tam bir pipeline'dır: **Extract** = araçtan ham log dosyasını al; **Transform** = zaman damgalarını hizala, sensör birimlerini SI'ya çevir, kalibrasyon offset'lerini uygula, bozuk çerçeveleri ayıkla; **Load** = analiz ambarına yaz. **ETL ile ELT** kararı burada donanımın kısıtıyla belirlenir: araç üstündeki gömülü bilgisayarda (sınırlı CPU/bellek) veriyi buluta göndermeden **maskeleyip küçültmek** ETL'dir; ham log'u olduğu gibi buluta atıp güçlü sunucuda dönüştürmek ELT'dir. **Idempotency** kritiktir çünkü bir yükleme yarıda koparsa (bağlantı düştü) aynı sürüşü yeniden işlersin — "önce o sürüşün/günün partition'ını sil, sonra yaz" dersen telemetri satırları ikilenmez. **Partitioning** ile de her gece tüm filo geçmişini değil, sadece **o günün** sürüşlerini işlersin.
+</Callout>
 
 ## 📝 Özet
 - **Pipeline** = veriyi kaynaktan alıp temizleyip hedefe taşıyan otomatik akış

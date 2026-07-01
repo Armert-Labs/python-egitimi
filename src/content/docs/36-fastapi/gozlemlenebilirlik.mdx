@@ -36,6 +36,12 @@ Gözlemlenebilirliğin **üç sütunu**:
 
 **Sentry:** Hataları (exception + stack trace + bağlam) otomatik toplar, gruplar ve uyarı gönderir.
 
+**"Monitoring" ile "observability" farkı.** Monitoring, *önceden bildiğin* soruların cevabını izler ("CPU %80'i geçti mi?"). Observability ise *önceden düşünmediğin* soruları sonradan sorabilme yeteneğidir ("neden sadece İstanbul'daki Android kullanıcılarının 14:00-14:05 arası istekleri yavaşladı?"). Yapılandırılmış log + yüksek kardinaliteli alanlar (kullanıcı, bölge, sürüm) bu ikincisini mümkün kılar; bu yüzden log'a *bağlam* koymak, düz "hata oldu" satırından kat kat değerlidir.
+
+**Neden ortalama değil percentile?** Yanıt sürelerinin ortalaması, birkaç çok yavaş isteğin acısını binlerce hızlının içinde gizler. **p95/p99** ise "en kötü %5/%1 kullanıcı ne yaşıyor" sorusunu yanıtlar — kullanıcı memnuniyetini asıl bu kuyruk (tail latency) belirler. Histogram metriği bu percentile'ları çıkarabildiği için counter'dan farklı ve önemlidir. Bu, yük testi dersindeki p99 analizinin canlı sistemdeki karşılığıdır.
+
+**Kardinalite tuzağı:** Prometheus metriklerine **etiket (label)** eklerken serbest metin (kullanıcı ID, request ID) koyma. Her benzersiz değer yeni bir zaman serisi yaratır; milyonlarca kullanıcı ID'si Prometheus'u patlatır. Yüksek kardinaliteli bağlam **log ve trace**'e gider, metriğe değil — metrikte yalnızca sınırlı, sabit etiketler (yol, status kodu, metod) bulunur.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -109,6 +115,8 @@ uv pip install prometheus-fastapi-instrumentator opentelemetry-instrumentation-f
 5. **Sentry** ile exception'ları otomatik topla, grupla, uyarı al.
 6. Üçünü aynı `request_id` ile bağla: metric'teki tepeden log'a, log'dan trace'e zıpla.
 
+Bu altı adımın kalbindeki fikir: **üç sütun tek başına yarım cevaptır, birlikte tam.** Metric "bir şey bozuldu" der ama nedenini söylemez; log "şu istekte hata var" der ama sistem genelinde ne kadar yaygın bilmezsin; trace "istek şu adımda yavaşladı" der ama hangi kullanıcıyı etkilediğini `request_id` olmadan bağlayamazsın. `contextvar` burada sessiz kahramandır: async ortamda her istek kendi bağlamını taşır, böylece ID'yi her fonksiyona elle geçirmeden log'lar doğru isteğe iliştirilir. Bir kenar durum: `contextvar` yerine global değişken kullanırsan, eşzamanlı isteklerde ID'ler birbirine karışır ve log'lar yanlış isteğe bağlanır — gözlemlenebilirliğin en sinsi hatası.
+
 Bir JSON log satırının nasıl kurulduğunu — correlation ID ile — saf Python'la görelim:
 
 <PyCell code={`import json
@@ -143,6 +151,10 @@ print(log_satiri("error", "db zaman asimi", rid, sure_ms=2500))
   hintOnFail={`Bir sozluk kur: {"seviye": seviye, "mesaj": mesaj, "request_id": request_id}, sonra json.dumps(...) ile metne cevir.`}
   solution={`import json\n\ndef yapilandirilmis_log(seviye, mesaj, request_id):\n    return json.dumps({"seviye": seviye, "mesaj": mesaj, "request_id": request_id})`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun **telemetri hattını** düşün: enkoder açısı, IMU ivmesi, motor akımı, kontrol döngüsü süresi... Bunları anlamlandırmak için hepsinin **ortak bir zaman damgasına / mesaj kimliğine** bağlanması gerekir — tıpkı `request_id`. Bir CAN bus üzerinde her çerçevenin (frame) bir kimliği ve zaman damgası vardır; bir arıza olduğunda "hangi kontrol çevrimi sırasında akım fırladı, o an enkoder ne diyordu?" sorusunu ancak bu ortak kimlikle geriye izleyebilirsin — bu, dağıtık trace'in donanım karşılığıdır. **Metrics** burada kontrol döngüsünün **jitter**'ını (çevrim süresinin p99'u) canlı izlemektir: ortalama 1 ms harika görünse de p99 5 ms'ye fırlıyorsa döngü ara sıra deadline kaçırıyordur ve kararlılık risktedir. **Yapılandırılmış log** ise `print` ile seri porta ham metin basmak yerine, her olayı `{"cevrim": 4210, "hata_kodu": "E_OVERCURRENT", "akim_A": 12.4}` gibi alanlı yazmaktır — böylece binlerce çevrim arasında filtreleyebilirsin. Ve tıpkı PII maskelemesi gibi, kalibrasyon sırlarını veya ham güvenlik anahtarlarını telemetriye düşürmezsin.
+</Callout>
 
 ## 📝 Özet
 - Gözlemlenebilirliğin **üç sütunu**: logs (ne oldu), metrics (ne kadar), traces (nerede yavaşladı)

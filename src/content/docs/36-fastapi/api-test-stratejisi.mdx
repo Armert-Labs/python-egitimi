@@ -36,6 +36,12 @@ Yüzeysel "200 döndü mü" testinin ötesine geçip **refactor korkusunu yenen*
 
 **factory_boy:** Her testte elle `User(ad="a", eposta="...", ...)` yazmak yerine bir fabrika tanımlar, `UserFactory()` ile geçerli veri üretirsin.
 
+**Neden `dependency_overrides`, monkeypatch'ten iyidir?** Bağımlılığı `Depends(...)` ile yazdıysan, onu değiştirmek için kodun içine sızmana (global değişkeni yamalamana) gerek yok — FastAPI zaten enjeksiyon noktasını sana açık bir sözlük olarak verir. Bu, testin *kodun iç yapısına değil, dış sözleşmesine* dayanmasını sağlar; refactor'da test kırılmaz. İşte "refactor korkusunu yenmek" tam olarak budur.
+
+**Test piramidi — nereye ne kadar?** Çok sayıda hızlı **birim testi** (saf fonksiyon/servis, hiç ağ/DB yok), orta sayıda **entegrasyon testi** (TestClient + `:memory:` DB, dış servisler mock), az sayıda **uçtan uca (E2E)** test. Tabanı geniş tut: yavaş, kırılgan E2E testlerine boğulursan test paketi işkenceye döner ve kimse çalıştırmaz.
+
+**"Flaky" testin anatomisi.** Bir test tek başına geçip birlikte kırılıyorsa suçlu neredeyse her zaman **paylaşılan durumdur**: temizlenmeyen `dependency_overrides`, testler arası sızan DB satırları, sabit bir zaman/rastgelelik varsayımı ya da test sırasına bağımlılık. Kür: her testi **izole** ve **sıradan bağımsız** yaz; rastgeleliği ve saati (`freezegun`) sabitle. Bir kenar durum: `respx`/`responses` ile mock'ladığın çağrı gerçekte *hiç yapılmazsa* mock "kullanılmadı" uyarısı verir — bu, kodun beklediğin dış çağrıyı atlamadığını doğrulayan değerli bir sinyaldir.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -104,6 +110,8 @@ uv pip install pytest httpx respx factory_boy
 6. Güvenlik senaryolarını test et: çapraz erişim (BOLA), yetkisiz işlem, hatalı girdi.
 7. Her testten sonra `dependency_overrides.clear()` ile durumu temizle.
 
+Bu adımların sırası tesadüf değil: **önce bağımlılığı değiştirilebilir yaz** (aksi halde 2. adımı hiç yapamazsın), **sonra izolasyon** (yoksa testler birbirini kirletir), **en son güvenlik senaryoları** (temiz zemin üstünde anlamlı olur). Bir sezgi: iyi test, "kod ne yapıyor"u değil **"kod ne söz veriyor"u** doğrular. `test_baskasinin_kaynagina_erisim_engellenir` gibi bir isim, testin bir davranış sözleşmesi olduğunu belgeler; altı ay sonra biri BOLA korumasını yanlışlıkla kaldırırsa bu test kırmızıya döner. Kenar durum: `TestClient` context manager olarak (`with TestClient(app) as c:`) kullanılırsa `lifespan` (açılış/kapanış) kancaları da çalışır — arka plan görevleri ya da bağlantı havuzu açan uygulamalarda bu şarttır.
+
 `dependency_overrides`'ın kalbindeki "sahteyle değiştir" mantığını saf Python'la canlandıralım:
 
 <PyCell code={`# dependency_overrides mantigi: gercek bagimliligi sahte ile degistir
@@ -143,6 +151,10 @@ print("override var:", coz(gercek_db))     # :memory: -> teste guvenli`} />
   hintOnFail={`overrides.get(fn, fn) ile dogru fonksiyonu sec, sonra () ile cagir: return overrides.get(fn, fn)().`}
   solution={`def coz(fn, overrides):\n    return overrides.get(fn, fn)()`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu ders, gömülü/robotik dünyadaki **HIL (Hardware-in-the-Loop) testinin** yazılım karşılığıdır. Gerçek firmware'i her seferinde gerçek motor, gerçek enkoder ve gerçek fren üstünde denemek yavaş, pahalı ve tehlikelidir (yanlış komut donanımı kırar). Bunun yerine HIL tezgahında motoru ve sensörü bir **simülatörle** değiştirirsin; kontrol kodu aynı kalır, altındaki donanım katmanı sahtedir. `app.dependency_overrides[gercek_motor_surucu] = sahte_motor` tam olarak bir HIL sim bağlamaktır: "acil durdurma tetiklenince kontrol döngüsü ne yapıyor?" ya da "enkoder arızalı veri dönerse güvenlik mantığı devreye giriyor mu?" senaryolarını **gerçek donanımı riske atmadan** test edersin. `respx` ile dış servis mock'lamak ise, robotun bulut telemetri/harita servisine çıkmadan çalıştığını doğrulamaktır. Test izolasyonu burada daha da kritiktir: bir testin bıraktığı "motor açık" durumu, sıradaki testte hayalet hareketlere yol açabilir — tıpkı temizlenmeyen `dependency_overrides` gibi.
+</Callout>
 
 ## 📝 Özet
 - **`dependency_overrides`:** gerçek DB/auth/ödeme bağımlılıklarını testte sahteyle değiştir

@@ -34,6 +34,12 @@ import Callout from '../../../components/Callout.astro';
 
 Akış: Kullanıcı giriş yapar → sunucu bir JWT üretir → istemci her istekte bu token'ı `Authorization` başlığında gönderir → `Depends` ile bağlı doğrulayıcı token'ı kontrol eder.
 
+**Depends neden sadece "kod tekrarını azaltma" değil?** Bağımlılık enjeksiyonunun üç ayrı kazanımı vardır: **(1) tek sorumluluk** — endpoint iş mantığına odaklanır, "kim bu kullanıcı" sorusunu bağımlılığa devreder; **(2) test edilebilirlik** — testte gerçek doğrulayıcıyı sahtesiyle değiştirebilirsin (`dependency_overrides`); **(3) bileşenlenebilirlik** — bir bağımlılık başka bir bağımlılığa bağlanabilir (`aktif_kullanici`, `oauth2`'ye bağlı). FastAPI bu zinciri kendisi çözer ve her düğümü **istek başına bir kez** çalıştırıp sonucu önbelleğe alır; aynı bağımlılık iki yerde istenirse ikinci kez çalışmaz.
+
+**Neden JWT "stateless"tir ve bunun bedeli nedir?** Klasik oturumda sunucu her kullanıcı için bellekte/DB'de bir kayıt tutar. JWT'de ise kimlik bilgisi **token'ın içinde imzalı olarak taşınır**; sunucu hiçbir şey saklamaz, sadece imzayı doğrular. Avantaj: yatay ölçeklenir (her sunucu tek başına doğrular). Bedel: bir token'ı sunucudan **anında iptal edemezsin** — imza geçerli olduğu sürece geçerlidir. Bu yüzden `exp` kısa tutulur; gerçek iptal ayrı bir katmanda (refresh/oturum) yapılır. Bu ayrım, sonraki JWT derinlik dersinin çekirdeğidir.
+
+Bir kenar durum: `401 Unauthorized` aslında "kimliğini doğrulayamadım" (authentication), `403 Forbidden` ise "kimin olduğunu biliyorum ama iznin yok" (authorization) demektir — isimlendirme yanıltıcıdır ama ayrım nettir.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Aşağıdaki kod gerçek bir web sunucusu ve `jose`/`PyJWT` kütüphanesi ister, tarayıcıda çalışmaz:
@@ -109,6 +115,8 @@ uv pip install fastapi uvicorn "python-jose[cryptography]"
 4. Endpoint'e gelen `kullanici` değeri artık doğrulanmış kimliktir — güvenle kullanabilirsin.
 5. JWT'nin **imzası** sayesinde içeriği kurcalayan biri yakalanır; çünkü gizli anahtar olmadan geçerli imza üretilemez.
 
+Bu zincirdeki sıra bir güvenlik kapısı gibidir: **kontrol başarısız olursa endpoint fonksiyonu hiç çalışmaz.** Yani "önce içeri al, sonra yetki bak" değil, "kapıda dur, geçemezse içeri girme" modelidir — savunmanın en erken noktada yapılması ilkesi. Sezgisel olarak imzayı bir **mühür** gibi düşün: payload'ı (kullanıcı adını) herkes *okuyabilir* çünkü JWT şifreli değil yalnızca imzalıdır; ama kimse gizli anahtar olmadan mührü *taklit edemez*. Bu yüzden JWT'ye asla parola/kart gibi gizli veri koymazsın (okunabilir), sadece kimlik ve yetki iddialarını koyarsın (kurcalanamaz). Bir kenar durum: imza doğrulaması `exp` süresi geçse bile "imza geçerli" der — süre kontrolü *ayrı* bir adımdır ve onu da mutlaka açık tutmalısın.
+
 Bir doğrulayıcının iç mantığını (token var mı → geçerli mi → kim?) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# Gercek JWT yok; "token gecerli mi, kim bu kullanici?" mantigini taklit edelim
@@ -149,6 +157,10 @@ print(profil_endpoint("sahte"))`} />
   hintOnFail={`Once token gecerli sozlukte mi diye bak: 'token in gecerli'. Varsa kullaniciyi al, yoksa 401 dondur.`}
   solution={`def dogrula(token, gecerli):\n    if token in gecerli:\n        return {"durum": 200, "kullanici": gecerli[token]}\n    return {"durum": 401, "detay": "yetkisiz"}`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **robot filosu** ya da IoT cihaz ağı düşün: yüzlerce AGV, drone veya sensör düğümü merkezî bir ağ geçidine telemetri gönderir ve komut alır. Burada her cihazın bir kimliği olmalı — rastgele biri ağa bağlanıp "ben 7 numaralı robotum, motoru çalıştır" diyememeli. JWT tam da bir **cihaz kimlik jetonu** gibi çalışır: cihaz sağlama (provisioning) sırasında imzalı bir token alır, her mesajında bunu gönderir, ağ geçidi imzayı doğrulayıp "bu gerçekten yetkili bir düğüm mü?" sorusunu yanıtlar — bir cihaz sertifikasının hafif karşılığı. `Depends(aktif_cihaz)` bağımlılığı, telemetri kaydeden ve komut yürüten *her* uçta tek yerden bu kontrolü uygular; kritik uçlarda (acil durdurma, firmware güncelleme) ise ek yetki (rol/scope) aranır. Kısa `exp`, çalınan bir jetonun tüm filoyu ele geçirmesini engeller — endüstriyel ağlarda bu, fiziksel güvenlik demektir. Gizli anahtarı cihaza gömmek yerine güvenli bir bellek bölgesinde (secure element/`.env`) tutmak, aynı "koda gömme" kuralının donanım karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - **Dependency injection:** endpoint'in ihtiyaçlarını `Depends(...)` ile dışarıdan otomatik alması

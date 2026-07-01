@@ -31,6 +31,8 @@ Veriyi **ne zaman** işlediğini (**batch** mı **streaming** mi) ve mesajların
 
 Çoğu sistem **ikisini birden** kullanır: hızlı bir streaming katmanı + geceleyin düzelten/yeniden hesaplayan batch katmanı.
 
+**Neden batch hâlâ yaşıyor?** Streaming "daha modern" diye batch'i öldürmez. Batch'in üç kalıcı üstünlüğü var: (1) **yeniden çalıştırması ucuz** — bir bug bulunca dünkü tüm veriyi tek komutla yeniden işlersin; (2) **tam veriyi görür** — bir günün tamamı elindeyken doğru bir "günlük toplam" hesaplarsın, streaming ise her an eksik pencereyle çalışır; (3) **basit** — hata ayıklaması kolaydır. Streaming'in bedeli ise **durum yönetimi**dir: "son 5 dakikanın ortalaması" gibi bir pencere (window) hesabı için sistem bellekte durum tutmalı ve bu durum çökmede kaybolmamalı. İşte bu yüzden gerçek mimarilerde ikisi bir arada bulunur (lambda/kappa mimarileri): streaming hızlı ama **yaklaşık** cevabı verir, batch gece gelip **kesin** cevapla üzerine yazar.
+
 ### Teslimat semantiği
 Dağıtık bir sistemde "onay" mesajı ağda kaybolabilir. Bu yüzden mutlak garantiler şunlardır:
 
@@ -41,6 +43,10 @@ Dağıtık bir sistemde "onay" mesajı ağda kaybolabilir. Bu yüzden mutlak gar
 | **Exactly-once** | Tam 1 kez | Saf haliyle çok zor/pahalı |
 
 Gerçek sistemlerin çoğu **at-least-once** sunar (hiç kaybetme, ama tekrar olabilir). "Exactly-once" dediğimiz şey aslında: **at-least-once teslimat + tüketici tarafında idempotency** (tekrarı eleme). Yani mesaj iki kez gelse bile, **idempotency key** (benzersiz mesaj kimliği) sayesinde **bir kez** işlenmiş etki bırakır. Buna "effectively-once" (etkide bir kez) denir — işte exactly-once'ın gerçekteki hâli.
+
+**Neden saf exactly-once imkânsıza yakın?** Sorun tek bir yerde: **onay (ack) mesajı da kaybolabilir**. Tüketici mesajı işledi ama "işledim" onayını göndermeden ağ koptu. Gönderici onayı görmediği için mesajı **tekrar** yollar. Gönderici açısından "işlendi mi bilmiyorum, garantiye alayım" ile "kesin işlenmedi" ayırt edilemez — bu dağıtık sistemlerin temel belirsizliğidir. İki seçenek kalır: ya hiç tekrar yollama (at-most-once, kayıp riski), ya da tekrar yolla (at-least-once, çift riski). Üçüncü bir sihir yok. Bu yüzden pratikte **at-least-once seçilir ve çift, tüketicide elenir** — belirsizliği yok edemeyiz ama **zararsız** hale getiririz.
+
+**İdempotent işlem ile idempotent olmayan işlem:** Effectively-once yalnızca işlenen etki idempotent yapılabiliyorsa mümkündür. "id=a satırını yaz" idempotenttir (iki kez yazmak aynı sonuç). Ama "bakiyeyi +100 artır" idempotent **değildir** — iki kez gelirse +200 olur. Çözüm: artırma işlemini de bir **idempotency key**'e bağlamak ("işlem_id=a bu bakiyeye zaten uygulandı mı?"), yani mutlak artışı bir kez-uygulanır kayda çevirmek.
 
 ### Dead-letter queue (ölü-mektup kuyruğu)
 Bir mesaj sürekli **işlenemiyorsa** (bozuk veri, geçersiz format) onu sonsuza dek tekrar denemek tüm pipeline'ı tıkar. Çözüm: N denemeden sonra mesajı bir **dead-letter queue**'ya (DLQ) at — kenara ayrılır, sonra insan inceler. Sağlam mesajlar akmaya devam eder.
@@ -105,6 +111,10 @@ print("Dead-letter:", dlq)       # bozuk mesaj incelenmek uzere ayrildi`} />
   hintOnFail={`for msj in mesajlar:\n    if msj["id"] in gorulen:\n        continue\n    gorulen.add(msj["id"])\n    toplam += msj["tutar"]`}
   solution={`def effectively_once(mesajlar):\n    gorulen = set()\n    toplam = 0\n    for msj in mesajlar:\n        if msj["id"] in gorulen:\n            continue\n        gorulen.add(msj["id"])\n        toplam += msj["tutar"]\n    return toplam`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir mobil robotun CAN-bus'ında motor sürücüye "hedef pozisyon = 90°" komutu gidiyor. Bus gürültüsü yüzünden bir çerçeve (frame) düşerse alt katman **yeniden gönderir** — işte at-least-once. Şanslıyız ki "pozisyona git" komutu **idempotenttir**: aynı komut iki kez gelse de servo aynı 90°'ye gider, zarar yok. Ama "adım motorunu 10 adım ilerlet" komutu idempotent **değildir** — tekrar gelirse 20 adım gider ve mekanik pozisyon kayar. Çözüm veri mühendisliğiyle birebir aynıdır: her komuta bir **sıra numarası (idempotency key)** koy; sürücü "bu sıra numarasını zaten uyguladım" derse tekrarı **eler** (effectively-once). Sürekli hatalı okuma veren, checksum'ı tutmayan bir sensör çerçevesini de sonsuza dek yeniden denemek yerine bir **dead-letter** tamponuna ayırırsın; kontrol döngüsü sağlam örneklerle akmaya devam eder, bozuk çerçeveyi tanı ekranı sonra inceler. Streaming = 1 kHz kontrol döngüsü (anlık); batch = gün sonu telemetri log'undan bakım analizi (toplu).
+</Callout>
 
 ## 📝 Özet
 - **Batch** = biriktir-topluca işle (basit, yüksek gecikme); **Streaming** = geldikçe işle (düşük gecikme, karmaşık)

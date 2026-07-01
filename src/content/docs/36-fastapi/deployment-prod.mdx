@@ -33,6 +33,10 @@ DB bağlantısını **liveness**'e koymarsan: DB anlık düşünce tüm pod'lar 
 
 **Docker:** Uygulamayı bağımlılıklarıyla tek imaja paketler — "benim makinemde çalışıyordu" sorununu bitirir. **nginx reverse proxy:** önde durur; TLS sonlandırma, gzip, rate limit, statik dosya ve birden çok worker'a yük dağıtımı yapar.
 
+**Süreç mi, iş parçacığı mı — worker neden ayrı süreçtir?** Python'un **GIL**'i (Global Interpreter Lock) yüzünden tek süreç içindeki thread'ler CPU'yu gerçek paralel kullanamaz. Bu yüzden çoklu çekirdek için worker'lar **ayrı süreçlerdir** (her biri kendi Python yorumlayıcısı, kendi GIL'i, kendi RAM'i). Bunun bedeli: worker'lar bellek paylaşmaz — bir worker'da tuttuğun global sözlük diğerinde yoktur. Durum (state) paylaşımı gerekiyorsa Redis/DB gibi *dışarıda* bir yer kullanırsın. Bu, "worker'ı çok açayım" refleksinin neden RAM'i tükettiğini de açıklar: her worker uygulamanın tam bir kopyasını yükler.
+
+**Deploy stratejisi ve neden kesintisizlik graceful shutdown'a bağlı.** Yeni sürümü yayına alırken eski worker'lar `SIGTERM` alır, yenileri açılır (rolling update). Eğer eski worker yarım isteği kesip anında ölürse kullanıcı `502` görür. Doğru sıra: **yeni worker hazır (readiness OK) → trafik ona kaysın → eski worker drain edip çıksın.** `terminationGracePeriodSeconds` her zaman `--graceful-timeout`'tan büyük olmalı; aksi halde orchestrator, worker daha isteği bitirmeden `SIGKILL` gönderir.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 Sağlık uçları ve graceful shutdown kancası:
@@ -122,6 +126,8 @@ uv pip install fastapi "uvicorn[standard]" gunicorn
 5. **Docker**'a paketle; `CMD`'de gunicorn'u uvicorn worker ile çalıştır.
 6. Önüne **nginx** koy: TLS, rate limit, yük dağıtımı.
 
+Bu adımların ortak sezgisi şudur: **production, "çalışıyor" değil "yük altında ve kesinti anında da öngörülebilir davranıyor" demektir.** Localde tek kullanıcı, sonsuz zaman ve nazik kapanış vardır; production'da eşzamanlı yüzlerce istek, RAM sınırı ve her deploy'da bir kapanış-açılış vardır. Her mekanizma bu üç gerçekten birini ehlileştirir: worker tuning → eşzamanlılık; probe'lar → sağlık görünürlüğü; graceful shutdown → kesintisiz geçiş. Bir kenar durum: liveness probe'unu *aşırı hassas* ayarlamak (ör. 1 sn timeout) geçici bir yük tepesinde sağlıklı pod'u öldürüp gereksiz restart fırtınası başlatır; probe eşiklerini gerçek yük profiline göre gevşek tut.
+
 Graceful shutdown'ın kalbini — trafiği kes, mevcutleri bitir — saf Python'la canlandıralım:
 
 <PyCell code={`# SIGTERM gelince: yeni istek YOK, isleyenler bitsin (drain)
@@ -176,6 +182,10 @@ print("drain bitti, kalan:", s.calisan, "-> guvenle kapan")`} />
   hintOnFail={`Formul: 2 ile cekirdegi carp, sonuca 1 ekle -> return 2 * cekirdek + 1`}
   solution={`def worker_sayisi(cekirdek):\n    return 2 * cekirdek + 1`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Fabrika sahasındaki bir **kenar (edge) ağ geçidi** — PLC'lerden veri toplayıp yukarı gönderen, aşağıya komut dağıtan düğüm — tam da bu derste anlatılan production disiplinini ister. **Graceful shutdown**, gömülü dünyadaki "mevcut hareket komutunu güvenli bir noktada bitir, sonra dur" ilkesidir: motoru rastgele bir açıda kesip bırakmazsın, döngüyü tamamlatırsın — aksi halde iş parçası ya da mekanizma zarar görür. **Liveness probe**, mikrodenetleyicilerdeki **watchdog timer**'ın (WDT) birebir karşılığıdır: süreç kilitlendiyse (döngü takıldı) watchdog resetler. **Readiness probe** ise "sistem komut kabul etmeye hazır mı?" bayrağıdır — sensörler kalibre olmadan, referans (homing) alınmadan motora komut göndermeyi reddeden o durumdur; hazır değilken trafik almaz ama kendini resetlemez. DB bağlantısını liveness'e koymamak, gömülüde "geçici bir sensör hatası yüzünden tüm sistemi resetleme" kuralıyla aynıdır. Worker'lar arası bellek paylaşılmaması da tanıdık gelmeli: ayrı çekirdekler/süreçler ancak dışarıdaki paylaşımlı bir bellek (RTOS kuyruğu, Redis) üzerinden haberleşir.
+</Callout>
 
 ## 📝 Özet
 - **Worker tuning:** senkron/karışık yükte `(2 × çekirdek) + 1`; saf async'te daha az; RAM'e göre doğrula

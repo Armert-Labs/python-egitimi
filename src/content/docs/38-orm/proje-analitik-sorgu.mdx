@@ -28,6 +28,10 @@ Bu projede İleri SQL (window/CTE), Index/EXPLAIN ve NULL mantığı derslerini 
 4. **Rapor 3 — Hiyerarşi:** `WITH RECURSIVE` ile bir müdürün altındaki tüm zinciri gez.
 5. **NULL + EXPLAIN:** `SUM`/`COUNT` NULL'ı nasıl sayar; index ekleyince plan nasıl değişir.
 
+**Bu projenin öğrettiği düşünce sırası — "önce doğru, sonra hızlı".** Analitik sorguda iki bağımsız hedef vardır ve bunları **karıştırmamak** senior refleksidir. Birincisi **doğruluk**: window'u `WHERE`'de değil CTE'ye sararak kullanmak, `NULL`'ın `SUM`/`COUNT`'ta nasıl davrandığını bilmek, recursive CTE'de çıkış koşulunu garanti etmek. Bir rapor **yanlış sayı** üretirse ne kadar hızlı olduğu önemsizdir. İkincisi **hız**: doğru sorgu elde olunca `EXPLAIN` ile planı okuyup index eklemek, gerekirse materialized view ile önceden hesaplamak. Sıra tersine dönmemeli — hızlı ama yanlış bir rapor, yavaş ama doğru bir rapordan **daha** tehlikelidir, çünkü kararları sessizce bozar.
+
+**Her rapor bir SQL desenini temsil eder** — bunları kalıp olarak tanı: "her grupta top-N" → window + CTE + dışta `WHERE sira <= N`; "zaman içinde birikimli" → `SUM() OVER (ORDER BY ...)`; "ağaç/zincir gez" → `WITH RECURSIVE` (anchor + her tur bir seviye); "eksik/iptal veriyi doğru say" → `NULL` farkındalığı (`COUNT(*)` vs `COUNT(sutun)`). Bu dört kalıp neredeyse her analitik ihtiyacı karşılar.
+
 ## 🧩 Parça 1 — Veri Modeli ve Örnek Veri
 
 <PyCell code={`import sqlite3
@@ -159,6 +163,10 @@ print("Index VAR :", plan(sorgu))`} />
   hintOnFail={`ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) ile sira ver, alt sorguya sar, dista WHERE sira=1. IT'de Can(200), Satis'te Ali(500) sira 1.`}
   solution={`imlec.execute("""\nSELECT departman, calisan FROM (\n  SELECT departman, calisan,\n    ROW_NUMBER() OVER (PARTITION BY departman ORDER BY toplam DESC) AS sira\n  FROM departman_toplam\n) WHERE sira=1 ORDER BY departman""")\nfor d, c in imlec.fetchall():\n    print(f"{d} -> {c}")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu analitik motorun dört raporu, bir **üretim hattı OEE panosuna** birebir oturur. `calisan/departman` yerine `makine/hat`, `satis` yerine `uretim` koy: **Rapor 1 (top-N)** → "her hatta en yüksek çıktı veren 2 makine" (`ROW_NUMBER() OVER (PARTITION BY hat ORDER BY parca DESC)`); **Rapor 2 (running total)** → "vardiya boyunca birikimli üretim" (`SUM() OVER (ORDER BY saat)`) — hedef çizgisiyle karşılaştırırsın; **Rapor 3 (recursive CTE)** → tesis hiyerarşisini gez (fabrika → hücre → istasyon → sensör), bir hücrenin tüm alt cihazlarını topla; **NULL + EXPLAIN** → duran/arızalı makinenin `uretim` değeri `NULL`'dır ve `AVG(parca)` bunu paydadan düşürür (yoksa "ortalama düştü, arıza var" yerine yanlışlıkla "ortalama sabit" görürsün). Milyarlarca satırlık zaman-serisinde `(makine_id, t)` index'i olmadan pano `SCAN` yüzünden donar; `EXPLAIN QUERY PLAN` ile `SEARCH`'e çekmen şart. En pahalı raporları (vardiya özeti) bir materialized view'a alıp periyodik `REFRESH` etmek, canlı hat verisini yormadan gerçek-zamana yakın OEE gösterir. Kural değişmez: önce **doğru** (NULL/window/hiyerarşi), sonra **hızlı** (index/özet tablo).
+</Callout>
 
 ## 📝 Özet
 - Bir analitik motor aynı ham veriden farklı raporlar çıkarır: top-N, aylık trend, hiyerarşi

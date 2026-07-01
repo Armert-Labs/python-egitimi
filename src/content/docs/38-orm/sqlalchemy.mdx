@@ -26,6 +26,10 @@ SQLAlchemy 2.0'da üç temel parça vardır:
 
 Sorgular `select(Model)` ile kurulur, `session.scalars(...)` ile çalıştırılır. Bu **2.0 stili**dir (eski `session.query(...)` stilinin yerini almıştır).
 
+**Bu üç parça arasındaki iş bölümü sezgisi:** Engine **bir kez**, uygulama başlarken kurulur ve içinde bir bağlantı havuzu (connection pool) taşır — pahalı olan bağlantı kurma işini bir defa yapıp yeniden kullanır. Session ise **kısa ömürlüdür**: bir iş birimi (web isteği, tek bir işlem) için açılır, biter bitmez kapanır. Yani "engine = fabrika, session = o fabrikadan aldığın tek seferlik çalışma tezgâhı" diye düşün. Bu ayrımı karıştırmak (her sorguda yeni engine kurmak, ya da tek session'ı sonsuza dek açık tutmak) en yaygın iki performans/tutarlılık hatasıdır.
+
+**`Mapped[int]` vs `mapped_column` neden ikisi birden?** `Mapped[...]` **tip ipucudur** — Python tip denetleyicisine ve IDE'ye "bu öznitelik bir int" der (otomatik tamamlama, erken hata). `mapped_column(...)` ise **veritabanı tarafını** anlatır: sütun tipi, `primary_key`, `unique`, `nullable`, `default`. İkisi birlikte tek satırda hem Python tipini hem SQL sütununu tanımlar. `select(Model)` sonucunu `scalars()` ile sarmanın sebebi de incedir: `execute()` ham **satır demetleri** (`Row`) döndürür; `scalars()` her satırın **ilk sütununu** (yani model nesnesini) çıkarıp sana temiz nesne verir.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** çünkü SQLAlchemy gerçek bir veritabanı sürücüsü ister. Ama 2.0 stili bir uygulamanın iskeleti tam olarak budur:
@@ -80,6 +84,12 @@ uv pip install sqlalchemy
 4. **Ekle:** `with Session(engine) as session:` bloğunda `session.add(nesne)` + `session.commit()`.
 5. **Sorgula:** `select(Kullanici).where(...)` sorguyu kurar, `session.scalars(...).first()` ilk sonucu nesne olarak döndürür.
 
+**Kenar durumlar ve sık karışan noktalar:**
+- **`select(...)` çalıştırmaz, sadece tanımlar.** `select(Kullanici).where(...)` bir sorgu **nesnesi** üretir; hiçbir SQL koşmaz. SQL ancak `session.scalars(sorgu)` (ya da `execute`) çağrısında gider. Bu tembellik sayesinde sorguyu parça parça (koşul, sıralama) inşa edip sonra bir kez çalıştırabilirsin.
+- **`.where()` içinde `=` değil `==`.** `Kullanici.ad == "Ayse"` normal bir Python karşılaştırması gibi görünür ama aslında bir **SQL ifadesi** üretir (SQLAlchemy `==` operatörünü aşırı yükler). Tek `=` sözdizimi hatası verir.
+- **`.first()` vs `.one()` vs `.all()`:** `first()` ilk satırı ya da `None`, `all()` liste, `one()` **tam olarak bir** satır bekler (0 ya da 2+ satırda hata fırlatır — "burada tek kayıt olmalı" garantisini koda gömmek istediğinde kullanılır).
+- **`create_all` var olanı bozmaz:** Yalnızca **eksik** tabloları oluşturur; şema **değiştirmez** (yeni sütun eklemek gibi işler migration'ın — Alembic'in — işidir, `create_all`'ın değil).
+
 Tarayıcıda gerçek SQLAlchemy yok; ama bir model + session mantığını **saf Python**'la canlandırabiliriz: nesneleri "ekleyip" sonra filtreleyerek "sorgulamak".
 
 <PyCell code={`# Modeli temsil eden basit sinif (SQLAlchemy modeli gibi)
@@ -123,6 +133,10 @@ print("Toplam kayit:", len(session))`} />
   hintOnFail={`for k in kayitlar:\n    if k.ad == ad:\n        return k.email\nreturn None`}
   solution={`class Kullanici:\n    def __init__(self, ad, email):\n        self.ad = ad\n        self.email = email\n\nkayitlar = [Kullanici("Ayse", "ayse@x.com"), Kullanici("Mehmet", "mehmet@x.com")]\n\ndef select_email(kayitlar, ad):\n    for k in kayitlar:\n        if k.ad == ad:\n            return k.email\n    return None\n\nsonuc = select_email(kayitlar, "Mehmet")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunu yöneten bir servis düşün: her robot bir `Robot` modeli (satır), her bakım kaydı bir `BakimKaydi` modeli. `create_engine` ile bağlantıyı **bir kez** uygulama açılışında kurarsın; her "robot durumunu güncelle" isteği için **kısa ömürlü** bir `Session` açıp `session.add(BakimKaydi(robot_id=4, tip="pil_degisimi"))` + `commit` yaparsın. `select(Robot).where(Robot.durum == "sahada")` ile sahadaki robotları nesne olarak çekersin — SCADA arayüzü artık ham SQL yerine `robot.pil_yuzdesi`, `robot.son_bakim` diye düşünür. PostgreSQL'e geçmek istersen (tek sunucudan merkezi filo veritabanına) sadece URL'i değiştirirsin, modeller aynı kalır: aynı `Robot` sınıfı hem sahadaki SQLite loglarında hem merkezi PostgreSQL'de çalışır.
+</Callout>
 
 ## 📝 Özet
 - **SQLAlchemy 2.0:** Python'ın en yaygın ORM'i

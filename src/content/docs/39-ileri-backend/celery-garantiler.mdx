@@ -36,6 +36,12 @@ Celery'nin (önceki ders) bir görevi kuyruğa atmanın ötesinde, **production'
 
 **Alternatifler:** **RQ** (basit, Redis tabanlı), **Dramatiq** (sade, sağlam), **arq** (asyncio tabanlı). Celery güçlü ama karmaşıktır; küçük projelerde RQ/Dramatiq çoğu zaman yeter.
 
+**Neden "en az bir kez", "tam bir kez" değil?** İki genel çözülemez problem var: (1) worker görevi *işledi* ama "tamam" (ack) mesajını broker'a gönderemeden çökerse, broker görevi kayıp sanıp tekrar dağıtır → çift çalışma. (2) Ack'i işten *önce* gönderirsen, worker çökünce görev kaybolur → hiç çalışmama. İkisinden birini seçmek zorundasın. Production'da neredeyse her zaman **at-least-once** seçilir (kaybetmektense tekrar çalıştır) ve idempotency ile çift çalışma zararsız hale getirilir. "Exactly-once teslimat" bir pazarlama sloganıdır; gerçekte olan "at-least-once teslimat + idempotent işleme"dir.
+
+**`acks_late` ayrımı:** Varsayılan Celery görevi worker alır almaz ack'ler (early ack) — worker iş ortasında çökerse görev *kaybolur*. `acks_late=True` ile ack işin *sonunda* atılır; çökme olursa görev tekrar dağıtılır (kayıp yok, ama çift çalışma riski → idempotency şart). Bu tek ayar "hangi hata modunu tercih ederim" kararıdır.
+
+**Backoff'ta jitter neden şart?** Çöken bir bağımlılık (DB) toparlanırken, tüm başarısız görevler *aynı* backoff eğrisini izlerse (1s, 2s, 4s...) hepsi tam olarak aynı anda tekrar hücum eder — "retry fırtınası" senkronize dalgalar halinde vurur. Küçük rastgele jitter (`countdown = 2**n + random(0, jitter)`) bu dalgaları yayar, yükü zamana dağıtır. Kenar durum: retry sayısı sonsuz olmamalı; `max_retries` sonrası görev dead-letter'a gitmeli, yoksa zehirli görev sonsuza dek CPU yakar.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Celery gerçek broker + worker ister; **tarayıcıda çalışmaz**. İdempotent + retry'li görev (statik):
@@ -119,6 +125,10 @@ print("Backoff saniyeleri:", [backoff(d) for d in range(7)])  # 1,2,4,8,16,30,30
   hintOnFail={`bekleme = min(taban * 2 ** deneme, ust_sinir)`}
   solution={`deneme = 5\ntaban = 1\nust_sinir = 30\nbekleme = min(taban * 2 ** deneme, ust_sinir)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir motor kontrolcüsüne kablosuz/CAN üstünden komut yollarken tam olarak bu garantilerle uğraşırsın. Paket kaybolabilir, gönderici cevap alamayınca **aynı komutu tekrar yollar** (at-least-once). Şimdi kritik nokta: `hareket += 10mm` (göreli/relatif) komutu **idempotent değildir** — iki kez ulaşırsa mekanizma 20mm gider ve çarpar. Çözüm bu dersin idempotency fikridir: ya *mutlak setpoint* gönder (`git 250mm`; iki kez gelse de aynı yere gider), ya her komuta bir **sıra numarası** (idempotency key) koy ve alıcı gördüğü numarayı tekrar uygulamasın. Retry/backoff da birebir karşılık bulur: geçici bir haberleşme hatasında komutu hemen sel gibi tekrar göndermek (retry fırtınası) hattı büsbütün tıkar; artan aralık + jitter ile tekrar dene, belli denemeden sonra "güvenli duruş"a (dead-letter benzeri fail-safe) geç. Yani "en az bir kez teslimat + idempotent aktüatör komutu" gömülü haberleşmenin de altın kuralıdır.
+</Callout>
 
 ## 📝 Özet
 - **At-least-once:** görev kaybolmaz ama birden fazla çalışabilir → tasarımı buna göre yap

@@ -28,6 +28,12 @@ Django'nun "bataryalar dahil" güvenlik defaultlarını (CSRF, XSS, SQL injectio
 
 **Signal:** Bir olay (örn. `post_save` — bir model kaydedildi) gerçekleşince otomatik çalışan fonksiyon. Gönderen ile alıcıyı gevşek bağlar. Güçlüdür ama **gizli yan etki** ürettiği için aşırı kullanımı kodu takip edilemez yapar.
 
+**Güvenlik defaultlarının felsefesi:** Django "güvenli varsayılan" (secure by default) ilkesiyle gelir — yani korumalar *kapalı doğar, sen açarsın* değil, *açık doğar, kapatmak için bilinçli çaba gerekir*. Bu ters çevirme kritiktir: acemi bir geliştirici hiçbir güvenlik kodu yazmasa bile CSRF, XSS ve SQL injection'a karşı korunur. Tehlike, "bir şey çalışmıyor" diye bu korumaları *kapatmakta* saklıdır — çoğu güvenlik açığı, saldırgandan değil, sinirlenip `@csrf_exempt` ekleyen geliştiriciden doğar.
+
+**Middleware'in "soğan" modeli neden ters sıra?** Bir istek, listedeki middleware'lerden **yukarıdan aşağı** geçer (her biri `get_response` çağrısından *önce* kendi giriş işini yapar); yanıt geri dönerken **aşağıdan yukarı** geçer (her biri `get_response`'tan *sonra* kendi çıkış işini yapar). Sebep basit: `get_response(request)` çağrısı, "benden sonraki tüm katmanlar + view" demektir; o çağrı dönene kadar dıştaki katman *bekler*, dönünce çıkış işini yapar. Bu yüzden sıra bir liste değil, iç içe geçmiş **fonksiyon sarmalayıcılar** zinciridir — en dıştaki ilk girer, en son çıkar. Sıra yanlışsa (ör. CSRF, oturum middleware'inden önce) koruma yanlış bağlamda çalışır.
+
+**Signal ne zaman doğru, ne zaman antipattern?** Signal, gerçekten **gevşek bağlı** ve gönderenden bağımsız olması gereken tepkiler için iyidir (örn. üçüncü parti bir uygulamanın modeline dışarıdan tepki vermek). Ama kendi kodunda, `save()` ettiğinde *her zaman* olması gereken bir işi signal'e gizlersen, kodu okuyan biri o işi hiçbir çağrı zincirinde göremez — "büyü" oluşur, test zorlaşır, sıralama belirsizleşir. Kural: doğrudan çağırabileceğin bir iş için **açık bir fonksiyon** yaz; signal'i yalnızca "olay yayınla, kim dinlerse dinlesin" gerçekten gerektiğinde kullan.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — Django ortamı ister.
@@ -82,6 +88,8 @@ def gonderi_kaydedildi(sender, instance, created, **kwargs):
 2. **Middleware sırası:** `MIDDLEWARE` listesindeki **sıra** davranışı belirler. Giriş yukarıdan aşağı, çıkış aşağıdan yukarı işlenir.
 3. **Özel middleware yaz:** `__init__(get_response)` kurulumda bir kez; `__call__(request)` her istekte. `get_response(request)` çağrısının **önü** ve **sonrası** giriş/çıkış mantığıdır.
 4. **Signal'i ölçülü kullan:** Gerçekten "olay tabanlı" ve gönderenden bağımsız bir tepki için kullan. Aynı view içinde yapabileceğin işi signal'e taşıma.
+
+**Soğan modelini gözünde canlandır:** Aşağıdaki hücre middleware zincirini iç içe fonksiyon sarmalayıcılarla kurar. Çıktının sırasına dikkatle bak: önce tüm **giriş** satırları (dıştan içe), sonra view, sonra tüm **çıkış** satırları (içten dışa) yazılır. Bu tam olarak gerçek Django'nun yaptığıdır — `m_log(m_guvenlik(view))` ifadesindeki en dış sarmalayıcı (`m_log`) ilk girer ve en son çıkar. Bu deseni bir kez içselleştirdiğinde, "güvenlik başlığımı neden başka bir middleware ezdi?" gibi sıralama hatalarını anında teşhis edersin.
 
 Tarayıcıda Django yok, ama middleware'in **soğan modelini** saf Python'la canlandırabiliriz:
 
@@ -143,6 +151,10 @@ assert csrf_gecerli("tok", "") is False`}
   hintOnFail={`if not oturum_token or not form_token: return False; return oturum_token == form_token`}
   solution={`def csrf_gecerli(oturum_token, form_token):\n    if not oturum_token or not form_token:\n        return False\n    return oturum_token == form_token\n\nprint(csrf_gecerli("abc123", "abc123"))\nprint(csrf_gecerli("abc123", "xyz"))\nprint(csrf_gecerli("", ""))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Middleware zinciri, bir robotun **sinyal işleme hattına** (signal processing pipeline) şaşırtıcı derecede benzer. Ham bir sensör okuması, kullanılabilir bir değere dönene kadar sıralı katmanlardan geçer: önce ölçekleme (raw ADC → volt), sonra kalibrasyon offset'i, sonra bir alçak-geçiren (low-pass) filtre, sonra sınır kontrolü. Tıpkı middleware'in soğan modeli gibi, veri girişte bu katmanlardan **sırayla** geçer; sıra yanlışsa (örn. filtreyi kalibrasyondan önce uygularsan) sonuç bozulur — "sıra bir liste değil, bir akıştır" kuralı burada da geçerlidir. **Signal** ise doğrudan bir **kesme (interrupt) / olay tetikleyici** gibidir: bir limit anahtarına (limit switch) basıldığında otomatik çalışan bir ISR gibi, `post_save` de bir kayıt olunca otomatik tetiklenir. Ve aynı tehlikeyi paylaşırlar: gömülü sistemde her şeyi kesmelere bağlarsan, hangi olayın neyi tetiklediğini kimse izleyemez ve sistem takip edilemez hâle gelir — bu yüzden hem ISR'ları hem signal'leri **ölçülü ve açık** tutarsın. Django kodu tarayıcıda değil, sunucuda (Pro Mod) çalışır; iç mantık saf Python'la canlandırılır.
+</Callout>
 
 ## 📝 Özet
 - Django **defaultları** CSRF, XSS, SQL injection korumalarını açık getirir → kapatmadan önce iki kez düşün

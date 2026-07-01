@@ -30,6 +30,14 @@ Tek bir uygulamanın birçok müşteriye (şirkete) aynı anda hizmet verdiği *
 
 **Policy engine / OPA:** Yetkilendirme kurallarını uygulama koduna `if`'lerle dağıtmak yerine, kuralları ayrı bir motorda (OPA) **Rego** adında bir kural diliyle yazarsın. Uygulama "şu kullanıcı şu kaynağa şu işlemi yapabilir mi?" diye OPA'ya sorar, OPA izin/ret döner. Kurallar tek yerde, denetlenebilir ve dağıtık servislerde tutarlı olur.
 
+**İzolasyon seçimi bir tek eksen değil, takas tablosudur:** ayrı-DB en güçlü izolasyon ve en kolay "bir müşteriyi tamamen sil/yedekle" ama yüzlerce müşteride migration (her DB'ye ayrı şema güncellemesi) ve bağlantı havuzu kâbusu olur. Paylaşımlı tablo en ucuz ve tek migration ama izolasyon tamamen *kodun disiplinine* bağlıdır — bir tek unutulmuş filtre her şeyi çökertir. Gerçek dünyada sık görülen: küçük müşteriler paylaşımlı tabloda, kurumsal/regülasyonlu müşteriler ayrı DB'de — **hibrit** yaklaşım.
+
+**Neden filtreyi "elle" eklemek matematiksel olarak güvensiz?** Uygulamada yüzlerce sorgu vardır; her birine `WHERE tenant_id = ?` eklemeyi hatırlaman gerekir. Güvenlik, en zayıf halkaya bağlıdır: 500 sorgudan 499'u doğru olsa da 1 tanesi filtresizse tüm veri sızar. İnsan hatası olasılığı sorgu sayısıyla çarpılır. RLS bu mantığı tersine çevirir: filtre *varsayılan olarak* uygulanır, unutmak için özel çaba gerekir — güvenli varsayılan (secure by default).
+
+**RLS nasıl "otomatik" olur?** PostgreSQL'de bir tabloya politika koyunca, o tabloya giden *her* sorgu (SELECT/UPDATE/DELETE) veritabanı motoru tarafından gizlice `AND tenant_id = current_setting('app.tenant')` ile sarılır. Uygulama filtreyi yazmayı unutsa bile DB uygular. Kritik ön koşul: her bağlantıda/işlemde `SET app.tenant = '...'` değerini *doğrulanmış token'dan* ayarlamak — bu değer istemciden gelirse tüm koruma çöker.
+
+**Authorization neden koddan ayrılmalı?** Kural koda `if`'lerle gömülünce üç şey bozulur: (1) aynı kural farklı endpoint'lerde farklı yazılır (tutarsızlık), (2) "kim neye erişebilir" sorusu denetçiye/güvenlik ekibine gösterilemez (kod okumak gerekir), (3) bir servis kuralı günceller diğeri unutur. Politikayı Rego/oso gibi tek bir yerde toplamak kuralları *veri* haline getirir: test edilebilir, sürümlenebilir, denetlenebilir.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Her isteğe tenant kapsamı dayatan bir bağımlılık (FastAPI, statik):
@@ -106,6 +114,10 @@ print("BUG-filtresiz:", [k["id"] for k in sizdiran_sorgu()])  # 1,2,3 -> sizinti
   hintOnFail={`benim_kayitlarim = [k for k in kayitlar if k["tenant"] == aktif]`}
   solution={`kayitlar = [{"tenant": "a", "v": 1}, {"tenant": "b", "v": 2}, {"tenant": "a", "v": 3}]\naktif = "a"\nbenim_kayitlarim = [k for k in kayitlar if k["tenant"] == aktif]`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir **filo yönetim (fleet management) backend'i** düşün — birçok farklı şirketin robotlarını/İHA'larını/AGV'lerini aynı bulut platformundan izliyor. Her şirket bir *tenant*'tır ve bir müşterinin robotlarından gelen telemetri (konum, kamera, üretim verisi) asla başka müşteriye sızmamalı; dahası bir operatör yalnızca *kendi filosundaki* robota komut gönderebilmeli. Paylaşımlı tablodaki `tenant_id` filtresi burada `fleet_id` olur ve tek bir filtresiz telemetri sorgusu rakip firmaların rota verisini sızdırabilir — bu dersin en pahalı bug'ı. Policy engine (OPA) ise "kim hangi robota hangi komutu verebilir" kurallarını her mikroservise dağıtmak yerine tek merkezde toplar: acil-durdur (e-stop) komutunu kimin verebileceği, bakım modunu kimin açabileceği gibi *güvenlik-kritik yetkiler* tek bir denetlenebilir kural kitabında durur. Robotun kimliğini (hangi tenant'a ait) istemciden değil, cihazın imzalı sertifikasından/token'ından almak da "tenant'ı token'dan al" kuralının donanım karşılığıdır.
+</Callout>
 
 ## 📝 Özet
 - **Multi-tenancy:** tek uygulama, çok müşteri (tenant); veri sızıntısı en kritik risk

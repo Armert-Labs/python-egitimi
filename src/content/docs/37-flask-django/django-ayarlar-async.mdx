@@ -30,6 +30,12 @@ Modern Django üretiminin sık atlanan ama kritik iki parçasını öğreneceksi
 - Async, çok sayıda **I/O-beklemeli** işte (dış API çağrısı, yavaş ağ) performans kazandırır; saf CPU işinde fayda etmez.
 - Django 4.1+ ile ORM'in async sürümleri gelir: `async for`, `aget`, `acreate`. Üretimde ASGI sunucusu (örn. `uvicorn`) ile çalıştırılır.
 
+**Neden ayarı koddan ayırıyoruz?** Çünkü **aynı kod**, farklı ortamlarda farklı davranmalı ama kendisi değişmemeli. Kodun içine `DEBUG = True` veya bir veritabanı şifresi gömersen iki sorun doğar: (1) üretime yanlış ayarla gitme riski (birinin `False` yapmayı unutması yeter), (2) gizli değerlerin sürüm kontrolünde (git geçmişinde) sonsuza dek görünür kalması. 12-factor ilkesi bunu şöyle çözer: *kod sabittir, yapılandırma ortamdan gelir.* `os.environ["DJANGO_SECRET_KEY"]` yazdığında anahtar kodda değil, çalıştığı makinenin ortamındadır — depoyu klonlayan biri onu göremez.
+
+**`base + ortam ezme` deseninin inceliği:** `dev.py`/`prod.py` dosyaları `from .base import *` ile ortak ayarları alır, sonra yalnızca **farklı olanı** ezer. Bu, kopyala-yapıştır tekrarını önler ve "dev'de çalışıyordu, prod'da patladı" sürprizlerini azaltır — çünkü ortak zemin gerçekten ortaktır. Kenar durum: ezme **tek yönlüdür** ve sığdır (shallow); iç içe sözlükleri (örn. `DATABASES`) kısmen ezmek istersen tüm alt sözlüğü yeniden vermen gerekir, yoksa base'deki tamamen kaybolur.
+
+**Async'in "bulaşıcılığı" (color):** `async def` bir view yazdığında, içindeki bekleyen çağrıların da async (`await`, `async for`, `aget`) olması gerekir. Araya senkron bir bloke çağrı (`time.sleep`, senkron ORM, senkron `requests.get`) koyarsan tek event loop kilitlenir ve async'in tüm faydası buhar olur. Bu yüzden async'e geçmek bir satır değişikliği değil, **zincirin tamamını** async'e uyarlamak (veya bloke işi `sync_to_async` ile sarmalamak) demektir.
+
 ## 📄 Örnek (statik kod — çalıştırılamaz)
 
 Aşağıdaki kod **tarayıcıda çalışmaz** — Django ortamı ister.
@@ -90,6 +96,8 @@ uvicorn proje.asgi:application
 4. **Async view yaz:** I/O-ağırlıklı uçlarda `async def` + `await`/`async for` kullan.
 5. **ASGI ile çalıştır:** Üretimde `uvicorn proje.asgi:application` ile async desteğini gerçekten al.
 
+**Zorunlu vs opsiyonel gizli ayrımı:** `os.environ["X"]` (köşeli erişim) değeri **zorunlu** kılar — yoksa uygulama başlarken net bir hatayla durur, ki bu iyidir: eksik `SECRET_KEY` ile sessizce çalışmaktansa açıkça patlaması güvenlidir. `os.environ.get("X", varsayilan)` ise **opsiyonel**dir, yoksa güvenli bir varsayılana düşer (örn. `DEBUG` varsayılan kapalı). Bu ikisini karıştırmak klasik hatadır: kritik bir sırrı `.get(..., "")` ile okursan, ortam değişkeni unutulduğunda uygulama boş anahtarla çalışmaya devam eder. Aşağıdaki hücre bu "base'ten kopyala → ortam ezer → gizliyi ortamdan al" akışını çıplak gösterir; `dict(BASE)` ile kopyalamanın önemine dikkat: base'i doğrudan değiştirseydin, bir sonraki ortam çözümü kirlenmiş base'i görürdü.
+
 Tarayıcıda Django yok, ama ortam bazlı yapılandırmanın **iç fikrini** (base + ortam ezme + ortamdan gizli) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# 12-factor: yapilandirma ORTAMDAN gelir; base'i ortam ezer
@@ -139,6 +147,10 @@ assert ayar_birlestir({}, {"k": 3}) == {"k": 3}`}
   hintOnFail={`sonuc = dict(base); sonuc.update(ortam); return sonuc`}
   solution={`def ayar_birlestir(base, ortam):\n    sonuc = dict(base)\n    sonuc.update(ortam)\n    return sonuc\n\nprint(ayar_birlestir({"a": 1, "b": 2}, {"b": 9}))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robotun kontrol yazılımı tam olarak bu "tek tarif, farklı mutfak" problemini yaşar. Aynı kod hem laboratuvarda bir **test tezgâhında** (dev) hem sahada **gerçek robotta** (prod) koşar — ama kontrol katsayıları, cihaz portları ve güvenlik eşikleri ortama göre değişir: dev'de `MOTOR_MAKS_HIZ` düşük ve simülasyon sürücüsü, prod'da gerçek CAN arayüzü ve tam hız. Bunları koda gömmek yerine ortamdan (env / `.env` dosyası) okursun; robotun kimlik doğrulama anahtarı (cloud'a bağlanan token) ise **asla** koda yazılmaz — tıpkı `SECRET_KEY` gibi ortam değişkeninden gelir, yoksa git deposunu ele geçiren biri tüm filoyu ele geçirir. **Async** tarafı da doğrudan robotiğe oturur: bir robotun bulut API'sini yoklayan veya birden çok uzak sensörden veri toplayan **I/O-beklemeli** uçlarında `async def` + `async for` kazandırır; ama gerçek-zaman kontrol döngüsünü (PID, filtre) async view içine koyup bloke edersen event loop'u kilitler ve tüm robotu yavaşlatırsın — o CPU işini ayrı bir işleme/thread'e taşırsın. Gerçek cihaz/DB erişimi tarayıcıda değil, sunucuda (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Ortam bazlı settings:** `base.py` + `dev.py`/`prod.py`; ortam dosyası `from .base import *` ile genişler

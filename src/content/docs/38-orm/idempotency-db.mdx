@@ -31,6 +31,12 @@ Neden uygulama mantığıyla (`if SELECT bulduysa atla`) değil de **constraint*
 2. Ayrı bir **gönderici** (relay/poller) `outbox`'tan henüz gönderilmemiş mesajları okuyup kuyruğa basar, sonra "gönderildi" işaretler.
 3. Gönderici çökse bile mesaj `outbox`'ta durur, tekrar denenir → **en az bir kez** teslim; tüketici idempotent olduğu için çift de sorun değil.
 
+**Neden `SELECT sonra INSERT` idempotency için yeterli değil — yarışı yavaşça açalım.** İki istek neredeyse aynı anda geliyor. İkisi de `SELECT ... WHERE idem_key = 'k'` çalıştırıp "yok" görüyor (çünkü henüz kimse yazmadı). Sonra ikisi de `INSERT` ediyor → **çift kayıt / çift çekim**. Kontrol ile yazma arasında bir **pencere** var ve başka istek bu pencereye giriyor. `UNIQUE constraint` bu pencereyi kapatır çünkü kararı **atomik olarak veritabanı** verir: ikinci `INSERT`, birincinin sütun değerini görür ve reddedilir (`ON CONFLICT` / `IntegrityError`). Kural genel: "kontrol et sonra yaz" desenini, kararın veritabanında verildiği **tek atomik ifadeye** çevir.
+
+**"En az bir kez" (at-least-once) ile idempotency neden birbirini tamamlar?** Dağıtık sistemlerde "tam bir kez" (exactly-once) teslim pratikte çok pahalıdır/imkânsıza yakındır; bu yüzden gerçek sistemler "en az bir kez" teslim eder (mesaj kaybolmaz ama **tekrar** gelebilir). Outbox relay'i de çökme sonrası mesajı yeniden gönderir. Bu tekrarların zarar vermemesi için **tüketici idempotent** olmalı — aynı olayı iki kez işleyince tek etki. Yani outbox "mesaj kaybolmaz"ı, idempotency ise "tekrar gelirse çift etki olmaz"ı sağlar; ikisi birlikte **etkin olarak tam bir kez** sonucunu verir.
+
+**Dual-write'ta sıra neden kurtarmıyor?** "Önce commit, sonra mesaj" da, "önce mesaj, sonra commit" de kırılır: ilk sırada commit olur ama süreç mesajdan önce çökerse olay hiç gitmez; ikinci sırada mesaj gider ama commit'ten önce çökerse abartılı/hayalet olay yayılır (aslında sipariş yok). İki **ayrı** sistem (DB + kuyruk) tek atomik adımda güncellenemez. Outbox bu düğümü çözer: mesajı da **veriyle aynı veritabanına, aynı transaction'da** yazarsın — artık tek sistem, tek atomiklik — gönderimi ise ayrı, tekrar denenebilir bir adıma bırakırsın.
+
 ## 📄 Canlı Örnek — UNIQUE ile çift işlemi engellemek
 <PyCell code={`import sqlite3
 conn = sqlite3.connect(":memory:")
@@ -93,6 +99,10 @@ gonderici_calistir()
 gonderici_calistir()   # ikinci kez: gonderilecek yeni mesaj yok (tekrar basmaz)
 cur.close(); conn.close()`} />
 
+Bu akışın kritik ayrıntısı `siparis_olustur` içindeki **iki `INSERT` + tek `commit`**: sipariş satırı ve outbox olayı **aynı** transaction'da yazılır, yani ya ikisi de olur ya hiçbiri (dual-write yok). Ardından **ayrı** bir `gonderici_calistir`, `gonderildi = 0` olan mesajları kuyruğa basıp `gonderildi = 1` işaretler. İkinci kez çalıştırıldığında gönderilecek yeni mesaj olmaması, relay'in **idempotent tarafını** gösterir: aynı mesajı iki kez basmaz. Gerçek sistemde bu gönderici periyodik bir job'dur; çökerse mesajlar `outbox`'ta bekler ve bir sonraki turda gönderilir — hiçbir olay kaybolmaz.
+
+**Bir incelik — `INSERT OR IGNORE` ile `rowcount`.** İlk örnekte idempotency'yi anlamanın anahtarı `cur.rowcount`'tur: `UNIQUE` çakışırsa satır **eklenmez** ve `rowcount = 0` döner; eklenirse `1` döner. Yani "işledim mi yoksa zaten var mıydı?" ayrımını uygulama mantığından değil, **veritabanının verdiği karardan** okursun. PostgreSQL'de bunun karşılığı `INSERT ... ON CONFLICT DO NOTHING`'tir; "varsa güncelle" istiyorsan `ON CONFLICT DO UPDATE` (upsert).
+
 ## ⚠️ Sık Hatalar
 
 <Callout type="uyari">
@@ -113,6 +123,10 @@ cur.close(); conn.close()`} />
   hintOnFail={`if key in islenmis:\n    return "ZATEN VARDI"\nislenmis.add(key)\nreturn "ISLENDI"`}
   solution={`islenmis = set()\n\ndef isle(islenmis, key):\n    if key in islenmis:\n        return "ZATEN VARDI"\n    islenmis.add(key)\n    return "ISLENDI"\n\nilk = isle(islenmis, "k-1")\nsonuc = isle(islenmis, "k-1")`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robota "X noktasına git" komutu gönderiyorsun ama kablosuz ağ paketi düşürdü ve istemci komutu **tekrar** yolladı (retry). İdempotency yoksa robot komutu **iki kez** işleyip iki kez hareket eder — güvenlik-kritik bir sistemde çift hareket çarpışma demektir. Çözüm birebir bu ders: her komuta istemci bir `komut_id` (idempotency key) üretir; robotun komut tablosunda `komut_id UNIQUE`'tir, `INSERT OR IGNORE` ile ikinci kopya sessizce elenir (`rowcount = 0`) ve robot "bu komutu zaten aldım" der. Retry'da anahtar **aynı** kalmalı, yoksa idempotency çalışmaz. Outbox ise robot durum yayınında parlar: "görev tamamlandı" olayını, görev kaydıyla **aynı** transaction'da `outbox`'a yazarsın; ayrı bir relay bunu MES/SCADA kuyruğuna basar. Robotun kenar (edge) bilgisayarı olayı yayınlamadan önce yeniden başlasa bile olay `outbox`'ta durur, tekrar denenir — üretim izlenebilirliğinde (traceability) hiçbir "iş bitti" sinyali kaybolmaz. Tüketici (MES) de idempotent olmalı, çünkü teslim "en az bir kez"dir.
+</Callout>
 
 ## 📝 Özet
 - **Idempotency:** aynı isteği iki kez işleyince çift etki olmaması

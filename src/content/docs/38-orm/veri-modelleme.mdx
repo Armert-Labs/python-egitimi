@@ -34,6 +34,16 @@ Pratikte hedef genelde **3NF**'tir. Diğer kavramlar:
 - **Soft delete:** satırı silmek yerine `silindi_mi`/`deleted_at` işaretlemek (geçmişi korur). **Audit:** `created_at`, `updated_at`, "kim değiştirdi" kayıtları.
 - **jsonb:** PostgreSQL'de şeması esnek/seyrek alanları tek sütunda tutmak. Esnektir ama **ilişki ve doğrulama zayıflar** — çekirdek veriyi normal sütunlarda tut, sadece gerçekten değişken kısmı `jsonb`'ye koy.
 
+**Normalizasyonu sezmenin pratik yolu — anomaliler.** Neden 3NF'e gideriz? Çünkü tekrarlı tasarım üç tür "anomali" (bozukluk) doğurur:
+- **Güncelleme anomalisi:** Aynı bilgi (şehir) çok satırda; birini güncelleyip diğerini unutunca veri **çelişir**.
+- **Ekleme anomalisi:** Henüz siparişi olmayan bir müşteriyi kaydedemezsin, çünkü müşteri bilgisi sipariş satırına gömülü.
+- **Silme anomalisi:** Son siparişi silince müşterinin varlığı da yok olur.
+Bu üç anomaliyi görürsen, o tabloyu bölmen gerekiyordur. Normalizasyon aslında "bu anomalileri imkânsız kıl" demenin sistemli halidir.
+
+**Fonksiyonel bağımlılık (functional dependency) sezgisi:** "A, B'yi belirler" (`A → B`) demek, A'nın her değeri için B'nin **tek** bir değeri var demektir (`musteri_id → sehir`: bir müşterinin bir şehri). 2NF/3NF kuralları aslında "her bağımlılığın **sol tarafı bir anahtar olsun**" der. E-posta → kullanıcı adı gibi bir bağımlılık müşteri tablosunda değil de sipariş tablosunda duruyorsa, orası yanlış yerdir — bilgiyi kendi belirleyeninin (determinant) yanına taşı.
+
+**Denormalizasyon = bilinçli borç.** 3NF "temiz" ama her okuma birden çok tabloyu `JOIN` etmeyi gerektirir. Çok ağır bir raporda bu maliyetli olursa, kasıtlı tekrar (örn. `siparis` satırına önceden hesaplanmış `musteri_sehir`) eklenir — ama bu bir **borçtur**: o tekrarı güncel tutmak (trigger, materialized view, uygulama mantığı) artık **senin** sorumluluğun. Ölçmeden denormalize etme.
+
 ## 📄 Canlı Örnek — tekrarı kaldırmak
 Aşağıda müşteri bilgisini her siparişte tekrar etmek yerine ayrı tabloya alıyoruz; şehir **tek yerde** durur:
 
@@ -71,6 +81,10 @@ cur.close(); conn.close()`} />
 4. **3NF'e kadar git, sonra dur:** Aşırı bölme okuma sorgularını yorabilir; hedef 3NF.
 5. **Bilinçli denormalize:** Sadece ölçülmüş bir performans sorunu varsa (ağır rapor), kasıtlı tekrar ekle ve **güncel tutmayı** (trigger/iş mantığı) planla.
 
+**Surrogate vs natural anahtar seçiminin arkası:** Doğal anahtar (e-posta, TCKN, plaka) "gerçek dünyada anlamlı" olduğu için cazip görünür ama iki zayıflığı vardır: **(1) değişebilir** — e-posta güncellenir, ve bu anahtar tüm çocuk tablolarda foreign key olarak duruyorsa değişim **zincirleme** yayılır. **(2) sızıntı riski** — anahtarı URL'de veya loglarda kullanınca kişisel/gizli veriyi (TCKN) ifşa edersin. Surrogate `id` bu ikisini de çözer: anlamsızdır, değişmez, sızsa bir şey ifade etmez. Doğal alanı yine de `UNIQUE` yaparsın (iş kuralı: iki kullanıcı aynı e-postayı alamaz) ama **anahtar** olarak değişmez `id`'yi kullanırsın.
+
+**OLTP mi OLAP mı — tasarımı bu belirler.** Aynı veri iki farklı şekle bürünebilir: işlem sistemi (sipariş almak, stok düşmek) çok sayıda küçük yazma yapar → **normalize** (yazma ucuz, tutarlılık kolay). Analitik sistem (aylık ciro raporu) büyük taramalar yapar → sıklıkla **denormalize / yıldız şeması** (okuma hızlı, `JOIN` az). Olgun mimaride ikisi **ayrı** veritabanlarıdır; OLTP'den OLAP'a periyodik ETL ile veri akar. "Tek şema her işe yeter" varsayımı büyüdükçe çöker.
+
 <Callout type="ipucu">
 **Pro Mod:** Audit alanlarını her tabloya eklemek iyi alışkanlıktır: `created_at TIMESTAMPTZ DEFAULT now()`, `updated_at`, ve silme yerine `deleted_at TIMESTAMPTZ NULL` (soft delete). Esnek/seyrek alanlar için PostgreSQL'de `jsonb` kullan ama indekslenebilir, doğrulanan çekirdek alanları normal sütun tut.
 </Callout>
@@ -95,6 +109,10 @@ cur.close(); conn.close()`} />
   hintOnFail={`d = {}\nfor s in satirlar:\n    d[s["musteri_id"]] = s["sehir"]\nreturn d`}
   solution={`satirlar = [\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 100},\n    {"musteri_id": 1, "sehir": "Izmir", "tutar": 250},\n    {"musteri_id": 2, "sehir": "Ankara", "tutar": 70},\n]\n\ndef normalize_musteri(satirlar):\n    d = {}\n    for s in satirlar:\n        d[s["musteri_id"]] = s["sehir"]\n    return d\n\nsonuc = normalize_musteri(satirlar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir sensör ağı düşün: her sensörün bir tipi (IMU, sıcaklık, akım), bir kalibrasyon eğrisi (offset, kazanç/gain katsayıları) ve seri numarası var. Naif tasarım her ölçüm satırına `sensor_tipi`, `offset`, `gain` alanlarını **tekrar tekrar** yazar — 1 kHz'de milyonlarca satır aynı kalibrasyonu kopyalar, kalibrasyon değişince (yeniden kalibrasyon) hepsini güncellemen imkânsızlaşır (**güncelleme anomalisi**). Doğru model: `sensor` tablosu (id, tip, offset, gain — **tek satır**) ve `olcum` tablosu (sensor_id foreign key, t, ham_deger). Kalibrasyon değişince tek satırı güncellersin; ham ölçümler dokunulmadan kalır, uygulanan katsayı `JOIN` ile gelir. Surrogate `id` de burada kritik: sensörün seri numarası (natural key) arızada değişebilir ama `sensor_id` sabit kalır, böylece tüm geçmiş ölçümler yeni fiziksel sensöre değil kayıtlı mantıksal sensöre bağlı kalır. Kalibrasyon eğrisinin nadir/değişken parametrelerini (polinom katsayıları) ise `jsonb`'de tutabilirsin; çekirdek offset/gain normal sütunlarda kalsın.
+</Callout>
 
 ## 📝 Özet
 - **Normalizasyon:** her bilgi tek yerde (1NF atomik, 2NF/3NF bağımlılıkları temizler)

@@ -37,6 +37,12 @@ Python/FastAPI'de en sık görülen açıklar:
 
 **Mass assignment:** `User(**request.json())` gibi gelen sözlüğü doğrudan modele açarsan, saldırgan `{"is_admin": true}` ekleyebilir. Pydantic modelinde **sadece** kabul edeceğin alanları tanımla; `response_model` ile **döndüreceğin** alanları da sınırla.
 
+**Güvenliğin tek büyük ilkesi: güvenilmez sınır.** Yukarıdaki açıkların hepsi tek bir kök hatanın çeşitleridir — *dış dünyadan gelen veriye güvenmek*. XSS, kullanıcı verisine HTML olarak; SQL Injection, sorgu olarak; SSRF, hedef URL olarak; mass assignment, alan listesi olarak güvenmektir. Doğru zihniyet: **her girdi kanıtlanana kadar düşmandır.** İki tamamlayıcı savunma vardır: **input validation** (kabul ederken daralt — beklediğin biçim/aralık/alanlar) ve **output encoding** (kullanırken hedefe göre kaçış). İkisi *ayrı* işlerdir ve biri diğerinin yerine geçmez.
+
+**En sık yanılgı — "girdiyi bir kez temizledim, artık güvenli".** Aynı isim (`O'Brien`, `<b>`) HTML bağlamında tehlikelidir (XSS), SQL bağlamında tehlikelidir (injection), shell bağlamında tehlikelidir (komut enjeksiyonu) — ama her birinde *farklı* kaçış gerekir. Tek bir evrensel "sanitize" fonksiyonu yoktur; kaçış **çıkışın hedefine bağlıdır**. Bu yüzden veriyi girişte doğrularsın ama her çıkışta *yeniden ve hedefe özel* kodlarsın.
+
+**SSRF'in sinsiliği — neden özellikle sunucuda tehlikeli?** Sunucun genelde iç ağ kaynaklarına (veritabanı, PLC, bulut metadata servisi `169.254.169.254`) erişebilir; bir dış istemci erişemez. "URL'den önizleme çek" gibi masum bir özellik, saldırgana **sunucunun ayrıcalıklı ağ konumunu ödünç verir**: senin adına iç adreslere istek atar. Kür, hedef host'u sıkı bir **allowlist**'ten geçirmektir — kara liste (blocklist) yetmez, çünkü IP kodlama hileleriyle (`0x`, kısa IP, DNS rebinding) atlatılır.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -102,6 +108,8 @@ Header'larını gerçek bir tarayıcı denetçisiyle (DevTools → Network) kont
 5. **Döndürdüğünü sınırla:** `response_model` ile parola/hash gibi alanların sızmasını engelle.
 6. **Bağımlılıkları tara:** Bilinen açıklı paketler için `pip-audit` çalıştır (OWASP "Vulnerable Components").
 
+Bu adımların sırası bir **derinlemesine savunma (defense in depth)** katmanıdır: tek bir kontrole değil, üst üste binen birden çok kontrole güvenirsin — biri atlatılsa diğeri tutar. Örneğin mass assignment'ı hem girişte (dar Pydantic şeması) hem çıkışta (`response_model`) engellersin. Sezgisel bir kontrol listesi: "bu veri **nereye gidiyor**?" (HTML/SQL/shell/dış URL) sorusunu her çıkış noktasında sor ve hedefe uygun kaçışı uygula. Kenar durum: JSON yanıtları görece güvenlidir çünkü FastAPI ver* değerleri* olarak serileştirir (kod olarak değil) — ama o JSON'u bir tarayıcı alıp `innerHTML`'e basarsa XSS yine mümkündür; yani "güvenli çıkış", verinin *nihai* tüketildiği yere bağlıdır.
+
 Aynı verinin iki farklı çıkışta nasıl farklı kodlandığını görelim:
 
 <PyCell code={`import html
@@ -140,6 +148,10 @@ print(ssrf_guvenli("http://169.254.169.254/latest/meta"))  # False -> engelle`} 
   hintOnFail={`host = urlparse(url).hostname ile host'u al, sonra 'host in izinli' sonucunu dondur.`}
   solution={`from urllib.parse import urlparse\n\ndef ssrf_kontrol(url, izinli):\n    host = urlparse(url).hostname\n    return host in izinli`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot/IoT **ağ geçidini** internete açtığın anda bu açıkların hepsi somut fiziksel risklere dönüşür. **SSRF** burada özellikle kritiktir: ağ geçidi tipik olarak iç ağdaki **PLC'lere, motor sürücülerine ve mühendislik istasyonlarına** erişebilir. "Şu URL'den yapılandırma çek" gibi bir özellik, saldırgana ağ geçidinin ayrıcalıklı konumunu ödünç verip iç PLC alt ağına (`192.168.x`) veya bulut metadata adresine (`169.254.169.254`) istek attırabilir — yani bir sensör gateway'i üzerinden **üretim hattının kontrol düzlemine** sızma. Çözüm aynı: giden istek hedeflerini sıkı **allowlist** ile sınırla, iç ağı asla dış girdiyle adresletme. **Mass assignment** de tehlikelidir: bir motorun `max_tork` veya `hiz_limiti` alanını gelen JSON'a doğrudan açarsan, saldırgan güvenlik limitini yükseltip donanımı zorlayabilir — bu yüzden setpoint şemasına yalnızca operatörün değiştirmesine izinli, sınırlı alanları koyarsın (Pydantic `Field` sınırlarıyla birlikte). **Input validation + output encoding** ikilisi, gömülüdeki "gelen komutu doğrula, giden sinyali hedef protokole (CAN/Modbus) doğru biçimde kodla" disiplininin ağ tarafındaki karşılığıdır. Güvenlik, tek bir kontrol değil her satırın arkasında çalışan bir düşünce biçimidir — fiziksel dünyaya dokunan sistemlerde bunun bedeli veri değil, güvenliktir.
+</Callout>
 
 ## 📝 Özet
 - **Input validation** (kabul ederken biçim/sınır) ile **output encoding** (çıkışta hedefe göre kaçış) ayrı işlerdir

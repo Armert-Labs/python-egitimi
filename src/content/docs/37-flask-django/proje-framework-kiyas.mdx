@@ -150,6 +150,8 @@ print(gorev_listele())                          # 200 + 2 kayitlik liste`} />
 
 Üç çerçevede de bu mantık aynıdır; değişen tek şey onu **kim sarmaladığı** ve **doğrulamayı kimin yaptığıdır** (Flask: sen, FastAPI: pydantic, Django: serializer).
 
+Bu gözlem, çerçeve seçiminin en derin dersidir: **iş mantığın çerçeveden bağımsız olmalı.** Doğrulama, veri üretme ve iş kuralları saf Python fonksiyonlarında yaşarsa, çerçeve yalnızca bir "kabuk" olur — onu bir gün değiştirmen gerekse (Flask'tan FastAPI'ye) çekirdeği yeniden yazmazsın, sadece sarmalayan katmanı değiştirirsin. Üç sürümün yan yana durması bunu görünür kılar: aynı `dogrula → uret → ekle → cevap` kalbi, üç farklı HTTP kabuğunun içinde atar. Doğrulamanın *nerede* yapıldığı ise bir maliyet-fayda dengesidir — Flask'ta elle yazmak tam kontrol ama çok kod; pydantic/serializer otomatiktir ama çerçevenin kurallarına tabidir.
+
 ## 🔬 Adım adım — gerekçeli seçim: ağırlıklı karar matrisi
 "Hangisi daha iyi?" tek başına yanlış sorudur; doğrusu "**benim önceliklerime göre** hangisi?". Bunu ölçmek için bir **karar matrisi** kurarız: her kriterin bir **önem ağırlığı** (1-5), her çerçevenin o kriterde bir **puanı** (1-5) vardır. Ağırlıklı skor = ağırlık × puan toplamıdır.
 
@@ -181,6 +183,8 @@ print("Onerilen:", siralama[0])
 # Orn. hazir_ozellikler agirligini 5 yaparsan Django one cikar.`} />
 
 Matrisin gücü şudur: **gerekçe görünür olur.** "FastAPI seçtim" demek yerine "performans ve hız önceliğim olduğu için, bu ağırlıklarla FastAPI en yüksek skoru aldı" diyebilirsin. Öncelikler değişince sonuç da şeffafça değişir.
+
+**Matrisin sınırları ve dürüst kullanımı:** Karar matrisi güçlü bir düşünme aracıdır ama bir "doğruluk makinesi" değildir — çıktısı, verdiğin ağırlık ve puanlar kadar iyidir. İki dürüstlük kuralı: (1) Ağırlıkları sonucu görmeden **önce** belirle; önce kazananı seçip sonra ağırlıkları ona göre ayarlamak (motivated reasoning), matrisi bir kandırma aracına çevirir. (2) Bazı kriterler puanlanamaz, **elerler**: "ekip hiç Django bilmiyor ve teslime 2 hafta var" gibi bir kısıt, matris ne derse desin Django'yu eler. Bunlara "eşik kriteri" (knockout) denir; onları ağırlıklı skora sokmadan önce uygularsın. Matris, çoklu kritik kriter arasında *ince ayar* için mükemmeldir; ama sağduyunun yerini almaz.
 
 ## ✅ Kontrol Listesi
 - [ ] Üç sürümde de aynı iki uç var: `GET /gorevler` ve `POST /gorevler`
@@ -220,6 +224,10 @@ assert en_iyi_cerceve({"hiz": 1}, {"A": {"hiz": 9}, "B": {"hiz": 2}}) == "A"`}
   hintOnFail={`Her cerceve icin skor = sum(agirliklar[k] * puanlar[cerceve][k] for k in agirliklar). max(puanlar, key=skor_fonksiyonu) ile en yuksegi sec.`}
   solution={`def en_iyi_cerceve(agirliklar, puanlar):\n    def skor(c):\n        return sum(agirliklar[k] * puanlar[c][k] for k in agirliklar)\n    return max(puanlar, key=skor)\n\na = {"hiz": 5, "ozellik": 2}\np = {"Flask": {"hiz": 4, "ozellik": 2}, "Django": {"hiz": 3, "ozellik": 5}}\nprint(en_iyi_cerceve(a, p))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu projenin robotik karşılığı, yeni bir robot projesi için **kontrol/telemetri arka ucunu seçmektir** — ve tıpkı burada olduğu gibi, karar hisle değil ağırlıklı matrisle verilmelidir. Örneğin bir yarış/drone projesinde kriter ağırlıkları **düşük gecikme** ve **eşzamanlı WebSocket telemetri**yi öne çıkarır → matris **FastAPI (ASGI/async)**'yi işaret eder. Bir endüstriyel robot **filosu** için kriterler admin paneli, operatör yetkilendirme ve kalıcı veri kaydına kayar → **Django** öne geçer. Bir prototip/tek-seferlik teşhis arayüzü için "hızlı yola çıkma" ağırlığı **Flask**'ı seçtirir. Ortak çekirdek dersi ise gömülü mühendisliğin altın kuralıyla birebir örtüşür: **iş mantığını (kontrol algoritması, doğrulama, güvenlik eşikleri) taşıma katmanından (HTTP çerçevesi, seri protokol, ROS düğümü) ayır.** Böylece yarın taşıma katmanını değiştirsen bile (Flask→FastAPI, ya da UART→CAN) çekirdek algoritmanı yeniden yazmazsın — sadece kabuğu değiştirirsin. Eşik kriterleri (knockout) de sahada gerçektir: "hedef donanım yalnızca senkron bir yığını destekliyor" gibi bir kısıt, matris ne derse desin async seçeneği eler. Kod tarayıcıda değil, gerçek sunucularda (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Tek API, üç çerçeve:** Aynı `GET/POST /gorevler` uçları Flask, FastAPI ve Django'da kuruldu

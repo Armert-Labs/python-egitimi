@@ -32,6 +32,12 @@ Belleği patlatmadan büyük veri göndermeyi ve almayı öğreneceksin: **Strea
 
 **UploadFile:** Yüklenen dosyayı `file.read()` ile tek seferde okursan büyük dosyada bellek patlar. Bunun yerine `while chunk := await file.read(1MB)` ile **parça parça** okuyup diske yazarsın.
 
+**Ortak sezgi: veriyi biriktirme, akıt.** Üç aracın da tek bir ilkesi vardır — belleğe *tüm* veriyi almak yerine, üretildikçe/geldikçe küçük parçalarla çalışmak. Bunun teknik adı **sabit bellek (constant memory)**: 2 GB'lık bir dosya için de 2 KB'lık bir dosya için de yaklaşık aynı, küçük RAM kullanırsın çünkü aynı anda bellekte sadece bir parça durur. Bu, generator'ların "tembel değerlendirme" (lazy evaluation) doğasının pratik meyvesidir: `yield` bir değer üretip *durur*, tüketici isteyince bir sonrakini üretir — hiçbir zaman hepsi birden var olmaz.
+
+**SSE mi, WebSocket mi, polling mi?** Üçü de "sunucudan istemciye canlı veri" ihtiyacına farklı cevaplardır. **Polling** (her saniye `GET` at) basittir ama israftır ve gecikmelidir. **SSE** tek yönlüdür (sunucu → istemci), sıradan HTTP üstünde çalışır, otomatik yeniden bağlanır ve olay ID'siyle kaldığı yerden devam edebilir — canlı ilerleme, telemetri, bildirim için idealdir. **WebSocket** çift yönlüdür ve gerçek etkileşim (chat, çok oyunculu, uzaktan kumanda) gerektiğinde şarttır ama daha karmaşıktır. Kural: veri *tek yön* akıyorsa SSE'nin basitliğini seç; iki yön gerekiyorsa WebSocket'e çık.
+
+Bir kenar durum: SSE ve streaming, araya giren **proxy/nginx tamponlaması** yüzünden takılabilir — proxy parçaları biriktirip topluca gönderirse "canlı" akış kesik kesik gelir; `X-Accel-Buffering: no` başlığı bunu kapatır.
+
 ## 📄 Örnek (statik kod — tarayıcıda çalışmaz)
 
 ```python
@@ -100,6 +106,8 @@ uv pip install fastapi uvicorn python-multipart
 5. Dosya yüklemede `await file.read(parca_boyutu)` ile **parça parça** oku, diske yaz; `.read()` ile hepsini birden alma.
 6. `await file.read(0)` boş dönene kadar döngü; toplam boyutu sayarak sınır da uygulayabilirsin.
 
+Parça boyutu seçimi bir denge işidir: çok küçük parça (ör. 1 KB) çok fazla döngü/sistem çağrısı yapar (CPU israfı), çok büyük parça (ör. 500 MB) sabit-bellek avantajını kaybeder. Pratikte 64 KB – 1 MB arası iyi bir orta noktadır. Kenar durum — **erken kesme sınırı:** yüklemede toplam boyutu sayarken bir eşiği aşınca döngüyü kırıp `413 Payload Too Large` dönebilirsin; böylece kötü niyetli bir "sonsuz dosya" tüm diski doldurmadan durdurulur. SSE tarafında ise generator uzun ömürlüdür; istemci bağlantıyı koparırsa sunucunun bunu fark edip generator'ı sonlandırması gerekir (aksi halde kimsenin dinlemediği bir akış CPU/bağlantı harcamaya devam eder).
+
 SSE'nin temel olduğu "data: ... boş satır" formatını ve streaming'in bellek mantığını canlandıralım:
 
 <PyCell code={`# Streaming: parca parca uret, hepsini bellekte tutma
@@ -139,6 +147,10 @@ print(repr(sse_olay("yuzde-40")))`} />
   hintOnFail={`Tek satir: return "data: " + veri + "\\n\\n"  (iki satir sonu olayi bitirir).`}
   solution={`def sse_format(veri):\n    return "data: " + veri + "\\n\\n"`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bu üç aracın da robotik/gömülü karşılığı vardır. **SSE**, bir robotun **canlı telemetrisini** panele akıtmak için biçilmiş kaftandır: enkoder açısı, IMU ivmesi, motor sıcaklığı sürekli tek yönlü akar — tıpkı `data: {...}\n\n` olayları gibi. Sürekli sensör verisi doğası gereği tek yönlüdür (dashboard robotu sürmez, sadece izler), bu yüzden WebSocket'in karmaşıklığına gerek yoktur; kopunca otomatik yeniden bağlanması saha koşullarında değerlidir. **Chunked upload** ise **firmware/harita/nokta bulutu (point cloud)** gibi büyük dosyaları, hedef cihazın **kısıtlı RAM'ine** sığdırmadan aktarmanın yoludur: bir MCU'nun belleği 512 KB iken 4 MB'lık bir firmware imajını "parça parça al, flash'a yaz, tamponu boşalt" döngüsüyle yüklersin — hepsini birden belleğe almak zaten imkânsızdır. **StreamingResponse** benzeri sabit-bellek akışı, uzun bir veri kaydını (log/CSV) cihazdan çekerken RAM'i şişirmeden gönderir. Ortak ilke tam da gömülü sistemlerin en sıkı kısıtıyla örtüşür: **bellek sınırlıdır, o yüzden veriyi biriktirme — geldikçe işle, işledikçe bırak.**
+</Callout>
 
 ## 📝 Özet
 - **StreamingResponse + generator:** büyük yanıtı belleğe almadan parça parça akıt

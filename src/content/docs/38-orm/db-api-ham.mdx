@@ -26,6 +26,13 @@ ORM'in **altındaki** katmanı öğreneceksin: **DB-API 2.0** (Python'ın standa
 
 `executemany(sql, [...])` ise aynı sorguyu bir değer listesiyle **tek seferde** çalıştırır — döngüde tek tek `execute` etmekten çok hızlıdır.
 
+**Parametre binding neden gerçekten güvenli?** Kritik ayrıntı şudur: sürücü, sorgu metnini `?` yer tutucularıyla **önce** veritabanına ayrıştırması (parse) için gönderir; değerler **ayrı bir kanaldan**, "veri" olarak iletilir. Değer artık asla SQL diline **ayrıştırılmaz** — içinde noktalı virgül, tırnak, `DROP TABLE` ne olursa olsun, veritabanı onu sadece "şu sütuna konacak bir metin/sayı" olarak görür. String birleştirmede ise değer, sorgu **daha ayrıştırılmadan** metne karışır; bu yüzden kötü niyetli girdi sözdizimini değiştirebilir. Fark, "verinin ne zaman metin sayıldığı"dır: binding'de asla, birleştirmede hemen.
+
+**Kenar durumlar:**
+- **Yer tutucu sadece değer içindir**, tablo/sütun adı için **değil**. `execute("SELECT * FROM ?", (tablo,))` çalışmaz — tanımlayıcılar (identifier) dinamikse onları bir **beyaz liste** ile doğrulayıp koda gömmelisin, kullanıcı girdisinden asla.
+- **Tek değerde demet tuzağı:** `(deger)` bir demet değildir (sadece parantezli ifade); `(deger,)` demettir. Sondaki virgülü unutmak sık bir hatadır.
+- **Farklı lehçe, farklı yer tutucu:** `sqlite3` → `?` (qmark), `psycopg` → `%s`, bazıları `:isim` (adlandırılmış). DB-API bu stili `paramstyle` ile bildirir; sürücü değişince binding sözdizimi de değişir ama mantık aynıdır.
+
 ## 📄 Canlı Örnek — güvenli vs tehlikeli
 Aşağıda `sqlite3` (Python yerleşiği) ile bellekteki (`:memory:`) geçici bir veritabanı kurup parametre binding'in saldırıyı nasıl etkisizleştirdiğini görüyoruz:
 
@@ -83,6 +90,10 @@ uv pip install "psycopg[binary]"
 5. **commit:** yazma işlemleri (`INSERT/UPDATE/DELETE`) `conn.commit()` çağrılana kadar **kalıcı değildir**.
 6. **close:** önce `cursor.close()`, sonra `conn.close()`. (`with` bloğu da kullanılabilir.)
 
+**Connection ve cursor'ı neden ayırırız?** Connection **oturumu ve transaction'ı** temsil eder (kimlik, izolasyon, commit/rollback sınırı); cursor ise **tek bir sorgunun sonuç akışını** temsil eder. Bir connection üstünde birden çok cursor açabilirsin — biri hâlâ satırları `fetch` ederken başka bir cursor yeni sorgu çalıştırabilir. `fetchone()` sonuçları **akış** gibi tek tek çeker (milyonlarca satırı belleğe sığdırmadan işleyebilirsin); `fetchall()` ise hepsini **bir kerede** RAM'e alır — büyük sonuç kümesinde bellek patlaması riski. Büyük tabloda `fetchmany(n)` ile parça parça oku.
+
+**Autocommit inceliği:** Çoğu sürücüde ilk `execute` örtük bir transaction açar; `commit()` çağrılana kadar yazdıkların **sadece senin oturumunda** görünür (izolasyon dersinde bunun neden böyle olduğunu göreceksin). Bağlantıyı `commit` etmeden kapatırsan bekleyen değişiklikler **geri alınır** (rollback). Bu yüzden "yazdım ama veritabanında yok" hatasının bir numaralı sebebi unutulan `commit`'tir.
+
 <Callout type="uyari">
 **`?` kaç tane, değer kaç tane?** Yer tutucu sayısı ile verilen değer sayısı **eşit** olmalı; yoksa sürücü hata verir. Bu kasıtlı bir korumadır: değerleri sayıyla bağlar, metne yapıştırmaz.
 </Callout>
@@ -107,6 +118,10 @@ uv pip install "psycopg[binary]"
   hintOnFail={`return [s for s in satirlar if s["ad"] == ad]  # tam esitlik = binding mantigi`}
   solution={`satirlar = [{"ad": "ayse"}, {"ad": "mehmet"}, {"ad": "admin"}]\nsaldiri = "ayse' OR '1'='1"\n\ndef guvenli_bul(satirlar, ad):\n    return [s for s in satirlar if s["ad"] == ad]\n\nsonuc = guvenli_bul(satirlar, saldiri)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir test tezgâhında (HIL / dyno) yüzlerce sensör 1 kHz örnekliyor ve bir kenar (edge) toplayıcı bunları SQLite'a yazıyor. Döngüde tek tek `INSERT` atarsan disk I/O darboğaz olur; bir saniyelik tamponu biriktirip `executemany("INSERT INTO olcum (kanal, t, deger) VALUES (?,?,?)", tampon)` ile **tek transaction'da** yazmak throughput'u kat kat artırır — tıpkı bu derste gördüğün gibi. Parametre binding burada da hayati: kanal adı ya da cihaz kimliği ağ üzerinden (MQTT/Modbus gateway) geliyorsa, onu string birleştirmeyle sorguya gömmek bir saldırı yüzeyi açar; `?` ile bağla ki gelen "isim" asla SQL diline ayrışmasın. `commit`'i her tampondan sonra çağır ki güç kesilse bile önceki saniyelerin ölçümleri kalıcı kalsın (durability).
+</Callout>
 
 ## 📝 Özet
 - **DB-API 2.0:** Python'da tüm sürücülerin ortak arayüzü (`sqlite3`, `psycopg`)

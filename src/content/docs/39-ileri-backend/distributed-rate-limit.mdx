@@ -32,6 +32,12 @@ Rate limiting'in (önceki ders) **birden çok sunucuda** doğru çalışan halin
 
 **Distributed lock / Redlock:** Bazen rate limit değil, "aynı kaynağı aynı anda yalnızca bir worker değiştirsin" gerekir (örn. bir kullanıcının cüzdanı). Tek Redis'te `SET NX EX` ile dağıtık kilit kurulur; birden çok Redis düğümüyle daha sağlam ama tartışmalı bir yöntem **Redlock**'tır.
 
+**"Atomik" tam olarak ne demek?** Bir işlemin *bölünemez* olması: ya tamamen olur ya hiç olmaz, ve ortasına başka hiçbir işlem giremez. Race condition'ın kök nedeni "oku → düşün → yaz"ın üç ayrı adım olması ve iki aktörün *okuma* ile *yazma* arasına sızabilmesidir. `INCR` bunu tek komutta yapar (oku-artır-yaz bölünmez); Lua script ise *keyfi* karmaşık mantığı (token bucket dolum hesabı dahil) tek bölünmez birim yapar çünkü Redis tek-thread'lidir ve script çalışırken başka komut araya giremez.
+
+**Token bucket vs sliding window — hangisi ne zaman?** Token bucket **patlamayı (burst) affeder**: kova doluysa 10 istek arka arkaya geçebilir, ama uzun vadede ortalama dolum hızına iner. Bu kullanıcı deneyimi için iyidir (ani meşru yoğunluk cezalandırılmaz). Sliding window ise **kesin pencere doğruluğu** verir ("son 60 saniyede en fazla 100") ama her isteğin zaman damgasını sakladığı için daha çok bellek ister. Kaba kural: API kotaları için token bucket, sıkı uyumluluk/faturalandırma sınırları için sliding window.
+
+**Kilit yerine neden atomik işlem tercih edilir?** Dağıtık kilit yeni sorunlar doğurur: kilidi alan çökerse (TTL şart), saat kayması (clock drift) Redlock'ta yanlış sonuç verebilir, kilit tutulurken paralellik kaybolur. Mümkün olduğunda "kilit al → oku → değiştir → yaz → kilidi bırak" yerine tek atomik operasyona (Lua/`INCR`/`INCRBYFLOAT`) indirgemek hem daha hızlı hem daha güvenlidir. Kilit yalnızca atomik işleme sığmayan gerçek karşılıklı-dışlama (mutual exclusion) durumları için son çaredir.
+
 ## 📄 Örnek (statik kod — okumak için)
 
 Atomik token bucket, Redis Lua ister; **tarayıcıda çalışmaz**. İskeleti (statik):
@@ -115,6 +121,10 @@ for kayit in token_bucket([0, 0.1, 0.2, 0.3], 3, 1):
   hintOnFail={`yeni_jeton = min(kapasite, mevcut_jeton + gecen_saniye * dolum_hizi)`}
   solution={`mevcut_jeton = 1.0\ngecen_saniye = 2.0\ndolum_hizi = 1.0\nkapasite = 3.0\nyeni_jeton = min(kapasite, mevcut_jeton + gecen_saniye * dolum_hizi)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Token bucket aslında bir **kontrol/akış-sınırlama** algoritmasıdır ve donanımda birebir karşılığı vardır: bir CAN veriyoluna veya seri hatta mesaj enjekte ederken hattı doygunluğa (%100 bus load) itmemek için gönderim hızını "kovada jeton varsa gönder" mantığıyla sınırlarsın — ani bir komut demeti (burst) kovadan geçer ama sürekli yüksek hız musluk hızına iner, böylece yüksek öncelikli güvenlik mesajları arbitrasyonu kaybetmez. Atomiklik/race sorunu da gömülü dünyada gerçektir: bir **paylaşılan enkoder sayacını** veya aktüatör durumunu hem ana döngü hem bir kesme (ISR — interrupt service routine) güncelliyorsa, "oku-artır-yaz" arasına ISR girip değeri bozabilir; çözüm ya tek komutlu atomik artırma (donanımın atomic instruction'ı) ya da o kritik bölgede kısa süreli **kesme maskeleme** (interrupt disable) — yani Redis Lua script'inin "çalışırken kimse araya giremez" garantisinin mikrodenetleyici karşılığı.
+</Callout>
 
 ## 📝 Özet
 - **Token bucket:** kova zamanla dolar, her istek jeton harcar; patlamaya izin, ortalamayı sınırlar

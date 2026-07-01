@@ -31,6 +31,12 @@ import Callout from '../../../components/Callout.astro';
 
 Her adım kendi başına güvenlidir; hiçbir anda uygulama "yarısı eski yarısı yeni" şema yüzünden çökmez.
 
+**Migration neden "kod için Git" gibidir?** Her migration'ın bir **benzersiz sürüm kimliği** ve bir **öncekine işaret eden bağı** (down_revision) vardır — yani migration'lar bir **zincir** oluşturur. Alembic, veritabanında `alembic_version` adlı küçük bir tabloda "şu an hangi sürümdeyim" bilgisini tutar. `upgrade head` dediğinde, mevcut sürümden en sona kadar olan **eksik** adımları sırayla uygular; zaten uygulanmışları atlar. Bu sayede senin bilgisayarın, ekip arkadaşının ve üretim ortamı — hangi sürümde olursa olsun — **aynı sonraki adımları** çalıştırıp aynı şemaya varır. Git'in commit zinciri gibi: herkes aynı geçmişi aynı sırayla oynatır.
+
+**upgrade / downgrade neden çift taraflı yazılır?** `upgrade` ileri götürür (sütun ekle), `downgrade` geri alır (sütun kaldır). Downgrade'i doğru yazmak bir güvenlik ağıdır: hatalı bir migration üretimde soruna yol açarsa `downgrade -1` ile hızla geri dönebilirsin. Ama **kritik uyarı**: veri **silen** bir upgrade'in downgrade'i o veriyi **geri getiremez** (silinen sütunun içeriği gitmiştir). Bu yüzden yıkıcı adımlar için downgrade "tam tersini yapamaz"; gerçek güvenlik yedek + expand-contract'tır, downgrade her şeyi kurtarmaz.
+
+**Edge case — otomatik üretimin göremedikleri:** `--autogenerate` model ile şemayı karşılaştırıp farkı yakalar ama her şeyi değil. Bir **sütun yeniden adlandırmayı** çoğu zaman "eskisini sil + yenisini ekle" olarak üretir (veri kaybı!); veri taşıma (data migration), `CHECK` constraint, trigger ve bazı tip değişimlerini kaçırır. Üretilen dosya bir **taslaktır** — her zaman elle gözden geçirilir.
+
 ## 📄 Komut Örneği (statik — çalıştırılamaz)
 
 Alembic terminalden çalışan bir araçtır; **tarayıcıda çalışmaz**. Tipik akış:
@@ -82,6 +88,10 @@ uv pip install alembic
 4. **Kod geçişi:** Tüm sunucular yeni koda geçtikten sonra eski alana bağımlılık kalmaz.
 5. **Contract:** Artık gereksiz eski sütunu ayrı bir migration'la kaldır.
 
+**Neden bu beş adım ve neden bu sıra?** Her adımın "güvenli" olmasının tek ölçütü şu: o anda çalışan **her** kod sürümünün ihtiyaç duyduğu şema **mevcut** olmalı. Rolling deploy'da (sunucuları teker teker yenilerken) bir süre eski ve yeni kod **aynı anda** trafik alır. Sütunu doğrudan silersen, henüz güncellenmemiş eski sunucular o sütunu ararken **anında çöker**. Nullable ekleme ise güvenlidir çünkü eski kod yeni sütunun varlığından habersizdir, yeni kod da `NULL`'a hazırdır. Sıra bu yüzden katıdır: **önce genişlet (ekle), en son daralt (kaldır)** — arada geçiş tamamlanır.
+
+**Kenar durum — geri doldurma (backfill) neden ayrı adım?** Milyonlarca satırın yeni sütununu tek `UPDATE` ile doldurmak tabloyu uzun süre kilitleyip trafiği boğabilir. Bu yüzden backfill **parça parça** (id aralıklarıyla, `WHERE id BETWEEN ...`) ve genelde migration'dan **ayrı** bir job olarak yapılır. `NOT NULL` kısıtını da ancak backfill bittikten **sonra**, ayrı bir adımda eklersin — yoksa henüz dolmamış eski satırlar kısıtı ihlal eder.
+
 Tarayıcıda gerçek Alembic yok; ama migration'ın **versiyon zinciri** mantığını saf Python'la canlandırabiliriz: her migration bir adım, sırayla uygulanır, geri alınabilir.
 
 <PyCell code={`# Her migration: (isim, ileri_al, geri_al)
@@ -123,6 +133,10 @@ print(f"downgrade {son_isim:12s} -> {sorted(sema)}")`} />
   hintOnFail={`for isim, fn in migrationlar:\n    sema = fn(sema)\nreturn sema`}
   solution={`migrationlar = [\n    ("a", lambda s: s | {"id"}),\n    ("b", lambda s: s | {"ad"}),\n    ("c", lambda s: s | {"email"}),\n]\n\ndef uygula(sema, migrationlar):\n    for isim, fn in migrationlar:\n        sema = fn(sema)\n    return sema\n\nsonuc = uygula(set(), migrationlar)`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** 7/24 çalışan bir üretim hattının telemetri veritabanını düşün: robotlar ve PLC'ler durmadan ölçüm akıtıyor, hattı **durduramazsın**. Şimdi her `olcum` satırına yeni bir `sensor_firmware_versiyon` alanı eklemen gerekiyor (yeni firmware bunu gönderiyor). Tek seferde `NOT NULL` sütun eklersen milyonlarca eski satır kısıtı ihlal eder ve `ALTER TABLE` tabloyu kilitleyip **veri akışını keser** — hat körleşir. Migration'ın expand-contract deseni tam bu senaryo içindir: **(1)** `firmware_versiyon`'u `nullable` ekle (eski toplayıcılar hiç etkilenmez), **(2)** yeni firmware'i sahaya yavaşça yay, eski satırları batch backfill ile doldur, **(3)** herkes geçtikten sonra `NOT NULL` kısıtını ayrı adımda uygula. Migration dosyalarını Git'e koymak da kritik: sahadaki her kenar (edge) toplayıcı ve merkezi sunucu **aynı sıralı adımları** çalıştırıp aynı şemaya varsın — yoksa bir istasyon eski şemada kalır ve firmware ile veritabanı uyuşmaz.
+</Callout>
 
 ## 📝 Özet
 - **Migration:** şemayı adım adım, versiyonlu ve geri alınabilir biçimde değiştirme

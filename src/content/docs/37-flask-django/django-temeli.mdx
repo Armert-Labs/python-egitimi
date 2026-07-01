@@ -28,6 +28,14 @@ Django kodu üç katmana ayrılır — buna **MVT** denir:
 
 Akış: tarayıcı istek atar → **URL yönlendirme** (urls.py) doğru **view**'i bulur → view, **model**'den veriyi çeker → view, veriyi **template**'e gönderir → oluşan HTML tarayıcıya döner.
 
+**Neden bu üçlü ayrım?** Fikrin özü **sorumlulukların ayrılması** (separation of concerns): her katman tek bir işi bilir. Model *neyin* saklandığını bilir ama HTML'den habersizdir; template *nasıl gösterileceğini* bilir ama veritabanından habersizdir; view ikisini birbirine bağlayan **beyindir**. Bu ayrımın pratik faydası: veritabanını (SQLite → PostgreSQL) değiştirsen template'e dokunmazsın; arayüzü baştan tasarlasan model kodun sabit kalır. Katmanlar birbirinden ne kadar bağımsızsa, bir yeri değiştirmek diğerlerini o kadar az kırar.
+
+Sık karışan noktalar:
+
+- **Model = sınıf, tablo ≠ otomatik:** Bir `models.Model` sınıfı yazmak veritabanında tabloyu *kendiliğinden* oluşturmaz. Django önce bir **migration** (göç planı) üretir (`makemigrations`), sonra onu uygular (`migrate`). Sınıf "niyet", migration "eylem"dir.
+- **View iki biçimde gelir:** Burada gördüğün fonksiyon-tabanlı view (FBV) en anlaşılırıdır; Django ayrıca sınıf-tabanlı view (CBV) de sunar (`ListView`, `DetailView`) — sık kullanılan desenleri kısaltır. İkisi de aynı akışın parçasıdır.
+- **`urls.py` "Controller" değildir:** MVC'deki Controller'ın işini burada çerçevenin URL çözümleyicisi yapar; sen sadece "hangi desen hangi view'e" eşlemesini yazarsın. Bu yüzden mimarinin adı MVC değil **MVT**'dir.
+
 <Callout type="ipucu">
 **MVT vs MVC:** Başka çerçevelerde duyduğun MVC (Model-View-Controller) ile aynı fikir. Django'da "Controller" işini çerçevenin kendisi (URL yönlendirme) yapar, bu yüzden adı MVT olur. İsim farklı, mantık aynı: veri / mantık / görünüm ayrımı.
 </Callout>
@@ -104,6 +112,8 @@ Sonra `django-admin startproject site` ile proje iskeletini oluştur, `cd site` 
 5. **Template doldur:** `render(request, "liste.html", {...})` → şablonu verilerle doldurup HTML üretir.
 6. **Sonuç:** Tarayıcı `http://.../yazilar/` adresine gidince listeyi görür.
 
+**Akışın içindeki iş bölümü:** Dikkat et — bu altı adımda "iş mantığı" (hangi yazılar gösterilecek, nasıl sıralanacak) tamamen **view'de** yaşar. Template hiç karar vermez, sadece kendisine verilen listeyi biçimlendirir. Aşağıdaki hücre bu ayrımı çıplak gösterir: `yazi_listesi_view` filtrelemeyi (yayında olanları seçme) yapar, `render_template` ise yalnızca gelen veriyi metne çevirir. Gerçek Django'da bu ayrım aynen korunur; sadece verinin kaynağı bir liste değil, ORM üzerinden veritabanı olur ve çıktı düz metin değil HTML'dir. "Mantık nerede yaşamalı?" sorusunun cevabı her zaman: **model ve view'de, template'te asla.**
+
 Tarayıcı ortamımızda Django yok, ama MVT'nin **kavramsal akışını** (model verisi → view filtreler → template metni üretir) saf Python'la canlandırabiliriz:
 
 <PyCell code={`# MODEL: veri (Django'da bunu veritabani saklar)
@@ -151,6 +161,10 @@ assert yayindakiler([{"baslik": "X", "yayinda": False}]) == []`}
   hintOnFail={`return [y["baslik"] for y in liste if y["yayinda"]]`}
   solution={`yazilar = [\n    {"baslik": "A", "yayinda": True},\n    {"baslik": "B", "yayinda": False},\n    {"baslik": "C", "yayinda": True},\n]\n\ndef yayindakiler(liste):\n    return [y["baslik"] for y in liste if y["yayinda"]]\n\nprint(yayindakiler(yazilar))`}
 />
+
+<Callout type="ipucu">
+**Mekatronik bağlantısı:** Bir robot filosunu izleyen bir Django arka ucunda MVT, doğrudan robotiğin **algıla-planla-göster** akışına oturur. **Model**, cihazlardan gelen telemetriyi tanımlar: `Robot`, `SensorOkumasi` (IMU açısı, batarya voltajı, enkoder sayacı) sınıfları → veritabanı tabloları. **View**, iş mantığını taşır: "son 5 dakikada bataryası %20 altına düşen aktif robotları getir" gibi bir filtreleme — tıpkı hücredeki `yayindakiler` filtresinin robot listesine uygulanmış hâli. **Template**, operatörün gördüğü kontrol panosudur; yalnızca view'in seçtiği robotları çizer, hangi robotun kritik olduğuna *karar vermez*. Bu ayrım sahada altın değerindedir: sensör tablosunu (model) genişletsen bile panonun (template) kodu bozulmaz; eşik mantığını (view) değiştirsen veritabanı şeması sabit kalır. Gerçek cihaz sürücüleri tarayıcıda değil, sunucu tarafında (Pro Mod) çalışır.
+</Callout>
 
 ## 📝 Özet
 - **Django:** büyük projeler için "bataryalar dahil" web çerçevesi
